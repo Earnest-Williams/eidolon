@@ -1,6 +1,9 @@
 #include "efi.h"
 #include "handoff.h"
 #include "serial.h"
+#ifdef EIDOLON_DISPLAY_PROBE
+#include "display_probe.h"
+#endif
 #ifdef EIDOLON_TRIAL_SLOT
 #include "trial_wire.h"
 static struct trial_options trial;
@@ -52,6 +55,9 @@ efi_status efi_main(efi_handle image, efi_system_table *st) {
     handoff.trial = &trial;
 #endif
 
+#ifdef EIDOLON_DISPLAY_PROBE
+    eidolon_capture_display(&handoff.display, st);
+#endif
     for (uint32_t attempt = 1; attempt <= MAX_ATTEMPTS; ++attempt) {
         size_t key;
         handoff.exit_attempt = attempt;

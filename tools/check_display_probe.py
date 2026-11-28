@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Read actual Q35 pixels after firmware exits, and check the headless fallback."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from time import monotonic, sleep
+
+from check_boot import firmware
+from check_trial import require
+
+PATTERN = b"EIDOLON_DISPLAY_PATTERN post-EBS"
+NONE = b"EIDOLON_DISPLAY_UNAVAILABLE no validated linear GOP"
+
+
+def wait_for(test, vm, label):
+    until = monotonic() + 30
+    while monotonic() < until and vm.poll() is None:
+        if test():
+            return
+        sleep(0.05)
+    raise RuntimeError(f"did not observe {label}")
+
+
+def check_screen(screen):
+    magic, dims, limit, pixels = screen.read_bytes().split(b"\n", 3)
+    width, height = map(int, dims.split())
+    require(magic == b"P6" and limit == b"255" and 192 <= min(width, height) and
+            len(pixels) == width * height * 3, "unexpected captured image format")
+    def point(x, y):
+        off = (y * width + x) * 3
+        return pixels[off:off+3].hex()
+    for x, y, color in (
+        (0, 0, "202430"), (width-1, height-1, "202430"),
+        (16, 16, "353b4d"), (41, 41, "55bbff"), (25, 41, "353b4d"),
+        (68, 30, "202430"), (72, 16, "353b4d"), (81, 81, "ffa750"),
+        (97, 97, "353b4d"), (174, 174, "353b4d"), (184, 184, "202430"),
+    ):
+        require(point(x, y) == color, f"pixel {(x,y)} is {point(x,y)} not {color}")
+    return width, height
+
+
+def profile(args, code, variables, vga):
+    label = "vga" if vga else "headless"
+    with tempfile.TemporaryDirectory(prefix="eid-display-") as t:
+        root = Path(t)
+        boot = root/"esp/EFI/BOOT"
+        boot.mkdir(parents=True)
+        shutil.copyfile(args.build_dir/"display-probe/BOOTX64.EFI",boot/"BOOTX64.EFI")
+        var = root/"vars.fd"
+        shutil.copyfile(variables,var)
+        log = root/"serial"
+        screen = root/"screen.ppm"
+        cmd = [args.qemu, "-machine", args.machine, "-accel", "tcg", "-m", "256",
+               "-nodefaults", "-display", "none", "-nic", "none", "-monitor", "stdio",
+               "-serial", f"file:{log}", "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={code}",
+               "-drive", f"if=pflash,format=raw,unit=1,file={var}",
+               "-drive", f"if=none,id=boot,format=raw,file=fat:rw:{root/'esp'}",
+               "-device", "ide-hd,drive=boot,bus=ide.0,bootindex=1"]
+        if vga:
+            cmd += ["-device", "VGA"]
+        with (root/"qemu.log").open("wb") as trace, subprocess.Popen(
+                cmd, stdin=subprocess.PIPE, stdout=trace, stderr=trace) as vm:
+            try:
+                wait_for(lambda: log.exists() and b"EIDOLON_PCI_DONE" in log.read_bytes(), vm, label)
+                raw = log.read_bytes()
+                marker, forbidden = (PATTERN, NONE) if vga else (NONE, PATTERN)
+                require(raw.count(marker) == 1 and forbidden not in raw and
+                        0 <= raw.find(b"EIDOLON_KERNEL_OK post-exit-boot-services") < raw.index(marker),
+                        f"{label}: wrong kernel confirmation {raw[-2500:]!r}")
+                if vga:
+                    vm.stdin.write(f"screendump {screen}\n".encode()); vm.stdin.flush()
+                    wait_for(lambda: screen.exists() and screen.stat().st_size > 100000, vm, "screen dump")
+            finally:
+                if vm.poll() is None:
+                    vm.terminate()
+                    try: vm.wait(timeout=4)
+                    except subprocess.TimeoutExpired:
+                        vm.kill(); vm.wait()
+                evidence = args.build_dir/"serial"
+                evidence.mkdir(exist_ok=True)
+                if log.is_file():
+                    shutil.copyfile(log,evidence/f"display-{label}.log")
+                shutil.copyfile(root/"qemu.log",evidence/f"display-{label}-qemu.log")
+        if vga:
+            w,h=check_screen(screen)
+            shutil.copyfile(screen,args.build_dir/"serial/display-vga.ppm")
+            print(f"Q35 display: {w}x{h}, independent screenshot pixels confirm post-EBS board PASS",flush=True)
+        else:
+            print("Q35 display: absent VGA falls back to normal serial/PCI boot PASS",flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--machine",required=True)
+    p.add_argument("--build-dir",type=Path,required=True)
+    p.add_argument("--qemu",default=os.environ.get("QEMU","qemu-system-x86_64"))
+    args=p.parse_args()
+    code,variables=firmware()
+    profile(args,code,variables,True)
+    profile(args,code,variables,False)
+
+
+if __name__ == "__main__":
+    main()

@@ -529,6 +529,69 @@ int health_check(lua_State* L,const gu_health& check) {
     return rc || state.timed_out || state.output_failed || state.disconnected;
 }
 
+/* Assemble one independent draft. No command is compiled while receiving it.
+   Boot/controller publication is still explicit. Never abort a pre-existing draft. */
+bool paste(const char* path,char (&source)[EI_SOURCE],Input& state) {
+    const size_t plen=std::strlen(path);
+    if(!plen || plen>=EI_PATH) { say("paste: invalid path\n"); return false; }
+    size_t used=0;
+    bool invalid=false;
+    say("Paste ASCII Luau, then :end; :cancel discards input.\n");
+    const volatile gu_mail* box=reinterpret_cast<const volatile gu_mail*>(GU_MAIL);
+    for(;;) {
+        char line[EI_DATA];
+        const uint64_t n=en_call(GU_PASTE_LINE,0,0,0);
+        if(n>=sizeof(line)) {
+            if(!invalid) say("paste: invalid or overlong line; waiting for :end or :cancel\n");
+            invalid=true;
+            continue;
+        }
+        for(size_t i=0;i<n;i++) line[i]=char(box->q.bytes[i]);
+        line[n]=0;
+        if(!std::strcmp(line,":cancel")) { say("paste cancelled\n"); return true; }
+        if(!std::strcmp(line,":end")) break;
+        if(invalid) continue;
+        const size_t skip=n>=2 && line[0]==':' && line[1]==':'?1:0;
+        if(n-skip+1>sizeof(source)-used) {
+            say("paste: exceeds 64 KiB; waiting for :end or :cancel\n");
+            invalid=true;
+            continue;
+        }
+        std::memcpy(source+used,line+skip,n-skip);
+        used+=n-skip;
+        source[used++]='\n';
+    }
+    if(invalid) { say("paste rejected; no draft created\n"); return false; }
+
+    ei_request q{};
+    ei_reply r{};
+    auto send=[&]() {
+        if(!en_storage(&q,&r)) state.disconnected=true;
+        return !state.disconnected && !r.rc;
+    };
+    q.op=EI_BEGIN;
+    if(!send()) { say("paste: cannot begin draft\n"); return false; }
+    std::memcpy(q.path,path,plen);
+    bool ok=true;
+    for(size_t at=0;;at+=q.n) {
+        q.op=at?EI_WRITE_AT:EI_WRITE;
+        q.offset=at;
+        q.n=unsigned(used-at>EI_DATA?size_t(EI_DATA):used-at);
+        std::memcpy(q.bytes,source+at,q.n);
+        if(!(ok=send()) || at+q.n==used) break;
+    }
+    if(ok) {
+        q.op=EI_SEAL; q.n=0;
+        if(send()) { say("paste sealed; :quit then commit to publish\n"); return true; }
+    }
+    if(!state.disconnected) {
+        q.op=EI_DISCARD; q.n=0;
+        if(!send()) state.disconnected=true;
+    }
+    say("paste: could not seal draft\n");
+    return false;
+}
+
 bool stored(lua_State* L,const char* path) {
     const size_t plen=std::strlen(path);
     if(!plen || plen>=EI_PATH) return false;
@@ -644,8 +707,10 @@ extern "C" [[noreturn]] void en_entry() {
 #endif
             L=open_shell(owner,state);
         } else if(!length && !std::strcmp(line,":help")) {
-            say(":run PATH | :eval SOURCE | :cancel | :reset | :quit\n"
+            say(":paste PATH | :run PATH | :eval SOURCE | :cancel | :reset | :quit\n"
                 "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n");
+        } else if(!length && !std::strncmp(line,":paste ",7)) {
+            (void)paste(line+7,pending,state);
         } else if(!length && !std::strncmp(line,":run ",5)) {
             if(!stored(L,line+5)) { say("stored source not run\n"); failed=true; }
         } else if(!length && !std::strncmp(line,":eval ",6)) {

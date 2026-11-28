@@ -92,6 +92,10 @@ def boot(args, code, variables, root, disk, logical, name):
             require(b"EIDOLON_KERNEL_OK post-exit-boot-services" in start and
                     b"EIDOLON_GUEST_READY" in start and
                     f"EIDOLON_FS_NVME ns=00000007 sector={logical:04x}".encode() in start,"native setup")
+            if getattr(args,"prompt",TOP)==TOP and not getattr(args,"echo",False):
+                # Old scripts assert output-only markers. Do not mistake echoed
+                # command bytes for the guest's reply.
+                last.command("echo off",TOP,b"console echo off\r\n")
             yield last
         except Exception as exc:
             err.seek(0)

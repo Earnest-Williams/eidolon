@@ -4,6 +4,12 @@
 #include <stdint.h>
 
 struct trial_options;
+#ifdef EIDOLON_DISPLAY_PROBE
+typedef struct {
+    uint64_t base, bytes;
+    uint32_t width, height, stride, format;
+} eidolon_display;
+#endif
 typedef struct {
     const void *memory_map;
     size_t map_bytes;
@@ -11,6 +17,9 @@ typedef struct {
     uint32_t descriptor_version;
     uint32_t exit_attempt;
     const struct trial_options *trial;
+#ifdef EIDOLON_DISPLAY_PROBE
+    eidolon_display display;
+#endif
 } eidolon_handoff;
 
 _Noreturn void eidolon_enter_kernel(const eidolon_handoff *handoff);

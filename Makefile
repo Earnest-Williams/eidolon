@@ -75,6 +75,11 @@ $(eval $(call build_efi,cpu-on,0,0,,-DEIDOLON_CPU_FIXTURE=1,src/cpu_avx2.S))
 $(eval $(call build_efi,cpu-off,0,0,,-DEIDOLON_CPU_FIXTURE=2,src/cpu_avx2.S))
 
 $(eval $(call build_efi,boot,0,0))
+$(eval $(call build_efi,display-probe,0,0,src/display_probe.c src/display_probe.h src/uefi_probe.h,-DEIDOLON_DISPLAY_PROBE=1))
+.PHONY: check-display-probe
+check-display-probe: $(OUT)/display-probe/BOOTX64.EFI
+	$(PYTHON) tools/check_display_probe.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
 $(eval $(call build_efi,retry,1,0))
 $(eval $(call build_efi,reject,2,0))
 $(eval $(call build_efi,io,0,1))
@@ -713,6 +718,10 @@ guest-native-source: $(OUT)/guest-native-source/BOOTX64.EFI
 guest-native-direct: $(OUT)/guest-native-direct/BOOTX64.EFI
 check-guest-native-source: guest-native-source
 	$(PYTHON) tools/check_guest_native_source.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+.PHONY: check-guest-native-console
+check-guest-native-console: guest-native-source
+	$(PYTHON) tools/check_guest_native_console.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
 # M78: opt-in memory diagnostics; the ordinary source profile has no counters.
 $(OUT)/guest/native-memory-blob.obj: guest/worker_blob.S $(OUT)/guest/native-memory.elf Makefile

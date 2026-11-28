@@ -298,7 +298,8 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
     return rc;
 }
 #endif
-static unsigned line(char *b) {
+static int console_echo=1;
+static unsigned line(char *b,unsigned cap,int echo,int literal) {
     static int skip_lf;
     unsigned n=0; int long_line=0;
     while(1) {
@@ -307,17 +308,34 @@ static unsigned line(char *b) {
         if(skip_lf) { skip_lf=0; if(c=='\n') continue; }
         if(c=='\r' || c=='\n') {
             skip_lf=c=='\r';
-            b[n]=0; return long_line?GU_LINE_BYTES:n;
+            if(echo) serial_write("\n");
+            b[n]=0; return long_line?cap:n;
         }
-        if((c==8 || c==127) && n) { --n; continue; }
-        if(c>=32 && c<127) {
-            if(n<GU_LINE_BYTES-1) b[n++]=(char)c;
-            else long_line=1;
+        if(!literal && (c==8 || c==127)) {
+            if(n && !long_line) {
+                --n;
+                if(echo) serial_write("\b \b");
+            }
+            continue;
+        }
+        if(c=='\t' || (c>=32 && c<127)) {
+            /* Once overflowed, drain to the delimiter without changing the command. */
+            if(long_line) continue;
+            if(n<cap-1) {
+                b[n++]=(char)c;
+                if(echo) (void)serial_put_checked((uint8_t)(c=='\t'?' ':c));
+            } else {
+                long_line=1;
+                if(echo) (void)serial_put_checked('\a');
+            }
+        } else if(literal) {
+            if(!long_line && echo) (void)serial_put_checked('\a');
+            long_line=1;
         }
     }
 }
 #ifdef EIDOLON_BROKER
-unsigned b_line(char *b) { return line(b); }
+unsigned b_line(char *b) { return line(b,GU_LINE_BYTES,0,0); }
 #endif
 #if defined(EIDOLON_BROKER) || defined(EIDOLON_NATIVE_BROKER)
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
@@ -725,12 +743,18 @@ static int worker_inner(const gu_health *health) {
         }
         uint64_t op=gu_process.rax;
         gu_process.rax=0;
-        if(op==GU_LINE) {
+        if(op==GU_LINE
+#if defined(EIDOLON_GUEST_LUAU) && defined(EIDOLON_GUEST_NATIVE)
+           || op==GU_PASTE_LINE
+#endif
+        ) {
             if(health) { fault("health-interactive"); return 0; }
 #ifdef EIDOLON_GUEST_LUAU
             package_source.view=0;
 #endif
-            gu_process.rax=line((char *)m->q.bytes); ticks=TICKS; calls=0; budget=GU_CONSOLE_BYTES;
+            const int paste=op==GU_PASTE_LINE;
+            gu_process.rax=line((char *)m->q.bytes,paste?EI_DATA:GU_LINE_BYTES,console_echo,paste);
+            ticks=TICKS; calls=0; budget=GU_CONSOLE_BYTES;
 #ifdef EIDOLON_GUEST_NATIVE
             map_budget=GU_NATIVE_MAP_BUDGET;
 #endif
@@ -1254,7 +1278,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
     while(1) {
         char cmd[GU_LINE_BYTES];
         serial_write("eidolon> ");
-        if(line(cmd)==GU_LINE_BYTES) { serial_write("line too long\n"); continue; }
+        if(line(cmd,sizeof(cmd),console_echo,0)==GU_LINE_BYTES) { serial_write("line too long\n"); continue; }
 #ifdef EIDOLON_NATIVE_BROKER_FS
         /* Package maintenance is still a controller operation. Fence it
            before touching storage, not around its nested health worker. */
@@ -1266,7 +1290,11 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
             continue;
         }
 #endif
-        if(equals(cmd,"eid")) worker(0);
+        if(equals(cmd,"echo off") || equals(cmd,"echo on")) {
+            console_echo=equals(cmd,"echo on");
+            serial_write(console_echo?"console echo on\n":"console echo off\n");
+        }
+        else if(equals(cmd,"eid")) worker(0);
 #if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST
 #ifdef EIDOLON_NATIVE_BROKER_FS
         else if(equals(cmd,"fs-cut-after")) {
@@ -1316,9 +1344,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"codecspin")) { codec_spin=1; serial_write("EIDOLON_CODEC_TIMER_ARMED\n"); }
 #endif
 #ifdef EIDOLON_PKG_RECODE
-        else if(equals(cmd,"help")) serial_write("eid | commit | discard | pkg list / show / why / read-stats / runtime | install / activate NAME VERSION | remove NAME VERSION | recode SHA256 LABEL | object-hold / object-check SHA256 | object-finish | object-drop | install-checked-for / activate-checked-for PROFILE NAME VERSION [CHECK] | generation | reboot\n");
+        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | pkg list / show / why / read-stats / runtime | install / activate NAME VERSION | remove NAME VERSION | recode SHA256 LABEL | object-hold / object-check SHA256 | object-finish | object-drop | install-checked-for / activate-checked-for PROFILE NAME VERSION [CHECK] | generation | reboot\n");
 #else
-        else if(equals(cmd,"help")) serial_write("eid | commit | discard | pkg list / show / why / read-stats / runtime | install / activate NAME VERSION | install-checked / activate-checked NAME VERSION [CHECK] | remove NAME VERSION | install-checked-for / activate-checked-for PROFILE NAME VERSION [CHECK] | generation | reboot\n");
+        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | pkg list / show / why / read-stats / runtime | install / activate NAME VERSION | install-checked / activate-checked NAME VERSION [CHECK] | remove NAME VERSION | install-checked-for / activate-checked-for PROFILE NAME VERSION [CHECK] | generation | reboot\n");
 #endif
 #endif
         else if(prefix(cmd,"install ")) package_command(cmd+8,0,0,0);
@@ -1327,9 +1355,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(prefix(cmd,"installcut ")) package_command(cmd+11,1,0,0);
         else if(prefix(cmd,"install-checked-cut ")) package_command(cmd+20,1,0,1);
 #endif
-        else if(equals(cmd,"help")) serial_write("eid | commit | discard | pkg list / show / why / read-stats / runtime | install NAME VERSION | activate NAME VERSION | install-checked / activate-checked NAME VERSION [CHECK] | generation | reboot\n");
+        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | pkg list / show / why / read-stats / runtime | install NAME VERSION | activate NAME VERSION | install-checked / activate-checked NAME VERSION [CHECK] | generation | reboot\n");
 #else
-        else if(equals(cmd,"help")) serial_write("eid | commit | discard | generation | reboot\n");
+        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | generation | reboot\n");
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
         else if(equals(cmd,"commit")) native_fs_commit(0,1);

@@ -1,0 +1,27 @@
+Eidolon native console and display: focused Q35 verification
+Parent source: eidolon-task2-native-stack-backing.zip
+SHA-256: 90d5e15c632f484685acd21edc3017b53a085c675494d6c8bc01c3d571142087
+QEMU machine: pc-q35-7.2; TCG; Debian OVMF 4 MiB
+
+make -j12 MACHINE=pc-q35-7.2 check-display-probe check-guest-native-console check-guest-native-source check-guest-native-promotion
+Exit: 0
+Q35 display: 1280x800, independent screenshot pixels confirm post-EBS board PASS
+Q35 display: absent VGA falls back to normal serial/PCI boot PASS
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Native console 4096: exact echo/edit, overflow refusal, silent mode, paste/cancel, 5164 bytes persisted and executed after cold boot PASS
+Native console 512: exact echo/edit, overflow refusal, silent mode, paste/cancel, 5164 bytes persisted and executed after cold boot PASS
+Native executable backing 4096: 297 image and 256 stack pages returned in each of 6 lifetimes
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Native executable backing 512: 297 image and 256 stack pages returned in each of 6 lifetimes
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+M94 512: brokered native default, explicit direct fallback, cold return preserves receipt PASS
+M94 4096: brokered native default, explicit direct fallback, cold return preserves receipt PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+
+make MACHINE=pc-q35-7.2 check-guest-native-console (final 64 KiB boundary coverage)
+Exit: 0
+Native console 4096: exact echo/edit, overflow refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
+Native console 512: exact echo/edit, overflow refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
+
+Not run: full archive release gate, GitHub Actions, physical systems, or AArch64 console/display.
