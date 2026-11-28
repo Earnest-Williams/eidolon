@@ -23,7 +23,14 @@ int en_write(const void *data,size_t n) {
 int en_line(char out[GU_LINE_BYTES]) {
     if(!out) return -1;
     uint64_t n=en_call(GU_LINE,0,0,0);
-    if(n>=GU_LINE_BYTES) { out[0]=0; return -1; }
+    /* The resident reader terminates even a rejected line. Retain its
+       bounded prefix so the REPL can recognise and drain a paste header. */
+    if(n==GU_LINE_BYTES) {
+        for(unsigned i=0;i<GU_LINE_BYTES-1;i++) out[i]=(char)mailbox->q.bytes[i];
+        out[GU_LINE_BYTES-1]=0;
+        return -1;
+    }
+    if(n>GU_LINE_BYTES) { out[0]=0; return -1; }
     for(unsigned i=0;i<n;i++) out[i]=(char)mailbox->q.bytes[i];
     out[n]=0;
     return (int)n;

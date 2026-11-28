@@ -531,12 +531,19 @@ int health_check(lua_State* L,const gu_health& check) {
 
 /* Assemble one independent draft. No command is compiled while receiving it.
    Boot/controller publication is still explicit. Never abort a pre-existing draft. */
+const char* paste_path(const char* line) {
+    if(std::strncmp(line,":paste",6) || (line[6] && line[6]!=' ' && line[6]!='\t')) return nullptr;
+    const char* path=line+6;
+    while(*path==' ' || *path=='\t') ++path;
+    return path;
+}
+
 bool paste(const char* path,char (&source)[EI_SOURCE],Input& state) {
     const size_t plen=std::strlen(path);
-    if(!plen || plen>=EI_PATH) { say("paste: invalid path\n"); return false; }
     size_t used=0;
-    bool invalid=false;
-    say("Paste ASCII Luau, then :end; :cancel discards input.\n");
+    bool invalid=!plen || plen>=EI_PATH;
+    if(invalid) say("paste: invalid path; discarding through :end or :cancel\n");
+    else say("Paste ASCII Luau, then :end; :cancel discards input.\n");
     const volatile gu_mail* box=reinterpret_cast<const volatile gu_mail*>(GU_MAIL);
     for(;;) {
         char line[EI_DATA];
@@ -682,6 +689,15 @@ extern "C" [[noreturn]] void en_entry() {
         char line[GU_LINE_BYTES];
         int n=en_line(line);
         state=Input{};
+        // Even an overlong :paste header must consume the queued body.
+        // It is never eligible for staging, even if its prefix had a valid path.
+        if(!length) {
+            if(const char* path=paste_path(line)) {
+                (void)paste(n<0?"":path,pending,state);
+                if(state.disconnected) en_exit(1);
+                continue;
+            }
+        }
         if(n<0 || std::memchr(line,0,size_t(n))) {
             say(n<0?"input too long\n":"expected NUL-free Luau source\n");
             length=0; failed=true; continue;
@@ -709,8 +725,6 @@ extern "C" [[noreturn]] void en_entry() {
         } else if(!length && !std::strcmp(line,":help")) {
             say(":paste PATH | :run PATH | :eval SOURCE | :cancel | :reset | :quit\n"
                 "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n");
-        } else if(!length && !std::strncmp(line,":paste ",7)) {
-            (void)paste(line+7,pending,state);
         } else if(!length && !std::strncmp(line,":run ",5)) {
             if(!stored(L,line+5)) { say("stored source not run\n"); failed=true; }
         } else if(!length && !std::strncmp(line,":eval ",6)) {

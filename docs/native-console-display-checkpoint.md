@@ -33,7 +33,8 @@ space when echoed, but are stored as tabs. A source line may be up to
 starting with two colons is unescaped by removing one colon, so
 `::end` and `::cancel` store literal `:end` and `:cancel`.
 `:cancel` drops the current input buffer. Invalid or excessive input is
-drained to a delimiter and creates no draft. The input is not evaluated
+drained through `:end` or `:cancel` and creates no draft, even when the
+paste header has a missing or overlong destination. The input is not evaluated
 during paste: it is staged through the normal scoped filesystem, sent
 in chunks of at most 4 KiB, and sealed. Only the controller can publish.
 A successful paste starts its own draft; it does not replace an open or
@@ -59,7 +60,8 @@ make -j12 MACHINE=pc-q35-7.2 check-guest-native-console check-display-probe \
 
 The console test inspects raw serial bytes and independently exports the
 published bytes from the disk image. Its cold-boot run does not reuse
-Luau state. The display test compares actual QEMU screenshot pixels,
+Luau state. The display test waits for QEMU to acknowledge screenshot completion, then
+compares the actual screenshot pixels,
 not a framebuffer shadow or a serial-only completion message, and
 also boots without VGA. These are focused local checks, not a new full
 release-gate or GitHub Actions result.

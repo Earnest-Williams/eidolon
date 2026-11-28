@@ -63,6 +63,17 @@ def exercise(args, code, variables, sector):
             got=s.command("17*37",PROMPT,b"629\r\n")
             require(got == b"629\r\n"+PROMPT,"silent mode produced input echo")
 
+            for header,end in ((b":paste",b":end"),
+                               (b":paste "+b"a"*72,b":end"),
+                               (b":paste "+b"a"*300,b":cancel")):
+                send(s,header+b"\nignored_paste_text = 9\n"+end+b"\n")
+                rejected=s.wait(PROMPT)
+                outcome=b"paste cancelled" if end==b":cancel" else b"paste rejected; no draft created"
+                require(b"paste: invalid path" in rejected and outcome in rejected,
+                        "invalid paste did not drain")
+                require(s.command("ignored_paste_text",PROMPT)==b"nil\r\n"+PROMPT,
+                        "the REPL evaluated rejected paste input")
+
             s.command(":paste cancelled.luau",PASTE)
             send(s,b"staged_variable = 4\r\n:cancel\r\n")
             exact(s,b"paste cancelled\r\n"+PROMPT)
