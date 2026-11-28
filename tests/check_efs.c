@@ -492,6 +492,45 @@ static void namespace_recovery(void) {
     puts("EFS namespace recovery: fallback is readable without reusing IDs; unpublished prepare can resume PASS");
 }
 
+/* Renaming a directory rewrites every descendant's cached path. If any
+   projected path would exceed the bound, nothing may change. */
+static void namespace_rename_bounds(void) {
+    char longest[EFS_PATH];
+    uint64_t dir, deep, sibling, now;
+    efs_info info;
+    size_t n;
+    memcpy(longest,"/a/",3);
+    memset(longest+3,'x',EFS_PATH-4);
+    longest[EFS_PATH-1]=0;
+    assert(strlen(longest)==EFS_PATH-1);
+    format();
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/a",EFS_DIR) && !efs_create(&f,"/a/short",EFS_FILE) &&
+           !efs_create(&f,longest,EFS_FILE) && !efs_write(&f,longest,0,"deep",4) &&
+           !efs_identity(&f,1,0,"/a",&dir) && !efs_identity(&f,1,0,longest,&deep) &&
+           !efs_identity(&f,1,0,"/a/short",&sibling));
+    /* One byte longer pushes only the deepest descendant past the bound. */
+    assert(efs_rename(&f,"/a","/ab")==EFS_PATH_ERROR);
+    assert(!efs_identity(&f,1,0,"/a",&now) && now==dir);
+    assert(!efs_identity(&f,1,0,longest,&now) && now==deep);
+    assert(!efs_identity(&f,1,0,"/a/short",&now) && now==sibling);
+    assert(efs_stat(&f,1,0,"/ab",&info)==EFS_MISSING &&
+           efs_stat(&f,1,0,"/ab/short",&info)==EFS_MISSING);
+    /* The same length still fits, so the bound is not over-strict. */
+    char moved[EFS_PATH];
+    memcpy(moved,longest,EFS_PATH);
+    moved[1]='b';
+    assert(!efs_rename(&f,"/a","/b"));
+    assert(!efs_identity(&f,1,0,"/b",&now) && now==dir);
+    assert(!efs_identity(&f,1,0,moved,&now) && now==deep);
+    assert(!efs_commit(&f,0,0));
+    restart();
+    assert(!efs_identity(&f,0,0,moved,&now) && now==deep);
+    assert(!efs_identity(&f,0,0,"/b/short",&now) && now==sibling);
+    assert(!efs_read(&f,0,moved,0,scratch,4,&n) && n==4 && !memcmp(scratch,"deep",4));
+    assert(efs_stat(&f,0,0,longest,&info)==EFS_MISSING);
+    puts("EFS namespace rename bounds: over-long descendant refused atomically, same length moves PASS");
+}
 static void namespace_capacity(void) {
     format();
     assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
@@ -562,7 +601,8 @@ int main(int argc,char **argv) {
     malformed();
     fragmentation(); replacements(); compatibility(); reader_lease();
     namespace_recovery(); namespace_aliased_operands();
-    namespace_capacity(); namespace_bindings(argc==2?argv[1]:0);
+    namespace_capacity(); namespace_rename_bounds();
+    namespace_bindings(argc==2?argv[1]:0);
     printf("EFS resources: mount=%zu bytes; dirty descriptors=%zu, page arena=%zu bytes\n",
            sizeof(f),sizeof(f.dirty),sizeof(f.pages));
     printf("EFS host: %u power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS\n",failures);
