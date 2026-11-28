@@ -39,6 +39,9 @@ def exercise(args, code, variables, sector):
             s.command("eid",PROMPT,READY)
             s.command("read /system/private",PROMPT,b"DENIED")
             s.command("read ready",PROMPT,b"seed ready\r\n")
+            refused=s.command("read réeady",PROMPT,b"input rejected: unsupported byte 0xc3")
+            require(b"line too long" not in refused and b"seed ready" not in refused,
+                    "probe misreported or acted on rejected input")
             s.command("x"*260,PROMPT,b"line too long")
             s.command("budget-probe",PROMPT,b"map budget exhausted as expected")
             s.command("map-probe",PROMPT,b"map budget reset")

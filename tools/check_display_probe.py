@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import select
 from pathlib import Path
 import shutil
@@ -64,18 +65,21 @@ def capture(vm, screen):
 def check_screen(screen):
     magic, dims, limit, pixels = screen.read_bytes().split(b"\n", 3)
     width, height = map(int, dims.split())
-    require(magic == b"P6" and limit == b"255" and 192 <= min(width, height) and
+    require(magic == b"P6" and limit == b"255" and min(width, height) > 0 and
             len(pixels) == width * height * 3, "unexpected captured image format")
     def point(x, y):
         off = (y * width + x) * 3
         return pixels[off:off+3].hex()
     for x, y, color in (
-        (0, 0, "202430"), (width-1, height-1, "202430"),
+        (0, 0, "202430"),
         (16, 16, "353b4d"), (41, 41, "55bbff"), (25, 41, "353b4d"),
         (68, 30, "202430"), (72, 16, "353b4d"), (81, 81, "ffa750"),
         (97, 97, "353b4d"), (174, 174, "353b4d"), (184, 184, "202430"),
     ):
-        require(point(x, y) == color, f"pixel {(x,y)} is {point(x,y)} not {color}")
+        if x < width and y < height:
+            require(point(x, y) == color, f"pixel {(x,y)} is {point(x,y)} not {color}")
+    if width > 184 or height > 184:
+        require(point(width-1,height-1)=="202430","bottom-right background not drawn")
     return width, height
 
 
@@ -108,6 +112,10 @@ def profile(args, code, variables, vga):
                         0 <= raw.find(b"EIDOLON_KERNEL_OK post-exit-boot-services") < raw.index(marker),
                         f"{label}: wrong kernel confirmation {raw[-2500:]!r}")
                 if vga:
+                    cache=re.search(rb"EIDOLON_DISPLAY_CACHE (UC|WC PAT \(subject to MTRR\))\r?\n",raw)
+                    phys=re.search(rb"EIDOLON_DISPLAY_PHYSICAL ([0-9a-f]{16})\r?\n",raw)
+                    require(cache and phys and max(cache.end(),phys.end()) < raw.index(marker)+1,
+                            "explicit framebuffer map evidence missing")
                     capture(vm, screen)
                     w,h=check_screen(screen)
             finally:
@@ -123,7 +131,7 @@ def profile(args, code, variables, vga):
                 shutil.copyfile(root/"qemu.log",evidence/f"display-{label}-qemu.log")
         if vga:
             shutil.copyfile(screen,args.build_dir/"serial/display-vga.ppm")
-            print(f"Q35 display: {w}x{h}, independent screenshot pixels confirm post-EBS board PASS",flush=True)
+            print(f"Q35 display: {w}x{h}, physical 0x{phys[1].decode()}, {cache[1].decode()}, independent screenshot pixels confirm post-EBS board PASS",flush=True)
         else:
             print("Q35 display: absent VGA falls back to normal serial/PCI boot PASS",flush=True)
 

@@ -64,7 +64,7 @@ static void probe(void) {
     uint32_t mxcsr;
     uint16_t x87;
     __asm__ volatile("stmxcsr %0; fnstcw %1":"=m"(mxcsr),"=m"(x87));
-    if(en_write(0,1) || en_write("",GU_CONSOLE_BYTES+1) || en_storage(0,0) || en_line(0)!=-1)
+    if(en_write(0,1) || en_write("",GU_CONSOLE_BYTES+1) || en_storage(0,0) || en_line(0,GU_PROMPT_NATIVE_PROBE)!=-1)
         fail();
     volatile unsigned visited=0;
     int cause=en_setjmp(&recovery);
@@ -99,7 +99,8 @@ _Noreturn void en_entry(void) {
     char text[GU_LINE_BYTES];
     for(;;) {
         say("native> ");
-        if(en_line(text)<0) { say("line too long\n"); continue; }
+        int n=en_line(text,GU_PROMPT_NATIVE_PROBE);
+        if(n<0) { if(n==-1) say("line too long\n"); continue; }
         char *arg=text;
         while(*arg && *arg!=' ') ++arg;
         if(*arg) *arg++=0;

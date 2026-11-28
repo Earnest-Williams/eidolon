@@ -14,6 +14,10 @@ from check_trial import require
 from inspect_efs import export
 from mkefs import build_image
 
+SAVE = b"\x1b[s"
+REDRAW = b"\x1b[u\x1b[J"
+HI = b"\x1b[7m"
+NORMAL = b"\x1b[0m"
 PASTE = b"Paste ASCII Luau, then :end; :cancel discards input.\r\n"
 
 
@@ -36,9 +40,10 @@ def exercise(args, code, variables, sector):
         root = Path(d)
         disk = root / "state.raw"
         disk.write_bytes(build_image(224, {"/work/seed": b"baseline",
-                                           "/work/caf.luau": b"return 92137"}))
+                                           "/work/caf.luau": b"return 92137",
+                                           "/work/cafe.luau": b"return 92138"}))
         # Longer than one mailbox write, with a long physical line and indentation.
-        code_lines = [b"local x = [[", b":end", b"]]", b"  return #x, 17*37"]
+        code_lines = [b"local x = [[", b":end", b"]]", b"\treturn #x, 17*37"]
         lines = [b"-- " + bytes([65 + i % 26]) * 1021 for i in range(63)]
         used = sum(len(line)+1 for line in lines + code_lines)
         lines += [b"--" + b"z" * (65536-used-3)] + code_lines
@@ -46,24 +51,53 @@ def exercise(args, code, variables, sector):
         require(len(expected) == 65536, "test must exercise the exact source ceiling")
         with boot(args, code, variables, root/"live", disk, sector, f"console-{sector}") as s:
             send(s, b"generatiX\x7fon\r\n")
-            exact(s, b"generatiX\b \bon\r\n")
+            exact(s, SAVE+b"generatiX"+REDRAW+b"generation\r\n")
             require(b"generation 0001" in s.wait(TOP), "controller did not execute edited line")
-            send(s,b"eid\x1b[A\r\n")
-            exact(s,b"eid\a\r\n"+rejection(0x1b)+TOP)
-            send(s, b"eid\r")
-            exact(s, b"eid\r\n")
-            require(READY in s.wait(PROMPT), "native Luau prompt")
-            send(s, b"17*3X\x087\n")
-            exact(s, b"17*3X\b \b7\r\n")
-            exact(s, b"629\r\n"+PROMPT)
+            send(s,b"\x1b[Aeid\r\n")
+            exact(s,SAVE+b"\aeid\r\n")
+            require(READY in s.wait(PROMPT), "controller arrow inserted bytes or lost the command")
+
+            name=b":run caf"+HI+b"\xc3\xa9"+NORMAL+b".luau"
+            send(s,b":run caf\xc3\xa9.luau\r\n")
+            exact(s,SAVE+name+b"\a\r\ninput not submitted: unsupported bytes 0xC3 0xA9 at byte 9 "
+                  b"(printable ASCII only)\r\n"+PROMPT+SAVE+name)
+            send(s,b"\x7f"*6+b"e.luau\r")
+            edited=s.wait(PROMPT)
+            require(edited.endswith(b":run cafe.luau\r\n92138\r\n"+PROMPT) and
+                    edited.count(REDRAW)==6 and b"92137" not in edited and b"<A9>" not in edited,
+                    "backspace did not remove one whole UTF-8 character")
+
+            send(s,b"17*3\x03\x087\n")
+            exact(s,SAVE+b"17*3"+HI+b"<03>"+NORMAL+REDRAW+b"17*37\r\n629\r\n"+PROMPT)
+            send(s,b"print(92139)\x15\x1b[A17*37\t\n")
+            exact(s,SAVE+b"print(92139)"+REDRAW+b"\a17*37\a\r\n629\r\n"+PROMPT)
+            send(s,b"17*37\xc3\r")
+            exact(s,SAVE+b"17*37"+HI+b"<C3>"+NORMAL+
+                  b"\a\r\ninput not submitted: unsupported bytes 0xC3 at byte 6 "
+                  b"(printable ASCII only)\r\n"+PROMPT+SAVE+b"17*37"+HI+b"<C3>"+NORMAL)
+            send(s,b"\xa9\x08\n")
+            exact(s,REDRAW+b"17*37"+HI+b"\xc3\xa9"+NORMAL+REDRAW+b"17*37\r\n629\r\n"+PROMPT)
+            send(s,b"if true then\n\t\n \ttabcheck = 9\nend\n")
+            exact(s,SAVE+b"if true then\r\n...> "+SAVE+b"\t\r\n...> "+SAVE+
+                  b" \ttabcheck = 9\r\n...> "+SAVE+b"end\r\n"+PROMPT)
+            send(s,b"\t\x08tabcheck\n")
+            exact(s,SAVE+b"\t"+REDRAW+b"tabcheck\r\n9\r\n"+PROMPT)
+
+            send(s,b":paste tabbed.luau\n")
+            exact(s,SAVE+b":paste tabbed.luau\r\n"+PASTE)
+            send(s,b"\treturn 43\n:end\n")
+            exact(s,b"\treturn 43\r\n:end\r\npaste sealed; :quit then commit to publish\r\n"+PROMPT)
+            s.command(":quit",TOP,b"DRAFT_READY")
+            s.command("commit",TOP,b"PUBLISHED generation=0002")
+            s.command("eid",PROMPT,READY)
 
             # The first 255 bytes would be a valid statement; the tail must
             # cause rejection of the entire line, not just truncate it.
             send(s, b"never=1"+b" "*248+b"x\r")
-            exact(s,b"never=1"+b" "*248+b"\a\r\n")
+            exact(s,SAVE+b"never=1"+b" "*248+b"\a\r\n")
             require(b"input too long" in s.wait(PROMPT), "line was not refused")
             exact_after_echo = s.command("never", PROMPT)
-            require(exact_after_echo == b"never\r\nnil\r\n"+PROMPT, "truncated statement ran")
+            require(exact_after_echo == SAVE+b"never\r\nnil\r\n"+PROMPT, "truncated statement ran")
             s.command(":quit",TOP)
             s.command("echo off",TOP,b"console echo off")
             s.command("eid",PROMPT,READY)
@@ -88,12 +122,12 @@ def exercise(args, code, variables, sector):
             exact(s,rejection(0xc3)+b"paste rejected; no draft created\r\n"+PROMPT)
             s.command(":paste cancelled-bad.luau",PASTE)
             send(s,b"\treturn 43\n:cancel\x00\n:cancel\n")
-            exact(s,rejection(0x09)+rejection(0)+b"paste cancelled\r\n"+PROMPT)
+            exact(s,rejection(0)+b"paste cancelled\r\n"+PROMPT)
             refused=s.command(":quit",TOP)
             require(b"DRAFT_READY" not in refused,"rejected input left a draft")
             s.command("commit",TOP,b"NOT_PUBLISHED")
             gen,index=current(disk)
-            require(gen==1 and "/work/rejected.luau" not in index and
+            require(gen==2 and "/work/rejected.luau" not in index and
                     "/work/cancelled-bad.luau" not in index,"rejected input published")
             s.command("eid",PROMPT,READY)
 
@@ -129,18 +163,21 @@ def exercise(args, code, variables, sector):
             s.command(":paste game.luau",PASTE)
             send(s,b"\r\n".join(b":"+v if v==b":end" else v for v in lines)+b"\r\n:end\r\n")
             exact(s,b"paste sealed; :quit then commit to publish\r\n"+PROMPT)
-            require(current(disk)[0] == 1, "paste published without commit")
+            require(current(disk)[0] == 2, "paste published without commit")
             s.command(":quit",TOP,b"DRAFT_READY")
-            s.command("commit",TOP,b"PUBLISHED generation=0002")
+            s.command("commit",TOP,b"PUBLISHED generation=0003")
         gen,index=current(disk)
-        require(gen==2 and "/work/cancelled.luau" not in index, "cancelled paste published")
+        require(gen==3 and "/work/cancelled.luau" not in index, "cancelled paste published")
         dest=root/"copy"
         with disk.open("rb") as f:
             export(f,index["/work/game.luau"],dest)
+            export(f,index["/work/tabbed.luau"],root/"tabbed")
+        require((root/"tabbed").read_bytes()==b"\treturn 43\n","tabbed paste bytes changed")
         require(dest.read_bytes()==expected,"pasted source bytes differ (after CRLF and escape normalization)")
         with boot(args,code,variables,root/"cold",disk,sector,f"console-{sector}-cold") as s:
             s.command("echo off",TOP,b"console echo off")
             s.command("eid",PROMPT,READY)
+            require(s.command(":run tabbed.luau",PROMPT)==b"43\r\n"+PROMPT,"tabbed source failed after cold boot")
             require(s.command(":run game.luau",PROMPT)==b"5\t629\r\n"+PROMPT,"cold run differs")
             s.command(":paste rejected.luau",PASTE)
             send(s,b"a"*4096+b"\nprint(646464)\n:end\n")
@@ -155,8 +192,8 @@ def exercise(args, code, variables, sector):
                     b"717171" not in rejected,"aggregate overflow executed or truncated")
             s.command(":quit",TOP)
             s.command("commit",TOP,b"NOT_PUBLISHED")
-        require(current(disk)[0]==2,"failed paste changed published generation")
-        print(f"Native console {sector}: exact echo/edit, overflow/byte refusal, silent mode, paste/cancel, "
+        require(current(disk)[0]==3,"failed paste changed published generation")
+        print(f"Native console {sector}: UTF-8 highlight/edit, control/escape/tab handling, overflow/byte refusal, silent mode, paste/cancel, "
               f"{len(expected)} bytes persisted and executed after cold boot PASS",flush=True)
 
 

@@ -43,8 +43,8 @@ struct Worker {
 };
 #ifdef EID_GUEST_LUAU
 gu_mail* const mailbox=reinterpret_cast<gu_mail*>(GU_MAIL);
-uint64_t guest_call(uint64_t op) {
-    __asm__ volatile("int $0x80" : "+a"(op) :: "memory","cc");
+uint64_t guest_call(uint64_t op,uint64_t arg=0) {
+    __asm__ volatile("int $0x80" : "+a"(op) : "D"(arg) : "memory","cc");
     return op;
 }
 #else
@@ -361,7 +361,7 @@ int repl(lua_State* L) {
     std::puts("EIDOLON_LUAU_READY native userspace");
     for(;;) {
         std::fputs(length?"...> ":"eid> ",stdout); std::fflush(stdout);
-        const auto n=guest_call(GU_LINE);
+        const auto n=guest_call(GU_LINE,length?GU_PROMPT_CONTINUE:GU_PROMPT_GLIBC);
         w.output=0; w.timedout=false;
         if(n>=GU_LINE_BYTES) {
             if(n==GU_LINE_BYTES) std::puts("line too long");

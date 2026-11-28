@@ -301,16 +301,193 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
 #ifndef EIDOLON_BROKER
 static int console_echo=1;
 #endif
+static unsigned serial_input(void) {
+    while(!(x86_in8(0x3fd)&1)) __asm__ volatile("pause");
+    return x86_in8(0x3f8);
+}
+
+static uint64_t serial_clock(void) {
+    uint32_t lo,hi;
+    __asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));
+    return ((uint64_t)hi<<32)|lo;
+}
+
+/* Treat terminal escape keys as a unit. A short inter-byte timeout lets a
+   bare Escape return to the editor without trapping subsequent typing. */
+static int escape_byte(void) {
+    const uint64_t start=serial_clock();
+    do {
+        if(x86_in8(0x3fd)&1) return x86_in8(0x3f8);
+        __asm__ volatile("pause");
+    } while(serial_clock()-start<30000000);
+    return -1;
+}
+
+static int escape_key(void) {
+    int c=escape_byte();
+    if(c=='[' || c=='O') { /* CSI or SS3: parameters/intermediates then final. */
+        do { c=escape_byte(); } while(c>=0x20 && c<0x40);
+        if(c>=0x40 && c<=0x7e) return -1;
+    } else if(c==']' || c=='P' || c=='_' || c=='^' || c=='X') {
+        /* Terminal string: discard through ST or BEL without echoing it. */
+        int prev=0;
+        while((c=escape_byte())>=0 && c!='\r' && c!='\n') {
+            if(c==7 || (prev==27 && c=='\\')) return -1;
+            prev=c;
+        }
+    } else if(c>=0x20 && c<=0x7e) return -1; /* Alt + printable. */
+    return c; /* Preserve a delimiter or ordinary control key. */
+}
+
+/* Number of bytes in a complete scalar, 0 for an incomplete prefix, and
+   -1 for a malformed leading byte. Excludes overlongs, surrogates, > U+10FFFF. */
+static int utf8_unit(const char *p,unsigned n) {
+    unsigned c=(uint8_t)p[0];
+    if(c<0x80) return 1;
+    unsigned want=c>=0xc2 && c<=0xdf?2:c>=0xe0 && c<=0xef?3:c>=0xf0 && c<=0xf4?4:0;
+    if(!want) return -1;
+    for(unsigned i=1;i<n && i<want;i++) {
+        unsigned b=(uint8_t)p[i];
+        unsigned lo=i==1 && c==0xe0?0xa0:i==1 && c==0xf0?0x90:0x80;
+        unsigned hi=i==1 && c==0xed?0x9f:i==1 && c==0xf4?0x8f:0xbf;
+        if(b<lo || b>hi) return -1;
+    }
+    return n<want?0:(int)want;
+}
+
+static int unsupported_byte(unsigned c) { return c!='\t' && (c<32 || c>126); }
+static void editor_hex(unsigned c) {
+    static const char digits[]="0123456789ABCDEF";
+    (void)serial_put_checked((uint8_t)digits[c>>4]);
+    (void)serial_put_checked((uint8_t)digits[c&15]);
+}
+
+static unsigned editor_echo(const char *b,unsigned at,unsigned n,int final) {
+    while(at<n) {
+        unsigned c=(uint8_t)b[at];
+        if(!unsupported_byte(c)) {
+            (void)serial_put_checked((uint8_t)c);
+            ++at; continue;
+        }
+        int len=utf8_unit(b+at,n-at);
+        if(!len && !final) break;
+        serial_write("\033[7m");
+        if(len==2 && c==0xc2 && (uint8_t)b[at+1]<0xa0) {
+            /* Do not pass a Unicode C1 control through to the terminal. */
+            serial_write("<"); editor_hex(c); serial_write(" ");
+            editor_hex((uint8_t)b[at+1]); serial_write(">"); at+=2;
+        } else if(len>1) {
+            for(int j=0;j<len;j++) (void)serial_put_checked((uint8_t)b[at++]);
+        } else {
+            serial_write("<"); editor_hex(c); serial_write(">"); ++at;
+        }
+        serial_write("\033[0m");
+    }
+    return at;
+}
+
+/* Save the insertion point after the prompt, so redraw handles real tabs
+   and terminal-dependent UTF-8 character widths without guessing columns. */
+static unsigned editor_redraw(const char *b,unsigned n) {
+    serial_write("\033[u\033[J");
+    return editor_echo(b,0,n,0);
+}
+
+static void editor_position(unsigned pos) {
+    char decimal[12];
+    unsigned n=sizeof(decimal)-1;
+    decimal[n]=0;
+    do { decimal[--n]=(char)('0'+pos%10); pos/=10; } while(pos);
+    serial_write(decimal+n);
+}
+
+static unsigned edit_line(char *b,unsigned cap,const char *prompt,int *skip_lf) {
+    unsigned n=0, shown=0;
+    int overflow=0, finalized=0;
+    serial_write("\033[s");
+    for(;;) {
+        int c=(int)serial_input();
+        if(*skip_lf) { *skip_lf=0; if(c=='\n') continue; }
+        if(c==27) {
+            (void)serial_put_checked('\a');
+            c=escape_key();
+            if(c<0) continue;
+        }
+        if(c=='\r' || c=='\n') {
+            *skip_lf=c=='\r';
+            (void)editor_echo(b,shown,n,1);
+            unsigned bad=0;
+            while(bad<n && !unsupported_byte((uint8_t)b[bad])) ++bad;
+            if(bad<n) {
+                int len=utf8_unit(b+bad,n-bad);
+                (void)serial_put_checked('\a');
+                serial_write("\ninput not submitted: unsupported bytes ");
+                for(int j=0;j<(len>1?len:1);j++) {
+                    if(j) serial_write(" ");
+                    serial_write("0x"); editor_hex((uint8_t)b[bad+(unsigned)j]);
+                }
+                serial_write(" at byte "); editor_position(bad+1);
+                serial_write(" (printable ASCII only)\n");
+                serial_write(prompt); serial_write("\033[s");
+                shown=editor_echo(b,0,n,0);
+                finalized=shown<n;
+                if(finalized) shown=editor_echo(b,shown,n,1);
+                continue;
+            }
+            serial_write("\n"); b[n]=0;
+            return overflow?cap:n;
+        }
+        if(c==21) { n=0; overflow=0; finalized=0; shown=editor_redraw(b,n); continue; }
+        if(c==8 || c==127) {
+            if(n) {
+                unsigned at=0,last=0;
+                while(at<n) {
+                    last=at;
+                    int len=utf8_unit(b+at,n-at);
+                    at+=len>1?(unsigned)len:1u;
+                }
+                n=last; finalized=0; shown=editor_redraw(b,n);
+            }
+            continue;
+        }
+        if(c=='\t') {
+            unsigned i=0;
+            while(i<n && (b[i]==' ' || b[i]=='\t')) ++i;
+            if(i!=n || overflow) { (void)serial_put_checked('\a'); continue; }
+        }
+        if(n==cap-1) {
+            if(!overflow) (void)serial_put_checked('\a');
+            overflow=1; continue;
+        }
+        b[n++]=(char)c;
+        shown=finalized?editor_redraw(b,n):editor_echo(b,shown,n,0);
+        finalized=0;
+    }
+}
+
+#if !defined(EIDOLON_BROKER)
+static const char *line_prompt(uint64_t hint) {
+    switch(hint) {
+    case GU_PROMPT_NATIVE_LUAU: return "luau> ";
+    case GU_PROMPT_CONTINUE: return "...> ";
+    case GU_PROMPT_NATIVE_VM: return "luau-native> ";
+    case GU_PROMPT_NATIVE_PROBE: return "native> ";
+    case GU_PROMPT_GLIBC: return "eid> ";
+    default: return "eid-c> ";
+    }
+}
+#endif
+
 /* Return cap for overflow (legacy bounded prefix), or cap+1 for an
    unsupported byte (empty buffer). Both results consume the whole line.
    Report bad bytes here so every controller and worker input path agrees. */
-static unsigned line(char *b,unsigned cap,int echo,int literal) {
+static unsigned line(char *b,unsigned cap,int echo,int literal,const char *prompt) {
     static int skip_lf;
+    if(echo && !literal) return edit_line(b,cap,prompt,&skip_lf);
     unsigned n=0, unsupported=256;
     int long_line=0;
     while(1) {
-        if(!(x86_in8(0x3fd)&1)) { __asm__ volatile("pause"); continue; }
-        unsigned c=x86_in8(0x3f8);
+        unsigned c=serial_input();
         if(skip_lf) { skip_lf=0; if(c=='\n') continue; }
         if(c=='\r' || c=='\n') {
             skip_lf=c=='\r';
@@ -332,7 +509,7 @@ static unsigned line(char *b,unsigned cap,int echo,int literal) {
             }
             continue;
         }
-        if(c<32 || c>126) {
+        if((c<32 || c>126) && !(literal && c=='\t')) {
             unsupported=c;
             if(!long_line && echo) (void)serial_put_checked('\a');
             continue;
@@ -348,7 +525,7 @@ static unsigned line(char *b,unsigned cap,int echo,int literal) {
     }
 }
 #ifdef EIDOLON_BROKER
-unsigned b_line(char *b) { return line(b,GU_LINE_BYTES,0,0); }
+unsigned b_line(char *b) { return line(b,GU_LINE_BYTES,0,0,0); }
 #endif
 #if defined(EIDOLON_BROKER) || defined(EIDOLON_NATIVE_BROKER)
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
@@ -766,7 +943,7 @@ static int worker_inner(const gu_health *health) {
             package_source.view=0;
 #endif
             const int paste=op==GU_PASTE_LINE;
-            gu_process.rax=line((char *)m->q.bytes,paste?EI_DATA:GU_LINE_BYTES,console_echo,paste);
+            gu_process.rax=line((char *)m->q.bytes,paste?EI_DATA:GU_LINE_BYTES,console_echo,paste,line_prompt(gu_process.rdi));
             ticks=TICKS; calls=0; budget=GU_CONSOLE_BYTES;
 #ifdef EIDOLON_GUEST_NATIVE
             map_budget=GU_NATIVE_MAP_BUDGET;
@@ -1291,7 +1468,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
     while(1) {
         char cmd[GU_LINE_BYTES];
         serial_write("eidolon> ");
-        unsigned n=line(cmd,sizeof(cmd),console_echo,0);
+        unsigned n=line(cmd,sizeof(cmd),console_echo,0,"eidolon> ");
         if(n==GU_LINE_BYTES) { serial_write("line too long\n"); continue; }
         if(n>=sizeof(cmd)) continue;
 #ifdef EIDOLON_NATIVE_BROKER_FS

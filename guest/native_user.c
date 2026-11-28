@@ -20,9 +20,9 @@ int en_write(const void *data,size_t n) {
     }
     return 1;
 }
-int en_line(char out[GU_LINE_BYTES]) {
+int en_line(char out[GU_LINE_BYTES],unsigned prompt) {
     if(!out) return -1;
-    uint64_t n=en_call(GU_LINE,0,0,0);
+    uint64_t n=en_call(GU_LINE,prompt,0,0);
     /* The resident reader terminates even a rejected line. Retain its
        bounded prefix so the REPL can recognise and drain a paste header. */
     if(n==GU_LINE_BYTES) {

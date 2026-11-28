@@ -688,7 +688,7 @@ extern "C" [[noreturn]] void en_entry() {
     for(;;) {
         say(length?"...> ":"luau> ");
         char line[GU_LINE_BYTES];
-        int n=en_line(line);
+        int n=en_line(line,length?GU_PROMPT_CONTINUE:GU_PROMPT_NATIVE_LUAU);
         state=Input{};
         if(n<-1) {
             // Never interpret the prefix of a rejected header as :paste.
@@ -760,7 +760,7 @@ extern "C" [[noreturn]] void en_entry() {
     for(;;) {
         say("luau-native> ");
         char line[GU_LINE_BYTES];
-        if(en_line(line)<0) continue;
+        if(en_line(line,GU_PROMPT_NATIVE_VM)<0) continue;
         double number=0;
         if(!std::strcmp(line,"run") || !std::strcmp(line,"save")) {
             if(run_fixture(nl_good,nl_good_end,&number)) { failed=true; continue; }
