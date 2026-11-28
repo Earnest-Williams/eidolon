@@ -130,8 +130,11 @@ static void fill_binding(efs_binding *b,const char *path,unsigned len,uint64_t p
 }
 static void insert_binding(efs_root *r,unsigned at,const char *path,unsigned len,
                            uint64_t parent,uint64_t object) {
+    /* The caller may have supplied a path into a binding being moved. */
+    efs_binding binding;
+    fill_binding(&binding,path,len,parent,object);
     for(unsigned i=r->n;i>at;i--) move(&r->bindings[i],&r->bindings[i-1],sizeof(efs_binding));
-    fill_binding(&r->bindings[at],path,len,parent,object);
+    r->bindings[at]=binding;
     ++r->n;
 }
 static uint64_t root_block(unsigned slot) { return 1+slot*EFS_BANK; }
@@ -256,18 +259,24 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
     }
     r->gen=gen; return EFS_OK;
 }
+/* A superblock can still prove publication order if its tree is damaged. */
+typedef struct { uint64_t gen; unsigned namespace_hint; } efs_super;
 /* EFS_IO is deliberately distinct: an unreadable bank may own pages. */
-static efs_rc load(efs *f,unsigned slot) {
+static efs_rc load(efs *f,unsigned slot,efs_super *super) {
     efs_root *r=&f->roots[slot]; r->gen=0; r->n=r->nobj=r->nrun=0;
     uint8_t *b=f->buf;
     uint64_t base=root_block(slot),last=f->dev.blocks-1;
     if(!f->dev.read(f->dev.ctx,super_block(f,slot),b)) return EFS_IO;
     if(same(b,"EIDFS",5) && get(b+CRC_AT,4)==efs_crc(b,CRC_AT) &&
        (!same(b,"EIDFS002",8) || get(b+8,4)!=2)) return EFS_UNSUPPORTED;
-    if(!checked(b,"EIDFS002") || get(b+8,4)!=2 || get(b+12,4)!=EFS_BLOCK ||
+    if(!same(b,"EIDFS002",8) || get(b+8,4)!=2 || get(b+12,4)!=EFS_BLOCK ||
        get(b+16,8)!=f->dev.blocks || !get(b+24,8) || get(b+32,8)!=base ||
-       allzero(b+64,16) || !allzero(b+80,CRC_AT-80)) return EFS_FORMAT;
+       allzero(b+64,16)) return EFS_FORMAT;
     r->incompat=get(b+56,8);
+    super->namespace_hint=!!(r->incompat&EFS_FEATURE_NAMESPACE);
+    if(!checked(b,"EIDFS002") || !allzero(b+80,CRC_AT-80)) return EFS_FORMAT;
+    super->gen=get(b+24,8);
+    move(r->id,b+64,16);
     if((r->incompat & ~(uint64_t)(EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE|EFS_FEATURE_NAMESPACE)) ||
        ((r->incompat&EFS_FEATURE_RECYCLE) && !(r->incompat&EFS_FEATURE_PINS)))
         return EFS_UNSUPPORTED;
@@ -276,9 +285,7 @@ static efs_rc load(efs *f,unsigned slot) {
         last-=EFS_PIN_SPAN;
     }
     r->compat=get(b+40,8); r->rocompat=get(b+48,8); r->readonly=r->rocompat!=0;
-    move(r->id,b+64,16);
-    uint64_t gen=get(b+24,8);
-    efs_rc rc=load_tree(f,r,gen,base,last,0);
+    efs_rc rc=load_tree(f,r,super->gen,base,last,0);
     if(!rc && r->has_identity!=!!(r->incompat&EFS_FEATURE_NAMESPACE)) {
         r->gen=0;
         return EFS_FORMAT;
@@ -346,7 +353,8 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     if(!d.read || d.blocks<=EFS_FIRST_DATA+1) return EFS_FORMAT;
     /* Only a read-only device can assert durable reads by omitting flush. */
     if(d.write && !d.flush) return EFS_UNSUPPORTED;
-    efs_rc a=load(f,0), b=load(f,1);
+    efs_super supers[2]={{0},{0}};
+    efs_rc a=load(f,0,&supers[0]), b=load(f,1,&supers[1]);
     if(a==EFS_IO || b==EFS_IO) return EFS_IO;
     if(a==EFS_UNSUPPORTED || b==EFS_UNSUPPORTED) return EFS_UNSUPPORTED;
     if(a && b) return EFS_FORMAT;
@@ -362,7 +370,23 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
        (f->roots[0].gen>f->roots[1].gen? f->roots[0].gen-f->roots[1].gen :
                                              f->roots[1].gen-f->roots[0].gen)!=1)) return EFS_FORMAT;
     f->active=a || (!b && f->roots[1].gen>f->roots[0].gen);
-    if(expected && !same(f->roots[f->active].id,expected,16)) return EFS_FORMAT;
+    const efs_root *active=&f->roots[f->active];
+    if(expected && !same(active->id,expected,16)) return EFS_FORMAT;
+    /* Never allocate from an older identity watermark. A valid older
+       superblock may point at a bank reused by an unpublished prepare;
+       that is not rollback. Consider a damaged first activation too. */
+    unsigned alternate=1-f->active;
+    const efs_super *other=&supers[alternate];
+    int namespace_recovery=0;
+    if((a || b) && (!other->gen || other->gen>=active->gen ||
+                    !same(active->id,f->roots[alternate].id,16))) {
+        namespace_recovery=active->has_identity || other->namespace_hint;
+        if(!namespace_recovery && !other->gen) {
+            if(!d.read(d.ctx,root_block(alternate),f->buf)) return EFS_IO;
+            namespace_recovery=checked(f->buf,"EFSROOT2") &&
+                get(f->buf+28,4)==1 && get(f->buf+8,8)>=active->gen;
+        }
+    }
     /* A valid cached root is not evidence of durability. Fence the device
        before offering any view, even a policy-read-only view, to callers.
        A device without a flush must supply already durable read data. */
@@ -377,7 +401,8 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
         f->data_end-=EFS_PIN_SPAN;
         load_pins(f);
     }
-    if(f->pin_damaged || (!a && f->roots[0].readonly) || (!b && f->roots[1].readonly)) {
+    if(namespace_recovery || f->pin_damaged ||
+       (!a && f->roots[0].readonly) || (!b && f->roots[1].readonly)) {
         f->dev.write=0; f->dev.flush=0;
     }
     f->ready=1; return EFS_OK;
@@ -502,7 +527,12 @@ efs_rc efs_rename(efs *f,const char *from,const char *to) {
     efs_rc rc=namespace_edit(f,from,to);
     if(rc) return rc;
     efs_root *r=&f->overlay;
-    unsigned src=seek(r,from), dst=seek(r,to), old_len=pathlen(from), len=pathlen(to);
+    unsigned old_len=pathlen(from), len=pathlen(to);
+    /* Keep both operands stable even if they point into the overlay. */
+    char source[EFS_PATH], target[EFS_PATH];
+    move(source,from,old_len+1); move(target,to,len+1);
+    from=source; to=target;
+    unsigned src=seek(r,from), dst=seek(r,to);
     if(src==r->n || order(r->bindings[src].path,from)) return EFS_MISSING;
     if(src==dst && !order(from,to)) return EFS_OK;
     if(dst<r->n && !order(r->bindings[dst].path,to)) return EFS_EXISTS;

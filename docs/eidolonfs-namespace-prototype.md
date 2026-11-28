@@ -18,6 +18,10 @@ published format and names unchanged.
   monotonically allocated, **volume-local 64-bit numbers**, with root ID 1
   and zero reserved as absent. Published IDs are not reused in the forward
   history of a volume; restoring an older image also restores its counter.
+  Recovery from a potentially newer damaged namespace publication leaves
+  the surviving generation readable, but disables writes rather than
+  allocating from its older counter. A verifiably older superblock whose
+  bank was reused by an unpublished prepare does not require quarantine.
   An ID in an unpublished draft is provisional and can be reused after
   abort. These are not the design's final random 128-bit IDs, and are not
   interchangeable with them or an authority to access an object.

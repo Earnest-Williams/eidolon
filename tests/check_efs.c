@@ -419,6 +419,79 @@ static void namespace_bindings(const char *witness) {
     }
     puts("EFS namespace: stable object IDs, same-parent aliases, crash-safe opt-in, scoped access and cold pins PASS");
 }
+
+static const char *draft_path(const char *path) {
+    for(unsigned i=0;i<f.overlay.n;i++)
+        if(!strcmp(f.overlay.bindings[i].path,path)) return f.overlay.bindings[i].path;
+    abort();
+}
+static void namespace_aliased_operands(void) {
+    format();
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/work",EFS_DIR) &&
+           !efs_create(&f,"/work/model",EFS_FILE) &&
+           !efs_create(&f,"/zz",EFS_DIR) &&
+           !efs_create(&f,"/zz/work",EFS_DIR) &&
+           !efs_create(&f,"/zz/work/alias",EFS_FILE) &&
+           !efs_create(&f,"/zz/new-root",EFS_FILE));
+    /* Insertion moves the record that owns the passed pathname. */
+    assert(!efs_link(&f,"/work/model",draft_path("/zz/work/alias")+3));
+    assert(!efs_create(&f,draft_path("/zz/new-root")+3,EFS_DIR));
+    uint64_t original, alias, dir;
+    assert(!efs_identity(&f,1,0,"/work/model",&original));
+    /* Both operands point into records, and this move rewrites descendants. */
+    assert(!efs_identity(&f,1,0,"/zz/work",&dir));
+    assert(!efs_rename(&f,draft_path("/work"),"/moved"));
+    const char *source=draft_path("/zz/work");
+    assert(!efs_rename(&f,source,source+3));
+    assert(!efs_write(&f,"/moved/alias",0,"alias",5) && !efs_commit(&f,0,0));
+    restart();
+    efs_info info;
+    assert(efs_generation(&f)==2);
+    assert(!efs_identity(&f,0,0,"/work",&alias) && alias==dir);
+    assert(!efs_stat(&f,0,0,"/work/alias",&info) && info.size==0);
+    assert(!efs_identity(&f,0,0,"/moved/alias",&alias) && alias==original);
+    assert(!efs_stat(&f,0,0,"/moved/model",&info) && info.size==5);
+    puts("EFS namespace operands: overlay-backed insertions and subtree renames survive remount PASS");
+}
+static void namespace_recovery(void) {
+    format();
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/legacy",EFS_FILE) && !efs_commit(&f,0,0));
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/activation",EFS_FILE) && !efs_commit(&f,0,0));
+    /* Even a completely lost activation superblock leaves a namespace tree
+       that makes the older legacy generation unsafe for another activation. */
+    memcpy(golden,persist,sizeof(golden));
+    memset(volatile_disk[0],0,EFS_BLOCK);
+    assert(!efs_mount(&f,dev) && efs_generation(&f)==2 && !f.dev.write);
+    memcpy(persist,golden,sizeof(persist));
+    restart();
+    assert(efs_generation(&f)==3 && f.dev.write);
+    uint64_t survivor, lost;
+    assert(!efs_identity(&f,0,0,"/activation",&survivor));
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/lost",EFS_FILE) &&
+           !efs_identity(&f,1,0,"/lost",&lost) && lost>survivor && !efs_commit(&f,0,0));
+    /* The new bank's valid superblock still witnesses publication, but its
+       lost tree can no longer provide a trustworthy allocation watermark. */
+    memcpy(golden,persist,sizeof(golden));
+    volatile_disk[1+EFS_BANK][0]^=1;
+    assert(!efs_mount(&f,dev) && efs_generation(&f)==3 && !f.dev.write);
+    assert(!efs_identity(&f,0,0,"/activation",&survivor));
+    assert(efs_identity(&f,0,0,"/lost",&lost)==EFS_MISSING);
+    assert(efs_checkpoint(&f)==EFS_STATE);
+    memcpy(persist,golden,sizeof(persist));
+    restart();
+    assert(efs_generation(&f)==4 && f.dev.write);
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/unpublished",EFS_FILE));
+    assert(efs_commit(&f,stop_before_namespace_publish,0)==EFS_STOP);
+    restart();
+    /* Here the invalidated tree is known to belong to the older superblock. */
+    assert(efs_generation(&f)==4 && f.dev.write && !efs_checkpoint(&f));
+    restart();
+    assert(efs_generation(&f)==5 && f.dev.write);
+    puts("EFS namespace recovery: fallback is readable without reusing IDs; unpublished prepare can resume PASS");
+}
+
 static void namespace_capacity(void) {
     format();
     assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
@@ -488,6 +561,7 @@ int main(int argc,char **argv) {
     memcpy(persist,golden,sizeof(golden)); restart();
     malformed();
     fragmentation(); replacements(); compatibility(); reader_lease();
+    namespace_recovery(); namespace_aliased_operands();
     namespace_capacity(); namespace_bindings(argc==2?argv[1]:0);
     printf("EFS resources: mount=%zu bytes; dirty descriptors=%zu, page arena=%zu bytes\n",
            sizeof(f),sizeof(f.dirty),sizeof(f.pages));
