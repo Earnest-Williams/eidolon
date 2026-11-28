@@ -539,10 +539,11 @@ const char* paste_path(const char* line) {
 }
 
 bool paste(const char* path,char (&source)[EI_SOURCE],Input& state) {
-    const size_t plen=std::strlen(path);
+    const size_t plen=path?std::strlen(path):0;
     size_t used=0;
     bool invalid=!plen || plen>=EI_PATH;
-    if(invalid) say("paste: invalid path; discarding through :end or :cancel\n");
+    if(!path) say("paste: unfinished expression; discarding through :end or :cancel\n");
+    else if(invalid) say("paste: invalid path; discarding through :end or :cancel\n");
     else say("Paste ASCII Luau, then :end; :cancel discards input.\n");
     const volatile gu_mail* box=reinterpret_cast<const volatile gu_mail*>(GU_MAIL);
     for(;;) {
@@ -689,14 +690,12 @@ extern "C" [[noreturn]] void en_entry() {
         char line[GU_LINE_BYTES];
         int n=en_line(line);
         state=Input{};
-        // Even an overlong :paste header must consume the queued body.
-        // It is never eligible for staging, even if its prefix had a valid path.
-        if(!length) {
-            if(const char* path=paste_path(line)) {
-                (void)paste(n<0?"":path,pending,state);
-                if(state.disconnected) en_exit(1);
-                continue;
-            }
+        // A recognized paste always consumes its body, even on refusal.
+        // Passing null in a continuation leaves the pending source untouched.
+        if(const char* path=paste_path(line)) {
+            (void)paste(length?nullptr:n<0?"":path,pending,state);
+            if(state.disconnected) en_exit(1);
+            continue;
         }
         if(n<0 || std::memchr(line,0,size_t(n))) {
             say(n<0?"input too long\n":"expected NUL-free Luau source\n");

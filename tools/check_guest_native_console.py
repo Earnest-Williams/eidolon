@@ -74,6 +74,20 @@ def exercise(args, code, variables, sector):
                 require(s.command("ignored_paste_text",PROMPT)==b"nil\r\n"+PROMPT,
                         "the REPL evaluated rejected paste input")
 
+            # A rejected paste must neither evaluate its body nor replace
+            # the unfinished expression at the continuation prompt.
+            s.command("1 +", b"...> ")
+            for header,end in ((b":paste ignored.luau",b":end"),
+                               (b":paste "+b"a"*300,b":cancel")):
+                send(s,header+b"\nreturn 9031\n"+end+b"\n")
+                refused=s.wait(b"...> ")
+                outcome=b"paste cancelled" if end==b":cancel" else b"paste rejected; no draft created"
+                require(b"paste: unfinished expression" in refused and outcome in refused and
+                        b"9031" not in refused and PROMPT not in refused,
+                        "paste escaped the continuation or evaluated its body")
+            require(s.command("2",PROMPT)==b"3\r\n"+PROMPT,
+                    "refused paste changed the unfinished expression")
+
             s.command(":paste cancelled.luau",PASTE)
             send(s,b"staged_variable = 4\r\n:cancel\r\n")
             exact(s,b"paste cancelled\r\n"+PROMPT)

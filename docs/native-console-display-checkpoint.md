@@ -34,7 +34,9 @@ starting with two colons is unescaped by removing one colon, so
 `::end` and `::cancel` store literal `:end` and `:cancel`.
 `:cancel` drops the current input buffer. Invalid or excessive input is
 drained through `:end` or `:cancel` and creates no draft, even when the
-paste header has a missing or overlong destination. The input is not evaluated
+paste header has a missing or overlong destination. At the multiline
+`...>` prompt, it also discards the paste and preserves the unfinished
+expression. The input is not evaluated
 during paste: it is staged through the normal scoped filesystem, sent
 in chunks of at most 4 KiB, and sealed. Only the controller can publish.
 A successful paste starts its own draft; it does not replace an open or
