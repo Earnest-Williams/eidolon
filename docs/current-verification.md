@@ -48,7 +48,8 @@ build matched. The comparison requires the same commit and input digest
 and independently matches both artifact hashes. A failure names which
 output differs and gives both hashes; retain both receipts and logs.
 A matching run proves this revision on those two hosts, not arbitrary
-compilers, Fedora-native builds, or the compatibility Luau ELF.
+compilers, Fedora-native builds, or the compatibility Luau ELF. See the
+[first completed cross-host comparison](../evidence/native-build-cross-host.md).
 
 ## Test the layer you changed
 
