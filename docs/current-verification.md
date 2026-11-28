@@ -64,7 +64,7 @@ suite/profile results and mapped claims, with logs separate. Compare its
 
 [GitHub Actions](../.github/workflows/ci.yml) runs on every pull request and
 on pushes to `main`. It archives the commit under test with `git archive`
-(the gate refuses dotfiles, so top-level dotfiles are excluded) and runs
+(the gate refuses dotfiles, so dotfiles and dot directories such as `.github/` are excluded) and runs
 each register check as its own job through `tools/release_gate.py --only
 CHECK --scope mapped`. A separate job runs `make check` and the gate's unit
 tests. Jobs use a `debian:trixie` container with QEMU TCG, Debian's 4 MiB

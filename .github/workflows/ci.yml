@@ -31,7 +31,7 @@ jobs:
     outputs:
       checks: ${{ steps.list.outputs.checks }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - id: list
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'EOF'
@@ -51,7 +51,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends $DEBIAN_PACKAGES
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Base seed
         run: make -j4 MACHINE="$MACHINE" check
       - name: Release gate unit tests
@@ -73,13 +73,15 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends $DEBIAN_PACKAGES
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Archive the commit under test
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           # The gate rejects dotfiles and requires a single eidolon-os/ root.
+          # Exclude top-level dotfiles and everything under dot directories.
           git archive --format=zip --prefix=eidolon-os/ \
-            -o "$RUNNER_TEMP/eidolon-os.zip" HEAD -- . ':(exclude,glob).*'
+            -o "$RUNNER_TEMP/eidolon-os.zip" HEAD -- . \
+            ':(exclude,glob).*' ':(exclude,glob).*/**'
           sha256sum "$RUNNER_TEMP/eidolon-os.zip"
       - name: Run ${{ matrix.check }}
         run: |
@@ -91,7 +93,7 @@ jobs:
             --only "${{ matrix.check }}"
       - name: Upload report and logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: gate-${{ matrix.check }}
           # Workspace-relative: runner.temp is a host path inside containers.
