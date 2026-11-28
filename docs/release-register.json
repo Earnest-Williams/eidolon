@@ -51,6 +51,9 @@
         "host-fence": "EFS recovery fence:.* PASS",
         "host-write-protection": "EFS write protection:.* PASS",
         "host-crash": "EFS host:.* PASS",
+        "namespace-identity": "EFS namespace: stable object IDs, same-parent aliases, crash-safe opt-in, scoped access and cold pins PASS",
+        "namespace-bounds": "EFS namespace bounds: 84 bindings, shared runs across leaves, duplicate object metadata rejected PASS",
+        "namespace-inspector": "EFS namespace inspector: independent aliases, shared extents, old and new pins, cold export PASS",
         "worker-host": "EFS worker:.* PASS",
         "cut-512": "cut\\-512: PASS",
         "commit-512": "commit\\-512: PASS",
@@ -317,6 +320,10 @@
       "checks": [
         "native-packages"
       ]
+    },
+    "namespace-object-bindings": {
+      "claim": "The opt-in prototype maintains volume-local object identity across rename, same-directory file aliases and committed views without exposing namespace commands to workers.",
+      "checks": ["efs"]
     },
     "reader-retention": {
       "claim": "Existing reader keeps its allocation across generation changes.",

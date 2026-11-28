@@ -8,7 +8,7 @@ enum { EFS_BLOCK=4096, EFS_PATH=72, EFS_EXTENTS=2048, EFS_LEAVES=4,
        EFS_RAM_PAGES=64, EFS_EXTENTS_PER_PAGE=253, EFS_EXTENT_PAGES=9,
        EFS_BANK=1+EFS_LEAVES+EFS_EXTENT_PAGES, EFS_FIRST_DATA=1+2*EFS_BANK };
 enum { EFS_PIN_COUNT=4, EFS_PIN_STRIDE=EFS_BANK+2,
-       EFS_PIN_SPAN=EFS_PIN_COUNT*EFS_PIN_STRIDE, EFS_FEATURE_PINS=1, EFS_FEATURE_RECYCLE=2 };
+       EFS_PIN_SPAN=EFS_PIN_COUNT*EFS_PIN_STRIDE, EFS_FEATURE_PINS=1, EFS_FEATURE_RECYCLE=2, EFS_FEATURE_NAMESPACE=4 };
 typedef struct { uint8_t uuid[16]; uint64_t gen; uint8_t digest[32]; } efs_pin;
 enum { EFS_FILE=1, EFS_DIR=2, EFS_STREAM_MAX=16*1024*1024 };
 enum efs_reason { EFS_DIAG_NONE, EFS_DIAG_ENTRIES, EFS_DIAG_DRAFT, EFS_DIAG_SPACE,
@@ -33,15 +33,24 @@ typedef struct {
 } efs_device;
 typedef struct { uint32_t logical, count; uint64_t physical; } efs_run;
 typedef struct {
-    char path[EFS_PATH];
-    uint64_t size;
+    uint64_t id, size;
     uint32_t kind, nr, first;
-} efs_item;
-typedef struct { uint64_t gen; unsigned n, nrun, readonly; uint8_t id[16];
-                 uint64_t compat, rocompat, incompat; efs_item items[EFS_ENTRIES];
+} efs_object;
+typedef struct {
+    /* path is a cached projection for the bounded legacy wire/order.
+       The namespace key is (parent, path + name_offset). */
+    char path[EFS_PATH];
+    uint64_t parent, object;
+    unsigned name_offset;
+} efs_binding;
+typedef struct { char path[EFS_PATH]; uint64_t size; unsigned kind, nr; } efs_entry_info;
+typedef struct { uint64_t gen; unsigned n, nobj, nrun, readonly; uint8_t id[16];
+                 uint64_t compat, rocompat, incompat, next_object;
+                 unsigned has_identity;
+                 efs_binding bindings[EFS_ENTRIES]; efs_object objects[EFS_ENTRIES];
                  efs_run runs[EFS_EXTENTS]; } efs_root;
 typedef struct {
-    char path[EFS_PATH];
+    uint64_t object;
     uint32_t page;
     unsigned used;
 } efs_dirty;
@@ -49,7 +58,7 @@ typedef struct {
     efs_device dev;
     unsigned active, ready, editing, touched;
     efs_diag diag;
-    struct { unsigned state; uint64_t base,size,written; char path[EFS_PATH]; } stream;
+    struct { unsigned state; uint64_t base,size,written,object; } stream;
     _Alignas(EFS_BLOCK) uint8_t stream_page[EFS_BLOCK];
     char scope[EFS_PATH];
     efs_root roots[2], overlay, pending, archived[EFS_PIN_COUNT];
@@ -98,7 +107,13 @@ efs_rc efs_checkpoint(efs *);
 efs_rc efs_stream_begin(efs *,const char *,uint64_t);
 efs_rc efs_stream_push(efs *,const void *,size_t);
 efs_rc efs_stream_finish(efs *);
-const efs_item *efs_entry(const efs *,unsigned,unsigned);
+int efs_entry(const efs *,unsigned,unsigned,efs_entry_info *);
+/* Trusted resident operations, never part of the worker ABI. Enable on a
+   root-scoped draft; legacy-root objects have no exposed durable ID. */
+efs_rc efs_namespace_enable(efs *);
+efs_rc efs_identity(const efs *,unsigned,uint64_t,const char *,uint64_t *);
+efs_rc efs_rename(efs *,const char *,const char *);
+efs_rc efs_link(efs *,const char *,const char *);
 /* Hook observes the data+metadata durability fence. Returning 0 stops before
  * publication (test harness). Return EFS_IO after uncertain publication:
  * remount is then mandatory. Do not run from concurrent/reentrant callers. */

@@ -72,10 +72,10 @@ void efs_fixture(efs_device dev,const uint8_t id[16]) {
     verify(0,0);
 #endif
 #endif
-    const efs_item *a=0;
+    efs_entry_info a;
     unsigned saw=0;
-    for(unsigned i=0;(a=efs_entry(&fs,0,i));i++)
-        if(a->path[0]=='/' && a->path[1]=='w' && a->path[6]=='d') saw++;
+    for(unsigned i=0;efs_entry(&fs,0,i,&a);i++)
+        if(a.path[0]=='/' && a.path[1]=='w' && a.path[6]=='d') saw++;
     if(saw!=(efs_generation(&fs)==1)) fail("unlink",EFS_FORMAT);
     serial_write("EIDOLON_FS_VERIFIED gen="); serial_hex_width(efs_generation(&fs),4);
     serial_write("\n");

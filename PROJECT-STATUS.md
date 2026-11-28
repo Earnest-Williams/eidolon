@@ -48,5 +48,7 @@ hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire 
 adds visible command entry, bounded source staging, and an opt-in static framebuffer board.
 A native graphics service, keyboard events for Luau, and source beyond 64 KiB are still open.
 
+**Namespace prototype:** [Object identity and name bindings](docs/eidolonfs-namespace-prototype.md) are available in an explicitly activated trusted draft. The ordinary format stays unchanged until activation; the worker and broker APIs do not change.
+
 **Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/native-broker-default-m94.md). Verify independently provisioned hosts before making a cross-host build claim. Do not start the deferred mapping and storage
 features simply because a particular Q35 test is green.

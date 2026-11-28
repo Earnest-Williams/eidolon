@@ -46,16 +46,23 @@ def reader(f, blocks):
     return read, record
 
 
-def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None):
+def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None, identity_feature=None):
     def page(i, kind):
         raw = record(i, kind)
         if hashes is not None:
             hashes.append(raw)
         return raw
     b = page(base, f"EFSROOT{v}".encode())
-    g, leaves, names, run_count, pad = unpack("QIIII", b, 8)
-    need(g == generation and 0 <= names <= 84 and leaves == (names + 20) // 21 and not pad and
-         run_count <= (0 if v == 1 else 2048) and not any(b[32 + leaves*80:4092]),
+    g, leaves, names, run_count, marker = unpack("QIIII", b, 8)
+    identity = marker == 1 and v == 2
+    next_object = unpack("Q", b, 352)[0] if identity else 0
+    zero_tail = (not any(b[32 + leaves*80:352]) and not any(b[360:4092])
+                 if identity else not any(b[32 + leaves*80:4092]))
+    need(g == generation and 0 <= names <= 84 and leaves == (names + 20) // 21 and
+         marker in ((0, 1) if v == 2 else (0,)) and
+         (identity_feature is None or identity_feature == identity) and
+         (not identity or next_object >= 2) and
+         run_count <= (0 if v == 1 else 2048) and zero_tail,
          f"invalid index at block {base}")
     shared = []
     for i in range(0, run_count, 253):
@@ -65,7 +72,7 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
         need(unpack("QIIQ", ext, 8) == (g, i//253, cnt, 0) and not any(ext[32+cnt*16:4092]),
              f"invalid extent page at block {block_number}")
         shared.extend(unpack("IIQ", ext, 32 + j*16) for j in range(cnt))
-    items, allocated, cursor = {}, [], 0
+    items, objects, allocated, cursor = {}, {}, [], 0
     last = ""
     for i in range(leaves):
         dest = base + i + 1
@@ -78,15 +85,28 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
             row = partial[32+192*j:32+192*(j+1)]
             raw, size, kind, n = unpack("72sQII", row)
             name = path_bytes(raw)
-            need(name > last and size <= 0xffffffff*BLOCK and (kind == 1 or (kind == 2 and not n and not size)),
+            need(name != "/" and name > last and not any(raw[len(name):]),
                  f"invalid entry {name!r} in block {dest}")
             last = name
             parent = name.rsplit("/", 1)[0]
             need(not parent or items.get(parent, {}).get("kind") == "directory",
                  f"missing directory parent for {name}")
+            if identity:
+                obj, parent_id = unpack("QQ", row, 92)
+                expected = items[parent]["object_id"] if parent else 1
+                need(2 <= obj < next_object and parent_id == expected and not any(row[108:]),
+                     f"invalid object or parent for {name}")
+                if obj in objects:
+                    first_row = objects[obj]
+                    need(first_row["kind"] == "file" and first_row["parent_id"] == parent_id and
+                         not any(row[72:92]), f"invalid alias for {name}")
+                    items[name] = dict(first_row)
+                    continue
+            need(size <= 0xffffffff*BLOCK and (kind == 1 or (kind == 2 and not n and not size)),
+                 f"invalid metadata for {name}")
             if v == 2:
                 start = unpack("I", row, 88)[0]
-                need(start == cursor and n <= run_count-cursor and not any(row[92:]),
+                need(start == cursor and n <= run_count-cursor and (identity or not any(row[92:])),
                      f"invalid shared extent range for {name}")
                 runs = shared[cursor:cursor+n]
                 cursor += n
@@ -108,10 +128,16 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
                 hole.append([end, eof-end])
             items[name] = {"size": size, "kind": "file" if kind == 1 else "directory",
                            "extent_count": n, "extents": runs, "sparse_blocks": hole}
+            if identity:
+                items[name].update(object_id=obj, parent_id=parent_id)
+                objects[obj] = items[name]
     need(cursor == run_count, "unowned extent records")
     allocated.sort()
     need(all(a[1] <= b[0] for a, b in zip(allocated, allocated[1:])), "overlapping physical extents")
-    return dict(valid=True, files=items, allocated=allocated)
+    report = dict(valid=True, files=items, allocated=allocated)
+    if identity:
+        report.update(namespace=True, next_object_id=next_object)
+    return report
 
 
 def inspect_bank(f, blocks, slot):
@@ -141,14 +167,15 @@ def inspect_bank(f, blocks, slot):
             report.update(uuid=str(uuid.UUID(bytes=idb)), compatible=comp, read_only=bool(ro))
             report["pins_feature"] = bool(inc & 1)
             report["recycle_pins"] = bool(inc & 2)
-            if inc not in (0, 1, 3):
+            if inc not in (0, 1, 3, 4, 5, 7):
                 report["unsupported"] = True
                 raise Invalid(f"unsupported incompatible feature mask 0x{inc:x}")
         else:
             need(not any(b[40:4092]), "reserved superblock bytes are nonzero")
         end_data = blocks-1-(PIN_SPAN if report.get("pins_feature") else 0)
         need(end_data > first+1, "pin reservation leaves insufficient data space")
-        report.update(inspect_tree(read, record, v, generation, base, first, end_data))
+        report.update(inspect_tree(read, record, v, generation, base, first, end_data,
+                                   identity_feature=v == 2 and bool(inc & 4)))
     except (Invalid, UnicodeError, ValueError) as exc:
         report["reason"] = str(exc)
     return report
@@ -227,6 +254,8 @@ def evaluate(f, expected=None):
                                       newest["format"] != success[0]["format"] or
                                       newest.get("pins_feature") != success[0].get("pins_feature") or
                                       newest.get("recycle_pins") != success[0].get("recycle_pins") or
+                                      (success[0].get("namespace") and
+                                       newest.get("next_object_id", 0) < success[0]["next_object_id"]) or
                                       newest["generation"] != success[0]["generation"]+1):
             reason = "valid banks disagree on identity or generation sequence"
         elif expected and newest.get("uuid") != expected:

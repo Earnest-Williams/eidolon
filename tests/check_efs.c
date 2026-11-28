@@ -132,7 +132,8 @@ static void fragmentation(void) {
         assert(!efs_commit(&f,0,0));
         restart();
     }
-    assert(efs_entry(&f,0,0)->nr>253); /* one file crosses an extent-table page */
+    efs_entry_info entry;
+    assert(efs_entry(&f,0,0,&entry) && entry.nr>253); /* one file crosses an extent-table page */
     for(unsigned i=0;i<P;i++) {
         size_t got=0;
         assert(!efs_read(&f,0,"/fragmented",(uint64_t)i*EFS_BLOCK,scratch,EFS_BLOCK,&got) &&
@@ -140,7 +141,7 @@ static void fragmentation(void) {
         for(unsigned j=1;j<EFS_BLOCK;j++) assert(scratch[j]==0x25);
     }
     printf("EFS fragmentation: %u persisted extents in one file; all %u pages verified\n",
-           efs_entry(&f,0,0)->nr,P);
+           entry.nr,P);
 }
 static void replacements(void) {
     seeded(); restart();
@@ -339,7 +340,115 @@ static void write_protected_mount(unsigned publication) {
     assert(!close(image.fd));
     puts("EFS write protection: durable O_RDONLY image mounts without flush; failed writable fence and writable no-flush adapter refused PASS");
 }
-int main(void) {
+static int stop_before_namespace_publish(void *ctx) {
+    (void)ctx; return 0;
+}
+static void namespace_bindings(const char *witness) {
+    uint64_t dir, file, other, now, lease;
+    efs_info info;
+    efs_pin legacy, archived;
+    size_t n;
+    format();
+    put(persist[0]+56,8,EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE); seal(persist[0]);
+    restart();
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/work",EFS_DIR) &&
+           !efs_create(&f,"/outside",EFS_DIR) && !efs_create(&f,"/work/data",EFS_FILE) &&
+           !efs_write(&f,"/work/data",0,"original",8) && !efs_commit(&f,0,0));
+    assert(efs_identity(&f,0,0,"/work/data",&file)==EFS_UNSUPPORTED);
+    assert(!efs_pin_current(&f,&legacy,0,0));
+    assert(!efs_begin(&f,"/work") && efs_namespace_enable(&f)==EFS_DENIED);
+    efs_discard(&f);
+
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_identity(&f,1,0,"/work/data",&file) &&
+           !efs_link(&f,"/work/data","/work/alias"));
+    assert(efs_commit(&f,stop_before_namespace_publish,0)==EFS_STOP);
+    restart();
+    assert(efs_generation(&f)==2 && efs_identity(&f,0,0,"/work/data",&file)==EFS_UNSUPPORTED &&
+           efs_stat(&f,0,0,"/work/alias",&info)==EFS_MISSING);
+    assert(!efs_lease_open(&f,"/work/data",&lease,&info) && info.size==8);
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_identity(&f,1,0,"/work",&dir) && !efs_identity(&f,1,0,"/work/data",&file) &&
+           !efs_identity(&f,1,0,"/outside",&other) && dir!=file && file!=other);
+    assert(efs_link(&f,"/work/data","/outside/escape")==EFS_DENIED);
+    assert(efs_link(&f,"/work","/again")==EFS_KIND);
+    assert(!efs_link(&f,"/work/data","/work/alias") &&
+           !efs_write(&f,"/work/alias",0,"updated!",8));
+    assert(efs_rename(&f,"/work/alias","/outside/escape")==EFS_DENIED);
+    assert(efs_rename(&f,"/work","/work/sub")==EFS_PATH_ERROR);
+    assert(efs_rename(&f,"/work","/outside")==EFS_EXISTS);
+    assert(!efs_rename(&f,"/work/data","/work/renamed") && !efs_rename(&f,"/work","/moved"));
+    assert(!efs_identity(&f,1,0,"/moved",&now) && now==dir);
+    assert(!efs_identity(&f,1,0,"/moved/alias",&now) && now==file);
+    assert(!efs_identity(&f,1,0,"/moved/renamed",&now) && now==file);
+    assert(!efs_read(&f,1,"/moved/renamed",0,scratch,8,&n) && n==8 && !memcmp(scratch,"updated!",8));
+    assert(!efs_read(&f,0,"/work/data",0,scratch,8,&n) && n==8 && !memcmp(scratch,"original",8));
+    assert(!efs_commit(&f,0,0) && efs_generation(&f)==3);
+    assert(!efs_lease_read(&f,lease,0,scratch,8,&n) && n==8 && !memcmp(scratch,"original",8));
+    assert(!efs_lease_close(&f,lease));
+    restart();
+    assert(!efs_identity(&f,0,0,"/moved/alias",&now) && now==file);
+    assert(!efs_identity(&f,0,0,"/moved/renamed",&now) && now==file);
+    assert(efs_identity(&f,0,legacy.gen,"/work/data",&now)==EFS_UNSUPPORTED);
+    assert(!efs_read_pin(&f,&legacy,"/work/data",0,scratch,8,&n) &&
+           n==8 && !memcmp(scratch,"original",8));
+    assert(!efs_pin_current(&f,&archived,0,0));
+
+    assert(!efs_begin(&f,"/moved"));
+    assert(efs_link(&f,"/moved/alias","/moved/forbidden")==EFS_DENIED);
+    assert(efs_rename(&f,"/moved/alias","/moved/forbidden")==EFS_DENIED);
+    assert(!efs_stream_begin(&f,"/moved/alias",7) && efs_stream_push(&f,"stream!",7)==EFS_OK &&
+           efs_write(&f,"/moved/renamed",0,"X",1)==EFS_STATE && !efs_stream_finish(&f));
+    assert(!efs_read(&f,1,"/moved/renamed",0,scratch,8,&n) && n==7 && !memcmp(scratch,"stream!",7));
+    assert(!efs_commit(&f,0,0));
+    restart();
+    assert(!efs_begin(&f,"/moved") && !efs_unlink(&f,"/moved/alias"));
+    assert(!efs_read(&f,1,"/moved/renamed",0,scratch,8,&n) && n==7 && !memcmp(scratch,"stream!",7));
+    assert(!efs_unlink(&f,"/moved/renamed") && !efs_create(&f,"/moved/alias",EFS_FILE) &&
+           !efs_identity(&f,1,0,"/moved/alias",&now) && now>file);
+    assert(!efs_commit(&f,0,0));
+    restart();
+    uint64_t fresh=0;
+    assert(!efs_identity(&f,0,0,"/moved/alias",&fresh) && fresh==now);
+    assert(!efs_read_pin(&f,&archived,"/moved/alias",0,scratch,8,&n) &&
+           n==8 && !memcmp(scratch,"updated!",8));
+    assert(!efs_identity(&f,0,archived.gen,"/moved/renamed",&now) && now==file);
+    if(witness) {
+        FILE *out=fopen(witness,"wb");
+        assert(out && fwrite(persist,EFS_BLOCK,N,out)==N && !fclose(out));
+    }
+    puts("EFS namespace: stable object IDs, same-parent aliases, crash-safe opt-in, scoped access and cold pins PASS");
+}
+static void namespace_capacity(void) {
+    format();
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/work",EFS_DIR) && !efs_create(&f,"/work/name00",EFS_FILE) &&
+           !efs_write(&f,"/work/name00",0,"proof",5));
+    for(unsigned i=1;i<EFS_ENTRIES-1;i++) {
+        char path[32];
+        assert(snprintf(path,sizeof(path),"/work/name%02u",i)>0);
+        assert(!efs_link(&f,"/work/name00",path));
+    }
+    assert(efs_link(&f,"/work/name00","/work/overflow")==EFS_LIMIT);
+    assert(!efs_commit(&f,0,0));
+    restart();
+    uint64_t id;
+    assert(!efs_identity(&f,0,0,"/work/name00",&id) && f.roots[f.active].n==EFS_ENTRIES &&
+           f.roots[f.active].nobj==2 && f.roots[f.active].nrun==1);
+    for(unsigned i=0;i<EFS_ENTRIES-1;i++) {
+        char path[32];
+        uint64_t actual;
+        assert(snprintf(path,sizeof(path),"/work/name%02u",i)>0);
+        assert(!efs_identity(&f,0,0,path,&actual) && actual==id);
+    }
+    /* A later binding may not introduce a second canonical record. */
+    const unsigned leaf=2+EFS_BANK+1;
+    put(volatile_disk[leaf]+32+80,4,EFS_FILE); seal(volatile_disk[leaf]);
+    assert(!efs_mount(&f,dev) && efs_generation(&f)==1);
+    puts("EFS namespace bounds: 84 bindings, shared runs across leaves, duplicate object metadata rejected PASS");
+}
+int main(int argc,char **argv) {
+    assert(argc<=2);
     assert(efs_crc("123456789",9)==0xe3069283u);
     seeded(); restart(); check(0);
     edit();
@@ -379,6 +488,7 @@ int main(void) {
     memcpy(persist,golden,sizeof(golden)); restart();
     malformed();
     fragmentation(); replacements(); compatibility(); reader_lease();
+    namespace_capacity(); namespace_bindings(argc==2?argv[1]:0);
     printf("EFS resources: mount=%zu bytes; dirty descriptors=%zu, page arena=%zu bytes\n",
            sizeof(f),sizeof(f.dirty),sizeof(f.pages));
     printf("EFS host: %u power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS\n",failures);
