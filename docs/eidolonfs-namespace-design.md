@@ -81,9 +81,13 @@ Rights fall into three groups:
   through a particular directory capability.
 
 Resolution intersects the caller's authority, the directory capability's
-traversal constraint, and the target's applicable grants. It never invents
+traversal constraint, and the publication records for that binding (see
+[Authority and lifecycle](#authority-and-lifecycle)). It never invents
 permissions. A capability derived by resolution carries the intersected
 constraint, so constraints narrow along a path and never widen.
+
+Directories carry no ambient grants. A directory may advertise which rights
+are normally available through it, but advertising confers nothing.
 
 The groups are independent, which allows:
 
@@ -191,17 +195,110 @@ recoverability is part of the design.
 - Full POSIX semantics, which belong in a compatibility layer.
 - A per-object version table.
 
-## Open questions
+## Authority and lifecycle
 
-- **Binding an existing object.** Binding an object into a directory that
-  others can enumerate or resolve exposes it to them. Which object right
-  should this require? Requiring the grant right is a candidate.
-- **Unbinding the last name.** Unbinding never destroys an object directly;
-  reclamation follows the retention references. Should an object whose last
-  binding is removed enter a recovery root, and who holds the capability to
-  that root?
-- **The bound on recoverable objects.** Unreachable-but-recoverable objects
-  need a bounded retention policy, or nothing is ever freed.
+Discovering an object and acquiring authority over it are different things.
+A directory is less a container of files than a controlled interface through
+which objects can be discovered and capabilities obtained.
+
+### Settled principles
+
+1. **Binding confers no object access.** Binding an existing object requires
+   the bind right on the destination directory and a `LINK` right on the
+   object. `LINK` is narrower than `GRANT` and delegates nothing.
+2. **Publishing access is a separate, explicit operation.** A publication
+   record states which rights may be derived through a binding. Creating one
+   requires the publisher to hold each of those rights with the authority to
+   delegate it. Binding and publication may be performed atomically for
+   convenience, but they remain distinct records.
+3. **Publication derives from the publisher's authority.** If the
+   publisher's own authority over the object is revoked, publications
+   derived from it are revoked too. Changing what a directory advertises
+   never changes what existing publications confer.
+4. **Names and metadata are disclosed only according to namespace-view
+   permissions.** An unauthorised resolve reveals at most what the view's
+   permissions allow, at most the name and kind, not size, type or
+   timestamps.
+5. **Unprivileged resolution does not expose raw object IDs.** It returns an
+   opaque reference scoped to a session, a directory view and an
+   authorisation context, which the broker translates. Such references do
+   not survive sessions. Durable access goes through workspace bindings and
+   durable grant records, consistent with capabilities not being persistent
+   identities.
+6. **A sandbox cannot infer the identity or existence of objects outside its
+   authorised view through namespace operations.** Within a deliberately
+   shared view, some correlation is inherent: if both sides may see a mutable
+   object, each sees the other's changes.
+7. **Existence-hiding is consistent across operations.** A missing name and
+   an unauthorised one produce the same externally observable result
+   (error, metadata and enumeration behaviour) unless the caller holds the
+   directory's enumerate right. Timing side channels and storage-accounting
+   channels, such as shared free space or quota, are not claimed to be closed
+   by the prototype.
+8. **Unbind, release and destroy are different events.** Unbind removes a
+   namespace entry. Release gives up a capability or lease. Destroy is an
+   explicit request to end the live object.
+9. **Destruction has three stages, reported truthfully:**
+   - *Logical destruction:* no new operations can be authorised, and the
+     object leaves the live namespace. This is atomic with a CoW commit.
+   - *Revocation completion:* outstanding operations have been drained or
+     terminated, and their authority can no longer be exercised.
+   - *Physical reclamation:* storage becomes reusable once retention
+     obligations permit.
+
+   An asynchronous destroy returns a receipt that states which stage has
+   been reached. It never reports success while old capabilities remain
+   usable. Bytes already read cannot be recalled.
+10. **Ownership, accounting and access are distinct.** Every object has an
+    accountable owning principal. Recovery belongs to, and is charged to,
+    the owner's domain, never the domain of whoever removed the last
+    binding. Being accountable for an object's storage does not imply
+    permission to read it; recovery access needs its own authorisation.
+11. **Recovery domains are per principal or workspace,** never one global
+    directory, and each needs a separate capability to inspect.
+12. **Retention is bounded, and the absence of recovery retention does not
+    imply secure erasure.** CoW generations keep bytes until they are
+    reclaimed, and an NVMe device may retain overwritten blocks internally.
+    A policy that withholds recovery means "not offered for recovery", never
+    "erased".
+
+### How the current prototype bears on revocation
+
+Ordinary writes are already drafts that only the controller can publish
+([M91](native-broker-fs-m91.md)), and committed-file reader leases can
+already become stale (`EFS_STALE`). Revocation completion for storage
+operations therefore reduces to refusing publication of drafts against a
+logically destroyed object and invalidating its reader leases. The hard
+cases are mappings and DMA, which are not delivered and already need their
+own revocation designs.
+
+### Provisional answers, pending the grant model and recovery policy
+
+- **Temporary unnamed objects** are reclaimed when their final lease ends,
+  unless explicitly retained. Leases end at reboot, so such objects do not
+  survive one. An agent that needs intermediate data to persist anchors it
+  in its workspace root.
+- **Previously named objects** enter the owner's recovery domain after
+  losing their final binding, subject to the namespace's retention policy.
+- **Pinned or snapshotted objects** are kept according to their explicit
+  obligations.
+- **Objects whose policy forbids recovery** skip the recovery domain, with
+  the erasure caveat in principle 12.
+- **Retention budgets:** each recovery domain has a finite retention limit
+  and storage budget, deterministic eviction, and explicitly defined
+  behaviour when the budget is exhausted. No universal number of days.
+- **Combined resolve and authorise:** the operations are separate in the
+  model, but the broker performs them in one call and returns a usable
+  capability when allowed. `open()` does not need an extra round trip.
+
+### Left to implementation milestones
+
+- The representation of publication records.
+- The revocation protocol, including cascade through delegated
+  publications.
+- Exact retention budgets and eviction order.
+- Who, by default, may access a recovery domain beyond its owner.
+- Per-object encryption keys, which genuine erasure would require.
 
 ## First structural step at the milestone
 
