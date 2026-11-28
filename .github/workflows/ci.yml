@@ -57,6 +57,36 @@ jobs:
       - name: Release gate unit tests
         run: make check-release-gate-host
 
+  native-build-hashes:
+    name: Native build hashes
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 25
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $DEBIAN_PACKAGES
+      - uses: actions/checkout@v5
+      - name: Test native receipt comparison
+        run: python3 tests/check_native_build_repro.py
+      - name: Build native ELF and EFI from the exact CI revision
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p native-build-hashes
+          # For pull_request this is the synthetic merge commit, not the PR head.
+          python3 tools/check_native_build_repro.py --revision "$GITHUB_SHA" \
+            --work-dir /tmp --receipt native-build-hashes/native-build.json \
+            --log native-build-hashes/native-build.log --jobs 4
+      - name: Upload SHA-256 receipt and build log
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: native-build-hashes
+          path: native-build-hashes
+          if-no-files-found: ignore
+          retention-days: 14
+
   gate:
     name: Gate ${{ matrix.check }}
     needs: plan

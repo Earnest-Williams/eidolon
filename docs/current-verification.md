@@ -19,6 +19,38 @@ matching runtime archives on the host. You still need a compatible host
 compiler, headers and linker; this is not a bundled compiler or sysroot.
 Same-host repeat builds and cross-host reproduction are separate checks.
 
+## Compare a native build with an independent host
+
+The GitHub CI **Native build hashes** job builds from a fresh archive of
+the exact tested commit in its Debian container. Download its
+`native-build-hashes` artifact and extract `native-build.json`. The receipt
+records the Git commit, a build-input digest, observed toolchain provenance,
+and SHA-256 for `build/guest/native-source.elf` and
+`build/guest-native-source/BOOTX64.EFI`. The job also prints both digests.
+
+On a separately set-up host, with the native build tools on PATH, use the
+commit in the receipt, not an arbitrary local checkout or the PR head.
+On a PR run GitHub normally builds a synthetic merge commit; fetch
+`refs/pull/<PR number>/merge` promptly if that commit is not already local,
+and verify it is the one in the receipt. On a `main` push, fetch `main`.
+The script archives the selected Git commit, so working-tree edits and stale
+build outputs cannot become part of the comparison.
+
+```sh
+# Run from the repository root. Set CI_COMMIT to git_commit from the receipt.
+python3 tools/check_native_build_repro.py --revision "$CI_COMMIT" --work-dir /tmp \
+  --compare /path/to/ci/native-build.json --receipt /tmp/native-local.json \
+  --log /tmp/native-local.log
+```
+
+A green GitHub job proves the receipt was published, not that the second
+build matched. The comparison requires the same commit and input digest
+and independently matches both artifact hashes. A failure names which
+output differs and gives both hashes; retain both receipts and logs.
+A matching run proves this revision on those two hosts, not arbitrary
+compilers, Fedora-native builds, or the compatibility Luau ELF. See the
+[first completed cross-host comparison](../evidence/native-build-cross-host.md).
+
 ## Test the layer you changed
 
 Run these separately or select the exact relevant target:
