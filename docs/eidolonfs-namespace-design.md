@@ -141,6 +141,12 @@ the measurements described in the [chunking study](efs-chunking-study-m69.md).
 ### Names
 
 - A name component is validated UTF-8, at most 255 bytes.
+- A name contains no control characters: C0 controls (U+0000–U+001F,
+  including tab and newline) and DEL (U+007F) are refused, as on Windows.
+  This rules out the class of tooling failures that tabs and newlines in
+  filenames cause on Unix. Other characters Windows reserves, such as `:`
+  or `*`, are not refused by the native namespace; a compatibility
+  personality that needs those restrictions applies them itself.
 - Comparison is exact-byte and case-sensitive, with no implicit
   normalisation in the store. Case folding and normalised matching, where
   wanted, belong to the query layer.
