@@ -20,7 +20,8 @@
    Measure native content-addressed layout before freezing CDC parameters
    or enabling general object import. Moving the FS service out of the
    kernel is later work. Shared mappings and DMA still need explicit
-   revocation and ownership designs.
+   revocation and ownership designs. Namespaces follow the agreed
+   [namespace design](eidolonfs-namespace-design.md).
 3. **Keep discovery claims bounded as coverage widens.** Add untuned
    emulated targets and validate independent real I/O on supported
    peripherals. Do not call inventory a working driver. Emulator
