@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import sleep
 
 from check_boot import firmware
 from check_guest_native_source import PROMPT, READY
@@ -71,6 +72,33 @@ def exercise(args, code, variables, sector):
             exact(s,SAVE+b"17*3"+HI+b"<03>"+NORMAL+REDRAW+b"17*37\r\n629\r\n"+PROMPT)
             send(s,b"print(92139)\x15\x1b[A17*37\t\n")
             exact(s,SAVE+b"print(92139)"+REDRAW+b"\a17*37\a\r\n629\r\n"+PROMPT)
+            # Start timing after the editor consumed ESC (the bell), not
+            # after a host write that could have queued before boot.
+            send(s,b"\x1b")
+            exact(s,SAVE+b"\a")
+            sleep(0.040)
+            send(s,b"[")
+            sleep(0.040)
+            send(s,b"A17*37\r")
+            exact(s,b"17*37\r\n629\r\n"+PROMPT)
+            # Bare ESC must not capture ordinary typing beyond the timeout.
+            send(s,b"\x1b")
+            exact(s,SAVE+b"\a")
+            sleep(0.180)
+            send(s,b"17*37\n")
+            exact(s,b"17*37\r\n629\r\n"+PROMPT)
+
+            for visible in (b"\xe2\x80\xae", b"\xe2\x80\x8b", b"\xcc\x81",
+                            b"\xef\xb8\x8f", b"\xc2\x85", b"\xf3\xa0\x80\xa1"):
+                hex_bytes = f"{visible.hex(' ').upper()}".encode()
+                rendered = HI+b"<"+hex_bytes+b">"+NORMAL
+                send(s,b"17*37"+visible+b"\n")
+                exact(s,SAVE+b"17*37"+rendered+b"\a\r\ninput not submitted: unsupported bytes "+
+                      b" ".join(b"0x"+byte for byte in hex_bytes.split())+
+                      b" at byte 6 (printable ASCII only)\r\n"+PROMPT+SAVE+b"17*37"+rendered)
+                send(s,b"\x7f\n")
+                exact(s,REDRAW+b"17*37\r\n629\r\n"+PROMPT)
+
             send(s,b"17*37\xc3\r")
             exact(s,SAVE+b"17*37"+HI+b"<C3>"+NORMAL+
                   b"\a\r\ninput not submitted: unsupported bytes 0xC3 at byte 6 "
@@ -193,7 +221,7 @@ def exercise(args, code, variables, sector):
             s.command(":quit",TOP)
             s.command("commit",TOP,b"NOT_PUBLISHED")
         require(current(disk)[0]==3,"failed paste changed published generation")
-        print(f"Native console {sector}: UTF-8 highlight/edit, control/escape/tab handling, overflow/byte refusal, silent mode, paste/cancel, "
+        print(f"Native console {sector}: UTF-8/hidden-code-point highlight/edit, delayed escape/control/tab handling, overflow/byte refusal, silent mode, paste/cancel, "
               f"{len(expected)} bytes persisted and executed after cold boot PASS",flush=True)
 
 

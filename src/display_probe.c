@@ -74,22 +74,25 @@ static void cpuid(uint32_t leaf,uint32_t *a,uint32_t *d) {
     __asm__ volatile("cpuid":"=a"(*a),"=b"(b),"=c"(c),"=d"(*d):"a"(leaf),"c"(0));
 }
 
-static uint64_t cache_flags(int *wc) {
+enum fb_cache { FB_UC=0, FB_WC=1, FB_UC_MINUS=7 };
+
+static uint64_t cache_flags(unsigned *cache) {
     uint32_t a,d;
     cpuid(1,&a,&d);
-    *wc=0;
+    *cache=FB_UC;
     if(!(d&(1u<<16))) return 0x18; /* Legacy PCD + PWT: UC. */
     uint32_t lo,hi;
     __asm__ volatile("rdmsr":"=a"(lo),"=d"(hi):"c"(0x277u));
     uint64_t pat=((uint64_t)hi<<32)|lo;
-    unsigned uc=8;
-    for(unsigned i=0;i<8;i++) {
-        unsigned type=(unsigned)((pat>>(i*8))&255);
-        if(type==0 && uc==8) uc=i;
-        if(type==1) { uc=i; *wc=1; break; }
+    const unsigned order[]={FB_WC,FB_UC_MINUS,FB_UC};
+    for(unsigned rank=0;rank<sizeof(order)/sizeof(order[0]);rank++) {
+        for(unsigned i=0;i<8;i++) {
+            if(((pat>>(i*8))&255)!=order[rank]) continue;
+            *cache=order[rank];
+            return ((uint64_t)(i&3)<<3) | ((i&4)?UINT64_C(0x80):0);
+        }
     }
-    if(uc==8) return UINT64_MAX; /* No known-safe cache type. */
-    return ((uint64_t)(uc&3)<<3) | ((uc&4)?UINT64_C(0x80):0);
+    return UINT64_MAX; /* No known-safe cache type. */
 }
 
 static uint64_t parent(uint64_t *table) {
@@ -102,8 +105,8 @@ static int map_start(fb_map *m,const eidolon_display *d) {
     if(a>=0x80000008u) { cpuid(0x80000008u,&a,&flags); width=a&255; }
     if(width<32 || width>52 || (d->base+d->bytes-1)>>width) return 0;
 
-    int wc;
-    m->flags=cache_flags(&wc);
+    unsigned cache;
+    m->flags=cache_flags(&cache);
     if(m->flags==UINT64_MAX) return 0;
     uint32_t efer_lo,efer_hi;
     __asm__ volatile("rdmsr":"=a"(efer_lo),"=d"(efer_hi):"c"(0xc0000080u));
@@ -127,7 +130,9 @@ static int map_start(fb_map *m,const eidolon_display *d) {
     fb_l2[0]=parent(fb_l1);
     m->active=(uintptr_t)fb_root|(m->saved&0xfff);
     m->chunk=UINT64_MAX;
-    serial_write(wc?"EIDOLON_DISPLAY_CACHE WC PAT (subject to MTRR)\n":"EIDOLON_DISPLAY_CACHE UC\n");
+    serial_write(cache==FB_WC?"EIDOLON_DISPLAY_CACHE WC PAT (subject to MTRR)\n":
+                 cache==FB_UC_MINUS?"EIDOLON_DISPLAY_CACHE UC- PAT (preserves WC MTRR)\n":
+                                    "EIDOLON_DISPLAY_CACHE UC\n");
     serial_write("EIDOLON_DISPLAY_PHYSICAL "); serial_hex(d->base); serial_write("\n");
     return 1;
 }

@@ -360,7 +360,7 @@ int repl(lua_State* L) {
     std::setvbuf(stderr,nullptr,_IOLBF,0);
     std::puts("EIDOLON_LUAU_READY native userspace");
     for(;;) {
-        std::fputs(length?"...> ":"eid> ",stdout); std::fflush(stdout);
+        std::fflush(stdout);
         const auto n=guest_call(GU_LINE,length?GU_PROMPT_CONTINUE:GU_PROMPT_GLIBC);
         w.output=0; w.timedout=false;
         if(n>=GU_LINE_BYTES) {

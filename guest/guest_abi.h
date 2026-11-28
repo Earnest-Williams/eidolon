@@ -10,7 +10,7 @@ enum { GU_LINE_BYTES=256, GU_CONSOLE_BYTES=73728, GU_SOFT_TICKS=22500000 };
 /* GU_LINE, GU_PASTE_LINE and B_LINE: capacity is overflow; capacity+1
    is unsupported input, already diagnosed by the resident reader. */
 #define GU_LINE_REJECTED(capacity) ((capacity)+1u)
-/* GU_LINE takes a bounded redraw prompt ID in RDI when console echo is on. */
+/* GU_LINE takes a bounded prompt ID in RDI. The kernel owns prompt output. */
 enum { GU_PROMPT_C, GU_PROMPT_NATIVE_LUAU, GU_PROMPT_CONTINUE,
        GU_PROMPT_NATIVE_VM, GU_PROMPT_NATIVE_PROBE, GU_PROMPT_GLIBC };
 typedef struct { char package[17], expression[GU_LINE_BYTES]; } gu_health;

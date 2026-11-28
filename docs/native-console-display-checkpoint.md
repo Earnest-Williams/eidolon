@@ -9,15 +9,25 @@ toggle guest editing and input echo for the current boot. This is not a
 password mode: boot diagnostics and program output are unaffected.
 
 With echo on, unsupported bytes stay in the edit buffer. A complete UTF-8
-character displays in reverse video; malformed bytes and control codes
-display as highlighted hex. Enter on such a line rings the bell, reports
+character displays in reverse video. Malformed bytes, controls, direction
+markers, zero-width format characters and nonspacing marks display as
+highlighted hex. The kernel owns the prompt text for initial display and redraw. Enter on such a line rings the bell, reports
 the first unsupported character's bytes and 1-based byte position, then
 redraws the same prompt and line. It does not dispatch the command.
 Backspace and DEL remove a complete UTF-8 character, a tab or one invalid
 byte. Ctrl-U clears the line. Terminal escape keys such as arrows ring the
-bell and insert nothing; there is no cursor movement, history or completion.
+bell and insert nothing. The x64 PC timer gives the next byte about 100 ms
+to arrive; bare Escape then releases the editor. Sequences with gaps
+longer than the timeout cannot be framed reliably. There is no cursor
+movement, history or completion.
 A real tab can be inserted in leading indentation and reaches the parser
 unchanged; elsewhere Tab rings the bell and is reserved for completion.
+
+**Redraw limitation:** if a line wraps and scrolls the saved insertion
+point off the screen, a subsequent backspace or Ctrl-U can redraw in the
+wrong visual position. The edit buffer and refusal checks are unaffected.
+Use a wider terminal or `:paste` for long source lines. Redraw does not
+currently negotiate terminal size or cursor position.
 
 Commands still have a 255-byte limit, and an overflowed line is never
 executed as a truncated prefix. CR, LF and CRLF terminate one line. With
@@ -75,8 +85,9 @@ root, retains its boot mappings for code and stack, and explicitly maps
 the framebuffer into a supervisor-only sliding 2 MiB virtual window with
 4 KiB pages. It does not dereference the framebuffer's physical address or
 depend on a framebuffer identity mapping. It uses an existing PAT
-write-combining entry when present (subject to MTRRs), otherwise uncached,
-and identifies the chosen mapping and physical base in the serial log.
+write-combining entry when present, otherwise UC− so a firmware
+write-combining MTRR can still take effect. Strong UC is a last resort
+when neither PAT entry is available. The probe identifies the chosen mapping and physical base in the serial log.
 After drawing it fences writes and restores the original boot root. This
 is an opt-in proof, not a graphics service, and no worker maps scanout.
 
@@ -95,7 +106,7 @@ checks actual pixels, and also checks headless serial/PCI fallback.
 Both targets are registered in the release gate.
 
 On Q35/OVMF, the validated framebuffer was 1280×800 at physical
-`0x80000000`, using UC. Standard VGA and Bochs, even when configured
+`0x80000000`, selecting UC− in PAT (effective memory type depends on MTRRs). Standard VGA and Bochs, even when configured
 with 5120×1440 EDID dimensions, exposed the 1280×800 active GOP mode;
 the VGA run with 5 GiB RAM still placed it below 4 GiB. Actual modes
 over 4096 pixels and scanout above 4 GiB remain untested, as do a PAT-WC

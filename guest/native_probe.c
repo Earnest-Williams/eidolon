@@ -98,7 +98,6 @@ _Noreturn void en_entry(void) {
     probe();
     char text[GU_LINE_BYTES];
     for(;;) {
-        say("native> ");
         int n=en_line(text,GU_PROMPT_NATIVE_PROBE);
         if(n<0) { if(n==-1) say("line too long\n"); continue; }
         char *arg=text;

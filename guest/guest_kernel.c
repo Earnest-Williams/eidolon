@@ -1,4 +1,5 @@
 #include "guest_abi.h"
+#include "console_invisible.h"
 #ifdef EIDOLON_NATIVE_BROKER_FS
 #include "native_fs_receipt.h"
 #endif
@@ -312,15 +313,30 @@ static uint64_t serial_clock(void) {
     return ((uint64_t)hi<<32)|lo;
 }
 
-/* Treat terminal escape keys as a unit. A short inter-byte timeout lets a
-   bare Escape return to the editor without trapping subsequent typing. */
+/* Q35/PC PIT channel 2: two 50 ms one-shots on the fixed 1.193182 MHz
+   clock. Leave the scheduler's APIC timer and PIT IRQ0 alone. The TSC
+   guard is only for a missing/stalled PIT, not the normal time source. */
 static int escape_byte(void) {
+    if(x86_in8(0x3fd)&1) return x86_in8(0x3f8);
+    const unsigned port=0x61, count=59659;
+    const uint8_t saved=x86_in8(port)&3;
     const uint64_t start=serial_clock();
-    do {
-        if(x86_in8(0x3fd)&1) return x86_in8(0x3f8);
-        __asm__ volatile("pause");
-    } while(serial_clock()-start<30000000);
-    return -1;
+    int result=-1;
+    for(unsigned half=0;half<2;half++) {
+        x86_out8(port,0); /* Gate low and disconnect the speaker. */
+        x86_out8(0x43,0xb0); /* Channel 2, lo/hi count, mode 0. */
+        x86_out8(0x42,(uint8_t)count);
+        x86_out8(0x42,(uint8_t)(count>>8));
+        x86_out8(port,1);
+        while(!(x86_in8(port)&0x20)) {
+            if(x86_in8(0x3fd)&1) { result=x86_in8(0x3f8); goto done; }
+            if(serial_clock()-start>=UINT64_C(2000000000)) goto done;
+            __asm__ volatile("pause");
+        }
+    }
+done:
+    x86_out8(port,saved);
+    return result;
 }
 
 static int escape_key(void) {
@@ -362,6 +378,19 @@ static void editor_hex(unsigned c) {
     (void)serial_put_checked((uint8_t)digits[c&15]);
 }
 
+static int editor_invisible(const char *p,int len) {
+    unsigned cp=(uint8_t)p[0]&((1u<<(7-len))-1);
+    for(int i=1;i<len;i++) cp=(cp<<6)|((uint8_t)p[i]&63);
+    unsigned lo=0,hi=sizeof(console_invisible)/sizeof(console_invisible[0]);
+    while(lo<hi) {
+        unsigned mid=lo+(hi-lo)/2;
+        if(cp<console_invisible[mid][0]) hi=mid;
+        else if(cp>console_invisible[mid][1]) lo=mid+1;
+        else return 1;
+    }
+    return 0;
+}
+
 static unsigned editor_echo(const char *b,unsigned at,unsigned n,int final) {
     while(at<n) {
         unsigned c=(uint8_t)b[at];
@@ -372,14 +401,15 @@ static unsigned editor_echo(const char *b,unsigned at,unsigned n,int final) {
         int len=utf8_unit(b+at,n-at);
         if(!len && !final) break;
         serial_write("\033[7m");
-        if(len==2 && c==0xc2 && (uint8_t)b[at+1]<0xa0) {
-            /* Do not pass a Unicode C1 control through to the terminal. */
-            serial_write("<"); editor_hex(c); serial_write(" ");
-            editor_hex((uint8_t)b[at+1]); serial_write(">"); at+=2;
-        } else if(len>1) {
+        if(len>1 && !editor_invisible(b+at,len)) {
             for(int j=0;j<len;j++) (void)serial_put_checked((uint8_t)b[at++]);
         } else {
-            serial_write("<"); editor_hex(c); serial_write(">"); ++at;
+            serial_write("<");
+            for(int j=0;j<(len>1?len:1);j++) {
+                if(j) serial_write(" ");
+                editor_hex((uint8_t)b[at++]);
+            }
+            serial_write(">");
         }
         serial_write("\033[0m");
     }
@@ -483,6 +513,7 @@ static const char *line_prompt(uint64_t hint) {
    Report bad bytes here so every controller and worker input path agrees. */
 static unsigned line(char *b,unsigned cap,int echo,int literal,const char *prompt) {
     static int skip_lf;
+    if(prompt) serial_write(prompt);
     if(echo && !literal) return edit_line(b,cap,prompt,&skip_lf);
     unsigned n=0, unsupported=256;
     int long_line=0;
@@ -943,7 +974,7 @@ static int worker_inner(const gu_health *health) {
             package_source.view=0;
 #endif
             const int paste=op==GU_PASTE_LINE;
-            gu_process.rax=line((char *)m->q.bytes,paste?EI_DATA:GU_LINE_BYTES,console_echo,paste,line_prompt(gu_process.rdi));
+            gu_process.rax=line((char *)m->q.bytes,paste?EI_DATA:GU_LINE_BYTES,console_echo,paste,paste?0:line_prompt(gu_process.rdi));
             ticks=TICKS; calls=0; budget=GU_CONSOLE_BYTES;
 #ifdef EIDOLON_GUEST_NATIVE
             map_budget=GU_NATIVE_MAP_BUDGET;
@@ -1467,7 +1498,6 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
     serial_write("EIDOLON_GUEST_READY x64 serial controller\n");
     while(1) {
         char cmd[GU_LINE_BYTES];
-        serial_write("eidolon> ");
         unsigned n=line(cmd,sizeof(cmd),console_echo,0,"eidolon> ");
         if(n==GU_LINE_BYTES) { serial_write("line too long\n"); continue; }
         if(n>=sizeof(cmd)) continue;

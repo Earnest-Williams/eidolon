@@ -50,7 +50,6 @@ __attribute__((section(".text.gu_entry"), noreturn))
 void gu_entry(void) {
     output("eid C worker (Luau not loaded)\n");
     while(1) {
-        output("eid-c> ");
         uint64_t n=ask(GU_LINE);
         if(n>=GU_LINE_BYTES) continue;
         char line[GU_LINE_BYTES];

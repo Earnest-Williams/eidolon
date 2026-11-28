@@ -112,7 +112,7 @@ def profile(args, code, variables, vga):
                         0 <= raw.find(b"EIDOLON_KERNEL_OK post-exit-boot-services") < raw.index(marker),
                         f"{label}: wrong kernel confirmation {raw[-2500:]!r}")
                 if vga:
-                    cache=re.search(rb"EIDOLON_DISPLAY_CACHE (UC|WC PAT \(subject to MTRR\))\r?\n",raw)
+                    cache=re.search(rb"EIDOLON_DISPLAY_CACHE (UC- PAT \(preserves WC MTRR\)|UC|WC PAT \(subject to MTRR\))\r?\n",raw)
                     phys=re.search(rb"EIDOLON_DISPLAY_PHYSICAL ([0-9a-f]{16})\r?\n",raw)
                     require(cache and phys and max(cache.end(),phys.end()) < raw.index(marker)+1,
                             "explicit framebuffer map evidence missing")

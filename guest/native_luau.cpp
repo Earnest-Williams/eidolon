@@ -686,7 +686,6 @@ extern "C" [[noreturn]] void en_entry() {
     static char pending[EI_SOURCE];
     size_t length=0;
     for(;;) {
-        say(length?"...> ":"luau> ");
         char line[GU_LINE_BYTES];
         int n=en_line(line,length?GU_PROMPT_CONTINUE:GU_PROMPT_NATIVE_LUAU);
         state=Input{};
@@ -758,7 +757,6 @@ extern "C" [[noreturn]] void en_entry() {
     say("EIDOLON_NATIVE_LUAU VM CPL3 host-compiled fixtures\n");
     bool failed=false;
     for(;;) {
-        say("luau-native> ");
         char line[GU_LINE_BYTES];
         if(en_line(line,GU_PROMPT_NATIVE_VM)<0) continue;
         double number=0;
