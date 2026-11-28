@@ -431,9 +431,22 @@ static void editor_position(unsigned pos) {
     serial_write(decimal+n);
 }
 
+/* Reprint the prompt and the retained line after a refused Enter. */
+static unsigned editor_resume(const char *b,unsigned n,const char *prompt,int *finalized) {
+    serial_write(prompt); serial_write("\033[s");
+    unsigned shown=editor_echo(b,0,n,0);
+    *finalized=shown<n;
+    return *finalized?editor_echo(b,shown,n,1):shown;
+}
+
+/* Interactive editing never submits anything but the displayed line. At the
+   limit each further key rings the bell and is counted, not inserted. Enter
+   then refuses the line, so a terminal paste whose tail did not fit cannot
+   run as a truncated prefix; Backspace, DEL or Ctrl-U shows the user has
+   edited the line and clears the count. */
 static unsigned edit_line(char *b,unsigned cap,const char *prompt,int *skip_lf) {
-    unsigned n=0, shown=0;
-    int overflow=0, finalized=0;
+    unsigned n=0, shown=0, refused=0;
+    int finalized=0;
     serial_write("\033[s");
     for(;;) {
         int c=(int)serial_input();
@@ -458,17 +471,28 @@ static unsigned edit_line(char *b,unsigned cap,const char *prompt,int *skip_lf) 
                 }
                 serial_write(" at byte "); editor_position(bad+1);
                 serial_write(" (printable ASCII only)\n");
-                serial_write(prompt); serial_write("\033[s");
-                shown=editor_echo(b,0,n,0);
-                finalized=shown<n;
-                if(finalized) shown=editor_echo(b,shown,n,1);
+                shown=editor_resume(b,n,prompt,&finalized);
+                continue;
+            }
+            if(refused) {
+                (void)serial_put_checked('\a');
+                serial_write("\ninput not submitted: ");
+                editor_position(refused);
+                serial_write(refused==1?" byte":" bytes");
+                serial_write(" past the ");
+                editor_position(cap-1);
+                serial_write("-byte limit ");
+                serial_write(refused==1?"was":"were");
+                serial_write(" not inserted; edit the line or press Ctrl-U\n");
+                shown=editor_resume(b,n,prompt,&finalized);
                 continue;
             }
             serial_write("\n"); b[n]=0;
-            return overflow?cap:n;
+            return n;
         }
-        if(c==21) { n=0; overflow=0; finalized=0; shown=editor_redraw(b,n); continue; }
+        if(c==21) { n=0; refused=0; finalized=0; shown=editor_redraw(b,n); continue; }
         if(c==8 || c==127) {
+            refused=0;
             if(n) {
                 unsigned at=0,last=0;
                 while(at<n) {
@@ -483,11 +507,12 @@ static unsigned edit_line(char *b,unsigned cap,const char *prompt,int *skip_lf) 
         if(c=='\t') {
             unsigned i=0;
             while(i<n && (b[i]==' ' || b[i]=='\t')) ++i;
-            if(i!=n || overflow) { (void)serial_put_checked('\a'); continue; }
+            if(i!=n) { (void)serial_put_checked('\a'); continue; }
         }
         if(n==cap-1) {
-            if(!overflow) (void)serial_put_checked('\a');
-            overflow=1; continue;
+            (void)serial_put_checked('\a');
+            if(refused!=~0u) ++refused;
+            continue;
         }
         b[n++]=(char)c;
         shown=finalized?editor_redraw(b,n):editor_echo(b,shown,n,0);
@@ -510,6 +535,7 @@ static const char *line_prompt(uint64_t hint) {
 
 /* Return cap for overflow (legacy bounded prefix), or cap+1 for an
    unsupported byte (empty buffer). Both results consume the whole line.
+   The interactive editor returns neither: it keeps a refused line open.
    Report bad bytes here so every controller and worker input path agrees. */
 static unsigned line(char *b,unsigned cap,int echo,int literal,const char *prompt) {
     static int skip_lf;

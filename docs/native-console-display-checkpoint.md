@@ -30,7 +30,13 @@ Use a wider terminal or `:paste` for long source lines. Redraw does not
 currently negotiate terminal size or cursor position.
 
 Commands still have a 255-byte limit, and an overflowed line is never
-executed as a truncated prefix. CR, LF and CRLF terminate one line. With
+executed as a truncated prefix. With echo on, each key past the limit
+rings the bell and is not inserted. Enter then refuses the line, reports
+how many bytes were not inserted, and redraws it, so a terminal paste whose
+tail did not fit cannot run its prefix. Backspace, DEL or Ctrl-U clears
+that state, and the edited line then submits exactly as displayed. With
+echo off, an overflowed line is refused and drained as before. CR, LF and
+CRLF terminate one line. With
 echo off (including the standalone broker), unsupported input, including
 tabs on command lines, is reported and drained without dispatch. This
 does not add non-ASCII filenames: the current filesystem still refuses

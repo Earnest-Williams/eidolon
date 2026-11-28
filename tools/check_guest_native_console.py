@@ -119,13 +119,37 @@ def exercise(args, code, variables, sector):
             s.command("commit",TOP,b"PUBLISHED generation=0002")
             s.command("eid",PROMPT,READY)
 
-            # The first 255 bytes would be a valid statement; the tail must
-            # cause rejection of the entire line, not just truncate it.
-            send(s, b"never=1"+b" "*248+b"x\r")
-            exact(s,SAVE+b"never=1"+b" "*248+b"\a\r\n")
-            require(b"input too long" in s.wait(PROMPT), "line was not refused")
-            exact_after_echo = s.command("never", PROMPT)
-            require(exact_after_echo == SAVE+b"never\r\nnil\r\n"+PROMPT, "truncated statement ran")
+            def over_limit(refused):
+                noun = b"1 byte" if refused == 1 else str(refused).encode()+b" bytes"
+                verb = b"was" if refused == 1 else b"were"
+                return (b"\a\r\ninput not submitted: "+noun+b" past the 255-byte limit "+
+                        verb+b" not inserted; edit the line or press Ctrl-U\r\n")
+
+            # The first 255 bytes would be a valid statement. A tail that did
+            # not fit (as from a terminal paste whose Enter follows at once)
+            # must not run the statement as a truncated prefix.
+            full = b"never=1"+b" "*248
+            send(s, full+b"x\r")
+            exact(s,SAVE+full+b"\a"+over_limit(1)+PROMPT+SAVE+full)
+            # Enter again without editing is still refused, keys at the limit
+            # keep ringing rather than appending, and the count accumulates
+            # until the line is edited.
+            send(s, b"yz\r")
+            exact(s,b"\a\a"+over_limit(3)+PROMPT+SAVE+full)
+            send(s, b"\x15")
+            exact(s,REDRAW)
+            send(s, b"never\r")
+            exact(s,b"never\r\nnil\r\n"+PROMPT)
+
+            # After the user edits a refused line, Enter submits exactly the
+            # displayed line.
+            full = b"17*37"+b" "*250
+            send(s, full+b"x\r")
+            exact(s,SAVE+full+b"\a"+over_limit(1)+PROMPT+SAVE+full)
+            send(s, b"\x7f")
+            exact(s,REDRAW+full[:-1])
+            send(s, b"\r")
+            exact(s,b"\r\n629\r\n"+PROMPT)
             s.command(":quit",TOP)
             s.command("echo off",TOP,b"console echo off")
             s.command("eid",PROMPT,READY)
