@@ -28,6 +28,8 @@ def exercise(args, code, variables, logical):
         with boot(args,code,variables,root/"live",image,logical,f"m44-{logical}-live") as s:
             require(b"EIDOLON_BROKER_CLIENT ring3" in s.log and
                     b"EIDOLON_BROKER_BASELINE image=01 epoch=0001" in s.log,"profile startup")
+            rejected=s.command("op\x1ben",PROMPT,b"input rejected: unsupported byte 0x1b")
+            require(b"ok 1" not in rejected,"broker acted on rejected input")
             check(s,"open","ok 1")
             check(s,"read","ok 0")
             durable=image.read_bytes()

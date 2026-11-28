@@ -27,13 +27,18 @@ def exact(s, expected):
     require(got == expected, f"unexpected preceding bytes {got[:140]!r}")
 
 
+def rejection(byte):
+    return f"input rejected: unsupported byte 0x{byte:02x} (printable ASCII only)\r\n".encode()
+
+
 def exercise(args, code, variables, sector):
     with TemporaryDirectory(prefix="eid-console-") as d:
         root = Path(d)
         disk = root / "state.raw"
-        disk.write_bytes(build_image(224, {"/work/seed": b"baseline"}))
-        # Longer than one mailbox write, with a long physical line and a tab.
-        code_lines = [b"local x = [[", b":end", b"]]", b"\treturn #x, 17*37"]
+        disk.write_bytes(build_image(224, {"/work/seed": b"baseline",
+                                           "/work/caf.luau": b"return 92137"}))
+        # Longer than one mailbox write, with a long physical line and indentation.
+        code_lines = [b"local x = [[", b":end", b"]]", b"  return #x, 17*37"]
         lines = [b"-- " + bytes([65 + i % 26]) * 1021 for i in range(63)]
         used = sum(len(line)+1 for line in lines + code_lines)
         lines += [b"--" + b"z" * (65536-used-3)] + code_lines
@@ -43,6 +48,8 @@ def exercise(args, code, variables, sector):
             send(s, b"generatiX\x7fon\r\n")
             exact(s, b"generatiX\b \bon\r\n")
             require(b"generation 0001" in s.wait(TOP), "controller did not execute edited line")
+            send(s,b"eid\x1b[A\r\n")
+            exact(s,b"eid\a\r\n"+rejection(0x1b)+TOP)
             send(s, b"eid\r")
             exact(s, b"eid\r\n")
             require(READY in s.wait(PROMPT), "native Luau prompt")
@@ -62,6 +69,33 @@ def exercise(args, code, variables, sector):
             s.command("eid",PROMPT,READY)
             got=s.command("17*37",PROMPT,b"629\r\n")
             require(got == b"629\r\n"+PROMPT,"silent mode produced input echo")
+
+            send(s,b":run caf\xc3\xa9.luau\r\n")
+            exact(s,rejection(0xc3)+PROMPT)
+            require(s.command(":run caf.luau",PROMPT)==b"92137\r\n"+PROMPT,
+                    "ASCII control fixture did not run")
+            send(s,b":paste caf\xc3\xa9.luau\n")
+            exact(s,rejection(0xc3)+PROMPT)
+            send(s,b"\x1b[Aprint(92138)\n")
+            exact(s,rejection(0x1b)+PROMPT)
+            for byte in (0x00, 0x09, 0x0b, 0x80, 0xff):
+                send(s,b"never=1"+bytes([byte])+b"\x08\x7f\n")
+                exact(s,rejection(byte)+PROMPT)
+            require(s.command("never",PROMPT)==b"nil\r\n"+PROMPT,"rejected assignment ran")
+
+            s.command(":paste rejected.luau",PASTE)
+            send(s,b"return 42\n:end\xc3\xa9\nprint(92139)\n:end\n")
+            exact(s,rejection(0xc3)+b"paste rejected; no draft created\r\n"+PROMPT)
+            s.command(":paste cancelled-bad.luau",PASTE)
+            send(s,b"\treturn 43\n:cancel\x00\n:cancel\n")
+            exact(s,rejection(0x09)+rejection(0)+b"paste cancelled\r\n"+PROMPT)
+            refused=s.command(":quit",TOP)
+            require(b"DRAFT_READY" not in refused,"rejected input left a draft")
+            s.command("commit",TOP,b"NOT_PUBLISHED")
+            gen,index=current(disk)
+            require(gen==1 and "/work/rejected.luau" not in index and
+                    "/work/cancelled-bad.luau" not in index,"rejected input published")
+            s.command("eid",PROMPT,READY)
 
             for header,end in ((b":paste",b":end"),
                                (b":paste "+b"a"*72,b":end"),
@@ -122,7 +156,7 @@ def exercise(args, code, variables, sector):
             s.command(":quit",TOP)
             s.command("commit",TOP,b"NOT_PUBLISHED")
         require(current(disk)[0]==2,"failed paste changed published generation")
-        print(f"Native console {sector}: exact echo/edit, overflow refusal, silent mode, paste/cancel, "
+        print(f"Native console {sector}: exact echo/edit, overflow/byte refusal, silent mode, paste/cancel, "
               f"{len(expected)} bytes persisted and executed after cold boot PASS",flush=True)
 
 

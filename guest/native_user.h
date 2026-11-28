@@ -14,6 +14,7 @@ extern "C" {
 uint64_t en_call(uint64_t op,uint64_t a,uint64_t b,uint64_t c);
 int en_write(const void *,size_t);
 /* A rejected overlong input returns -1 and retains the bounded prefix. */
+/* -1: overlong, with a bounded prefix; -2: unsupported, no prefix. */
 int en_line(char [GU_LINE_BYTES]);
 int en_health(gu_health *);
 int en_storage(const ei_request *,ei_reply *);

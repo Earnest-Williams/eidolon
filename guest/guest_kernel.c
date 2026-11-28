@@ -298,10 +298,16 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
     return rc;
 }
 #endif
+#ifndef EIDOLON_BROKER
 static int console_echo=1;
+#endif
+/* Return cap for overflow (legacy bounded prefix), or cap+1 for an
+   unsupported byte (empty buffer). Both results consume the whole line.
+   Report bad bytes here so every controller and worker input path agrees. */
 static unsigned line(char *b,unsigned cap,int echo,int literal) {
     static int skip_lf;
-    unsigned n=0; int long_line=0;
+    unsigned n=0, unsupported=256;
+    int long_line=0;
     while(1) {
         if(!(x86_in8(0x3fd)&1)) { __asm__ volatile("pause"); continue; }
         unsigned c=x86_in8(0x3f8);
@@ -309,8 +315,16 @@ static unsigned line(char *b,unsigned cap,int echo,int literal) {
         if(c=='\r' || c=='\n') {
             skip_lf=c=='\r';
             if(echo) serial_write("\n");
+            if(unsupported!=256) {
+                b[0]=0;
+                serial_write("input rejected: unsupported byte 0x");
+                serial_hex_width(unsupported,2);
+                serial_write(" (printable ASCII only)\n");
+                return GU_LINE_REJECTED(cap);
+            }
             b[n]=0; return long_line?cap:n;
         }
+        if(unsupported!=256) continue;
         if(!literal && (c==8 || c==127)) {
             if(n && !long_line) {
                 --n;
@@ -318,19 +332,18 @@ static unsigned line(char *b,unsigned cap,int echo,int literal) {
             }
             continue;
         }
-        if(c=='\t' || (c>=32 && c<127)) {
-            /* Once overflowed, drain to the delimiter without changing the command. */
-            if(long_line) continue;
-            if(n<cap-1) {
-                b[n++]=(char)c;
-                if(echo) (void)serial_put_checked((uint8_t)(c=='\t'?' ':c));
-            } else {
-                long_line=1;
-                if(echo) (void)serial_put_checked('\a');
-            }
-        } else if(literal) {
+        if(c<32 || c>126) {
+            unsupported=c;
             if(!long_line && echo) (void)serial_put_checked('\a');
+            continue;
+        }
+        if(long_line) continue;
+        if(n<cap-1) {
+            b[n++]=(char)c;
+            if(echo) (void)serial_put_checked((uint8_t)c);
+        } else {
             long_line=1;
+            if(echo) (void)serial_put_checked('\a');
         }
     }
 }
@@ -1278,7 +1291,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
     while(1) {
         char cmd[GU_LINE_BYTES];
         serial_write("eidolon> ");
-        if(line(cmd,sizeof(cmd),console_echo,0)==GU_LINE_BYTES) { serial_write("line too long\n"); continue; }
+        unsigned n=line(cmd,sizeof(cmd),console_echo,0);
+        if(n==GU_LINE_BYTES) { serial_write("line too long\n"); continue; }
+        if(n>=sizeof(cmd)) continue;
 #ifdef EIDOLON_NATIVE_BROKER_FS
         /* Package maintenance is still a controller operation. Fence it
            before touching storage, not around its nested health worker. */

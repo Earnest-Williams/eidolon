@@ -2,6 +2,7 @@
 #include "eid_package_limits.h"
 #endif
 #include "eid_ipc.h"
+#include "../src/efs_service.h"
 #include "lua.h"
 #include "lualib.h"
 #include "luacode.h"
@@ -26,6 +27,9 @@
 #include <unistd.h>
 
 namespace {
+const char* storage_error(int rc) {
+    return rc==ES_PATH?"PATH (invalid path; printable ASCII only)":eid_error(rc);
+}
 constexpr size_t vm_limit=32u<<20, output_limit=64u<<10;
 struct Worker {
     int peer;
@@ -180,7 +184,7 @@ ei_reply call(lua_State* L,const ei_request& q,const char* op) {
         w.stopped=true;
         luaL_error(L,"fs: controller connection lost");
     }
-    if(a.rc) luaL_error(L,"fs.%s: %s",op,eid_error(a.rc));
+    if(a.rc) luaL_error(L,"fs.%s: %s",op,storage_error(a.rc));
     return a;
 }
 int begin(lua_State* L) { ei_request q{}; q.op=EI_BEGIN; call(L,q,"begin"); return 0; }
@@ -360,7 +364,8 @@ int repl(lua_State* L) {
         const auto n=guest_call(GU_LINE);
         w.output=0; w.timedout=false;
         if(n>=GU_LINE_BYTES) {
-            std::puts("line too long"); length=0; failed=true; continue;
+            if(n==GU_LINE_BYTES) std::puts("line too long");
+            length=0; failed=true; continue;
         }
         const char* line=reinterpret_cast<const char*>(mailbox->q.bytes);
         if(!std::strcmp(line,":cancel")) { length=0; continue; }
@@ -424,7 +429,8 @@ int run_stored(lua_State* L,const char* path) {
     q.op=EI_PUBLISHED_STAT;
     if(!exchange(w,q,a)) { std::fputs("eid: controller connection lost\n",stderr); return 1; }
     if(a.rc || a.kind!=1 || a.value>EI_SOURCE) {
-        std::fprintf(stderr,"eid: stored script: %s\n",a.rc?eid_error(a.rc):a.kind!=1?"KIND":"LIMIT");
+        const char* reason=a.rc?storage_error(a.rc):a.kind!=1?"KIND":"LIMIT";
+        std::fprintf(stderr,"eid: stored script: %s\n",reason);
         return 1;
     }
     const size_t size=a.value;

@@ -550,7 +550,7 @@ bool paste(const char* path,char (&source)[EI_SOURCE],Input& state) {
         char line[EI_DATA];
         const uint64_t n=en_call(GU_PASTE_LINE,0,0,0);
         if(n>=sizeof(line)) {
-            if(!invalid) say("paste: invalid or overlong line; waiting for :end or :cancel\n");
+            if(n==sizeof(line) && !invalid) say("paste: overlong line; waiting for :end or :cancel\n");
             invalid=true;
             continue;
         }
@@ -690,7 +690,14 @@ extern "C" [[noreturn]] void en_entry() {
         char line[GU_LINE_BYTES];
         int n=en_line(line);
         state=Input{};
-        // A recognized paste always consumes its body, even on refusal.
+        if(n<-1) {
+            // Never interpret the prefix of a rejected header as :paste.
+            // Refuse an incomplete expression rather than compile it with
+            // a line silently omitted.
+            if(length) { say("unfinished expression discarded\n"); length=0; }
+            continue;
+        }
+        // A recognized ASCII paste consumes its body even on overflow.
         // Passing null in a continuation leaves the pending source untouched.
         if(const char* path=paste_path(line)) {
             (void)paste(length?nullptr:n<0?"":path,pending,state);

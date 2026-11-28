@@ -7,10 +7,12 @@ serial input by default. Backspace and Delete erase one accepted column,
 and Enter emits one CRLF for CR, LF, or CRLF input. Terminal-emulator local
 echo should be off. At the controller, `echo off` disables guest echo
 for the current boot and `echo on` restores it. This is not a password
-mode; boot diagnostics and program output are unaffected. The legacy
-standalone broker line interface is unchanged. Ordinary commands still
-have a 255-byte limit; excess input is rejected, not truncated. There is
-no cursor movement, history, UTF-8 editing, or bracketed paste yet.
+mode; boot diagnostics and program output are unaffected. The standalone
+broker uses the same validation. Ordinary commands still have a 255-byte
+limit; excess input is refused, not truncated. ESC, tabs, other unsupported
+controls and high bytes reject the entire line and are reported as hex.
+CR/LF still ends a line, and backspace and DEL still edit command lines.
+There is no cursor movement, history, UTF-8 editing, or bracketed paste yet.
 
 To enter a larger program on the serial console:
 
@@ -26,15 +28,18 @@ eidolon> eid
 luau> :run game.luau
 ```
 
-`:paste` accepts ASCII printable bytes and tabs, normalizes line endings
-to LF, and appends a final LF for each accepted line. Tabs display as one
-space when echoed, but are stored as tabs. A source line may be up to
+`:paste` accepts printable ASCII only, normalizes line endings to LF,
+and appends a final LF for each accepted line. A source line may be up to
 4095 bytes and the normalized source may be up to 64 KiB. A source line
 starting with two colons is unescaped by removing one colon, so
 `::end` and `::cancel` store literal `:end` and `:cancel`.
 `:cancel` drops the current input buffer. Invalid or excessive input is
 drained through `:end` or `:cancel` and creates no draft, even when the
-paste header has a missing or overlong destination. At the multiline
+ASCII paste header has a missing or overlong destination. A header containing
+an unsupported byte is rejected as an entire command and does not enter
+paste mode. Once in paste mode, a rejected line cannot act as a terminator;
+a later valid `:end` refuses staging, and a valid `:cancel` still cancels.
+At the multiline
 `...>` prompt, it also discards the paste and preserves the unfinished
 expression. The input is not evaluated
 during paste: it is staged through the normal scoped filesystem, sent

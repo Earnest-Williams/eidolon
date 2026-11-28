@@ -122,6 +122,8 @@ def profile(args, code, variables, logical):
         image.write_bytes(original)
         with boot(args,code,variables,root/"live",image,logical,f"{logical}-live") as s:
             s.command("eid",WORK,b"eid C worker")
+            rejected=s.command("read h\u00e9ello",WORK,b"input rejected: unsupported byte 0xc3")
+            require(b"seed\r\n" not in rejected,"C worker acted on rejected input")
             s.command("cpl",WORK,b"cpl 3")
             s.command("read hello",WORK,b"seed\r\n")
             s.command("read /system/keep",WORK,b"storage error 11")

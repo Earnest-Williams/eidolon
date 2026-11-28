@@ -30,7 +30,7 @@ int en_line(char out[GU_LINE_BYTES]) {
         out[GU_LINE_BYTES-1]=0;
         return -1;
     }
-    if(n>GU_LINE_BYTES) { out[0]=0; return -1; }
+    if(n>GU_LINE_BYTES) { out[0]=0; return -2; }
     for(unsigned i=0;i<n;i++) out[i]=(char)mailbox->q.bytes[i];
     out[n]=0;
     return (int)n;
