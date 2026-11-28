@@ -1,27 +1,51 @@
-Eidolon native console and display: focused Q35 verification
-Parent source: eidolon-task2-native-stack-backing.zip
-SHA-256: 90d5e15c632f484685acd21edc3017b53a085c675494d6c8bc01c3d571142087
-QEMU machine: pc-q35-7.2; TCG; Debian OVMF 4 MiB
+Eidolon native console and display: focused verification
+Tested source commit: 52953ece534af1cb74b5bfc63a43346b5daebd19
+Tested source tree: d34c821e5e7ddcb6dc4d93b82b9d040e6d2681b3
+The later evidence-only commit does not change the tested source.
+Machine: pc-q35-7.2, TCG, Debian OVMF 4 MiB
+QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
 
-make -j12 MACHINE=pc-q35-7.2 check-display-probe check-guest-native-console check-guest-native-source check-guest-native-promotion
+make -j12 MACHINE=pc-q35-7.2 check-guest-native-console check-display-probe check-eid
+check-guest-worker check-guest-broker check-guest-broker-files check-guest-broker-multi
+check-guest-native-abi check-guest-luau check-guest-native-luau check-guest-native-source
+check-guest-native-promotion check-release-gate-host
 Exit: 0
-Q35 display: 1280x800, independent screenshot pixels confirm post-EBS board PASS
-Q35 display: absent VGA falls back to normal serial/PCI boot PASS
-Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
-Native console 4096: exact echo/edit, overflow refusal, silent mode, paste/cancel, 5164 bytes persisted and executed after cold boot PASS
-Native console 512: exact echo/edit, overflow refusal, silent mode, paste/cancel, 5164 bytes persisted and executed after cold boot PASS
-Native executable backing 4096: 297 image and 256 stack pages returned in each of 6 lifetimes
-Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
-Native executable backing 512: 297 image and 256 stack pages returned in each of 6 lifetimes
-Q35 native source 512: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
-M94 512: brokered native default, explicit direct fallback, cold return preserves receipt PASS
+Release gate host unit tests: Ran 5 tests in 0.319s (OK)
+Freestanding native ELF: no dynamic interpreter, TLS, unresolved imports or personality reference PASS
+Luau CLI: persisted and ran stored typed source; fresh REPL and independent inspector verified generation 3 PASS
+Luau CLI: typed source, scoped reads, protected APIs, draft-only default, limits and no-write failure paths PASS
 M94 4096: brokered native default, explicit direct fallback, cold return preserves receipt PASS
-Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+M94 512: brokered native default, explicit direct fallback, cold return preserves receipt PASS
+Native Luau artifact: zero unresolved imports, no dynamic loader, no TLS, no Linux syscall instruction or personality PASS
+Native console 4096: UTF-8 highlight/edit, control/escape/tab handling, overflow/byte refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
+Native console 512: UTF-8 highlight/edit, control/escape/tab handling, overflow/byte refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
+Native executable backing 4096: 297 image and 256 stack pages returned in each of 6 lifetimes
+Native executable backing 512: 297 image and 256 stack pages returned in each of 6 lifetimes
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 broker input 4096: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 broker input 512: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 display: 1280x800, physical 0x0000000080000000, UC, independent screenshot pixels confirm post-EBS board PASS
+Q35 display: absent VGA falls back to normal serial/PCI boot PASS
+Q35 multi-client broker 4096: independent request 7, live peer, resident endpoint, leased client and service teardown, restart, cold replay and isolated saturation PASS
+Q35 multi-client broker 512: independent request 7, live peer, resident endpoint, leased client and service teardown, restart, cold replay and isolated saturation PASS
+Q35 native ABI 4096: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native ABI 512: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native Luau 4096: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 4096: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+Q35 native Luau 512: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 512: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
 Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 scoped files 4096: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 scoped files 512: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 storage broker 4096: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 storage broker 512: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
 
-make MACHINE=pc-q35-7.2 check-guest-native-console (final 64 KiB boundary coverage)
-Exit: 0
-Native console 4096: exact echo/edit, overflow refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
-Native console 512: exact echo/edit, overflow refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
-
-Not run: full archive release gate, GitHub Actions, physical systems, or AArch64 console/display.
+The release register parsed and its new native-console and display-probe profiles matched the run above.
+GOP capability experiments: VGA and Bochs with 5120x1440 EDID requests still selected 1280x800.
+With 5 GiB RAM and VGA, the base was still 0x80000000. No actual >4096 mode, above-4-GiB framebuffer or PAT-WC boot was obtained.
+Not run: full archive release gate, hosted CI, AArch64 console/display or physical machines.
