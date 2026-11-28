@@ -1,0 +1,100 @@
+name: CI
+
+# Runs the checked-in release gate against a source archive of the commit
+# under test, one register check per job, plus the base seed and gate unit
+# tests. Tests use QEMU TCG (no KVM) on Debian, matching the recorded
+# evidence toolchain (QEMU 10.0, Debian 4 MiB OVMF, GCC 14).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  MACHINE: pc-q35-7.2
+  DEBIAN_PACKAGES: >-
+    build-essential binutils clang lld make python3 git ca-certificates
+    qemu-system-x86 ovmf liblz4-1
+
+jobs:
+  plan:
+    name: List release checks
+    runs-on: ubuntu-24.04
+    outputs:
+      checks: ${{ steps.list.outputs.checks }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+          import json
+          with open("docs/release-register.json", encoding="utf-8") as f:
+              checks = list(json.load(f)["checks"])
+          print("checks=" + json.dumps(checks))
+          EOF
+
+  base:
+    name: Base seed and gate unit tests
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 60
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $DEBIAN_PACKAGES
+      - uses: actions/checkout@v4
+      - name: Base seed
+        run: make -j4 MACHINE="$MACHINE" check
+      - name: Release gate unit tests
+        run: make check-release-gate-host
+
+  gate:
+    name: Gate ${{ matrix.check }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    # The gate allows 15 minutes per check; leave room for setup and build.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.plan.outputs.checks) }}
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $DEBIAN_PACKAGES
+      - uses: actions/checkout@v4
+      - name: Archive the commit under test
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # The gate rejects dotfiles and requires a single eidolon-os/ root.
+          git archive --format=zip --prefix=eidolon-os/ \
+            -o "$RUNNER_TEMP/eidolon-os.zip" HEAD -- . ':(exclude,glob).*'
+          sha256sum "$RUNNER_TEMP/eidolon-os.zip"
+      - name: Run ${{ matrix.check }}
+        run: |
+          mkdir -p gate-report
+          python3 tools/release_gate.py \
+            --archive "$RUNNER_TEMP/eidolon-os.zip" \
+            --report "$GITHUB_WORKSPACE/gate-report/${{ matrix.check }}.json" \
+            --scope mapped --jobs 4 --machine "$MACHINE" \
+            --only "${{ matrix.check }}"
+      - name: Upload report and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-${{ matrix.check }}
+          # Workspace-relative: runner.temp is a host path inside containers.
+          path: gate-report
+          if-no-files-found: ignore
+          retention-days: 14

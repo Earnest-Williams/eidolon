@@ -85,6 +85,23 @@ def matrix(raw):
     return doc
 
 
+def select(doc: dict[str, object], only: list[str] | None) -> list[str]:
+    """Return check identities to run, in register order.
+
+    A subset is for sharding one gate run across machines. It never yields a
+    full verdict: claims that rely on an unselected check are reported as
+    not run rather than passed.
+    """
+    checks: dict[str, object] = doc["checks"]  # type: ignore[assignment]
+    if not only:
+        return list(checks)
+    unknown: list[str] = sorted(set(only) - checks.keys())
+    if unknown:
+        raise ValueError(f"unknown release check(s): {', '.join(unknown)}")
+    wanted: set[str] = set(only)
+    return [ident for ident in checks if ident in wanted]
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--archive",type=Path,required=True)
@@ -92,17 +109,24 @@ def main():
     p.add_argument("--scope",choices=("full","mapped"),default="full")
     p.add_argument("--jobs",type=int,default=4,choices=range(1,33),metavar="1..32")
     p.add_argument("--machine",default="pc-q35-7.2")
+    p.add_argument("--only",action="append",metavar="CHECK",
+                   help="run only this register check (repeatable); requires --scope mapped")
     a=p.parse_args()
+    if a.only and a.scope=="full":
+        p.error("--only runs a subset and cannot give a full verdict; use --scope mapped")
     archive=a.archive.resolve(strict=True)
     report=a.report.resolve()
     if archive==report:
         p.error("archive and report must be different files")
     local=(Path(__file__).resolve().parents[1]/REGISTER).read_bytes()
     doc=matrix(local)
+    selected=select(doc,a.only)
     blob=archive.read_bytes()
     record={"archive":archive.name,"sha256":hashlib.sha256(blob).hexdigest(),
             "register_sha256":hashlib.sha256(local).hexdigest(),"machine":a.machine,
             "scope":a.scope,"checks":{}}
+    if a.only:
+        record["only"]=selected
     logdir=report.parent/(report.name+".logs")
     logdir.mkdir(parents=True,exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="eidolon-release-") as temp:
@@ -125,7 +149,8 @@ def main():
         record["toolchain"]=toolchain
         base=["make","--no-print-directory",f"-j{a.jobs}",f"OUT={build}",f"MACHINE={a.machine}",
               f"LUAU_DIR={build}/luau-0.748"]
-        for ident,suite in doc["checks"].items():
+        for ident in selected:
+            suite=doc["checks"][ident]
             argv=base+[suite["target"]]
             with (logdir/f"{ident}.txt").open("w+",encoding="utf-8") as f:
                 with subprocess.Popen(argv,cwd=root,env=env,stdout=f,stderr=subprocess.STDOUT,
@@ -145,8 +170,10 @@ def main():
     record["claims"]={}
     for ident,claim in doc["claims"].items():
         checks=claim.get("checks",[])
-        if any(not record["checks"][x]["passed"] for x in checks):
+        if any(x in record["checks"] and not record["checks"][x]["passed"] for x in checks):
             result="fail"
+        elif any(x not in record["checks"] for x in checks):
+            result="not-run"
         elif claim.get("gap"):
             result="gap"
         else:
@@ -154,7 +181,8 @@ def main():
         record["claims"][ident]={**claim,"result":result}
     failed=any(not value["passed"] for value in record["checks"].values())
     gaps=[x for x,v in record["claims"].items() if v["result"]=="gap"]
-    record["result"]="FAIL" if failed else "INCOMPLETE" if gaps else "PASS"
+    record["result"]=("FAIL" if failed else "PARTIAL" if a.only
+                      else "INCOMPLETE" if gaps else "PASS")
     report.write_text(json.dumps(record,indent=2)+"\n")
     print(f"{record['result']} release gate: {len(gaps)} uncovered claims; {record['sha256']}",flush=True)
     return int(failed or bool(gaps and a.scope=="full"))

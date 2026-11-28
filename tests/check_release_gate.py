@@ -8,7 +8,7 @@ import unittest
 from zipfile import ZipFile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
-from release_gate import extract, validate
+from release_gate import extract, select, validate
 
 
 class Gate(unittest.TestCase):
@@ -47,6 +47,13 @@ class Gate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extract(path,root/"rejected")
             self.assertFalse((root/"rejected"/"escape").exists())
+
+    def test_select_subset_in_register_order(self):
+        doc={"checks":{"a":{},"b":{},"c":{}}}
+        self.assertEqual(select(doc,None),["a","b","c"])
+        self.assertEqual(select(doc,["c","a","c"]),["a","c"])
+        with self.assertRaises(ValueError):
+            select(doc,["a","missing"])
 
 
 if __name__=="__main__":
