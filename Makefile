@@ -660,6 +660,22 @@ $(M55_LUAU)/.pinned: vendor/luau-0.748.tar.gz vendor/SHA256SUMS
 	mkdir -p "$(OUT)"
 	tar -xf "$<" -C "$(OUT)"
 	touch "$@"
+# The host shell (and through it the compatibility guest) reads LUAU_DIR.
+# Unpack the pinned archive on demand rather than relying on an earlier target
+# having done so, so each check builds the same way alone or in any order.
+# When LUAU_DIR is this build's own pinned tree, reuse that single extraction.
+# Otherwise fill a missing LUAU_DIR from the same verified archive, as
+# docs/eidolon-shell-m38.md describes. An existing tree is never touched.
+LUAU_SOURCE = $(LUAU_DIR)/VM/include/lua.h
+ifeq ($(abspath $(LUAU_DIR)),$(abspath $(M55_LUAU)))
+$(LUAU_SOURCE): | $(M55_LUAU)/.pinned
+else
+$(LUAU_SOURCE): | vendor/luau-0.748.tar.gz vendor/SHA256SUMS
+	@sha256sum --check vendor/SHA256SUMS
+	mkdir -p "$(LUAU_DIR)"
+	tar -xf vendor/luau-0.748.tar.gz --strip-components=1 -C "$(LUAU_DIR)"
+endif
+$(OUT)/host/eid-luau.o: | $(LUAU_SOURCE)
 $(OUT)/guest/native-vm.a: tools/build_native_luau_vm.py $(M55_LUAU)/.pinned
 	$(PYTHON) "$<" --cxx "$(HOST_CXX)" --source "$(M55_LUAU)" --output "$@"
 M55_HOST_LIBS = $(foreach part,compiler ast bytecode common,$(M55_LUAU)/build/release/libluau$(part).a)
