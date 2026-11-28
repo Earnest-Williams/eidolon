@@ -1,7 +1,7 @@
 Eidolon native console and display: focused verification
-Tested source commit: d7f13d858408193d0ae5f9689ca617110003d37a
-Tested source tree: a861884e28ca87e5ea11e3427bf8740645e11b2a
-The later evidence-only commit does not change the tested source.
+Tested source commit: 57c7e6550e24d6b3d9a171736b1c1721e36d9c78
+Tested source tree: e9aef555c62cce320d4775295c66b5b16408f391
+The later documentation and evidence commit does not change the tested code.
 Machine: pc-q35-7.2, TCG, Debian OVMF 4 MiB
 QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
 
@@ -10,7 +10,7 @@ check-guest-worker check-guest-broker check-guest-broker-files check-guest-broke
 check-guest-native-abi check-guest-luau check-guest-native-luau check-guest-native-source
 check-guest-native-promotion check-release-gate-host
 Exit: 0
-Release gate host unit tests: Ran 5 tests in 0.114s (OK)
+Release gate host unit tests: Ran 5 tests in 0.165s (OK)
 Freestanding native ELF: no dynamic interpreter, TLS, unresolved imports or personality reference PASS
 M94 4096: brokered native default, explicit direct fallback, cold return preserves receipt PASS
 M94 512: brokered native default, explicit direct fallback, cold return preserves receipt PASS
@@ -46,10 +46,20 @@ Q35 storage broker 512: surviving client, revoked handles, both crash windows, f
 Additional console checks on both sector sizes: 40 ms split arrow bytes,
 bare ESC followed by typing after 180 ms, and highlighted hex plus whole-character
 DEL for bidi, zero-width, nonspacing, variation-selector, C1 and tag characters.
+Interactive overflow on both sector sizes: repeated Enter refuses the prefix,
+extra bytes are counted, Ctrl-U clears without dispatch, and DEL allows the
+corrected displayed line to run.
 Bottom-of-screen wrapped-line redraw is a documented visual limitation.
 
 Earlier Q35 GOP capability experiments on the same display implementation:
 VGA and Bochs with 5120x1440 EDID requests still selected 1280x800.
 With 5 GiB RAM and VGA, the base was still 0x80000000.
-Not verified: actual >4096 mode, above-4-GiB framebuffer, effective hardware WC,
+Supplemental large-mode experiment (test-only build of the same display code):
+Q35/OVMF with -device bochs-display,vgamem=128M exposed 7680x4320 via
+GOP QueryMode. Selecting it via GOP SetMode before the existing capture
+returned EFI_SUCCESS. At 0x80000000, the unmodified post-EBS mapping
+and drawing path used UC- PAT; QMP confirmed a 7680x4320 screenshot and
+verified the board pixels and the bottom-right pixel. The ordinary
+checkpoint build still uses the firmware-selected mode.
+Not verified: above-4-GiB framebuffer, effective hardware WC,
 full archive release gate, hosted CI, AArch64 console/display or physical machines.

@@ -111,12 +111,13 @@ a cold boot. The display suite waits for QEMU to complete the screenshot,
 checks actual pixels, and also checks headless serial/PCI fallback.
 Both targets are registered in the release gate.
 
-On Q35/OVMF, the validated framebuffer was 1280×800 at physical
-`0x80000000`, selecting UC− in PAT (effective memory type depends on MTRRs). Standard VGA and Bochs, even when configured
-with 5120×1440 EDID dimensions, exposed the 1280×800 active GOP mode;
-the VGA run with 5 GiB RAM still placed it below 4 GiB. Actual modes
-over 4096 pixels and scanout above 4 GiB remain untested, as do a PAT-WC
-boot and physical machines. See [verification](../evidence/native-console-display/verification.txt)
+The ordinary Q35/OVMF run selected 1280×800 at physical `0x80000000`
+with UC− in PAT. A separate test-only build used Bochs with 128 MiB
+VRAM and explicitly selected OVMF's 7680×4320 GOP mode before capture.
+The same post-boot drawing path passed pixel checks at that resolution,
+including the bottom-right pixel. The ordinary build does not change
+the active firmware mode. Scanout above 4 GiB, effective hardware WC,
+and physical machines remain untested. See [verification](../evidence/native-console-display/verification.txt)
 for the exact revision and suite results.
 
 ## Next
