@@ -384,11 +384,11 @@ static int version_metadata(efs *fs,const struct catalog *c,const char *name,con
    are not installed versions. The caller controls whether to stop early. */
 static int next_version(efs *fs,const struct catalog *c,unsigned *cursor,
                         struct manifest *m,pkg_report *out,int *found) {
-    const efs_item *item;
+    efs_entry_info item;
     *found=0;
-    while((item=efs_entry(fs,0,(*cursor)++))) {
-        const char *s=item->path;
-        if(item->kind!=EFS_FILE || len(s)<5 || !same(s,"/pkg/",5)) continue;
+    while(efs_entry(fs,0,(*cursor)++,&item)) {
+        const char *s=item.path;
+        if(item.kind!=EFS_FILE || len(s)<5 || !same(s,"/pkg/",5)) continue;
         char n[PK_LABEL+1],v[PK_LABEL+1];
         unsigned j=0; s+=5;
         while(*s && *s!='/' && j<PK_LABEL) n[j++]=*s++;

@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Check the independent inspector against the C namespace fixture image."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import sys
+
+from inspect_efs import evaluate, export
+
+
+def main():
+    image = Path(sys.argv[1])
+    with image.open("rb") as f, TemporaryDirectory(prefix="eidolon-namespace-") as tmp:
+        report = evaluate(f)
+        assert report["selected"] == 5 and not report["pin_quarantine"]
+        banks = {b["generation"]: b for b in report["banks"] if b["valid"]}
+        pins = {p["generation"]: p for p in report["pins"] if p["valid"]}
+        assert set(banks) == {4, 5} and set(pins) == {2, 3}
+        prior, pinned = banks[4], pins[3]
+        assert not pins[2].get("namespace") and "object_id" not in pins[2]["files"]["/work/data"]
+        assert all(b["namespace"] for b in (prior, banks[5], pinned))
+        for tree in (prior, pinned):
+            a, b = (tree["files"][f"/moved/{x}"] for x in ("alias", "renamed"))
+            assert a == b and a["parent_id"] == tree["files"]["/moved"]["object_id"]
+            assert len(tree["allocated"]) == a["extent_count"] == 1
+        identity = pinned["files"]["/moved/alias"]["object_id"]
+        latest = banks[5]["files"]["/moved/alias"]
+        assert prior["files"]["/moved/alias"]["object_id"] == identity
+        assert latest["object_id"] > identity and latest["size"] == 0
+        for tree, path, expected in (
+            (pins[2], "/work/data", b"original"),
+            (pinned, "/moved/alias", b"updated!"),
+            (prior, "/moved/renamed", b"stream!"),
+        ):
+            output = Path(tmp) / f"generation-{tree['generation']}"
+            export(f, tree["files"][path], output)
+            assert output.read_bytes() == expected
+    print("EFS namespace inspector: independent aliases, shared extents, old and new pins, cold export PASS")
+
+
+if __name__ == "__main__":
+    main()
