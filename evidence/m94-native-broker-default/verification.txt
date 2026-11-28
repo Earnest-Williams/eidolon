@@ -1,0 +1,7 @@
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+M94 4096: brokered native default, explicit direct fallback, cold return preserves receipt PASS
+M94 512: brokered native default, explicit direct fallback, cold return preserves receipt PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS

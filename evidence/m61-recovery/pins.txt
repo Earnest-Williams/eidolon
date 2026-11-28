@@ -1,0 +1,2 @@
+EFS pins: 4 versions retained across 70 later commits, 24 pin crash cases, live service reader, mirror recovery/quarantine PASS
+EFS recycle: 42 retirement/publication cuts, protected roots, physical reuse, remount/retry, I/O quarantine PASS

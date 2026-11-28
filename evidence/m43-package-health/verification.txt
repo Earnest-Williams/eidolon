@@ -1,0 +1,28 @@
+EidolonOS M43: checked package activation
+2026-11-26 | pc-q35-7.2 | QEMU TCG + OVMF | emulation only
+
+$ make -j8 OUT=build-m43 check-guest-package-health check-guest-packages check-guest-luau check-guest-worker check-eid check-efs-host check-efs-worker
+EFS worker: separate process, scoped IPC, denied publication, killed staging, cold reopen, pinned versions PASS
+Luau CLI: typed source, scoped reads, protected APIs, draft-only default, limits and no-write failure paths PASS
+Luau CLI: persisted and ran stored typed source; fresh REPL and independent inspector verified generation 3 PASS
+Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+Q35 native Luau 4096: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 512: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 packages 512: guest staging, verified atomic install, catalog-only require, rollback and cold recovery PASS
+Q35 packages 4096: guest staging, verified atomic install, catalog-only require, rollback and cold recovery PASS
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+
+$ make -j8 OUT=build-m43-cut GUEST_PKG_TEST=1 check-guest-package-health check-guest-packages
+Q35 packages 4096: guest staging, verified atomic install, catalog-only require, rollback and cold recovery, process killed before publication PASS
+Q35 packages 512: guest staging, verified atomic install, catalog-only require, rollback and cold recovery, process killed before publication PASS
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery, killed after check before publication PASS
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery, killed after check before publication PASS
+
+Reference build artifact hashes; not claimed identical across native host toolchains:
+b25da451ff14fa9631d3ad1a4f3aa65662bb8af1cb446ee76c77f55c88eb52a9  build-m43/guest/luau.elf
+184216d2f8f64f6e8e20e90ddb9515512ac27346a989f5f1ddd17043931f58e3  build-m43/guest-luau/BOOTX64.EFI
+7d4b88f6307c671db62d49af1cbf4c7d3e76a20f1db7b49d798fb3617b95238c  build-m43-cut/guest-luau/BOOTX64.EFI

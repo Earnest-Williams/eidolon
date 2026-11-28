@@ -1,0 +1,20 @@
+M38 verification
+
+make -j8 OUT=build-m38 check-eid-qemu check-efs-host check-efs-worker
+exit: 0
+EFS worker: separate process, scoped IPC, denied publication, killed staging, cold reopen, pinned versions PASS
+Luau CLI: typed source, scoped reads, protected APIs, draft-only default, limits and no-write failure paths PASS
+Luau CLI: persisted and ran stored typed source; fresh REPL and independent inspector verified generation 3 PASS
+QEMU: native NVMe cold mount (512-byte sectors), exact script and result, zero writes PASS
+QEMU: native NVMe cold mount (4096-byte sectors), exact script and result, zero writes PASS
+EFS fragmentation: 300 persisted extents in one file; all 300 pages verified
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS resources: mount=618496 bytes; dirty descriptors=5120, page arena=262144 bytes
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+
+Release binary public CLI smoke/regression:
+Luau CLI: typed source, scoped reads, protected APIs, draft-only default, limits and no-write failure paths PASS
+Luau CLI: persisted and ran stored typed source; fresh REPL and independent inspector verified generation 3 PASS
+810b13d1480a7a2efa66fe356d7e551d2ba3548823a69a4df5a6597f2beb35e5  vendor/luau-0.748.tar.gz
+e3a38cb488b07622d41fa7bf4d1c8e08c0df6331a9a175aef1c8d7cbabc2d151  build-m38/release/eid
+b4e63e4d6f17d1bb6eb1c08b5e3855da97857d181da47220fcac49a74076822e  build-m38/efs-shell-read/BOOTX64.EFI

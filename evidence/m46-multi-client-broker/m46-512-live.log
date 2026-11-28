@@ -1,0 +1,75 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+
+EIDOLON_KERNEL_OK post-exit-boot-services attempts=0000000000000001 descriptors=000000000000007c conventional_pages=000000000001d2fd
+EIDOLON_CPU_PROFILE max_basic=0000000d xsave=1 avx=1 avx2=1 xcr0_supported_low=00000007 aes=1
+EIDOLON_TUNE_CPU 756e654749656e696c65746e000306c4f6f83203078bfbfd000003a90000000000000000
+EIDOLON_PCI_FUNCTION bdf=00:00.0 vendor=8086 device=29c0 revision=00 class=0600
+EIDOLON_PCI_FUNCTION bdf=00:06.0 vendor=1b36 device=0010 revision=02 class=0108
+EIDOLON_PCI_FUNCTION bdf=00:1f.0 vendor=8086 device=2918 revision=02 class=0601
+EIDOLON_PCI_FUNCTION bdf=00:1f.2 vendor=8086 device=2922 revision=02 class=0106
+EIDOLON_PCI_FUNCTION bdf=00:1f.3 vendor=8086 device=2930 revision=02 class=0c05
+EIDOLON_CELL_NONE
+EIDOLON_BUILD_PLAN {"cells":["kernel-core-x64-v1","pci-mech1-discovery-v1","seed-uefi-x64-v1"],"profile":"q35-x86_64-v1","schema":1}
+EIDOLON_PCI_DONE functions=0005 selected=0000
+EIDOLON_FS_NVME ns=00000007 sector=0200
+EIDOLON_BROKER_CLIENT A namespace=0000000000000001
+EIDOLON_BROKER_CLIENT B namespace=0000000000000001
+EIDOLON_GUEST_READY x64 multi-client file broker
+EIDOLON_BROKER_BASELINE image=01 epoch=0001
+EIDOLON_BROKER_CLIENT ring3
+[A] broker> ok 1
+[A] broker> EIDOLON_BROKER_SELECTED B
+EIDOLON_BROKER_CLIENT ring3
+[B] broker> ok 2
+[B] broker> selected 1
+[B] broker> stale 0
+[B] broker> selected 2
+[B] broker> ok 2 423a
+[B] broker> refused 0
+[B] broker> refused 0
+[B] broker> EIDOLON_BROKER_SELECTED A
+[A] broker> selected 2
+[A] broker> stale 0
+[A] broker> selected 1
+[A] broker> EIDOLON_BROKER_COMMITTED_REPLY_LOST
+EIDOLON_BROKER_STOP vector=06
+EIDOLON_BROKER_SWITCH image=01 epoch=0002
+retry 0
+[A] broker> EIDOLON_BROKER_SELECTED B
+[B] broker> client step 5 handle 2
+[B] broker> stale 0
+[B] broker> absent 0
+[B] broker> ok 3
+[B] broker> ok 6
+[B] broker> ok 6
+[B] broker> EIDOLON_BROKER_SELECTED A
+[A] broker> client step 3 handle 1
+[A] broker> ok 7
+[A] broker> ok 4
+[A] broker> ok 7
+[A] broker> conflict 0
+[A] broker> EIDOLON_BROKER_CLIENT_STOP A
+[A] broker> EIDOLON_BROKER_SELECTED B
+[B] broker> ok 6 423a62657461
+[B] broker> EIDOLON_BROKER_SELECTED A
+[A] broker> EIDOLON_BROKER_CLIENT A namespace=0000000000000001
+EIDOLON_BROKER_CLIENT ring3
+[A] broker> client step 0 handle 0
+[A] broker> ok 7
+[A] broker> selected 4
+[A] broker> stale 0
+[A] broker> EIDOLON_BROKER_CLIENT A namespace=0000000000000002
+EIDOLON_BROKER_CLIENT ring3
+[A] broker> absent 0
+[A] broker> ok 5
+[A] broker> ok 12
+[A] broker> EIDOLON_BROKER_REJECT kept image=01 epoch=0002
+[A] broker> ok 12
+[A] broker> EIDOLON_BROKER_SWITCH image=02 epoch=0003
+[A] broker> stale 0
+[A] broker> EIDOLON_BROKER_SELECTED B
+[B] broker> ok 6
+[B] broker> ok 6
+[B] broker> ok 6 423a62657461
+[B] broker> EIDOLON_BROKER_DONE

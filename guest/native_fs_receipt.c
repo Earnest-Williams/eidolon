@@ -1,0 +1,89 @@
+#include "native_fs_receipt.h"
+#include "../src/hash.h"
+
+enum { HEADER=8, RECORD=48, CAPACITY=64 };
+#define RECEIPTS "/system/native-fs-receipts"
+static const uint8_t tag[HEADER]={'E','I','D','N','F','S','1',0};
+/* Resident-only, one sequential controller. Not exposed as a worker path. */
+static uint8_t table[HEADER+CAPACITY*RECORD];
+static size_t used;
+
+static void copy(void *dst,const void *src,size_t n) {
+    volatile uint8_t *d=dst; const uint8_t *s=src;
+    for(size_t i=0;i<n;i++) d[i]=s[i];
+}
+static int equal(const uint8_t *a,const uint8_t *b,size_t n) {
+    for(size_t i=0;i<n;i++) if(a[i]!=b[i]) return 0;
+    return 1;
+}
+static uint64_t get(const uint8_t *p) {
+    uint64_t n=0;
+    for(unsigned i=0;i<8;i++) n|=(uint64_t)p[i]<<(8*i);
+    return n;
+}
+static void put(uint8_t *p,uint64_t n) {
+    for(unsigned i=0;i<8;i++) p[i]=(uint8_t)(n>>(8*i));
+}
+void nf_digest(uint8_t digest[32],const ei_request *q) {
+    /* Hash the ordered mutations, not compiler padding or unused request data. */
+    static uint8_t record[8+32+24+EI_PATH+EI_DATA]; /* one resident dispatcher */
+    copy(record,"NFSREQ01",8); copy(record+8,digest,32);
+    put(record+40,q->op); put(record+48,q->op==EI_WRITE_AT?q->offset:0);
+    unsigned len=0,n=(q->op==EI_WRITE || q->op==EI_WRITE_AT)?q->n:0;
+    while(len<EI_PATH && q->path[len] && (q->op==EI_WRITE || q->op==EI_WRITE_AT || q->op==EI_MKDIR)) ++len;
+    put(record+56,len);
+    copy(record+64,q->path,len);
+    copy(record+64+len,q->bytes,n);
+    tw_hash(record,64+len+n,digest);
+}
+unsigned nf_receipt(efs *fs,uint64_t id,const uint8_t *digest,uint64_t *generation,uint64_t *highest) {
+    *highest=*generation=0; used=0;
+    const uint64_t current=efs_generation(fs);
+    if(!current) return NF_RECEIPT_STORAGE;
+    efs_info info;
+    int rc=efs_stat(fs,0,0,RECEIPTS,&info);
+    if(rc==EFS_MISSING) { copy(table,tag,HEADER); used=HEADER; return NF_RECEIPT_ABSENT; }
+    if(rc || info.kind!=EFS_FILE || info.size<HEADER || info.size>sizeof(table) ||
+       (info.size-HEADER)%RECORD ||
+       efs_read(fs,0,RECEIPTS,0,table,(size_t)info.size,&used) ||
+       used!=info.size || !equal(table,tag,HEADER)) return NF_RECEIPT_STORAGE;
+    size_t found=0;
+    uint64_t prev=0;
+    for(size_t i=HEADER;i<used;i+=RECORD) {
+        uint64_t key=get(table+i), gen=get(table+i+8);
+        if(key<=*highest || gen<=prev || gen>current) return NF_RECEIPT_STORAGE;
+        *highest=key; prev=gen;
+        if(key==id) found=i;
+    }
+    /* The newest retained key is the durable high-water mark. A gap
+       below it is also ineligible, whether or not it ever executed. */
+    if(!found) return id && id<=*highest?NF_RECEIPT_RETIRED:NF_RECEIPT_ABSENT;
+    if(digest && !equal(digest,table+found+16,32)) return NF_RECEIPT_CONFLICT;
+    *generation=get(table+found+8);
+    return NF_RECEIPT_OK;
+}
+unsigned nf_receipt_stage(efs *fs,uint64_t id,const uint8_t digest[32]) {
+    uint64_t gen=0,highest=0;
+    unsigned rc=nf_receipt(fs,id,digest,&gen,&highest);
+    if(rc!=NF_RECEIPT_ABSENT) return rc;
+    if(!id || id<=highest || efs_generation(fs)==UINT64_MAX) return NF_RECEIPT_LIMIT;
+    if(used==sizeof(table)) {
+        /* The forward copy is safe here: destination precedes source.
+           This only modifies staging RAM; the old ledger remains live
+           until the new data and the rotated ledger publish together. */
+        copy(table+HEADER,table+HEADER+RECORD,(CAPACITY-1)*RECORD);
+        used-=RECORD;
+    }
+    if(used>sizeof(table)-RECORD) return NF_RECEIPT_STORAGE;
+    put(table+used,id); put(table+used+8,efs_generation(fs)+1); copy(table+used+16,digest,32);
+    /* This fixed resident-owned path joins the sealed draft atomically.
+       No broader scope is ever passed to the worker or retained on return. */
+    char scope[EFS_PATH];
+    copy(scope,fs->scope,sizeof(scope));
+    fs->scope[0]='/'; fs->scope[1]=0;
+    int err=efs_create(fs,"/system",EFS_DIR);
+    if(!err || err==EFS_EXISTS) err=efs_create(fs,RECEIPTS,EFS_FILE);
+    if(!err || err==EFS_EXISTS) err=efs_replace(fs,RECEIPTS,table,used+RECORD);
+    copy(fs->scope,scope,sizeof(scope));
+    return !err?NF_RECEIPT_OK:err==EFS_LIMIT?NF_RECEIPT_LIMIT:NF_RECEIPT_STORAGE;
+}

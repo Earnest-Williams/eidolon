@@ -1,0 +1,19 @@
+EidolonOS M46: multi-client scoped file broker
+2026-11-26 | pc-q35-7.2 | QEMU TCG + OVMF | emulation only
+
+$ make -j8 OUT=build-m46 check-guest-broker-multi check-guest-broker-files check-guest-broker check-guest-package-health check-efs-host check-efs-worker
+EFS worker: separate process, scoped IPC, denied publication, killed staging, cold reopen, pinned versions PASS
+Q35 storage broker 4096: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 storage broker 512: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 scoped files 512: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 scoped files 4096: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 multi-client broker 4096: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+Q35 multi-client broker 512: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+
+Reference build hashes:
+8bc3f1aec55e07572ea19fdf07db658da248c9bbd106a74b1541dcca5f03c800  build-m46/guest/broker-multi-0.bin
+227a93540264507581b282ab83460f0a93d229a9a6df773b766b8f2b6c654eca  build-m46/guest-broker-multi/BOOTX64.EFI

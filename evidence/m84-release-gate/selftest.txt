@@ -1,0 +1,11 @@
+python3 tests/check_release_gate.py
+test_all_profiles (__main__.Gate.test_all_profiles) ... ok
+test_archive_isolated (__main__.Gate.test_archive_isolated) ... ok
+test_nonzero_even_with_both_markers (__main__.Gate.test_nonzero_even_with_both_markers) ... ok
+test_skip_duplicate_and_zero_exit_failure (__main__.Gate.test_skip_duplicate_and_zero_exit_failure) ... ok
+test_zero_exit_missing (__main__.Gate.test_zero_exit_missing) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.068s
+
+OK

@@ -1,0 +1,15 @@
+Q35 TCG; emulated NVMe 512 and 4096 bytes; no physical tests.
+make -j8 OUT=build-m53 check-guest-package-inspect check-guest-package-deps check-guest-package-modules check-guest-package-objects check-guest-package-health check-guest-packages
+Q35 exact dependencies 4096: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 exact dependencies 512: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package inspection 4096: installed/active views, exact digests, active and retained blockers, cold read, draft preservation, retirement and corrupt catalog refusal PASS
+Q35 package inspection 512: installed/active views, exact digests, active and retained blockers, cold read, draft preservation, retirement and corrupt catalog refusal PASS
+Q35 package modules 4096: nested imports, per-package cache, version switch, cold rollback, cyclic/unlisted/traversal/entry-alias and digest refusal PASS
+Q35 package modules 512: nested imports, per-package cache, version switch, cold rollback, cyclic/unlisted/traversal/entry-alias and digest refusal PASS
+Q35 packages 4096: guest staging, verified atomic install, catalog-only require, rollback and cold recovery PASS
+Q35 packages 512: guest staging, verified atomic install, catalog-only require, rollback and cold recovery PASS
+Q35 raw package objects 4096: one shared payload, cold boot for both versions, rollback, removal, exact logical exports PASS
+Q35 raw package objects 512: one shared payload, cold boot for both versions, rollback, removal, exact logical exports PASS
+d738d5599b7707aad513208d6de8f4a1eaadbbb7333cc987922c7c288365373e  build-m53/guest-package-recode/BOOTX64.EFI

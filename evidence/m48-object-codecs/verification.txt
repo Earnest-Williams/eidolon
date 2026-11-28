@@ -1,0 +1,22 @@
+EidolonOS M48: isolated bounded codec worker
+2026-11-26 | pc-q35-7.2 | QEMU TCG + OVMF | emulation only
+
+$ make -j8 OUT=build-m48 check-guest-package-codecs check-guest-package-objects check-guest-package-health check-efs-host
+LZ4 block parity: 102 upstream/literal vectors, 0 to 65536 bytes PASS
+Q35 package codecs 512: raw/zero/LZ4, alternate encodings, expansion/length/hash refusal, cold boot PASS
+Q35 package codecs 4096: raw/zero/LZ4, alternate encodings, expansion/length/hash refusal, cold boot PASS
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+Q35 raw package objects 512: one shared payload, cold boot for both versions, rollback, removal, exact logical exports PASS
+Q35 raw package objects 4096: one shared payload, cold boot for both versions, rollback, removal, exact logical exports PASS
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+
+$ make -j8 OUT=build-m48-timer GUEST_PKG_TEST=1 check-guest-package-codecs
+LZ4 block parity: 102 upstream/literal vectors, 0 to 65536 bytes PASS
+Q35 package codecs 512: raw/zero/LZ4, alternate encodings, expansion/length/hash refusal, cold boot, real APIC timeout followed by live retry PASS
+Q35 package codecs 4096: raw/zero/LZ4, alternate encodings, expansion/length/hash refusal, cold boot, real APIC timeout followed by live retry PASS
+
+Reference build hashes:
+63d743085c0773ba40dc3fd2ebe3e2e2850cd11eb220acd2151d049b647991ea  build-m48/guest-package-codecs/BOOTX64.EFI
+51fffff2a5415f39dbdd191647cebe3ec82f0975b6d06af1186210889ae1497f  build-m48-timer/guest-package-codecs/BOOTX64.EFI

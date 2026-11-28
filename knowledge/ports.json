@@ -1,0 +1,160 @@
+{
+  "schema": 1,
+  "targets": [
+    {
+      "id": "q35-x64",
+      "isa": "x86-64",
+      "units": "octet",
+      "boot": "UEFI then ExitBootServices",
+      "proof": "emulator",
+      "recipe": "Makefile",
+      "evidence": "evidence/m21-portable/verification.txt",
+      "services": [
+        "capsule.eid-v1",
+        "arith.u16-wrap",
+        "console.hex16"
+      ],
+      "missing": "",
+      "portable_goal": "portable-x64",
+      "portable_image": "portable-x64/BOOTX64.EFI"
+    },
+    {
+      "id": "fe310",
+      "isa": "RV32IC with optional M",
+      "units": "octet",
+      "boot": "SiFive E reset trampoline to XIP ELF",
+      "proof": "emulator",
+      "recipe": "ports/fe310/target.mk",
+      "evidence": "evidence/m21-portable/verification.txt",
+      "services": [
+        "capsule.eid-v1",
+        "arith.u16-wrap",
+        "console.hex16"
+      ],
+      "missing": "",
+      "portable_goal": "portable-fe310",
+      "portable_image": "portable-fe310/eidolon.elf"
+    },
+    {
+      "id": "esp32c3",
+      "isa": "RV32IC with optional M",
+      "units": "octet",
+      "boot": "Espressif ROM loads SPI image",
+      "proof": "emulator",
+      "recipe": "ports/esp32c3/target.mk",
+      "evidence": "evidence/m15-rv32/verification.txt",
+      "services": [],
+      "missing": "shared RV32 kernel; portable capsule not verified"
+    },
+    {
+      "id": "jh7110",
+      "isa": "RV64 supervisor",
+      "units": "octet",
+      "boot": "OpenSBI and U-Boot booti",
+      "proof": "surrogate",
+      "recipe": "ports/jh7110/target.mk",
+      "evidence": "evidence/m16-riscv/verification.txt",
+      "services": [],
+      "missing": "generic RV64 firmware chain; no portable backend"
+    },
+    {
+      "id": "serv",
+      "isa": "RV32I bit-serial",
+      "units": "octet",
+      "boot": "reset with SRAM preload",
+      "proof": "rtl",
+      "recipe": "ports/serv/target.mk",
+      "evidence": "evidence/m16-riscv/verification.txt",
+      "services": [],
+      "missing": "no portable backend or physical console"
+    },
+    {
+      "id": "rp2040",
+      "isa": "ARMv6-M",
+      "units": "octet",
+      "boot": "B1 ROM watchdog handoff to SRAM",
+      "proof": "emulator",
+      "recipe": "ports/rp2040/start.S",
+      "evidence": "evidence/m12-rp2040/verification.txt",
+      "services": [],
+      "missing": "no portable backend"
+    },
+    {
+      "id": "am3358",
+      "isa": "ARMv7-A",
+      "units": "octet",
+      "boot": "GP MLO handoff to SRAM",
+      "proof": "surrogate",
+      "recipe": "ports/am3358/start.S",
+      "evidence": "evidence/m13-am3358/verification.txt",
+      "services": [],
+      "missing": "Cortex-A8 and MMIO model; no real ROM or portable backend"
+    },
+    {
+      "id": "agb",
+      "isa": "ARMv4T",
+      "units": "octet",
+      "boot": "GBA cartridge header via emulator BIOS substitute",
+      "proof": "emulator",
+      "recipe": "ports/agb/start.S",
+      "evidence": "evidence/m14-agb/verification.txt",
+      "services": [],
+      "missing": "display but no portable backend"
+    },
+    {
+      "id": "vax780",
+      "isa": "VAX",
+      "units": "octet",
+      "boot": "DEC VMB and RP06 boot sectors",
+      "proof": "emulator",
+      "recipe": "ports/vax780/target.mk",
+      "evidence": "evidence/m17-vax780/verification.txt",
+      "services": [],
+      "missing": "no portable backend"
+    },
+    {
+      "id": "i8008",
+      "isa": "Intel 8008",
+      "units": "octet",
+      "boot": "SCELBI monitor LOAD and GO",
+      "proof": "emulator",
+      "recipe": "ports/i8008/target.mk",
+      "evidence": "evidence/m20-eightbit/verification.txt",
+      "services": [],
+      "missing": "no portable backend"
+    },
+    {
+      "id": "z80",
+      "isa": "Zilog Z80",
+      "units": "octet",
+      "boot": "RC2014 ROM reset",
+      "proof": "emulator",
+      "recipe": "ports/z80/target.mk",
+      "evidence": "evidence/m20-eightbit/verification.txt",
+      "services": [],
+      "missing": "no portable backend"
+    },
+    {
+      "id": "b5500",
+      "isa": "Burroughs word-mode stack machine",
+      "units": "word48",
+      "boot": "CARD LOAD SELECT and second binary card",
+      "proof": "emulator",
+      "recipe": "ports/b5500/target.mk",
+      "evidence": "evidence/m18-b5500/verification.txt",
+      "services": [],
+      "missing": "needs explicit non-octet lowering and service mapping"
+    },
+    {
+      "id": "setun",
+      "isa": "Setun-1958 balanced ternary",
+      "units": "trit",
+      "boot": "FT-1 tape, ferrite memory and drum",
+      "proof": "emulator",
+      "recipe": "ports/setun/target.mk",
+      "evidence": "evidence/m19-setun/verification.txt",
+      "services": [],
+      "missing": "needs ternary lowering and typewriter mapping"
+    }
+  ]
+}

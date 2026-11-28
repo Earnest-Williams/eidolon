@@ -1,0 +1,31 @@
+M41 verification, 2026-11-26
+
+make -j8 OUT=build-m41 check-guest-luau check-guest-worker check-eid check-efs-host check-efs-worker
+exit 0
+EFS worker: separate process, scoped IPC, denied publication, killed staging, cold reopen, pinned versions PASS
+Luau CLI: typed source, scoped reads, protected APIs, draft-only default, limits and no-write failure paths PASS
+Luau CLI: persisted and ran stored typed source; fresh REPL and independent inspector verified generation 3 PASS
+Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+EFS fragmentation: 300 persisted extents in one file; all 300 pages verified
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS resources: mount=618496 bytes; dirty descriptors=5120, page arena=262144 bytes
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+Q35 native Luau 4096: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 512: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 512 MiB debug: native Luau and orderly exit PASS
+Q35 3072 MiB 3GiB: native Luau and orderly exit PASS
+
+Same-toolchain byte-identical build; no cross-toolchain claim:
+6c7ee58629e2db3f8725a60ed74128f2088d00f613fa2bb983071e2e1530f1cc  build-m41/guest/luau.elf
+2c27675d4181dc3c87b85a7ed5a208605c292f34cea3e1ad3603dbbdb05081bb  build-m41/guest-luau/BOOTX64.EFI
+
+Toolchain and archive fingerprints:
+g++ (Debian 14.2.0-19) 14.2.0
+ldd (Debian GLIBC 2.41-12+deb13u5) 2.41
+QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+Debian clang version 19.1.7 (3+b1)
+c2cf5fc8524706421ab6d6af3d997e9f898dcb7c0a43e676bcaea3d8cf4e0a14  libc.a
+aef85c72b98fbeb021f6bdd3abb137e62643d7970bd59f84dc1a7c43fa6b9f14  libm.a
+3a7def7eb48c699651c0a301d1f5eb1263bbfd2ec186b152bfbc5debb60ad3d7  libstdc++.a
+4622efa3af50eaea4fbb4bc520ada4c88008c5343e0ad306633821fd2432102d  libgcc_eh.a

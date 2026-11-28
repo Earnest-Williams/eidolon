@@ -1,0 +1,11 @@
+Q35 package modules 512: nested imports, per-package cache, version switch, cold rollback, cyclic/unlisted/traversal/entry-alias digest refusal and repeated failure cleanup PASS
+Q35 package modules 4096: nested imports, per-package cache, version switch, cold rollback, cyclic/unlisted/traversal/entry-alias digest refusal and repeated failure cleanup PASS
+Q35 exact dependencies 512: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 exact dependencies 4096: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS

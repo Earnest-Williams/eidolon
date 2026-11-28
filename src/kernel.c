@@ -1,0 +1,190 @@
+#include "handoff.h"
+#ifdef EIDOLON_FRAME_SEED
+#include "../guest/frame_seed.h"
+#endif
+#include "serial.h"
+#include "cells.h"
+#include "compose.h"
+#include "cpu.h"
+#ifdef EIDOLON_PORTABLE
+void eid_port_x64(void);
+#endif
+#ifdef EIDOLON_TUNE_VARIANT
+void tune_run(void);
+#endif
+#ifdef EIDOLON_DRIVER_LAB
+#include "driver_lab.h"
+#endif
+#include "block.h"
+#if defined(EIDOLON_OBJECT_BOOT) || defined(EIDOLON_NATIVE_FS)
+#include "nvme.h"
+#endif
+#ifdef EIDOLON_TRIAL_SLOT
+#include "trial_wire.h"
+#endif
+
+#ifndef EIDOLON_BLOCK_TEST_MODE
+#define EIDOLON_BLOCK_TEST_MODE 0
+#endif
+
+static uint64_t read_le(const uint8_t *bytes, unsigned length) {
+    uint64_t value = 0;
+    for (unsigned i = 0; i < length; ++i)
+        value |= (uint64_t)bytes[i] << (i * 8);
+    return value;
+}
+
+typedef struct {
+    unsigned functions, selected;
+    compose_plan plan;
+#if EIDOLON_BLOCK_TEST_MODE
+    unsigned fixture_found,fixture_nvme;
+    pci_function fixture;
+#endif
+} inventory;
+
+static void serial_bdf(pci_address address) {
+    serial_hex_width(address.bus, 2);
+    serial_write(":");
+    serial_hex_width(address.slot, 2);
+    serial_write(".");
+    serial_hex_width(address.function, 1);
+}
+
+static void inspect_function(const pci_function *function, void *context) {
+    inventory *result = context;
+    ++result->functions;
+    serial_write("EIDOLON_PCI_FUNCTION bdf=");
+    serial_bdf(function->address);
+    serial_write(" vendor=");
+    serial_hex_width(function->vendor, 4);
+    serial_write(" device=");
+    serial_hex_width(function->device, 4);
+    serial_write(" revision=");
+    serial_hex_width(function->revision, 2);
+    serial_write(" class=");
+    serial_hex_width(function->class_code, 2);
+    serial_hex_width(function->subclass, 2);
+    serial_write("\n");
+
+#if defined(EIDOLON_OBJECT_BOOT) || defined(EIDOLON_NATIVE_FS)
+    if (function->address.bus==0 && function->address.slot==6 && function->address.function==0 &&
+        function->vendor==0x1b36 && function->device==0x0010 &&
+        (q35_pci_read32(function->address,8)>>8)==0x010802) {
+        result->fixture=*function; result->fixture_found=1; result->fixture_nvme=1;
+    }
+#endif
+    const pci_cell *cell = select_pci_cell(function, q35_pci_read32);
+    if (!cell) return;
+    ++result->selected;
+    compose_note(&result->plan, cell);
+#if EIDOLON_BLOCK_TEST_MODE
+    /* Only the explicit secondary test disk at 00:06.0 is eligible. */
+    if (function->address.bus == 0 && function->address.slot == 6 &&
+        function->address.function == 0) {
+        result->fixture = *function;
+        result->fixture_found = 1;
+    }
+#endif
+    serial_write("EIDOLON_CELL_SELECTED bdf=");
+    serial_bdf(function->address);
+    serial_write(" cell=");
+    serial_write(cell->id);
+    serial_write(" caps=");
+    serial_hex_width(cell->capabilities, 2);
+    serial_write("\n");
+}
+
+_Noreturn void eidolon_kernel_main(const eidolon_handoff *handoff) {
+    serial_init();
+    if (!handoff->memory_map || handoff->descriptor_version != 1) {
+        serial_write("\nEIDOLON_HANDOFF_FAIL memory-map ABI\n");
+        eidolon_park();
+    }
+
+    /* UEFI descriptor version 1, respecting the firmware's descriptor stride. */
+    const uint8_t *map = handoff->memory_map;
+    uint64_t conventional_pages = 0;
+    for (size_t offset = 0; offset < handoff->map_bytes;
+         offset += handoff->descriptor_bytes) {
+        const uint8_t *descriptor = map + offset;
+        if (read_le(descriptor, 4) == 7) { /* EfiConventionalMemory */
+            uint64_t pages = read_le(descriptor + 24, 8);
+            if (pages > UINT64_MAX - conventional_pages) {
+                serial_write("\nEIDOLON_HANDOFF_FAIL memory-map overflow\n");
+                eidolon_park();
+            }
+            conventional_pages += pages;
+        }
+    }
+
+#ifdef EIDOLON_FRAME_SEED
+    if(!frame_seed_init(handoff)) {
+        serial_write("\nEIDOLON_FRAME_FAIL seed backing plan\n");
+        eidolon_park();
+    }
+#endif
+    serial_write("\nEIDOLON_KERNEL_OK post-exit-boot-services attempts=");
+    serial_hex(handoff->exit_attempt);
+    serial_write(" descriptors=");
+    serial_hex(handoff->map_bytes / handoff->descriptor_bytes);
+    serial_write(" conventional_pages=");
+    serial_hex(conventional_pages);
+    serial_write("\n");
+
+#ifdef EIDOLON_TRIAL_SLOT
+    if (handoff->trial && handoff->trial->magic == TW_OPTIONS_MAGIC && handoff->trial->attempt &&
+        handoff->trial->watchdog_mode == TW_WATCHDOG_EARLY_HANG) {
+        serial_write("EIDOLON_WATCHDOG_HANG build=");
+        serial_hex_width(EIDOLON_TRIAL_SLOT + 1, 2);
+        serial_write("\n");
+        eidolon_park();
+    }
+#endif
+#ifdef EIDOLON_PORTABLE
+    eid_port_x64();
+#endif
+    cpu_report();
+    cpu_tuning_identity();
+#ifdef EIDOLON_TUNE_VARIANT
+    tune_run();
+#endif
+#if defined(EIDOLON_CPU_FIXTURE) && !defined(EIDOLON_GENERATIONS)
+    const bool vector_ok = cpu_dispatch_test(EIDOLON_CPU_FIXTURE == 1);
+#ifdef EIDOLON_CATALOG_CANDIDATE
+    if (!vector_ok) {
+        serial_write("EIDOLON_CATALOG_RUNTIME_REFUSE\n");
+        eidolon_park();
+    }
+#else
+    (void)vector_ok;
+#endif
+#endif
+    inventory result = {0};
+    pci_enumerate(q35_pci_read32, inspect_function, &result);
+    if (!result.selected) serial_write("EIDOLON_CELL_NONE\n");
+    compose_emit(&result.plan, serial_write);
+    serial_write("EIDOLON_PCI_DONE functions=");
+    serial_hex_width(result.functions, 4);
+    serial_write(" selected=");
+    serial_hex_width(result.selected, 4);
+    serial_write("\n");
+#if EIDOLON_BLOCK_TEST_MODE
+#if defined(EIDOLON_OBJECT_BOOT) || defined(EIDOLON_NATIVE_FS)
+    if (result.fixture_nvme) nvme_fixture(&result.fixture,handoff->trial);
+    else
+#endif
+    if (result.fixture_found)
+#ifdef EIDOLON_NATIVE_FS
+        serial_write("EIDOLON_BLOCK_FAIL reason=no-nvme-volume\n");
+#else
+        block_fixture_test(&result.fixture, EIDOLON_BLOCK_TEST_MODE, handoff->trial);
+#endif
+    else
+        serial_write("EIDOLON_BLOCK_FAIL reason=no-fixture-device\n");
+#endif
+#ifdef EIDOLON_DRIVER_LAB
+    driver_lab_run();
+#endif
+    eidolon_park();
+}

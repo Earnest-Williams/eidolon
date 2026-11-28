@@ -1,0 +1,706 @@
+// Native ring-3 Luau fixture runner and source shell.
+#include "native_user.h"
+#include "lua.h"
+#include "lualib.h"
+#include <cstdio>
+#include <cstring>
+#include <cstddef>
+#include <new>
+#ifdef EID_NATIVE_SOURCE
+#include "luacode.h"
+#include "../shell/eid_package_limits.h"
+#include <cstdlib>
+#include <exception>
+#endif
+
+extern "C" const char nl_good[], nl_good_end[], nl_fail[], nl_fail_end[], nl_spin[], nl_spin_end[], nl_oom[], nl_oom_end[];
+using initializer=void (*)();
+extern "C" initializer __native_init_start[], __native_init_end[];
+namespace {
+constexpr size_t capacity=GU_NATIVE_VM_BYTES;
+struct alignas(16) Block { Block* prev; Block* next; size_t size; bool free; };
+static Block* first;
+#ifdef EID_NATIVE_SOURCE
+constexpr size_t compiler_capacity=GU_NATIVE_CC_BYTES;
+static Block* compiler_first;
+#endif
+static uint64_t first_tsc;
+
+#ifdef EID_NATIVE_DEMAND
+constexpr size_t granule=64u*1024;
+struct Backing { uintptr_t base; size_t limit,bytes,peak; };
+static Backing vm_pages{GU_ANON_LOW,capacity,0,0},
+               cc_pages{GU_ANON_HIGH,compiler_capacity,0,0};
+static_assert(!(capacity%granule) && !(compiler_capacity%granule) &&
+              !(GU_NATIVE_MAP_BATCH%granule),"mappable prefixes");
+Backing& pages(const Block* head) { return head==first?vm_pages:cc_pages; }
+size_t rounded(size_t n) { return (n+granule-1)&~(granule-1); }
+bool ensure(Backing& p,uintptr_t end) {
+    const size_t need=rounded(end-p.base);
+    if(need>p.limit) return false;
+    size_t at=p.bytes;
+    while(at<need) {
+        size_t n=need-at>GU_NATIVE_MAP_BATCH?GU_NATIVE_MAP_BATCH:need-at;
+        if(!en_map(p.base+at,n)) {
+            if(at>p.bytes && !en_unmap(reinterpret_cast<void*>(p.base+p.bytes),at-p.bytes))
+                en_exit(1);
+            return false;
+        }
+        at+=n;
+        if(at>p.peak) p.peak=at;
+    }
+    p.bytes=at;
+    return true;
+}
+void trim(Backing& p,size_t need) {
+    if(need>=p.bytes) return;
+    if(!en_unmap(reinterpret_cast<void*>(p.base+need),p.bytes-need)) en_exit(1);
+    p.bytes=need;
+}
+void trim_compiler() {
+    const Block* last=compiler_first;
+    while(last->next) last=last->next;
+    uintptr_t end=reinterpret_cast<uintptr_t>(last+1)+(last->free?0:last->size);
+    trim(cc_pages,rounded(end-cc_pages.base));
+}
+#endif
+
+void say(const char* s) {
+    if(!en_write(s,std::strlen(s))) en_exit(1);
+}
+void release(Block* b) {
+    b->free=true;
+    if(b->next && b->next->free) {
+        Block* next=b->next;
+        b->size+=sizeof(Block)+next->size;
+        b->next=next->next;
+        if(b->next) b->next->prev=b;
+    }
+    if(b->prev && b->prev->free) {
+        Block* prev=b->prev;
+        prev->size+=sizeof(Block)+b->size;
+        prev->next=b->next;
+        if(prev->next) prev->next->prev=prev;
+    }
+}
+#ifdef EID_NATIVE_MEMORY
+struct ArenaPeak { size_t live, peak; };
+static ArenaPeak vm_use{}, cc_use{};
+constexpr size_t charge(const Block* b) { return sizeof(Block)+b->size; }
+ArenaPeak& measured(const Block* head) { return head==first?vm_use:cc_use; }
+#endif
+void arena_release(Block* head,Block* b) {
+#ifdef EID_NATIVE_MEMORY
+    measured(head).live-=charge(b);
+#else
+    (void)head;
+#endif
+    release(b);
+}
+void* arena_alloc(Block* head,void* old,size_t oldsize,size_t want) {
+    auto* b=old?static_cast<Block*>(old)-1:nullptr;
+    if(!want) { if(b) arena_release(head,b); return nullptr; }
+    if(want>SIZE_MAX-15) return nullptr;
+    size_t need=(want+15)&~size_t(15);
+    if(b && b->size>=need) return old;
+    for(Block* f=head;f;f=f->next) if(f->free && f->size>=need) {
+        const bool split=f->size-need>=sizeof(Block)+16;
+#ifdef EID_NATIVE_DEMAND
+        // Commit before touching either payload or split header. In-place
+        // realloc already has its old full span backed.
+        const size_t span=split?need+sizeof(Block):f->size;
+        if(!ensure(pages(head),reinterpret_cast<uintptr_t>(f+1)+span)) return nullptr;
+#endif
+        if(split) {
+            auto* right=reinterpret_cast<Block*>(reinterpret_cast<unsigned char*>(f+1)+need);
+            ::new(static_cast<void*>(right)) Block{f,f->next,f->size-need-sizeof(Block),true};
+            if(right->next) right->next->prev=right;
+            f->size=need;
+            f->next=right;
+        }
+        f->free=false;
+#ifdef EID_NATIVE_MEMORY
+        auto& use=measured(head);
+        use.live+=charge(f);
+        if(use.peak<use.live) use.peak=use.live;
+#endif
+        if(b) {
+            const size_t n=oldsize<b->size?oldsize:b->size;
+            std::memcpy(f+1,old,n);
+            arena_release(head,b);
+        }
+        return f+1;
+    }
+    return nullptr;
+}
+#ifdef EID_NATIVE_MEMORY
+// Use a fixed stack buffer and one write per record. Reporting must not
+// allocate in either arena or alter the window's high-water mark.
+void memory_line(const char* arena,const Block* head,const ArenaPeak& use,size_t mapped) {
+    size_t free_bytes=0,largest=0,headers=0,recount=0;
+    for(auto* b=head;b;b=b->next) {
+        headers+=sizeof(Block);
+        if(b->free) {
+            free_bytes+=b->size;
+            if(largest<b->size) largest=b->size;
+        } else recount+=charge(b);
+    }
+    if(recount!=use.live || use.peak<use.live) en_exit(1);
+    char line[200];
+    size_t n=0;
+    auto append=[&](const char* text) { while(*text) line[n++]=*text++; };
+    auto field=[&](const char* label,size_t v) {
+        append(label);
+        char digits[3*sizeof(size_t)];
+        size_t k=0;
+        do { digits[k++]=char('0'+v%10); v/=10; } while(v);
+        while(k) line[n++]=digits[--k];
+    };
+    append("EIDOLON_MEM "); append(arena);
+    field(" mapped=",mapped);
+    field(" live=",use.live);
+    field(" peak=",use.peak);
+    field(" headers=",headers);
+    field(" free=",free_bytes);
+    field(" largest=",largest);
+#ifdef EID_NATIVE_DEMAND
+    field(" backed=",pages(head).bytes);
+    field(" backing_peak=",pages(head).peak);
+#endif
+    line[n++]='\n';
+    if(!en_write(line,n)) en_exit(1);
+}
+void memory_report() {
+    memory_line("compiler",compiler_first,cc_use,compiler_capacity);
+    memory_line("vm",first,vm_use,capacity);
+}
+#endif
+void* allocate(void*,void* old,size_t oldsize,size_t want) {
+    if(want>capacity) return nullptr;
+    return arena_alloc(first,old,oldsize,want);
+}
+#ifndef EID_NATIVE_SOURCE
+bool native_request(unsigned op,const char* path,const char* payload) {
+    ei_request q{};
+    ei_reply r{};
+    q.op=op;
+    const size_t name=std::strlen(path);
+    if(name>=EI_PATH) return false;
+    std::memcpy(q.path,path,name);
+    if(payload) {
+        size_t n=std::strlen(payload);
+        if(n>EI_DATA) return false;
+        q.n=unsigned(n);
+        std::memcpy(q.bytes,payload,n);
+    } else if(op==EI_READ) q.n=EI_DATA;
+    if(!en_storage(&q,&r) || r.rc) return false;
+    return op!=EI_READ || (en_write(r.bytes,r.n) && en_write("\n",1));
+}
+#endif
+void bind(lua_State* L,const char* name,lua_CFunction f) {
+    lua_pushcfunction(L,f,name);
+    lua_pushstring(L,name);
+    lua_call(L,1,0);
+}
+struct Input {
+    unsigned polls=0;
+#ifdef EID_NATIVE_SOURCE
+    size_t output=0;
+    unsigned module_depth=0;
+    bool timed_out=false, output_failed=false, disconnected=false;
+#endif
+};
+Input& input(lua_State* L) { return *static_cast<Input*>(lua_callbacks(L)->userdata); }
+void interrupt(lua_State* L,int gc) {
+    if(gc>=0) return;
+    auto& state=input(L);
+    if((++state.polls&4095u)==0 && en_call(GU_BUDGET,0,0,0)<=GU_SOFT_TICKS) {
+#ifdef EID_NATIVE_SOURCE
+        state.timed_out=true;
+#endif
+        luaL_error(L,"native Luau deadline");
+    }
+}
+void init_vm() {
+    first=reinterpret_cast<Block*>(GU_ANON_LOW);
+    ::new(static_cast<void*>(first)) Block{nullptr,nullptr,capacity-sizeof(Block),true};
+}
+void bind_base(lua_State* L,Input& state) {
+    lua_callbacks(L)->userdata=&state;
+    lua_callbacks(L)->interrupt=interrupt;
+    bind(L,"",luaopen_base);
+    bind(L,"math",luaopen_math);
+    bind(L,"string",luaopen_string);
+    bind(L,"table",luaopen_table);
+}
+#ifndef EID_NATIVE_SOURCE
+int run(const char* start,size_t size,double* out) {
+    init_vm();
+    lua_State* L=lua_newstate(allocate,nullptr);
+    if(!L) return 1;
+    Input state;
+    bind_base(L,state);
+    luaL_sandbox(L);
+    int rc=luau_load(L,"=native",start,size,0);
+    if(!rc) rc=lua_pcall(L,0,1,0);
+    if(rc) {
+        const char* error=lua_tostring(L,-1);
+        say("Luau error: "); say(error?error:"non-string error"); say("\n");
+    } else if(out) {
+        if(lua_type(L,-1)!=LUA_TNUMBER) rc=1;
+        else *out=lua_tonumber(L,-1);
+    } else if(!lua_isnil(L,-1)) {
+        size_t n=0;
+        const char* result=lua_tolstring(L,-1,&n);
+        if(result) {
+            if(n>4096 || !en_write(result,n)) rc=1;
+            else say("\n");
+        }
+    }
+    lua_close(L);
+    return rc;
+}
+int run_fixture(const char* start,const char* end,double* out) {
+    return run(start,size_t(reinterpret_cast<uintptr_t>(end)-reinterpret_cast<uintptr_t>(start)),out);
+}
+#else
+void pathname(lua_State* L,ei_request& q) {
+    size_t n=0;
+    const char* path=luaL_checklstring(L,1,&n);
+    if(!n || n>=sizeof(q.path) || std::memchr(path,0,n)) luaL_error(L,"fs: invalid path");
+    std::memcpy(q.path,path,n);
+}
+uint64_t number(lua_State* L,int index,uint64_t fallback,uint64_t max) {
+    if(lua_isnoneornil(L,index)) return fallback;
+    double n=luaL_checknumber(L,index);
+    if(!(n>=0 && n<=double(max)) || double(uint64_t(n))!=n)
+        luaL_error(L,"fs: expected bounded nonnegative integer");
+    return uint64_t(n);
+}
+int fs_op(lua_State* L,unsigned op) {
+    ei_request q{};
+    ei_reply r{};
+    q.op=op;
+    if(op==EI_WRITE || op==EI_WRITE_AT || op==EI_READ || op==EI_STAT || op==EI_MKDIR)
+        pathname(L,q);
+    if(op==EI_READ || op==EI_WRITE_AT)
+        q.offset=number(L,2,0,uint64_t(UINT32_MAX)*4096);
+    if(op==EI_READ) q.n=unsigned(number(L,3,EI_DATA,EI_DATA));
+    if(op==EI_WRITE || op==EI_WRITE_AT) {
+        size_t n=0;
+        const char* data=luaL_checklstring(L,op==EI_WRITE?2:3,&n);
+        if(n>EI_DATA) luaL_error(L,"fs: write limit");
+        q.n=unsigned(n);
+        std::memcpy(q.bytes,data,n);
+    }
+    if(!en_storage(&q,&r)) {
+        input(L).disconnected=true;
+        luaL_error(L,"fs: controller connection lost");
+    }
+    if(r.rc) luaL_error(L,"fs: request refused (%d)",r.rc);
+    if(op==EI_READ) {
+        lua_pushlstring(L,reinterpret_cast<const char*>(r.bytes),r.n);
+        return 1;
+    }
+    if(op==EI_STAT) {
+        lua_createtable(L,0,2);
+        lua_pushstring(L,r.kind==2?"directory":"file"); lua_setfield(L,-2,"kind");
+        lua_pushnumber(L,double(r.value)); lua_setfield(L,-2,"size");
+        return 1;
+    }
+    if(op==EI_GENERATION) {
+        char value[24];
+        int n=std::snprintf(value,sizeof(value),"%llu",static_cast<unsigned long long>(r.value));
+        if(n<=0 || size_t(n)>=sizeof(value)) luaL_error(L,"fs: generation formatting failed");
+        lua_pushlstring(L,value,size_t(n));
+        return 1;
+    }
+    return 0;
+}
+template<unsigned op> int fs_call(lua_State* L) { return fs_op(L,op); }
+
+template<unsigned op> int journal_call(lua_State* L) {
+    ei_request q{};
+    ei_reply r{};
+    q.op=op;
+    if(op==EI_JOURNAL_OPEN) pathname(L,q);
+    if(op==EI_JOURNAL_READ) {
+        q.offset=(number(L,2,0,uint64_t(UINT32_MAX)*4096)<<16)|number(L,1,0,UINT16_MAX);
+    }
+    if(op==EI_JOURNAL_QUERY || op==EI_JOURNAL_CLOSE) q.offset=number(L,1,0,UINT16_MAX);
+    if(op==EI_JOURNAL_APPEND) {
+        const unsigned handle=unsigned(number(L,1,0,UINT16_MAX));
+        q.path[0]=char(handle&255); q.path[1]=char(handle>>8);
+        q.offset=number(L,2,0,UINT16_MAX);
+        size_t n=0;
+        const char* data=luaL_checklstring(L,3,&n);
+        if(!n || n>EI_JOURNAL_DATA) luaL_error(L,"journal: expected 1 to 160 bytes");
+        q.n=unsigned(n);
+        std::memcpy(q.bytes,data,n);
+    }
+    if(!en_storage(&q,&r)) {
+        input(L).disconnected=true;
+        luaL_error(L,"journal: controller connection lost");
+    }
+    static const char* const status[]={"ok","absent","stale","conflict","retry","refused","storage","limit"};
+    lua_pushstring(L,r.rc>=0 && unsigned(r.rc)<sizeof(status)/sizeof(*status)?status[r.rc]:"storage");
+    if(r.rc!=EJ_OK) { lua_pushnil(L); return 2; }
+    if(op==EI_JOURNAL_READ) lua_pushlstring(L,reinterpret_cast<const char*>(r.bytes),r.n);
+    else lua_pushnumber(L,double(r.value));
+    return 2;
+}
+
+void emit(lua_State* L,const char* text,size_t n) {
+    auto& state=input(L);
+    constexpr size_t limit=65536;
+    if(n>limit-state.output || !en_write(text,n)) {
+        state.output_failed=true;
+        luaL_error(L,"output budget exceeded or unavailable");
+    }
+    state.output+=n;
+}
+int render(lua_State* L,int first,int last) {
+    for(int i=first;i<=last;++i) {
+        size_t n=0;
+        const char* value=luaL_tolstring(L,i,&n);
+        if(i!=first) emit(L,"\t",1);
+        emit(L,value,n);
+        lua_pop(L,1);
+    }
+    emit(L,"\n",1);
+    return 0;
+}
+int print(lua_State* L) { return render(L,1,lua_gettop(L)); }
+
+bool package_exchange(lua_State* L,const ei_request& q,ei_reply& r) {
+    if(en_storage(&q,&r)) return true;
+    input(L).disconnected=true;
+    return false;
+}
+unsigned& package_depth(lua_State* L) { return input(L).module_depth; }
+#include "../shell/eid_luau_packages.inl"
+
+lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
+    init_vm();
+    owner=lua_newstate(allocate,nullptr);
+    if(!owner) en_exit(1);
+    bind_base(owner,state);
+    const char* disabled[]={"getfenv","setfenv","loadstring","collectgarbage","newproxy","gcinfo","_G"};
+    for(const char* name:disabled) { lua_pushnil(owner); lua_setglobal(owner,name); }
+    lua_pushcfunction(owner,print,"print");
+    lua_setglobal(owner,"print");
+    install_package_loader(owner);
+    static const luaL_Reg ops[]={
+        {"begin",fs_call<EI_BEGIN>},{"write",fs_call<EI_WRITE>},{"seal",fs_call<EI_SEAL>},
+        {"discard",fs_call<EI_DISCARD>},{"generation",fs_call<EI_GENERATION>},{"read",fs_call<EI_READ>},
+        {"write_at",fs_call<EI_WRITE_AT>},{"stat",fs_call<EI_STAT>},{"mkdir",fs_call<EI_MKDIR>},{nullptr,nullptr}
+    };
+    if(!health) {
+        luaL_register(owner,"fs",ops); lua_pop(owner,1);
+        ei_request q{};
+        ei_reply r{};
+        q.op=EI_JOURNAL_AVAILABLE;
+        if(en_storage(&q,&r) && !r.rc && r.value==1) {
+            static const luaL_Reg journal[]={
+                {"open",journal_call<EI_JOURNAL_OPEN>},{"read",journal_call<EI_JOURNAL_READ>},
+                {"append",journal_call<EI_JOURNAL_APPEND>},{"query",journal_call<EI_JOURNAL_QUERY>},
+                {"close",journal_call<EI_JOURNAL_CLOSE>},{nullptr,nullptr}
+            };
+            luaL_register(owner,"journal",journal); lua_pop(owner,1);
+        }
+    }
+    luaL_sandbox(owner);
+    lua_State* L=lua_newthread(owner);
+    luaL_sandboxthread(L);
+    // Mutable globals span independently compiled chunks. Never cache imports
+    // against the original global bindings as if this environment were immutable.
+    lua_setsafeenv(L,LUA_GLOBALSINDEX,false);
+    return L;
+}
+
+struct Program { const char* data; size_t size; };
+int execute(lua_State* L) {
+    auto* p=static_cast<const Program*>(lua_touserdata(L,1));
+    lua_settop(L,0);
+    if(luau_load(L,"=native",p->data,p->size,0)) lua_error(L);
+    lua_call(L,0,LUA_MULTRET);
+    return lua_gettop(L)?render(L,1,lua_gettop(L)):0;
+}
+
+enum class Eval { ok, failed, more };
+bool wants_more(const char* message,size_t n) {
+    constexpr char marker[]="got <eof>";
+    constexpr size_t len=sizeof(marker)-1;
+    return n>=len && !std::memcmp(message+n-len,marker,len);
+}
+Eval eval(lua_State* L,const char* source,size_t n,bool expression=false,bool allow_more=false) {
+    size_t size=0;
+    char* program=nullptr;
+    bool expr_more=false;
+    try {
+        if(expression) {
+            static char prefixed[EI_SOURCE+7];
+            std::memcpy(prefixed,"return ",7);
+            std::memcpy(prefixed+7,source,n);
+            program=luau_compile(prefixed,n+7,nullptr,&size);
+            if(program && (!size || !program[0])) {
+                expr_more=allow_more && size && wants_more(program+1,size-1);
+                std::free(program); program=nullptr;
+            }
+        }
+        if(!program) program=luau_compile(source,n,nullptr,&size);
+    } catch(const std::exception& error) {
+        say("Compiler failure: "); say(error.what()); say("\n");
+        return Eval::failed;
+    } catch(...) {
+        say("Compiler failure\n");
+        return Eval::failed;
+    }
+    if(!program || !size) {
+        std::free(program);
+        say("Compiler produced no bytecode\n");
+        return Eval::failed;
+    }
+    if(!program[0]) {
+        bool more=allow_more && (expr_more || wants_more(program+1,size-1));
+        if(!more) {
+            say("Compile error: ");
+            if(size>4097 || !en_write(program+1,size-1)) say("diagnostic too long");
+            say("\n");
+        }
+        std::free(program);
+        return more?Eval::more:Eval::failed;
+    }
+    Program p{program,size};
+    int rc=lua_cpcall(L,execute,&p);
+    std::free(program);
+    auto& state=input(L);
+    if(rc) {
+        say("Luau error: ");
+        size_t n=0;
+        const char* reason=lua_type(L,-1)==LUA_TSTRING?lua_tolstring(L,-1,&n):nullptr;
+        if(!reason) say("non-string error");
+        else if(n>4096 || !en_write(reason,n)) say("diagnostic too long");
+        say("\n");
+    } else if(state.timed_out || state.output_failed) {
+        say(state.timed_out?"Luau error: native Luau deadline\n":"Luau error: output budget exceeded\n");
+    }
+    lua_settop(L,0);
+    return rc || state.timed_out || state.output_failed || state.disconnected?Eval::failed:Eval::ok;
+}
+struct HealthRun { const gu_health* check; Program expression; };
+int execute_health(lua_State* L) {
+    auto& job=*static_cast<const HealthRun*>(lua_touserdata(L,1));
+    lua_settop(L,0);
+    lua_getglobal(L,"require");
+    lua_pushstring(L,job.check->package);
+    lua_call(L,1,0);
+    if(job.expression.data) {
+        if(luau_load(L,"=health",job.expression.data,job.expression.size,0)) lua_error(L);
+        lua_call(L,0,1);
+        if(lua_type(L,-1)!=LUA_TBOOLEAN || !lua_toboolean(L,-1))
+            luaL_error(L,"check did not return true");
+    }
+    return 0;
+}
+int health_check(lua_State* L,const gu_health& check) {
+    HealthRun job{&check,{}};
+    char* compiled=nullptr;
+    if(check.expression[0]) {
+        char source[GU_LINE_BYTES+10];
+        int n=std::snprintf(source,sizeof(source),"return (%s\n)",check.expression);
+        if(n<0 || size_t(n)>=sizeof(source)) return 1;
+        compiled=compile_module(source,size_t(n),job.expression.size);
+        if(!compiled || !job.expression.size) { std::free(compiled); return 1; }
+        job.expression.data=compiled;
+    }
+    int rc=lua_cpcall(L,execute_health,&job);
+    std::free(compiled);
+    auto& state=input(L);
+    if(state.timed_out) say("eid health: execution deadline exceeded\n");
+    else if(state.output_failed) say("eid health: output budget exceeded\n");
+    else if(rc) {
+        say("eid health: ");
+        size_t n=0;
+        const char* msg=lua_type(L,-1)==LUA_TSTRING?lua_tolstring(L,-1,&n):nullptr;
+        if(!msg || n>4096 || !en_write(msg,n)) say("module or check failed");
+        say("\n");
+    }
+    return rc || state.timed_out || state.output_failed || state.disconnected;
+}
+
+bool stored(lua_State* L,const char* path) {
+    const size_t plen=std::strlen(path);
+    if(!plen || plen>=EI_PATH) return false;
+    ei_request q{};
+    ei_reply r{};
+    q.op=EI_PUBLISHED_STAT;
+    std::memcpy(q.path,path,plen);
+    if(!en_storage(&q,&r) || r.rc || r.kind!=1 || r.value>EI_SOURCE) return false;
+    static char source[EI_SOURCE];
+    size_t total=size_t(r.value);
+    q.op=EI_PUBLISHED_READ;
+    for(size_t at=0;at<total;) {
+        q.offset=at;
+        q.n=unsigned(total-at>EI_DATA?size_t(EI_DATA):total-at);
+        if(!en_storage(&q,&r) || r.rc || r.n!=q.n) return false;
+        std::memcpy(source+at,r.bytes,r.n);
+        at+=r.n;
+    }
+    return !std::memchr(source,0,total) && eval(L,source,total)==Eval::ok;
+}
+#endif
+}
+
+#ifdef EID_NATIVE_SOURCE
+extern "C" void* malloc(size_t n) noexcept {
+    return arena_alloc(compiler_first,nullptr,0,n?n:1);
+}
+extern "C" void free(void* p) noexcept {
+    if(p) arena_release(compiler_first,static_cast<Block*>(p)-1);
+}
+extern "C" void* realloc(void* p,size_t n) noexcept {
+    size_t old=p?(static_cast<Block*>(p)-1)->size:0;
+    return arena_alloc(compiler_first,p,old,n);
+}
+extern "C" void* calloc(size_t a,size_t b) noexcept {
+    if(b && a>SIZE_MAX/b) return nullptr;
+    size_t n=a*b;
+    void* p=malloc(n);
+    if(p) std::memset(p,0,n);
+    return p;
+}
+#endif
+
+double lua_clock() {
+    // Internal GC/profiling timebase only. No wall clock or Lua os module.
+    unsigned lo,hi;
+    __asm__ volatile("lfence; rdtsc":"=a"(lo),"=d"(hi)::"memory");
+    uint64_t now=(uint64_t(hi)<<32)|lo;
+    if(!first_tsc) first_tsc=now;
+    return double(now-first_tsc)*1e-9;
+}
+
+extern "C" [[noreturn]] void en_entry() {
+    uint16_t cs;
+    __asm__ volatile("mov %%cs,%0":"=r"(cs));
+    if((cs&3)!=3) en_exit(1);
+#ifdef EID_NATIVE_DEMAND
+    if(!ensure(vm_pages,vm_pages.base+sizeof(Block)) ||
+       !ensure(cc_pages,cc_pages.base+sizeof(Block))) en_exit(1);
+#else
+    for(uint64_t off=0;off<capacity;off+=GU_NATIVE_MAP_BATCH)
+        if(!en_map(GU_ANON_LOW+off,GU_NATIVE_MAP_BATCH)) en_exit(1);
+#ifdef EID_NATIVE_SOURCE
+    for(uint64_t off=0;off<compiler_capacity;off+=GU_NATIVE_MAP_BATCH)
+        if(!en_map(GU_ANON_HIGH+off,GU_NATIVE_MAP_BATCH)) en_exit(1);
+#endif
+#endif
+#ifdef EID_NATIVE_SOURCE
+    compiler_first=reinterpret_cast<Block*>(GU_ANON_HIGH);
+    ::new(static_cast<void*>(compiler_first)) Block{nullptr,nullptr,compiler_capacity-sizeof(Block),true};
+#endif
+    for(auto it=__native_init_start;it!=__native_init_end;++it) (*it)();
+#ifdef EID_NATIVE_SOURCE
+    Input state;
+    lua_State* owner=nullptr;
+    gu_health check{};
+    if(en_health(&check)) {
+        lua_State* L=open_shell(owner,state,true);
+        en_exit(health_check(L,check));
+    }
+    say("EIDOLON_NATIVE_LUAU SOURCE CPL3 interpreter only\n");
+    lua_State* L=open_shell(owner,state);
+    bool failed=false;
+    static char pending[EI_SOURCE];
+    size_t length=0;
+    for(;;) {
+        say(length?"...> ":"luau> ");
+        char line[GU_LINE_BYTES];
+        int n=en_line(line);
+        state=Input{};
+        if(n<0 || std::memchr(line,0,size_t(n))) {
+            say(n<0?"input too long\n":"expected NUL-free Luau source\n");
+            length=0; failed=true; continue;
+        }
+#ifdef EID_NATIVE_MEMORY
+        if(!length && !std::strcmp(line,":mem")) { memory_report(); continue; }
+        if(!length) {
+            cc_use.peak=cc_use.live;
+            vm_use.peak=vm_use.live;
+#ifdef EID_NATIVE_DEMAND
+            cc_pages.peak=cc_pages.bytes;
+            vm_pages.peak=vm_pages.bytes;
+#endif
+        }
+#endif
+        if(!std::strcmp(line,":quit")) en_exit(failed || length?1:0);
+        if(!std::strcmp(line,":cancel")) { length=0; continue; }
+        if(!length && !std::strcmp(line,":reset")) {
+            lua_close(owner);
+#ifdef EID_NATIVE_DEMAND
+            if(!first->free || first->next) en_exit(1);
+            trim(vm_pages,granule);
+#endif
+            L=open_shell(owner,state);
+        } else if(!length && !std::strcmp(line,":help")) {
+            say(":run PATH | :eval SOURCE | :cancel | :reset | :quit\n"
+                "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n");
+        } else if(!length && !std::strncmp(line,":run ",5)) {
+            if(!stored(L,line+5)) { say("stored source not run\n"); failed=true; }
+        } else if(!length && !std::strncmp(line,":eval ",6)) {
+            if(eval(L,line+6,size_t(n)-6)!=Eval::ok) failed=true;
+        } else if(n || length) {
+            if(size_t(n)>sizeof(pending)-length) {
+                say("pending source exceeds 64 KiB\n"); length=0; failed=true; continue;
+            }
+            std::memcpy(pending+length,line,size_t(n));
+            length+=size_t(n);
+            Eval result=eval(L,pending,length,true,true);
+            if(result==Eval::more && length<sizeof(pending)) pending[length++]='\n';
+            else {
+                if(result==Eval::more) say("pending source exceeds 64 KiB\n");
+                length=0;
+                if(result!=Eval::ok) failed=true;
+            }
+        }
+#ifdef EID_NATIVE_DEMAND
+        trim_compiler();
+#endif
+        if(state.disconnected) en_exit(1);
+    }
+#else
+    say("EIDOLON_NATIVE_LUAU VM CPL3 host-compiled fixtures\n");
+    bool failed=false;
+    for(;;) {
+        say("luau-native> ");
+        char line[GU_LINE_BYTES];
+        if(en_line(line)<0) continue;
+        double number=0;
+        if(!std::strcmp(line,"run") || !std::strcmp(line,"save")) {
+            if(run_fixture(nl_good,nl_good_end,&number)) { failed=true; continue; }
+            char result[64];
+            int n=std::snprintf(result,sizeof(result),"%.17g",number);
+            if(n<=0 || size_t(n)>=sizeof(result)) en_exit(1);
+            say(result); say("\n");
+            if(!std::strcmp(line,"save")) {
+                if(!native_request(EI_BEGIN,"",nullptr) || !native_request(EI_WRITE,"native-luau-result",result) ||
+                   !native_request(EI_SEAL,"",nullptr)) en_exit(1);
+                say("sealed native Luau result\n");
+            }
+        } else if(!std::strcmp(line,"read")) {
+            if(!native_request(EI_READ,"native-luau-result",nullptr)) say("no published result\n");
+        } else if(!std::strcmp(line,"fail")) {
+            if(!run_fixture(nl_fail,nl_fail_end,&number)) en_exit(1);
+            failed=true;
+        } else if(!std::strcmp(line,"spin")) {
+            if(!run_fixture(nl_spin,nl_spin_end,&number)) en_exit(1);
+            failed=true;
+        } else if(!std::strcmp(line,"oom")) {
+            if(!run_fixture(nl_oom,nl_oom_end,&number)) en_exit(1);
+            failed=true;
+        } else if(!std::strcmp(line,"exit")) en_exit(failed?1:0);
+        else say("run | save | read | fail | spin | oom | exit\n");
+    }
+#endif
+}

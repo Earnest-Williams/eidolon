@@ -1,0 +1,328 @@
+#include "runtime.h"
+#include "guest_abi.h"
+#include "byte_ops.h"
+#ifdef EIDOLON_RT_DEMAND
+#include "frame_seed.h"
+#endif
+
+enum { PAGE=4096, P=1, RW=2, US=4, PDIRS=24, ELF_MAX=GU_RT_IMAGE_MAX,
+       LOW_BYTES=24*1024*1024, HIGH_BYTES=16*1024*1024 };
+#define NX (UINT64_C(1)<<63)
+#define PAGE_ADDR UINT64_C(0x000ffffffffff000)
+#define ELF_BASE GU_RT_WINDOW_BASE
+#define ANON_LOW GU_ANON_LOW
+#define ANON_HIGH GU_ANON_HIGH
+#define ANON_END (ANON_HIGH+HIGH_BYTES)
+#define USTACK_TOP (GU_STACK+GU_RUNTIME_STACK)
+_Static_assert(ANON_LOW+LOW_BYTES==ANON_HIGH && ANON_END==GU_RT_WINDOW_END && ELF_BASE+PDIRS*UINT64_C(2097152)==ANON_END,"runtime window bounds");
+static _Alignas(PAGE) uint64_t pt[PDIRS][512];
+#ifndef EIDOLON_RT_DEMAND
+static _Alignas(PAGE) uint8_t image[ELF_MAX];
+static _Alignas(PAGE) uint8_t anon_low[LOW_BYTES], anon_high[HIGH_BYTES];
+#else
+enum { BACKING_PAGES=(GU_NATIVE_VM_BYTES+GU_NATIVE_CC_BYTES)/PAGE };
+_Static_assert(ELF_MAX/PAGE==FP_NATIVE_IMAGE_FRAMES,"image frame allowance");
+_Static_assert(GU_RUNTIME_STACK/PAGE==FP_NATIVE_STACK_FRAMES,"stack frame allowance");
+_Static_assert(((GU_STACK>>12)&511)+FP_NATIVE_STACK_FRAMES<=512,"stack within high page table");
+_Static_assert(FP_NATIVE_FIXED_FRAMES+BACKING_PAGES+FRAME_SEED_RECOVERY_FRAMES+FRAME_SEED_NVME_FRAMES==FP_MAX_FRAMES,"full limits plus reserve");
+static fp_lease leases[BACKING_PAGES],batch[GU_NATIVE_MAP_BATCH/PAGE];
+static fp_lease image_leases[FP_NATIVE_FIXED_FRAMES];
+static uint64_t *stack_pt;
+static unsigned stack_pages;
+static uint64_t image_virtual[FP_NATIVE_IMAGE_FRAMES];
+static unsigned image_pages;
+static uint64_t active_owner,previous_owner;
+static unsigned live_pages,peak_pages;
+static uint32_t spans_touched;
+#endif
+#ifndef EIDOLON_RT_DEMAND
+static uint8_t *stack_base;
+#endif
+uint64_t gu_user_fs,gu_kernel_fs;
+static uint64_t align(uint64_t x) { return (x+PAGE-1)&~(uint64_t)(PAGE-1); }
+static uint64_t le(const uint8_t *p,unsigned n) {
+    uint64_t x=0; for(unsigned i=0;i<n;i++) x|=(uint64_t)p[i]<<(8*i); return x;
+}
+#ifdef EIDOLON_RT_DEMAND
+static fp_lease *lease_slot(uint64_t virt) {
+    unsigned i=virt<ANON_HIGH?(unsigned)((virt-ANON_LOW)/PAGE):
+        GU_NATIVE_VM_BYTES/PAGE+(unsigned)((virt-ANON_HIGH)/PAGE);
+    return &leases[i];
+}
+static int backing_begin(void) {
+    fp_pool *p=frame_seed_pool();
+    if(!p || active_owner || live_pages || image_pages || stack_pages || stack_pt || previous_owner>=FRAME_SEED_NVME_OWNER-1) return 0;
+    uint64_t next=previous_owner+1;
+    if(next>=FRAME_SEED_BROKER_BASE) return 0;
+    if(!previous_owner) {
+        fp_usage usage;
+        if(!fp_usage_read(p,next,&usage) || usage.limit!=BACKING_PAGES+FP_NATIVE_FIXED_FRAMES ||
+           usage.reserve!=BACKING_PAGES+FP_NATIVE_FIXED_FRAMES || usage.subtree_used) return 0;
+    } else if(!fp_renew_root(p,previous_owner,next)) return 0;
+    active_owner=previous_owner=next;
+    peak_pages=0;
+    spans_touched=0;
+    return 1;
+}
+unsigned gu_rt_stack_frames(void) { return stack_pages; }
+static unsigned stack_slot(uint64_t v) { return (unsigned)((v>>12)&511); }
+unsigned gu_rt_image_frames(void) { return image_pages; }
+uint64_t gu_rt_backing_owner(void) { return active_owner; }
+void gu_rt_backing_stats(unsigned *live,unsigned *peak,uint32_t *touched) {
+    *live=live_pages; *peak=peak_pages; *touched=spans_touched;
+}
+#endif
+static uint64_t *slot(uint64_t v) { return &pt[(v-ELF_BASE)>>21][(v>>12)&511]; }
+static unsigned char *user(uint64_t v,unsigned w,unsigned x) {
+    uint64_t e;
+    if(v>=GU_STACK && v<USTACK_TOP) {
+#ifdef EIDOLON_RT_DEMAND
+        if(!stack_pt) return 0;
+        e=stack_pt[stack_slot(v)];
+#else
+        return x?0:stack_base+(v-GU_STACK);
+#endif
+    } else {
+        if(v<ELF_BASE || v>=ANON_END) return 0;
+        e=*slot(v);
+    }
+    if(!(e&P) || (w && !(e&RW)) || (x && (e&NX))) return 0;
+    return (uint8_t *)(uintptr_t)((e&PAGE_ADDR)|(v&(PAGE-1)));
+}
+static void map(uint64_t v,uint8_t *p,uint64_t flags) { *slot(v)=(uintptr_t)p|P|US|flags; }
+enum { ELF_HEADER=64, ELF_PHENT=56, ELF_SEGMENTS=32 };
+typedef struct { uint64_t offset, address, file, memory; unsigned flags; } gu_load;
+typedef struct { gu_image_start start; gu_load loads[ELF_SEGMENTS]; unsigned nload; } gu_elf;
+
+/* Validate the bounded image description before touching any mappings. */
+static int plan_image(const uint8_t *elf,size_t size,gu_elf *plan) {
+    if(!elf || size<ELF_HEADER || le(elf,8)!=UINT64_C(0x00010102464c457f) ||
+       le(elf+16,2)!=2 || le(elf+18,2)!=62 || le(elf+20,4)!=1 || le(elf+52,2)!=ELF_HEADER ||
+       le(elf+54,2)!=ELF_PHENT) return 0;
+    uint64_t entry=le(elf+24,8), off=le(elf+32,8), n=le(elf+56,2), phdr=0;
+    if(!n || n>ELF_SEGMENTS || off<ELF_HEADER || off%8 || off>size || n*ELF_PHENT>size-off) return 0;
+    int executable=0;
+    unsigned stack_headers=0;
+    plan->nload=0;
+    for(unsigned i=0;i<n;i++) {
+        const uint8_t *p=elf+off+i*ELF_PHENT;
+        unsigned type=(unsigned)le(p,4),flags=(unsigned)le(p+4,4);
+        if(type==2 || type==3) return 0;
+        if(type==0x6474e551 && (flags!=6 || stack_headers++)) return 0;
+#ifdef EIDOLON_GUEST_NATIVE
+        if(type==7) return 0;
+#endif
+        if(type!=1) continue;
+        uint64_t a=le(p+8,8),v=le(p+16,8),file=le(p+32,8),mem=le(p+40,8);
+        if(!(flags&4) || flags>7 || (flags&3)==3 || !mem || file>mem || a>size || file>size-a ||
+           v<ELF_BASE || v>=ELF_BASE+ELF_MAX || mem>ELF_BASE+ELF_MAX-v ||
+           ((a^v)&(PAGE-1)) || le(p+48,8)!=PAGE) return 0;
+        for(unsigned j=0;j<plan->nload;j++) {
+            const gu_load *other=&plan->loads[j];
+            if((v&~(uint64_t)(PAGE-1))<align(other->address+other->memory) &&
+               (other->address&~(uint64_t)(PAGE-1))<align(v+mem)) return 0;
+        }
+        plan->loads[plan->nload++]=(gu_load){a,v,file,mem,flags};
+        if((flags&1) && entry>=v && entry-v<file) executable=1;
+        if(a<=off && off-a<=file && n*ELF_PHENT<=file-(off-a)) {
+            if(phdr || (flags&2)) return 0;
+            phdr=v+off-a;
+        }
+    }
+#ifdef EIDOLON_GUEST_NATIVE
+    if(stack_headers!=1) return 0;
+#endif
+    if(!phdr || !executable) return 0;
+    plan->start=(gu_image_start){entry,phdr,ELF_PHENT,n,USTACK_TOP};
+    return 1;
+}
+
+#ifdef EIDOLON_RT_DEMAND
+static void backing_unmap(uint64_t addr,uint64_t end) {
+    fp_pool *p=frame_seed_pool();
+    for(uint64_t q=addr;q<end;q+=PAGE) {
+        uint64_t *pte=slot(q);
+        fp_lease *l=lease_slot(q);
+        if(!(*pte&P) && !l->serial) continue;
+        /* gu_resume restored host CR3; global guest PTEs and PCID
+           are disabled. The frame allocator scrubs after revocation. */
+        if(!(*pte&P) || !active_owner || l->owner!=active_owner || !live_pages ||
+           (uintptr_t)fp_physical(p,l->index)!=(*pte&PAGE_ADDR)) eidolon_park();
+        *pte=0;
+        __asm__ volatile("" ::: "memory");
+        if(!fp_unmapped(p,*l) || !fp_retire(p,*l) || !fp_scrub_lease(p,*l)) eidolon_park();
+        l->serial=0;
+        --live_pages;
+    }
+}
+void gu_rt_backing_reclaim(void) {
+    if(!active_owner) return;
+    fp_pool *p=frame_seed_pool();
+    backing_unmap(ANON_LOW,ANON_LOW+GU_NATIVE_VM_BYTES);
+    backing_unmap(ANON_HIGH,ANON_HIGH+GU_NATIVE_CC_BYTES);
+    for(unsigned i=0;i<image_pages;i++) {
+        fp_lease l=image_leases[i];
+        uint64_t *pte=slot(image_virtual[i]);
+        if(!(*pte&P) || l.owner!=active_owner ||
+           (uintptr_t)fp_physical(p,l.index)!=(*pte&PAGE_ADDR)) eidolon_park();
+        *pte=0;
+        __asm__ volatile("" ::: "memory");
+        if(!fp_unmapped(p,l) || !fp_retire(p,l)) eidolon_park();
+    }
+    for(unsigned i=0;i<stack_pages;i++){
+        fp_lease l=image_leases[image_pages+i];
+        uint64_t *pte=&stack_pt[stack_slot(GU_STACK)+i];
+        if(!(*pte&P) || l.owner!=active_owner ||
+           (uintptr_t)fp_physical(p,l.index)!=(*pte&PAGE_ADDR)) eidolon_park();
+        *pte=0;
+        __asm__ volatile("" ::: "memory");
+        if(!fp_unmapped(p,l) || !fp_retire(p,l)) eidolon_park();
+    }
+    unsigned fixed=image_pages+stack_pages;
+    if(fixed && !fp_scrub_many(p,active_owner,image_leases,fixed)) eidolon_park();
+    image_pages=stack_pages=0;
+    stack_pt=0;
+    fp_usage u;
+    if(live_pages || !fp_usage_read(p,active_owner,&u) || u.subtree_used ||
+       !fp_close_budget(p,active_owner)) eidolon_park();
+    active_owner=0;
+}
+#endif
+int gu_rt_prepare(const uint8_t *elf,size_t size,uint64_t pd[512],uint64_t high[512],uint8_t *stack,gu_image_start *start) {
+    gu_elf plan;
+    if(!pd || !start || !plan_image(elf,size,&plan)) return 0;
+#ifndef EIDOLON_RT_DEMAND
+    (void)high;
+    if(!stack) return 0;
+#else
+    (void)stack;
+    if(!high) return 0;
+    for(unsigned i=0;i<FP_NATIVE_STACK_FRAMES;i++)
+        if(high[stack_slot(GU_STACK)+i]) return 0;
+#endif
+#ifdef EIDOLON_RT_DEMAND
+    if(!backing_begin()) return 0;
+    unsigned required=0;
+    for(unsigned i=0;i<plan.nload;i++){
+        const gu_load *l=&plan.loads[i];
+        required+=(unsigned)((align(l->address+l->memory)-(l->address&~(uint64_t)(PAGE-1)))/PAGE);
+    }
+    fp_pool *pool=frame_seed_pool();
+    if(!required || required>FP_NATIVE_IMAGE_FRAMES ||
+       !fp_take_many(pool,active_owner,required+FP_NATIVE_STACK_FRAMES,image_leases)) return 0;
+#endif
+    gu_zero_bytes(pt,sizeof(pt));
+#ifdef EIDOLON_RT_REF
+    gu_zero_bytes(image,sizeof(image));
+#endif
+#ifndef EIDOLON_RT_DEMAND
+    stack_base=stack;
+#endif
+    gu_user_fs=0;
+    for(unsigned i=0;i<PDIRS;i++) pd[((ELF_BASE>>21)&511)+i]=(uintptr_t)pt[i]|P|RW|US;
+    for(unsigned i=0;i<plan.nload;i++) {
+        const gu_load *l=&plan.loads[i];
+        uint64_t v=l->address, first=v&~(uint64_t)(PAGE-1), end=align(v+l->memory);
+#ifdef EIDOLON_RT_DEMAND
+        for(uint64_t q=first;q<end;q+=PAGE) {
+            uint8_t *phys=fp_map(pool,image_leases[image_pages]);
+            if(!phys) eidolon_park();
+            const uint64_t copy_start=q>v?q:v, file_end=v+l->file;
+            const uint64_t copy_end=q+PAGE<file_end?q+PAGE:file_end;
+            if(copy_start<copy_end)
+                gu_copy_bytes(phys+(copy_start-q),elf+l->offset+(copy_start-v),(size_t)(copy_end-copy_start));
+            image_virtual[image_pages++]=q;
+            map(q,phys,(l->flags&2?RW:0)|(l->flags&1?0:NX));
+        }
+#else
+#ifndef EIDOLON_RT_REF
+        /* Initialize every byte that becomes resident; ranges outside
+           the file (leading slack, BSS and trailing slack) are zero. */
+        gu_zero_bytes(image+(first-ELF_BASE),(size_t)(v-first));
+        gu_zero_bytes(image+(v+l->file-ELF_BASE),(size_t)(end-v-l->file));
+#endif
+        gu_copy_bytes(image+(v-ELF_BASE),elf+l->offset,(size_t)l->file);
+        for(uint64_t q=first;q<end;q+=PAGE)
+            map(q,image+(q-ELF_BASE),(l->flags&2?RW:0)|(l->flags&1?0:NX));
+#endif
+    }
+#ifdef EIDOLON_RT_DEMAND
+    stack_pt=high;
+    for(unsigned i=0;i<FP_NATIVE_STACK_FRAMES;i++) {
+        uint8_t *phys=fp_map(pool,image_leases[image_pages+i]);
+        if(!phys) eidolon_park();
+        high[stack_slot(GU_STACK)+i]=(uintptr_t)phys|P|US|RW|NX;
+        ++stack_pages;
+    }
+#endif
+    *start=plan.start;
+    return 1;
+}
+/* This interface knows native permission bits and bounded arenas, not
+   syscall numbers, Linux flags, file descriptors or process semantics. */
+int gu_rt_span(uint64_t addr,uint64_t len,unsigned perm) {
+    if(perm&~(GU_PERM_WRITE|GU_PERM_EXEC) || !len || addr>UINT64_MAX-len) return 0;
+    for(uint64_t at=addr,left=len;left;) {
+        if(!user(at,perm&GU_PERM_WRITE,perm&GU_PERM_EXEC)) return 0;
+        uint64_t take=PAGE-(at&(PAGE-1));
+        if(take>=left) return 1;
+        at+=take; left-=take;
+    }
+    return 0;
+}
+int gu_rt_pages(unsigned op,uint64_t addr,uint64_t n) {
+    if(!n || n%PAGE || addr%PAGE || addr>UINT64_MAX-n) return 0;
+    uint64_t end=addr+n;
+    if(op==GU_VM_READONLY) {
+        if(addr<ELF_BASE || end>ELF_BASE+ELF_MAX) return 0;
+        for(uint64_t q=addr;q<end;q+=PAGE)
+            if(!(*slot(q)&P) || !(*slot(q)&NX)) return 0;
+        for(uint64_t q=addr;q<end;q+=PAGE) *slot(q)&=~(uint64_t)RW;
+        return 1;
+    }
+    if(op!=GU_VM_MAP && op!=GU_VM_UNMAP) return 0;
+#ifdef EIDOLON_RT_DEMAND
+    if(!active_owner ||
+       !((addr>=ANON_LOW && end<=ANON_LOW+GU_NATIVE_VM_BYTES) ||
+         (addr>=ANON_HIGH && end<=ANON_HIGH+GU_NATIVE_CC_BYTES))) return 0;
+    if(op==GU_VM_UNMAP) { backing_unmap(addr,end); return 1; }
+    if(n>GU_NATIVE_MAP_BATCH) return 0;
+    for(uint64_t q=addr;q<end;q+=PAGE) if(*slot(q) || lease_slot(q)->serial) return 0;
+    fp_pool *p=frame_seed_pool();
+    if(!fp_take_many(p,active_owner,(unsigned)(n/PAGE),batch)) return 0;
+    for(uint64_t q=addr,i=0;q<end;q+=PAGE,i++) {
+        uint8_t *phys=fp_map(p,batch[i]);
+        if(!phys) eidolon_park(); /* issued, owned, previously unmapped */
+        *lease_slot(q)=batch[i];
+        spans_touched|=UINT32_C(1)<<frame_seed_span(batch[i].index);
+        map(q,phys,RW|NX);
+        ++live_pages;
+    }
+    if(peak_pages<live_pages) peak_pages=live_pages;
+#else
+    if(addr<ANON_LOW || end>ANON_END) return 0;
+    if(op==GU_VM_MAP) {
+        for(uint64_t q=addr;q<end;q+=PAGE) if(*slot(q)) return 0;
+#ifndef EIDOLON_RT_REF
+        /* Backings are separate, even if the virtual interval crosses
+           the split. Never bulk-zero across the physical array boundary. */
+        if(addr<ANON_HIGH) {
+            uint64_t low_end=end<ANON_HIGH?end:ANON_HIGH;
+            gu_zero_bytes(anon_low+(addr-ANON_LOW),(size_t)(low_end-addr));
+        }
+        if(end>ANON_HIGH) {
+            uint64_t high_start=addr>ANON_HIGH?addr:ANON_HIGH;
+            gu_zero_bytes(anon_high+(high_start-ANON_HIGH),(size_t)(end-high_start));
+        }
+#endif
+        for(uint64_t q=addr;q<end;q+=PAGE) {
+            uint8_t *p=q<ANON_HIGH?anon_low+(q-ANON_LOW):anon_high+(q-ANON_HIGH);
+#ifdef EIDOLON_RT_REF
+            gu_zero_bytes(p,PAGE);
+#endif
+            map(q,p,RW|NX);
+        }
+    } else for(uint64_t q=addr;q<end;q+=PAGE) *slot(q)=0;
+#endif
+    return 1;
+}

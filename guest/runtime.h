@@ -1,0 +1,45 @@
+#ifndef EID_GUEST_RUNTIME_H
+#define EID_GUEST_RUNTIME_H
+#include <stdint.h>
+#include <stddef.h>
+struct frame {
+    uint64_t rax,rbx,rcx,rdx,rbp,rsi,rdi,r8,r9,r10,r11,r12,r13,r14,r15;
+    uint64_t vec,error,rip,cs,flags,rsp,ss;
+};
+#define GU_RT_WINDOW_BASE UINT64_C(0x60000000)
+#define GU_RT_WINDOW_END UINT64_C(0x63000000)
+#define GU_RT_IMAGE_MAX (4u*1024*1024)
+#define GU_RUNTIME_STACK (1024u*1024)
+#define GU_ANON_LOW UINT64_C(0x60800000)
+#define GU_NATIVE_VM_BYTES (4u*1024*1024)
+#define GU_NATIVE_CC_BYTES (16u*1024*1024)
+#define GU_ANON_HIGH UINT64_C(0x62000000)
+#define GU_PERSONALITY_CODE UINT64_C(0x100320000)
+#define GU_PERSONALITY_EVENT UINT64_C(0x100324000)
+#define GU_PERSONALITY_STACK UINT64_C(0x100326000)
+#define GU_PERSONALITY_STACK_BYTES (4u*4096)
+enum { GU_VM_QUERY=32, GU_VM_MAP, GU_VM_UNMAP, GU_VM_READONLY, GU_VM_TLS,
+       GU_EVENT_DONE, GU_EVENT_REFUSE, GU_EVENT_EXIT, GU_EVENT_LAUNCH };
+enum { GU_PERM_WRITE=1, GU_PERM_EXEC=2 };
+#define GU_NATIVE_MAP_BATCH (2u*1024*1024)
+#define GU_NATIVE_MAP_BUDGET (GU_RT_WINDOW_END-GU_ANON_LOW)
+typedef struct { uint64_t entry,phdr,phentsize,phnum,stack_top; } gu_image_start;
+enum { GU_EVENT_STARTUP=1, GU_EVENT_EXCEPTION=2 };
+typedef struct {
+    struct frame trapped;
+    uint64_t kind,value,next,clobber0,clobber1;
+    gu_image_start image;
+} gu_event;
+extern uint64_t gu_user_fs,gu_kernel_fs;
+/* Load a bounded included ELF and build a userspace startup stack. */
+int gu_rt_prepare(const uint8_t *,size_t,uint64_t [512],uint64_t [512],uint8_t *,gu_image_start *);
+int gu_rt_span(uint64_t,uint64_t,unsigned);
+int gu_rt_pages(unsigned,uint64_t,uint64_t);
+#ifdef EIDOLON_RT_DEMAND
+unsigned gu_rt_image_frames(void);
+unsigned gu_rt_stack_frames(void);
+uint64_t gu_rt_backing_owner(void);
+void gu_rt_backing_reclaim(void);
+void gu_rt_backing_stats(unsigned *,unsigned *,uint32_t *);
+#endif
+#endif

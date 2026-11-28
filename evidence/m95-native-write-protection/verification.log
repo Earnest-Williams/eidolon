@@ -1,0 +1,12 @@
+M95 512: booting protected ESP with a writable NVMe control
+M95 4096: booting protected ESP with a writable NVMe control
+M95 512: booting with both media QMP-verified read-only
+M95 4096: booting with both media QMP-verified read-only
+M95 4096: protected commit outcome: EIDOLON_NATIVE_FS_QUERY_REQUIRED id=0000000000000049 generation=0000
+M95 512: protected commit outcome: EIDOLON_NATIVE_FS_QUERY_REQUIRED id=0000000000000049 generation=0000
+M95 4096: protected disk unchanged, SHA-256 22e5da8fbec3a4dbe1b98cbc849857d746cb2b7c91a4d735573216afde60ace4
+M95 4096: restoring writability on the same namespace
+M95 512: protected disk unchanged, SHA-256 22e5da8fbec3a4dbe1b98cbc849857d746cb2b7c91a4d735573216afde60ace4
+M95 512: restoring writability on the same namespace
+M95 4096: protected EFI boot, NVMe publication refused, cold receipt and writable control PASS
+M95 512: protected EFI boot, NVMe publication refused, cold receipt and writable control PASS

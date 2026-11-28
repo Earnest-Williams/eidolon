@@ -1,0 +1,35 @@
+QEMU Q35: pc-q35-7.2; 512-byte and 4096-byte NVMe sectors
+Focused test outcomes (selected terminal lines):
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Frame pool host: 4096 reuse cycles; mapping, grant, scrub and serial invariants PASS
+Frame pool host: 360 reservation configurations/requests, declined batches and retained charges PASS
+Frame pool host: delegated ancestry limits, accounting and child drain PASS
+Frame pool host: 4096 read-only loan cycles; alias exclusion, stale tokens, owner accounting, retirement PASS
+Frame pool host: exact lease reclaim preserves other owners and neighboring dirty frames PASS
+Frame pool host: batch reclaim is atomic, owner-scoped and preserves unlisted frames PASS
+Frame pool host: closed owner renewed only after quarantine completion and scrub PASS
+Frame pool host: root renewal rechecks backing and preserves other reservations PASS
+Frame pool host: atomic child admission, untouched recovery, 100 paired cycles and scrubbed reuse PASS
+Frame pool host: worker-sized admission, two peers, NVMe and recovery coexist at capacity PASS
+Frame pool host: child identities skip recovery, stop before wraparound and cannot be reused as roots PASS
+Frame pool host: 5120 fragmented frames, every descriptor split, recovery reserve granted under exhaustion, fully scrubbed PASS
+Native executable backing 4096: 297 image pages returned in each of 6 lifetimes
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Native executable backing 512: 297 image pages returned in each of 6 lifetimes
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+M94 4096: brokered native default, explicit direct fallback, cold return preserves receipt PASS
+M94 512: brokered native default, explicit direct fallback, cold return preserves receipt PASS
+Backing spans host: proposed 6525-frame envelope fits 26 gapped spans PASS
+Backing spans host: 5120 address round trips; disjoint descriptors, clipping, overlap and atomic refusal PASS
+EFI loaded image: eager 50159616 B, demand 4587520 B, removed 45572096 B PASS
+Q35 512 B: independent peaks, retained heap, reset and syntax recovery; disk unchanged PASS
+Q35 512 B: independent peaks, retained heap, reset and syntax recovery; disk unchanged PASS
+Q35 spread 512 B: used 4 separate spans, peak 960 physical pages, zero left PASS
+Q35 demand 512 B: identical arena behavior; 458752 B backing at startup, compiler trim, VM reset, physical return, clean restart and OOM recovery PASS
+Q35 4096 B: independent peaks, retained heap, reset and syntax recovery; disk unchanged PASS
+Q35 4096 B: independent peaks, retained heap, reset and syntax recovery; disk unchanged PASS
+Q35 spread 4096 B: used 4 separate spans, peak 960 physical pages, zero left PASS
+Q35 demand 4096 B: identical arena behavior; 458752 B backing at startup, compiler trim, VM reset, physical return, clean restart and OOM recovery PASS
+Both Make invocations exited 0.

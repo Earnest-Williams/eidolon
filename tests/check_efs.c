@@ -1,0 +1,385 @@
+/* Model a volatile write-back device with flush fences and torn durable blocks. */
+#define _POSIX_C_SOURCE 200809L
+#include "efs.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { N=680 };
+static uint8_t persist[N][EFS_BLOCK], volatile_disk[N][EFS_BLOCK], golden[N][EFS_BLOCK];
+static uint8_t body[3*EFS_BLOCK], scratch[3*EFS_BLOCK];
+static efs f;
+static unsigned operation,fail_at,style,reads;
+static void put(uint8_t *d,unsigned n,uint64_t x) {
+    for(unsigned i=0;i<n;i++) d[i]=(uint8_t)(x>>(8*i));
+}
+static void seal(uint8_t *d) { put(d+4092,4,efs_crc(d,4092)); }
+static int rd(void *ctx,uint64_t n,void *p) {
+    (void)ctx; assert(n<N); ++reads; memcpy(p,volatile_disk[n],EFS_BLOCK); return 1;
+}
+static int wr(void *ctx,uint64_t n,const void *p) {
+    (void)ctx; assert(n<N);
+    if(++operation==fail_at) {
+        if(style) memcpy(persist[n],p,512);
+        return 0;
+    }
+    memcpy(volatile_disk[n],p,EFS_BLOCK);
+    if(style==2) memcpy(persist[n],p,EFS_BLOCK); /* ordered write-through */
+    return 1;
+}
+static int flush(void *ctx) {
+    (void)ctx;
+    if(++operation==fail_at && style!=2) return 0;
+    memcpy(persist,volatile_disk,sizeof(persist));
+    return operation!=fail_at;
+}
+static efs_device dev={0,N,rd,wr,flush};
+static void restart(void) {
+    memcpy(volatile_disk,persist,sizeof(persist));
+    operation=fail_at=style=0;
+    assert(efs_mount(&f,dev)==EFS_OK);
+    operation=0; /* mount fence is not a commit operation */
+}
+static void format(void) {
+    memset(persist,0,sizeof(persist));
+    memcpy(persist[0],"EIDFS002",8);
+    put(persist[0]+8,4,2); persist[0][64]=0x35; put(persist[0]+12,4,EFS_BLOCK); put(persist[0]+16,8,N);
+    put(persist[0]+24,8,1); put(persist[0]+32,8,1); seal(persist[0]);
+    memcpy(persist[1],"EFSROOT2",8); put(persist[1]+8,8,1); seal(persist[1]);
+    restart();
+}
+static void seeded(void) {
+    format();
+    assert(!efs_begin(&f,"/"));
+    assert(!efs_create(&f,"/work",EFS_DIR));
+    assert(!efs_create(&f,"/work-tag",EFS_DIR));
+    assert(!efs_create(&f,"/work/model",EFS_FILE));
+    for(unsigned i=0;i<sizeof(body);i++) body[i]=(uint8_t)(i^(i>>7));
+    assert(!efs_write(&f,"/work/model",0,body,sizeof(body)));
+    assert(!efs_commit(&f,0,0));
+    assert(efs_generation(&f)==2);
+    memcpy(golden,persist,sizeof(golden));
+}
+static void edit(void) {
+    assert(!efs_begin(&f,"/work"));
+    assert(efs_create(&f,"/work-tag/escape",EFS_FILE)==EFS_PATH_ERROR);
+    assert(efs_create(&f,"/work/model/child",EFS_FILE)==EFS_MISSING);
+    assert(efs_create(&f,"/work//child",EFS_FILE)==EFS_PATH_ERROR);
+    assert(efs_unlink(&f,"/work")==EFS_STATE);
+    assert(!efs_create(&f,"/work/new",EFS_FILE));
+    assert(!efs_write(&f,"/work/new",3*EFS_BLOCK+12,"X",1));
+    assert(!efs_write(&f,"/work/model",EFS_BLOCK-2,"new!",4));
+}
+static void check(unsigned newer) {
+    size_t n;
+    assert(!efs_read(&f,0,"/work/model",0,scratch,sizeof(scratch),&n) && n==sizeof(scratch));
+    for(unsigned j=0;j<n;j++) {
+        unsigned i=j-(EFS_BLOCK-2);
+        assert(scratch[j]==(newer && i<4?(unsigned)"new!"[i]:body[j]));
+    }
+    efs_rc rc=efs_read(&f,0,"/work/new",3*EFS_BLOCK,scratch,sizeof(scratch),&n);
+    if(newer) {
+        assert(!rc && n==13 && scratch[12]=='X');
+        for(unsigned i=0;i<12;i++) assert(scratch[i]==0);
+    } else assert(rc==EFS_MISSING);
+}
+static uint32_t rng=0xE1477;
+static uint32_t random_word(void) {
+    rng^=rng<<13; rng^=rng>>17; rng^=rng<<5; return rng;
+}
+static void malformed(void) {
+    const unsigned leaf=2+EFS_BANK;
+    uint8_t image[EFS_BLOCK];
+    memcpy(image,golden[leaf],sizeof(image));
+    for(unsigned i=0;i<18000;i++) {
+        memcpy(volatile_disk[leaf],image,sizeof(image));
+        unsigned off=random_word()%4092; uint8_t mask=(uint8_t)(random_word()|1);
+        volatile_disk[leaf][off]^=mask;
+        if(i&1) seal(volatile_disk[leaf]);
+        unsigned before=reads;
+        assert(efs_mount(&f,dev)==EFS_OK);
+        assert(efs_generation(&f)==1 || efs_generation(&f)==2);
+        assert(reads-before<=10);
+        if(!(i&1)) assert(efs_generation(&f)==1);
+    }
+    /* Valid CRC, deliberately out-of-range extent in the model entry. */
+    memcpy(volatile_disk[leaf],image,sizeof(image));
+    put(volatile_disk[leaf]+32+192+88,4,UINT32_MAX);
+    seal(volatile_disk[leaf]);
+    assert(efs_mount(&f,dev)==EFS_OK && efs_generation(&f)==1);
+}
+static void fragmentation(void) {
+    format();
+    static uint8_t batch[60*EFS_BLOCK];
+    enum { P=300 };
+    memset(batch,0x25,sizeof(batch));
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/fragmented",EFS_FILE));
+    for(unsigned i=0;i<P;i+=60) {
+        if(i) assert(!efs_begin(&f,"/"));
+        assert(!efs_write(&f,"/fragmented",(uint64_t)i*EFS_BLOCK,batch,sizeof(batch)));
+        assert(!efs_commit(&f,0,0));
+    }
+    for(unsigned i=0;i<P;i+=100) {
+        assert(!efs_begin(&f,"/"));
+        for(unsigned j=i;j<i+100;j+=2) {
+            const uint8_t marker=(uint8_t)j;
+            assert(!efs_write(&f,"/fragmented",(uint64_t)j*EFS_BLOCK,&marker,1));
+        }
+        assert(!efs_commit(&f,0,0));
+        restart();
+    }
+    assert(efs_entry(&f,0,0)->nr>253); /* one file crosses an extent-table page */
+    for(unsigned i=0;i<P;i++) {
+        size_t got=0;
+        assert(!efs_read(&f,0,"/fragmented",(uint64_t)i*EFS_BLOCK,scratch,EFS_BLOCK,&got) &&
+               got==EFS_BLOCK && scratch[0]==(i%2?0x25:(uint8_t)i));
+        for(unsigned j=1;j<EFS_BLOCK;j++) assert(scratch[j]==0x25);
+    }
+    printf("EFS fragmentation: %u persisted extents in one file; all %u pages verified\n",
+           efs_entry(&f,0,0)->nr,P);
+}
+static void replacements(void) {
+    seeded(); restart();
+    assert(!efs_begin(&f,"/") && !efs_commit(&f,0,0) && operation==0 && efs_generation(&f)==2);
+    assert(!efs_checkpoint(&f) && efs_generation(&f)==3);
+    assert(!efs_begin(&f,"/work"));
+    assert(!efs_replace(&f,"/work/model","xyz",3) && !efs_commit(&f,0,0)); restart();
+    size_t got=0;
+    assert(!efs_read(&f,0,"/work/model",0,scratch,sizeof(scratch),&got) &&
+           got==3 && !memcmp(scratch,"xyz",3));
+    assert(!efs_begin(&f,"/work") && !efs_resize(&f,"/work/model",2) &&
+           !efs_resize(&f,"/work/model",2*EFS_BLOCK+12));
+    assert(!efs_read(&f,1,"/work/model",0,scratch,sizeof(scratch),&got) &&
+           got==2*EFS_BLOCK+12 && !memcmp(scratch,"xy",2));
+    for(unsigned i=2;i<got;i++) assert(!scratch[i]);
+    assert(!efs_commit(&f,0,0)); restart();
+    assert(!efs_read(&f,0,"/work/model",0,scratch,sizeof(scratch),&got) && got==2*EFS_BLOCK+12);
+    for(unsigned i=2;i<got;i++) assert(!scratch[i]);
+    assert(!efs_begin(&f,"/work"));
+    assert(efs_replace(&f,"/work/model",scratch,(EFS_RAM_PAGES+1)*EFS_BLOCK)==EFS_LIMIT &&
+           f.diag.reason==EFS_DIAG_DRAFT && f.diag.draft_retained && f.diag.required==65);
+    efs_discard(&f);
+}
+static void compatibility(void) {
+    format();
+    uint8_t id[16]={0x35};
+    assert(!efs_mount_expected(&f,dev,id));
+    id[0]^=1;
+    assert(efs_mount_expected(&f,dev,id)==EFS_FORMAT);
+    volatile_disk[0][40]=1; seal(volatile_disk[0]);
+    assert(!efs_mount(&f,dev) && !efs_checkpoint(&f));
+    assert(persist[N-1][40]==1); /* compatible bits not erased by a writer */
+    restart();
+    volatile_disk[N-1][48]=1; seal(volatile_disk[N-1]);
+    assert(!efs_mount(&f,dev) && f.dev.write==0 && efs_generation(&f)==2);
+    assert(!efs_begin(&f,"/") && efs_commit(&f,0,0)==EFS_STATE);
+    volatile_disk[N-1][56]=2; seal(volatile_disk[N-1]);
+    assert(efs_mount(&f,dev)==EFS_UNSUPPORTED);
+    memcpy(volatile_disk[N-1],persist[N-1],EFS_BLOCK);
+    volatile_disk[N-1][64]^=1; seal(volatile_disk[N-1]);
+    assert(efs_mount(&f,dev)==EFS_FORMAT);
+    format();
+    memcpy(volatile_disk[0],"EIDFS001",8); seal(volatile_disk[0]);
+    assert(efs_mount(&f,dev)==EFS_UNSUPPORTED);
+    printf("EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS\n");
+}
+static void reader_lease(void) {
+    uint64_t token=0, next=0;
+    efs_info info;
+    size_t got=0;
+    format();
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/work",EFS_DIR));
+    assert(!efs_create(&f,"/work/gap",EFS_FILE) && !efs_create(&f,"/work/model",EFS_FILE));
+    assert(!efs_replace(&f,"/work/gap",body,EFS_BLOCK));
+    assert(!efs_replace(&f,"/work/model",body,sizeof(body)) && !efs_commit(&f,0,0));
+    assert(!efs_lease_open(&f,"/work/model",&token,&info) && info.size==sizeof(body));
+    assert(efs_lease_open(&f,"/work/gap",&next,&info)==EFS_STATE);
+    assert(!efs_lease_read(&f,token,0,scratch,16,&got) && got==16);
+    uint64_t old=efs_generation(&f);
+    assert(!efs_begin(&f,"/work") && !efs_unlink(&f,"/work/gap"));
+    assert(!efs_replace(&f,"/work/model","new",3) && !efs_commit(&f,0,0));
+    assert(!efs_checkpoint(&f));
+    assert(efs_read_version(&f,old,"/work/model",0,scratch,1,&got)==EFS_STALE);
+    /* A one-block free prefix before the lease cannot fit this stream. */
+    assert(!efs_begin(&f,"/work") && !efs_create(&f,"/work/stream",EFS_FILE));
+    assert(!efs_stream_begin(&f,"/work/stream",2*EFS_BLOCK));
+    assert(f.stream.base>=EFS_FIRST_DATA+4);
+    memset(scratch,0x94,sizeof(scratch));
+    assert(!efs_stream_push(&f,scratch,2*EFS_BLOCK) && !efs_stream_finish(&f));
+    assert(!efs_create(&f,"/work/regular",EFS_FILE));
+    assert(!efs_replace(&f,"/work/regular",scratch,sizeof(scratch)) && !efs_commit(&f,0,0));
+    assert(!efs_lease_read(&f,token,16,scratch+16,sizeof(scratch)-16,&got) &&
+           got==sizeof(scratch)-16 && !memcmp(scratch+16,body+16,got));
+    assert(!efs_read(&f,0,"/work/model",0,scratch,3,&got) && got==3 && !memcmp(scratch,"new",3));
+    assert(!efs_lease_close(&f,token) && efs_lease_close(&f,token)==EFS_STALE);
+    assert(efs_lease_read(&f,token,0,scratch,1,&got)==EFS_STALE && !got);
+    assert(!efs_lease_open(&f,"/work/model",&next,&info) && token!=next);
+    restart();
+    assert(efs_lease_read(&f,next,0,scratch,1,&got)==EFS_STALE);
+    assert(!efs_lease_open(&f,"/work/model",&token,&info) && token!=next);
+    assert(efs_lease_close(&f,next)==EFS_STALE);
+    assert(!efs_begin(&f,"/work") && !efs_replace(&f,"/work/model","x",1));
+    fail_at=1;
+    assert(efs_commit(&f,0,0)==EFS_IO);
+    assert(efs_lease_read(&f,token,0,scratch,1,&got)==EFS_STALE);
+    restart();
+    printf("EFS read lease: normal and contiguous allocators, root rotation, close/remount/fault invalidation PASS\n");
+}
+static void warm_recovery(unsigned publication) {
+    unsigned cuts=0;
+    for(unsigned mode=0;mode<3;mode++) {
+        for(unsigned cut=0;cut<=cuts;cut++) {
+            memcpy(persist,golden,sizeof(golden)); restart(); edit();
+            fail_at=publication;
+            assert(efs_commit(&f,0,0)==EFS_IO && !efs_generation(&f));
+            /* Do not simulate a power cut: the pending root is still visible
+               in the device cache. Fail two recovery fences independently. */
+            for(unsigned retry=0;retry<2;retry++) {
+                operation=0; fail_at=1;
+                assert(efs_mount(&f,dev)==EFS_IO && operation==1 && !efs_generation(&f));
+                assert(f.diag.reason==EFS_DIAG_RECOVERY_FENCE && f.diag.must_remount);
+                efs_info info;
+                assert(efs_stat(&f,0,0,"/work/new",&info)==EFS_STATE);
+                assert(efs_begin(&f,"/work")==EFS_STATE && operation==1);
+            }
+            operation=fail_at=0;
+            assert(efs_mount(&f,dev)==EFS_OK && operation==1 && efs_generation(&f)==3);
+            check(1);
+            if(!cut) {
+                restart();
+                assert(efs_generation(&f)==3);
+                check(1);
+            }
+            assert(!efs_begin(&f,"/work"));
+            assert(!efs_create(&f,"/work/later",EFS_FILE));
+            assert(!efs_write(&f,"/work/later",0,"Y",1));
+            operation=0; fail_at=cut; style=mode;
+            if(cut) {
+                assert(efs_commit(&f,0,0)==EFS_IO && operation==cut);
+            } else {
+                assert(!efs_commit(&f,0,0));
+                if(!mode) cuts=operation;
+                else assert(cuts==operation);
+            }
+            restart();
+            unsigned gen=(unsigned)efs_generation(&f);
+            assert(gen==3 || gen==4);
+            check(1);
+            size_t n=0;
+            int rc=efs_read(&f,0,"/work/later",0,scratch,1,&n);
+            assert(gen==3 ? rc==EFS_MISSING : !rc && n==1 && scratch[0]=='Y');
+            efs_device read_only=dev;
+            read_only.write=0; read_only.flush=0;
+            assert(!efs_mount(&f,read_only) && efs_generation(&f)==gen);
+            check(1);
+            assert(!efs_begin(&f,"/work") && efs_commit(&f,0,0)==EFS_STATE);
+        }
+    }
+    printf("EFS recovery fence: repeated failed mounts, durable warm recovery, %u next-commit cuts, read-only views PASS\n",cuts*3);
+}
+typedef struct { int fd; unsigned calls; } readonly_image;
+static int durable_read(void *ctx,uint64_t block,void *dst) {
+    readonly_image *image=ctx;
+    assert(block<N);
+    ++image->calls;
+    return pread(image->fd,dst,EFS_BLOCK,(off_t)(block*EFS_BLOCK))==EFS_BLOCK;
+}
+static void write_protected_mount(unsigned publication) {
+    memcpy(persist,golden,sizeof(golden));
+    restart();
+    edit();
+    /* The new root is visible to the writable adapter, but its final
+       flush fails. Neither a failed fence nor removal of the fence
+       from a writable adapter may turn it into a usable mount. */
+    fail_at=publication;
+    assert(efs_commit(&f,0,0)==EFS_IO && !efs_generation(&f));
+    assert(memcmp(persist[0],volatile_disk[0],EFS_BLOCK) ||
+           memcmp(persist[N-1],volatile_disk[N-1],EFS_BLOCK));
+    operation=0; fail_at=1;
+    assert(efs_mount(&f,dev)==EFS_IO && operation==1 && !efs_generation(&f));
+    assert(f.diag.reason==EFS_DIAG_RECOVERY_FENCE && f.diag.must_remount);
+    size_t got=17;
+    assert(efs_read(&f,0,"/work/model",0,scratch,1,&got)==EFS_STATE);
+    efs_device broken=dev;
+    broken.flush=0;
+    unsigned seen=reads;
+    assert(efs_mount(&f,broken)==EFS_UNSUPPORTED && !efs_generation(&f) &&
+           operation==1 && reads==seen);
+
+    /* Snapshot the known-durable image onto an independent file, close
+       the only writable descriptor, then present only O_RDONLY access. */
+    char path[]="/tmp/eidolon-readonly-XXXXXX";
+    int fd=mkstemp(path);
+    assert(fd>=0);
+    FILE *out=fdopen(fd,"wb");
+    assert(out && fwrite(golden,1,sizeof(golden),out)==sizeof(golden));
+    assert(!fflush(out) && !fsync(fd) && !fclose(out));
+    readonly_image image={.fd=open(path,O_RDONLY)};
+    assert(image.fd>=0 && !unlink(path));
+    assert((fcntl(image.fd,F_GETFL)&O_ACCMODE)==O_RDONLY);
+    errno=0;
+    assert(pwrite(image.fd,"X",1,0)==-1 && errno==EBADF);
+
+    const efs_device ro={&image,N,durable_read,0,0};
+    assert(efs_mount(&f,ro)==EFS_OK && efs_generation(&f)==2 && image.calls);
+    check(0);
+    assert(efs_begin(&f,"/work")==EFS_OK &&
+           efs_write(&f,"/work/model",0,"X",1)==EFS_OK &&
+           efs_commit(&f,0,0)==EFS_STATE);
+    efs_discard(&f);
+    assert(efs_checkpoint(&f)==EFS_STATE);
+    assert(efs_mount(&f,ro)==EFS_OK && efs_generation(&f)==2 && operation==1);
+    check(0);
+    for(unsigned i=0;i<N;i++)
+        assert(durable_read(&image,i,scratch) && !memcmp(scratch,golden[i],EFS_BLOCK));
+    assert(!close(image.fd));
+    puts("EFS write protection: durable O_RDONLY image mounts without flush; failed writable fence and writable no-flush adapter refused PASS");
+}
+int main(void) {
+    assert(efs_crc("123456789",9)==0xe3069283u);
+    seeded(); restart(); check(0);
+    edit();
+    efs_discard(&f);
+    assert(!memcmp(golden,persist,sizeof(golden)) && !operation);
+    edit();
+    assert(!efs_commit(&f,0,0));
+    const unsigned points=operation;
+    assert(points==9);
+    restart(); check(1);
+    unsigned failures=0;
+    for(unsigned mode=0;mode<3;mode++) for(unsigned cut=1;cut<=points;cut++) {
+        memcpy(persist,golden,sizeof(golden)); restart(); edit();
+        fail_at=cut; style=mode;
+        assert(efs_commit(&f,0,0)==EFS_IO && efs_generation(&f)==0);
+        restart();
+        unsigned gen=(unsigned)efs_generation(&f);
+        assert(gen==2 || gen==3);
+        assert(gen==2 || (mode==2 && cut==points));
+        check(gen==3);
+        ++failures;
+    }
+    warm_recovery(points);
+    write_protected_mount(points);
+    /* Progress on a finite disk requires reclaiming pages no longer in either generation. */
+    memcpy(persist,golden,sizeof(golden)); restart();
+    for(unsigned i=0;i<500;i++) {
+        assert(!efs_begin(&f,"/work"));
+        uint8_t v=(uint8_t)i;
+        size_t n=0;
+        assert(!efs_write(&f,"/work/model",0,&v,1));
+        assert(!efs_commit(&f,0,0));
+        restart();
+        assert(efs_generation(&f)==3+i);
+        assert(!efs_read(&f,0,"/work/model",0,scratch,1,&n) && n==1 && scratch[0]==v);
+    }
+    memcpy(persist,golden,sizeof(golden)); restart();
+    malformed();
+    fragmentation(); replacements(); compatibility(); reader_lease();
+    printf("EFS resources: mount=%zu bytes; dirty descriptors=%zu, page arena=%zu bytes\n",
+           sizeof(f),sizeof(f.dirty),sizeof(f.pages));
+    printf("EFS host: %u power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS\n",failures);
+}

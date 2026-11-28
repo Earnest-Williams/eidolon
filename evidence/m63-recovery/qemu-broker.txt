@@ -1,0 +1,12 @@
+Q35 storage broker 512: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 storage broker 4096: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 scoped files 512: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 broker recovery 512: lost durable acknowledgement, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 broker recovery 512: failed prepare flush, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 scoped files 4096: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 broker recovery 4096: failed prepare flush, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 multi-client broker 512: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+Q35 broker input 512: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 broker recovery 4096: lost durable acknowledgement, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 multi-client broker 4096: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+Q35 broker input 4096: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS

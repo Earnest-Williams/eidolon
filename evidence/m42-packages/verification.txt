@@ -1,0 +1,27 @@
+M42 verification, 2026-11-26
+
+make -j8 OUT=build-m42 check-guest-packages check-guest-luau check-guest-worker check-eid check-efs-host check-efs-worker
+EFS worker: separate process, scoped IPC, denied publication, killed staging, cold reopen, pinned versions PASS
+Luau CLI: typed source, scoped reads, protected APIs, draft-only default, limits and no-write failure paths PASS
+Luau CLI: persisted and ran stored typed source; fresh REPL and independent inspector verified generation 3 PASS
+Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+EFS fragmentation: 300 persisted extents in one file; all 300 pages verified
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS resources: mount=618496 bytes; dirty descriptors=5120, page arena=262144 bytes
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+Q35 native Luau 4096: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 512: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+
+Final package regression, including two active catalog entries:
+Q35 packages 4096: guest staging, verified atomic install, catalog-only require, rollback and cold recovery PASS
+Q35 packages 512: guest staging, verified atomic install, catalog-only require, rollback and cold recovery PASS
+
+make -j8 OUT=build-m42-cut GUEST_PKG_TEST=1 check-guest-packages
+Q35 packages 512: guest staging, verified atomic install, catalog-only require, rollback and cold recovery, process killed before publication PASS
+Q35 packages 4096: guest staging, verified atomic install, catalog-only require, rollback and cold recovery, process killed before publication PASS
+
+Artifact hashes (same guest ELF in normal and cut EFI builds):
+151b94d7b1c687d7f9ee6655d0b38bd700d11804b9daf72d3fe6f29463ffa00c  build-m42/guest/luau.elf
+da174ca7083d6c88554d6978bf24e9f85f714d36ab717ef806e3929d61db86bf  build-m42/guest-luau/BOOTX64.EFI
+846d64e223729aac20b4ceba89b9b4b87d0a7e6892b0bef8cf95cc975d474c68  build-m42-cut/guest-luau/BOOTX64.EFI

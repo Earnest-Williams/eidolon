@@ -1,0 +1,31 @@
+#ifndef EID_SHELL_IPC_H
+#define EID_SHELL_IPC_H
+#include <stdint.h>
+/* Private local IPC for a forked worker, not a persistent wire ABI. */
+enum { EI_BEGIN=1, EI_STAT, EI_READ, EI_WRITE, EI_MKDIR, EI_SEAL, EI_DISCARD, EI_GENERATION,
+       EI_PUBLISHED_STAT, EI_PUBLISHED_READ, EI_WRITE_AT, EI_PACKAGE, EI_PACKAGE_RESOLVE, EI_PACKAGE_READ,
+       EI_JOURNAL_AVAILABLE, EI_JOURNAL_OPEN, EI_JOURNAL_READ, EI_JOURNAL_APPEND, EI_JOURNAL_QUERY, EI_JOURNAL_CLOSE };
+enum { EI_JOURNAL_DATA=160 };
+enum { EJ_OK, EJ_ABSENT, EJ_STALE, EJ_CONFLICT, EJ_RETRY, EJ_REFUSED, EJ_STORAGE, EJ_LIMIT };
+enum { EI_PATH=72, EI_DATA=4096, EI_SOURCE=65536, EI_MAX_REQUESTS=4096 };
+typedef struct {
+    unsigned op,n;
+    uint64_t offset;
+    char path[EI_PATH];
+    unsigned char bytes[EI_DATA];
+} ei_request;
+typedef struct {
+    int rc;
+    unsigned kind,n;
+    uint64_t value;
+    unsigned char bytes[EI_DATA];
+} ei_reply;
+#ifdef __cplusplus
+extern "C" {
+#endif
+int eid_luau(int peer,const char *mode,const char *value);
+const char *eid_error(int);
+#ifdef __cplusplus
+}
+#endif
+#endif

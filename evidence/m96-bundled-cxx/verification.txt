@@ -1,0 +1,17 @@
+M96 focused verification on x86-64 QEMU pc-q35-7.2.
+Two controlled builds: M95 used the installed host archives; M96 used the identical archives from its source tree.
+The fresh M96 build ran with a compiler wrapper that refused queries for the three host runtime paths.
+python3 tools/check_native_cxx_archives.py vendor/native-cxx-gcc14.sha256 vendor/native-cxx-gcc14/libstdc++.a vendor/native-cxx-gcc14/libgcc_eh.a vendor/native-cxx-gcc14/libgcc.a
+Native compiler C++ archive hashes verified
+Native C++ link maps: bundled runtime, no host archive members PASS
+The M95 host-archive linker map was correctly rejected by the new check.
+A one-byte-corrupted bundled archive was correctly refused.
+A missing bundled archive was correctly refused.
+M95 vs M96 normalized ELF and boot EFI match byte for byte.
+9e577fca78f7bb9767cf91e76335d5b07cb9798d72dbcf2dd458864d3568b218  build-m96/guest/native-source.elf
+3569653e37addb6879e3457cab5bfdbe7d7abcdf3bf85b06ba12108e0778d0be  build-m96/guest-native-source/BOOTX64.EFI
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS

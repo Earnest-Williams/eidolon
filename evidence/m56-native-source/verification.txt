@@ -1,0 +1,20 @@
+Q35 TCG; native emulated NVMe 512 and 4096 bytes; no physical tests.
+make -j8 OUT=build-m56 check-guest-native-source check-guest-native-luau check-guest-native-abi check-guest-luau check-guest-package-deps
+Freestanding native ELF: no dynamic interpreter, TLS, unresolved imports or personality reference PASS
+Native Luau artifact: zero unresolved imports, no dynamic loader, no TLS, no Linux syscall instruction or personality PASS
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 exact dependencies 4096: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 exact dependencies 512: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 native ABI 4096: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native ABI 512: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native Luau 4096: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 4096: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+Q35 native Luau 512: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 512: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Native compiler C++ archive hashes verified
+make -j8 OUT=build-m55 guest-native-source; compare native source ELF and EFI
+Native source ELF and EFI identical across two same-host build directories PASS
+54871932d5db3c590ccb484c64a0e4d48a8e3f39d9ce544a4e608ec1ca81e872  build-m56/guest/native-source.elf
+c143cba6c2c0265d431af6df59e7f953d654389bcc0ad6ddceb4f56697c848b2  build-m56/guest-native-source/BOOTX64.EFI

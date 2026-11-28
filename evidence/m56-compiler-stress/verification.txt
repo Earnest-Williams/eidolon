@@ -1,0 +1,12 @@
+Stress corpus seed=0x56c0de sha256=e8ce1508784ebd95e5e5d140a06cd3f65cb31c0a31588c7211cc0d173a170f7d; 4096 serial, 75 stored (52 valid, 23 invalid, 432524 stored bytes)
+Q35 native compiler fuzz 4096: 4171 cases (2443 valid, 1387 compiler failures, 341 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+Q35 native compiler fuzz 512: 4171 cases (2443 valid, 1387 compiler failures, 341 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+Stress run completed in 15.19 seconds
+Stress corpus seed=0x5eed23 sha256=398c244640e8823e8a2be155e041b6dd06c58766b99173894000196a163ae28c; 4096 serial, 75 stored (52 valid, 23 invalid, 450799 stored bytes)
+Q35 native compiler fuzz 4096: 4171 cases (2443 valid, 1387 compiler failures, 341 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+Q35 native compiler fuzz 512: 4171 cases (2443 valid, 1387 compiler failures, 341 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+Stress run completed in 14.99 seconds
+Stress corpus seed=0xe1d056 sha256=9d3d46bd3ac44f5dfd1b018ce17e07ae46f40df80bb5c85ca9eb9d4ed55351bd; 4096 serial, 75 stored (52 valid, 23 invalid, 448220 stored bytes)
+Q35 native compiler fuzz 4096: 4171 cases (2443 valid, 1387 compiler failures, 341 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+Q35 native compiler fuzz 512: 4171 cases (2443 valid, 1387 compiler failures, 341 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+Stress run completed in 14.95 seconds

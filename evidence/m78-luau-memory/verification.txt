@@ -1,0 +1,13 @@
+M78 verification (2026-11-27 UTC)
+
+make -j6 OUT=build-m56 MACHINE=pc-q35-7.2 check-guest-native-memory check-guest-native-source
+
+Exit status: 0.
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 512 B: independent peaks, retained heap, reset and syntax recovery; disk unchanged PASS
+Q35 4096 B: independent peaks, retained heap, reset and syntax recovery; disk unchanged PASS
+Ordinary native source profile: diagnostics absent, ordinary evaluation unchanged PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS

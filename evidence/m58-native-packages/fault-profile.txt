@@ -1,0 +1,9 @@
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery, killed after check before publication PASS
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery, killed after check before publication PASS
+Q35 raw package objects 512: one shared payload, cold boot for both versions, rollback, removal, exact logical exports, pre-publication QEMU kill PASS
+Q35 raw package objects 4096: one shared payload, cold boot for both versions, rollback, removal, exact logical exports, pre-publication QEMU kill PASS
+LZ4 block parity: 102 upstream/literal vectors, 0 to 65536 bytes PASS
+Q35 package codecs 4096: raw/zero/LZ4, alternate encodings, expansion/length/hash refusal, cold boot, real APIC timeout followed by live retry PASS
+Q35 package codecs 512: raw/zero/LZ4, alternate encodings, expansion/length/hash refusal, cold boot, real APIC timeout followed by live retry PASS
+Q35 object recode 4096: refused wrong length/hash, raw reader survived two later commits, new and alternate LZ4 encodings verified cold with stable manifests, QEMU kill before root publication PASS
+Q35 object recode 512: refused wrong length/hash, raw reader survived two later commits, new and alternate LZ4 encodings verified cold with stable manifests, QEMU kill before root publication PASS

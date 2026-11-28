@@ -1,0 +1,22 @@
+Q35 TCG; emulated NVMe 512 and 4096 bytes; no physical tests.
+make -j8 OUT=build-m55 check-guest-native-luau check-guest-native-abi check-guest-native-bootstrap check-guest-luau check-guest-package-deps
+Freestanding native ELF: no dynamic interpreter, TLS, unresolved imports or personality reference PASS
+Native ELF validator: header/range/entry/stack validation and unchanged state on refusal PASS
+Native Luau artifact: zero unresolved imports, no dynamic loader, no TLS, no Linux syscall instruction or personality PASS
+Native memory: exact byte counts, file/data/slack reset and cross-arena remap with neighbor canaries PASS
+Q35 exact dependencies 4096: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 exact dependencies 512: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 native ABI 4096: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native ABI 512: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native Luau 4096: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 4096: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+Q35 native Luau 512: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 512: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+make -j8 OUT=build-m55-repro guest-native-luau; compare native bytecode, ELF and EFI
+Native Luau bytecode, ELF and EFI identical across same-host build directories PASS
+b1551176da4f41000d6ff61d51c3cb9bf9a3b0894e168f1d8e0f782a89f0fe33  build-m55/guest/native-fail.bc
+bf7a9dfffba12a0842c6f40fa19c7b37f153bcb97a9fa59de1d46a317f2e462d  build-m55/guest/native-good.bc
+7b4a6ee19fc3950fcd75eb39993820f5b298196ad233268dbf4b2e94854662d3  build-m55/guest/native-oom.bc
+02cc3215b03d30b528f83cf171c00b38b26e26ef972ff5063d498d07ba9b5397  build-m55/guest/native-spin.bc
+fc0f016017ffa36c808f4ab2cd2d7896c54defce958ad0ddfdc388e5e42c18d1  build-m55/guest/native-luau.elf
+046448cc053d5cbf66ef142b9943644a7dba4d0efb6fbe261c39057f25c37331  build-m55/guest-native-luau/BOOTX64.EFI

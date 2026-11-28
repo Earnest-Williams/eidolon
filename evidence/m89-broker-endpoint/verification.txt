@@ -1,0 +1,28 @@
+M89 targeted verification (2026-11-27 UTC)
+make -j9 OUT=build-m89 MACHINE=pc-q35-7.2 check-broker-service-object check-guest-broker check-guest-broker-files check-guest-broker-multi check-guest-broker-flush check-guest-nvme-reset
+Exit status: 0.
+Broker service object: resident entry points without standalone console or client blob PASS
+Q35 storage broker 512: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 broker recovery 512: lost durable acknowledgement, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 broker recovery 512: failed prepare flush, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 storage broker 4096: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 NVMe 512 B early: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 512 B late: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 scoped files 512: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 scoped files 4096: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 broker recovery 4096: lost durable acknowledgement, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 broker recovery 4096: failed prepare flush, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 multi-client broker 512: independent request 7, live peer, resident endpoint, leased client and service teardown, restart, cold replay and isolated saturation PASS
+Q35 broker input 512: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 multi-client broker 4096: independent request 7, live peer, resident endpoint, leased client and service teardown, restart, cold replay and isolated saturation PASS
+Q35 broker input 4096: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 NVMe 512 B gates: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 512 B offline: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 512 B volume: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 512 B pci: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B early: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B late: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B offline: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B gates: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B volume: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B pci: leased DMA quarantine, reset/reconciliation and cold reopen PASS

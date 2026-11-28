@@ -1,0 +1,18 @@
+Q35 TCG; emulated NVMe 512 and 4096 bytes; no physical tests.
+make -j8 OUT=build-m54 check-guest-native-abi check-guest-luau check-guest-package-deps check-guest-package-inspect check-guest-worker
+Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 exact dependencies 4096: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 exact dependencies 512: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 native Luau 4096: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 512: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 package inspection 4096: installed/active views, exact digests, active and retained blockers, cold read, draft preservation, retirement and corrupt catalog refusal PASS
+Q35 package inspection 512: installed/active views, exact digests, active and retained blockers, cold read, draft preservation, retirement and corrupt catalog refusal PASS
+Freestanding native ELF: no dynamic interpreter, TLS, unresolved imports or personality reference PASS
+Q35 native ABI 4096: CPL3, image reset, bounded RW/NX pages, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native ABI 512: CPL3, image reset, bounded RW/NX pages, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+make -j8 OUT=build-m54-repro guest-native-abi; compare native ELF and EFI
+Native ELF and EFI identical across two output directories on one Linux host PASS
+Existing Luau guest ELF is unchanged from M53 on the verification host PASS
+ab216aeb89eee58005423fd1a2c7061a1e63809babace9e87cf8d1a51c7733c0  build-m54/guest/native-user.elf
+4da693f0d22ddec8fa807bf45c91873929edeaccf3d3d26e859e032e4c3fb282  build-m54/guest-native-abi/BOOTX64.EFI

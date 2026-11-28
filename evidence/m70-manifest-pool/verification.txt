@@ -1,0 +1,3 @@
+Prefix insertion: 3,438,233/3,485,975 bytes reused; both versions restored byte-for-byte after reopening, no overwrite PASS
+Interrupted source rolled back staged objects and manifest; empty file round-trip PASS
+Damaged object leaves no published restore; mismatched pool profile refused PASS

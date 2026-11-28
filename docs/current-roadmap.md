@@ -1,0 +1,30 @@
+# Next steps, in dependency order
+
+[Project status](../PROJECT-STATUS.md) · [Verification](current-verification.md)
+
+| Original item | Evidence through M96 | Remaining boundary |
+| --- | --- | --- |
+| 1. Make the frame model real | M81 replaced the eight-frame-only core with the seed pool; fragmented scale, bounded ordinary refusal and recovery capacity tested. | Fixed bounded pool; machine-wide scaling/performance and SMP not established. |
+| 2. Put native Luau on it | M82 default on-demand arenas; existing workload parity, release on exit and non-publishing OOM demonstrated. | Fixed image/stack/page-table objects are still distinct from dynamic arenas. |
+| 3. Move NVMe and broker memory | M87–M88 lease-backed NVMe, broker clients and service slots, 12-case Q35 controller matrix and quarantine/teardown checks. M90/M91 combine Luau, NVMe and service-slot backing. | No legacy-wide migration, IOMMU, or physical controller qualification. |
+| 4. Route native storage through restartable broker | M90 journal; M91 ordinary filesystem draft+controller path verifies session survival, receipt lookup, conflict refusal and one application on Q35. M92 adds package/REPL parity; M93 proves rolling retention and cold refusal of retired IDs. M94 makes brokered Luau the default and proves cold return from the fallback. | Controller package maintenance is fenced but not covered by ordinary draft receipts. EidolonFS remains resident deliberately. |
+| 5. Make the project verifiable | Host read-only-device test, exact-archive release gate, same-host independent builds and Q35 write-protected EFI/NVMe verification (M95), and bundled GCC 14 runtime archives (M96). | Second-host reproduction; choose the project's own licence. |
+
+## Recommended next acceptance gates
+
+1. **Finish the build evidence.** Produce a native build receipt on a
+   second independently provisioned host. M96 supplies identical inputs
+   for the three C++ runtime archives, not the host compiler or headers.
+2. **Only then expand storage and execution authority.** Define shared
+   mappings, writable CoW workspace behavior, checkpoints and pin lifetime.
+   Measure native content-addressed layout before freezing CDC parameters
+   or enabling general object import. Moving the FS service out of the
+   kernel is later work. Shared mappings and DMA still need explicit
+   revocation and ownership designs.
+3. **Keep discovery claims bounded as coverage widens.** Add untuned
+   emulated targets and validate independent real I/O on supported
+   peripherals. Do not call inventory a working driver. Emulator
+   throughput is not a basis for real-device codec policy.
+
+The purpose and proposed interfaces in the historical notes explain where
+these systems may go. They are not functionality delivered by M94.

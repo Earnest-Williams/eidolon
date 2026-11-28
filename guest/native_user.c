@@ -1,0 +1,82 @@
+#include "native_user.h"
+
+_Static_assert(offsetof(en_jump,mxcsr)==64 && offsetof(en_jump,x87_control)==68,
+               "x86-64 native jump layout");
+static volatile gu_mail *const mailbox=(volatile gu_mail *)(uintptr_t)GU_MAIL;
+
+uint64_t en_call(uint64_t op,uint64_t a,uint64_t b,uint64_t c) {
+    __asm__ volatile("int $0x80":"+a"(op):"D"(a),"S"(b),"d"(c):"cc","memory");
+    return op;
+}
+int en_write(const void *data,size_t n) {
+    if((!data && n) || n>GU_CONSOLE_BYTES) return 0;
+    const unsigned char *p=data;
+    for(size_t at=0;at<n;) {
+        unsigned take=n-at>EI_DATA?EI_DATA:(unsigned)(n-at);
+        for(unsigned i=0;i<take;i++) mailbox->q.bytes[i]=p[at+i];
+        mailbox->q.n=take;
+        if(en_call(GU_OUTPUT,0,0,0)) return 0;
+        at+=take;
+    }
+    return 1;
+}
+int en_line(char out[GU_LINE_BYTES]) {
+    if(!out) return -1;
+    uint64_t n=en_call(GU_LINE,0,0,0);
+    if(n>=GU_LINE_BYTES) { out[0]=0; return -1; }
+    for(unsigned i=0;i<n;i++) out[i]=(char)mailbox->q.bytes[i];
+    out[n]=0;
+    return (int)n;
+}
+int en_health(gu_health *out) {
+    if(!out || en_call(GU_HEALTH_INIT,0,0,0)!=1) return 0;
+    unsigned char *p=(unsigned char *)out;
+    const volatile unsigned char *m=(const volatile unsigned char *)&mailbox->health;
+    for(size_t i=0;i<sizeof(*out);i++) p[i]=m[i];
+    return 1;
+}
+int en_storage(const ei_request *q,ei_reply *r) {
+    if(!q || !r || q->n>EI_DATA) return 0;
+    const unsigned char *in=(const unsigned char *)q;
+    volatile unsigned char *buf=(volatile unsigned char *)mailbox;
+    unsigned char *out=(unsigned char *)r;
+    for(size_t i=0;i<sizeof(*q);i++) buf[i]=in[i];
+    if(en_call(GU_SERVICE,0,0,0)) return 0;
+    for(size_t i=0;i<sizeof(*r);i++) out[i]=buf[i];
+    return r->n<=EI_DATA;
+}
+void *en_map(uint64_t at,size_t n) {
+    return en_call(GU_VM_MAP,at,n,0)?(void *)(uintptr_t)at:0;
+}
+int en_unmap(void *p,size_t n) {
+    return !!en_call(GU_VM_UNMAP,(uintptr_t)p,n,0);
+}
+_Noreturn void en_exit(unsigned status) {
+    en_call(GU_EXIT,status,0,0);
+    __builtin_trap();
+}
+
+/* Freestanding compiler fallbacks; no host C library is linked. */
+void *memset(void *dst,int byte,size_t n) {
+    volatile unsigned char *p=dst;
+    for(size_t i=0;i<n;i++) p[i]=(unsigned char)byte;
+    return dst;
+}
+void *memcpy(void *dst,const void *src,size_t n) {
+    volatile unsigned char *p=dst;
+    const unsigned char *q=src;
+    for(size_t i=0;i<n;i++) p[i]=q[i];
+    return dst;
+}
+void *memmove(void *dst,const void *src,size_t n) {
+    if((uintptr_t)dst<=(uintptr_t)src) return memcpy(dst,src,n);
+    volatile unsigned char *p=dst;
+    const unsigned char *q=src;
+    while(n) { --n; p[n]=q[n]; }
+    return dst;
+}
+int memcmp(const void *a,const void *b,size_t n) {
+    const unsigned char *p=a,*q=b;
+    for(size_t i=0;i<n;i++) if(p[i]!=q[i]) return p[i]<q[i]?-1:1;
+    return 0;
+}

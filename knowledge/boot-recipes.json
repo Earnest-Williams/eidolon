@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "recipes": [
+    {
+      "id": "xor-dispatch",
+      "revision": 1,
+      "priority": 20,
+      "fact": "avx2",
+      "branch": "verified",
+      "set": "cpu",
+      "value": "avx2",
+      "port": "q35-x64",
+      "proof": "checked native XOR"
+    },
+    {
+      "id": "xor-dispatch",
+      "revision": 1,
+      "priority": 20,
+      "fact": "avx2",
+      "branch": "absent",
+      "set": "cpu",
+      "value": "scalar",
+      "port": "q35-x64",
+      "proof": "checked scalar XOR"
+    },
+    {
+      "id": "xor-dispatch",
+      "revision": 1,
+      "priority": 20,
+      "fact": "avx2",
+      "branch": "failed",
+      "set": "cpu",
+      "value": "scalar",
+      "port": "q35-x64",
+      "proof": "checked scalar XOR"
+    },
+    {
+      "id": "portable-console",
+      "revision": 1,
+      "priority": 10,
+      "fact": "capsule",
+      "branch": "verified",
+      "set": "portable",
+      "value": "on",
+      "port": "q35-x64",
+      "services": [
+        "capsule.eid-v1",
+        "arith.u16-wrap",
+        "console.hex16"
+      ],
+      "proof": "native checked 02ca console output",
+      "depends_binding": true
+    },
+    {
+      "id": "rv32-multiply",
+      "revision": 1,
+      "priority": 20,
+      "fact": "m",
+      "branch": "verified",
+      "set": "cpu",
+      "value": "m",
+      "port": "fe310",
+      "proof": "native RV32 multiplier test vectors"
+    },
+    {
+      "id": "rv32-multiply",
+      "revision": 1,
+      "priority": 20,
+      "fact": "m",
+      "branch": "absent",
+      "set": "cpu",
+      "value": "software",
+      "port": "fe310",
+      "proof": "native RV32 multiplier test vectors"
+    },
+    {
+      "id": "rv32-multiply",
+      "revision": 1,
+      "priority": 20,
+      "fact": "m",
+      "branch": "failed",
+      "set": "cpu",
+      "value": "software",
+      "port": "fe310",
+      "proof": "native RV32 multiplier test vectors"
+    },
+    {
+      "id": "rv32-multiply",
+      "revision": 1,
+      "priority": 20,
+      "fact": "m",
+      "branch": "unknown",
+      "set": "cpu",
+      "value": "software",
+      "port": "fe310",
+      "proof": "native RV32 multiplier test vectors"
+    }
+  ]
+}

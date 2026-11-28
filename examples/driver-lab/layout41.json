@@ -1,0 +1,17 @@
+{
+  "ack_trials": 4,
+  "confirmation_trials": 3,
+  "discovery_hypotheses": 1,
+  "discovery_trials": 224,
+  "recipe": {
+    "ack": 4,
+    "command": 1,
+    "idle": 86,
+    "input": 6,
+    "output": 2,
+    "ready": 234,
+    "start": 3,
+    "status": 5
+  },
+  "seed": 41
+}

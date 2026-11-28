@@ -1,0 +1,19 @@
+EidolonOS M45: restartable scoped file broker
+2026-11-26 | pc-q35-7.2 | QEMU TCG + OVMF | emulation only
+
+$ make -j8 OUT=build-m45 check-guest-broker-files check-guest-broker check-guest-worker check-guest-package-health check-efs-host check-efs-worker
+EFS worker: separate process, scoped IPC, denied publication, killed staging, cold reopen, pinned versions PASS
+Q35 storage broker 512: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 scoped files 4096: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 scoped files 512: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 storage broker 4096: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+
+Reference build hashes:
+6dfd341b45b463f3301d84ff58a530e821a5b5e2359bd92977ede25af2989a28  build-m45/guest/broker-file-0.bin
+4218329d02abdc9764ea0fd8c9acbd62489e9a41934ad64977eb87a4a065232b  build-m45/guest-broker-files/BOOTX64.EFI

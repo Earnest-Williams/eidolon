@@ -1,0 +1,33 @@
+python3 tools/check_guest_package_health.py --native --machine "pc-q35-7.2" --build-dir "build-m56" 
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+python3 tools/check_guest_package_modules.py --native --machine "pc-q35-7.2" --build-dir "build-m56"
+Q35 package modules 4096: nested imports, per-package cache, version switch, cold rollback, cyclic/unlisted/traversal/entry-alias and digest refusal PASS
+Q35 package modules 512: nested imports, per-package cache, version switch, cold rollback, cyclic/unlisted/traversal/entry-alias and digest refusal PASS
+python3 tools/check_guest_package_deps.py --native --machine "pc-q35-7.2" --build-dir "build-m56"
+Q35 exact dependencies 4096: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 exact dependencies 512: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+python3 tools/check_guest_package_objects.py --native --machine "pc-q35-7.2" --build-dir "build-m56" 
+Q35 raw package objects 4096: one shared payload, cold boot for both versions, rollback, removal, exact logical exports PASS
+Q35 raw package objects 512: one shared payload, cold boot for both versions, rollback, removal, exact logical exports PASS
+python3 tools/check_guest_package_codecs.py --native --machine "pc-q35-7.2" --build-dir "build-m56" 
+LZ4 block parity: 102 upstream/literal vectors, 0 to 65536 bytes PASS
+Q35 package codecs 4096: raw/zero/LZ4, alternate encodings, expansion/length/hash refusal, cold boot PASS
+Q35 package codecs 512: raw/zero/LZ4, alternate encodings, expansion/length/hash refusal, cold boot PASS
+python3 tools/check_guest_package_recode.py --native --machine "pc-q35-7.2" --build-dir "build-m56" 
+Q35 object recode 512: refused wrong length/hash, raw reader survived two later commits, new and alternate LZ4 encodings verified cold with stable manifests PASS
+Q35 object recode 4096: refused wrong length/hash, raw reader survived two later commits, new and alternate LZ4 encodings verified cold with stable manifests PASS
+python3 tools/check_guest_package_inspect.py --native --machine "pc-q35-7.2" --build-dir "build-m56"
+Q35 package inspection 512: installed/active views, exact digests, active and retained blockers, cold read, draft preservation, retirement and corrupt catalog refusal PASS
+Q35 package inspection 4096: installed/active views, exact digests, active and retained blockers, cold read, draft preservation, retirement and corrupt catalog refusal PASS
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Native Luau artifact: zero unresolved imports, no dynamic loader, no TLS, no Linux syscall instruction or personality PASS
+Q35 native Luau 4096: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+Q35 native Luau 512: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+Compiler corpus seed=0xe1d056 sha256=c7963916680c75a1a0dfc77676dcd7f6842e02bf5a22da48101f62e1b16d2b2a
+Q35 native compiler fuzz 512: 778 cases (457 valid, 257 compiler failures, 64 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+Q35 native compiler fuzz 4096: 778 cases (457 valid, 257 compiler failures, 64 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS

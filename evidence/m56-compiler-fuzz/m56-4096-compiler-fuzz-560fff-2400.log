@@ -1,0 +1,3446 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+
+EIDOLON_KERNEL_OK post-exit-boot-services attempts=0000000000000001 descriptors=000000000000007b conventional_pages=000000000001a4d4
+EIDOLON_CPU_PROFILE max_basic=0000000d xsave=1 avx=1 avx2=1 xcr0_supported_low=00000007 aes=1
+EIDOLON_TUNE_CPU 756e654749656e696c65746e000306c4f6f83203078bfbfd000003a90000000000000000
+EIDOLON_PCI_FUNCTION bdf=00:00.0 vendor=8086 device=29c0 revision=00 class=0600
+EIDOLON_PCI_FUNCTION bdf=00:06.0 vendor=1b36 device=0010 revision=02 class=0108
+EIDOLON_PCI_FUNCTION bdf=00:1f.0 vendor=8086 device=2918 revision=02 class=0601
+EIDOLON_PCI_FUNCTION bdf=00:1f.2 vendor=8086 device=2922 revision=02 class=0106
+EIDOLON_PCI_FUNCTION bdf=00:1f.3 vendor=8086 device=2930 revision=02 class=0c05
+EIDOLON_CELL_NONE
+EIDOLON_BUILD_PLAN {"cells":["kernel-core-x64-v1","pci-mech1-discovery-v1","seed-uefi-x64-v1"],"profile":"q35-x86_64-v1","schema":1}
+EIDOLON_PCI_DONE functions=0005 selected=0000
+EIDOLON_FS_NVME ns=00000007 sector=1000
+EIDOLON_GUEST_READY x64 serial controller
+eidolon> EIDOLON_NATIVE_LUAU SOURCE CPL3 interpreter only
+luau> luau> 1780
+luau> 383
+luau> 36
+luau> 142
+luau> 0756:3
+luau> 65
+luau> 1191
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 4-50-74
+luau> 42
+luau> 4392
+luau> 247
+luau> 1
+luau> 167
+luau> 0532:3
+luau> 45
+luau> 1140
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 80-26-14
+luau> 42
+luau> 256
+luau> 159
+luau> 54
+luau> 241
+luau> 0204:3
+luau> 74
+luau> 1163
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 2-64-58
+luau> 42
+luau> 5529
+luau> 62
+luau> 1
+luau> 252
+luau> 4368:3
+luau> 87
+luau> 1238
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 39-17-88
+luau> 42
+luau> 6630
+luau> 260
+luau> 24
+luau> 104
+luau> 5394:3
+luau> 58
+luau> 1160
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 22-59-16
+luau> 42
+luau> 5406
+luau> 107
+luau> 1
+luau> 145
+luau> 42
+luau> 1118:3
+luau> 29
+luau> 1164
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 50-75-32
+luau> 42
+luau> 6808
+luau> 249
+luau> 17
+luau> 125
+luau> 0665:3
+luau> 93
+luau> 1120
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 67-34-19
+luau> 42
+luau> 3784
+luau> 184
+luau> 48
+luau> 148
+luau> 0305:3
+luau> 80
+luau> 1186
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 5-20-44
+luau> 42
+luau> 3741
+luau> 208
+luau> 9
+luau> 164
+luau> 0387:3
+luau> 34
+luau> 1180
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 83-73-19
+luau> 42
+luau> 9184
+luau> 437
+luau> 36
+luau> 148
+luau> 0159:3
+luau> 21
+luau> 1142
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 37-35-34
+luau> 42
+luau> 2565
+luau> 339
+luau> 19
+luau> 156
+luau> 5740:3
+luau> 92
+luau> 1131
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 43-55-14
+luau> 42
+luau> 5607
+luau> 235
+luau> 1
+luau> 151
+luau> 0104:3
+luau> 70
+luau> 1082
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 96-22-0
+luau> 42
+luau> 4346
+luau> 238
+luau> 6
+luau> 191
+luau> 5168:3
+luau> 75
+luau> 1151
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 90-38-12
+luau> 42
+luau> 3127
+luau> 294
+luau> 36
+luau> 120
+luau> 5673:3
+luau> 69
+luau> 1187
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 52-28-43
+luau> 42
+luau> 3864
+luau> 228
+luau> 12
+luau> 99
+luau> 0572:3
+luau> 65
+luau> 1072
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 44-87-22
+luau> 42
+luau> 4864
+luau> 176
+luau> 25
+luau> 115
+luau> 2520:3
+luau> 84
+luau> 1117
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 67-86-68
+luau> 42
+luau> 2112
+luau> 312
+luau> 12
+luau> 191
+luau> 3268:3
+luau> 37
+luau> 1150
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 7-12-91
+luau> 42
+luau> 8308
+luau> 291
+luau> 6
+luau> 251
+luau> 1888:3
+luau> 67
+luau> 1158
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 17-86-96
+luau> 42
+luau> 5040
+luau> 336
+luau> 3
+luau> 120
+luau> 6675:3
+luau> 72
+luau> 1198
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 92-49-76
+luau> 42
+luau> 728
+luau> 170
+luau> 19
+luau> 95
+luau> 0154:3
+luau> 55
+luau> 1186
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 85-73-97
+luau> 42
+luau> 600
+luau> 340
+luau> 25
+luau> 113
+luau> 2430:3
+luau> 95
+luau> 1061
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 57-6-36
+luau> 42
+luau> 1920
+luau> 190
+luau> 24
+luau> 139
+luau> 42
+luau> 0944:3
+luau> 88
+luau> 1105
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 77-51-80
+luau> 42
+luau> 9152
+luau> 283
+luau> 4
+luau> 148
+luau> 4968:3
+luau> 89
+luau> 1114
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 92-29-16
+luau> 42
+luau> 6039
+luau> 110
+luau> 3
+luau> 58
+luau> 0602:3
+luau> 87
+luau> 1124
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 27-69-22
+luau> 42
+luau> 17195
+luau> 186
+luau> 11
+luau> 121
+luau> 1440:3
+luau> 75
+luau> 1236
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 78-91-56
+luau> 42
+luau> 10152
+luau> 243
+luau> 4
+luau> 162
+luau> 4640:3
+luau> 78
+luau> 1111
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 9-94-2
+luau> 42
+luau> 4320
+luau> 140
+luau> 3
+luau> 214
+luau> 2380:3
+luau> 31
+luau> 1171
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 44-32-89
+luau> 42
+luau> 6031
+luau> 255
+luau> 4
+luau> 108
+luau> 0130:3
+luau> 21
+luau> 1120
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 50-34-24
+luau> 42
+luau> 6864
+luau> 269
+luau> 1
+luau> 202
+luau> 3358:3
+luau> 10
+luau> 1133
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 14-69-95
+luau> 42
+luau> 5751
+luau> 302
+luau> 3
+luau> 183
+luau> 0952:3
+luau> 97
+luau> 1068
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 29-29-37
+luau> 42
+luau> 7029
+luau> 293
+luau> 4
+luau> 61
+luau> 0560:3
+luau> 37
+luau> 1128
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 61-68-4
+luau> 42
+luau> 11180
+luau> 85
+luau> 1
+luau> 168
+luau> 3818:3
+luau> 21
+luau> 1139
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 78-6-1
+luau> 42
+luau> 4841
+luau> 230
+luau> 6
+luau> 188
+luau> 1365:3
+luau> 77
+luau> 1119
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 55-55-22
+luau> 42
+luau> 954
+luau> 369
+luau> 12
+luau> 151
+luau> 0028:3
+luau> 47
+luau> 1238
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 26-85-78
+luau> 42
+luau> 5871
+luau> 284
+luau> 11
+luau> 157
+luau> 7920:3
+luau> 35
+luau> 1115
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 53-79-25
+luau> 42
+luau> 3456
+luau> 242
+luau> 54
+luau> 184
+luau> 0036:3
+luau> 91
+luau> 1073
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 20-82-19
+luau> 42
+luau> 11303
+luau> 199
+luau> 25
+luau> 115
+luau> 2485:3
+luau> 74
+luau> 1191
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 81-73-93
+luau> 42
+luau> 656
+luau> 284
+luau> 43
+luau> 128
+luau> 42
+luau> 0416:3
+luau> 77
+luau> 1135
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 67-50-90
+luau> 42
+luau> 2139
+luau> 272
+luau> 3
+luau> 90
+luau> 2016:3
+luau> 48
+luau> 1148
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 3-45-37
+luau> 42
+luau> 4128
+luau> 274
+luau> 6
+luau> 175
+luau> 2760:3
+luau> 73
+luau> 1143
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 34-2-1
+luau> 42
+luau> 4928
+luau> 403
+luau> 48
+luau> 142
+luau> 0188:3
+luau> 59
+luau> 1215
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 88-88-30
+luau> 42
+luau> 5980
+luau> 263
+luau> 37
+luau> 187
+luau> 1025:3
+luau> 84
+luau> 1148
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 13-40-69
+luau> 42
+luau> 2964
+luau> 243
+luau> 16
+luau> 193
+luau> 1015:3
+luau> 61
+luau> 1136
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 81-38-95
+luau> 42
+luau> 3465
+luau> 215
+luau> 48
+luau> 194
+luau> 4896:3
+luau> 62
+luau> 1111
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 34-56-75
+luau> 42
+luau> 1880
+luau> 179
+luau> 3
+luau> 233
+luau> 0291:3
+luau> 97
+luau> 1147
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 71-62-84
+luau> 42
+luau> 345
+luau> 132
+luau> 6
+luau> 157
+luau> 0952:3
+luau> 42
+luau> 1167
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 57-61-60
+luau> 42
+luau> 2413
+luau> 136
+luau> 17
+luau> 117
+luau> 2886:3
+luau> 9
+luau> 1231
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 83-18-31
+luau> 42
+luau> 105
+luau> 260
+luau> 9
+luau> 78
+luau> 0060:3
+luau> 56
+luau> 1129
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 40-89-31
+luau> 42
+luau> 7743
+luau> 119
+luau> 1
+luau> 151
+luau> 3795:3
+luau> 81
+luau> 1145
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 89-45-77
+luau> 42
+luau> 13035
+luau> 250
+luau> 25
+luau> 116
+luau> 2988:3
+luau> 50
+luau> 1104
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 0-67-43
+luau> 42
+luau> 5488
+luau> 242
+luau> 48
+luau> 98
+luau> 0840:3
+luau> 36
+luau> 1133
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 17-74-30
+luau> 42
+luau> 8008
+luau> 307
+luau> 43
+luau> 97
+luau> 0580:3
+luau> 96
+luau> 1040
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 87-25-97
+luau> 42
+luau> 5394
+luau> 278
+luau> 1
+luau> 122
+luau> 1155:3
+luau> 51
+luau> 1125
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 60-7-4
+luau> 42
+luau> 108
+luau> 142
+luau> 48
+luau> 134
+luau> 42
+luau> 0335:3
+luau> 86
+luau> 1162
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 69-83-38
+luau> 42
+luau> 381
+luau> 298
+luau> 1
+luau> 125
+luau> 0496:3
+luau> 62
+luau> 1130
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 70-30-18
+luau> 42
+luau> 8694
+luau> 319
+luau> 3
+luau> 116
+luau> 1975:3
+luau> 92
+luau> 1183
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 73-57-50
+luau> 42
+luau> 9555
+luau> 286
+luau> 3
+luau> 143
+luau> 0068:3
+luau> 26
+luau> 1095
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 22-59-60
+luau> 42
+luau> 1080
+luau> 202
+luau> 11
+luau> 108
+luau> 0624:3
+luau> 71
+luau> 1146
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 74-80-47
+luau> 42
+luau> 22
+luau> 173
+luau> 1
+luau> 102
+luau> 0448:3
+luau> 43
+luau> 1144
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 11-9-61
+luau> 42
+luau> 5214
+luau> 273
+luau> 48
+luau> 120
+luau> 5824:3
+luau> 87
+luau> 1087
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 2-14-60
+luau> 42
+luau> 8241
+luau> 204
+luau> 25
+luau> 134
+luau> 4617:3
+luau> 93
+luau> 1188
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 90-52-9
+luau> 42
+luau> 5175
+luau> 233
+luau> 7
+luau> 220
+luau> 0744:3
+luau> 63
+luau> 1142
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 18-89-28
+luau> 42
+luau> 7031
+luau> 370
+luau> 25
+luau> 186
+luau> 2255:3
+luau> 83
+luau> 1153
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 15-38-32
+luau> 42
+luau> 2938
+luau> 180
+luau> 6
+luau> 143
+luau> 1302:3
+luau> 85
+luau> 1167
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 73-39-21
+luau> 42
+luau> 7425
+luau> 156
+luau> 12
+luau> 216
+luau> 0504:3
+luau> 78
+luau> 1207
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 2-44-20
+luau> 42
+luau> 3185
+luau> 327
+luau> 27
+luau> 185
+luau> 0800:3
+luau> 37
+luau> 1180
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 82-75-81
+luau> 42
+luau> 7812
+luau> 365
+luau> 1
+luau> 174
+luau> 0330:3
+luau> 49
+luau> 1208
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 40-21-92
+luau> 42
+luau> 1309
+luau> 320
+luau> 36
+luau> 179
+luau> 0057:3
+luau> 64
+luau> 1177
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 19-69-81
+luau> 42
+luau> 14193
+luau> 262
+luau> 25
+luau> 64
+luau> 2581:3
+luau> 97
+luau> 1188
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 3-51-11
+luau> 42
+luau> 339
+luau> 214
+luau> 1
+luau> 201
+luau> 42
+luau> 4508:3
+luau> 75
+luau> 1152
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 68-64-8
+luau> 42
+luau> 1044
+luau> 321
+luau> 33
+luau> 222
+luau> 3520:3
+luau> 90
+luau> 1180
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 61-35-82
+luau> 42
+luau> 1771
+luau> 285
+luau> 36
+luau> 223
+luau> 4032:3
+luau> 84
+luau> 1194
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 36-11-86
+luau> 42
+luau> 3016
+luau> 167
+luau> 36
+luau> 241
+luau> 1271:3
+luau> 66
+luau> 1217
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 29-88-18
+luau> 42
+luau> 1548
+luau> 252
+luau> 3
+luau> 204
+luau> 0552:3
+luau> 83
+luau> 1202
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 61-85-14
+luau> 42
+luau> 2496
+luau> 232
+luau> 6
+luau> 169
+luau> 6080:3
+luau> 51
+luau> 1190
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 58-10-96
+luau> 42
+luau> 2015
+luau> 280
+luau> 19
+luau> 193
+luau> 2548:3
+luau> 55
+luau> 1159
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 2-39-20
+luau> 42
+luau> 738
+luau> 177
+luau> 36
+luau> 105
+luau> 3080:3
+luau> 43
+luau> 1191
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 20-55-50
+luau> 42
+luau> 7007
+luau> 333
+luau> 25
+luau> 203
+luau> 0064:3
+luau> 55
+luau> 1037
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 44-70-58
+luau> 42
+luau> 4212
+luau> 276
+luau> 36
+luau> 226
+luau> 1411:3
+luau> 91
+luau> 1109
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 83-43-45
+luau> 42
+luau> 5016
+luau> 351
+luau> 9
+luau> 69
+luau> 0810:3
+luau> 53
+luau> 1163
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 16-72-80
+luau> 42
+luau> 8586
+luau> 197
+luau> 27
+luau> 134
+luau> 3182:3
+luau> 42
+luau> 1131
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 63-19-20
+luau> 42
+luau> 4588
+luau> 287
+luau> 11
+luau> 148
+luau> 0059:3
+luau> 17
+luau> 1071
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 97-84-10
+luau> 42
+luau> 558
+luau> 93
+luau> 9
+luau> 133
+luau> 2262:3
+luau> 71
+luau> 1198
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 94-95-51
+luau> 42
+luau> 414
+luau> 254
+luau> 54
+luau> 89
+luau> 2813:3
+luau> 95
+luau> 1154
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 60-89-85
+luau> 42
+luau> 3564
+luau> 272
+luau> 12
+luau> 105
+luau> 2580:3
+luau> 85
+luau> 1226
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 15-19-82
+luau> 42
+luau> 3136
+luau> 168
+luau> 11
+luau> 105
+luau> 42
+luau> 0240:3
+luau> 78
+luau> 1152
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 79-28-84
+luau> 42
+luau> 4692
+luau> 215
+luau> 9
+luau> 143
+luau> 0980:3
+luau> 64
+luau> 1099
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 19-69-23
+luau> 42
+luau> 6336
+luau> 128
+luau> 27
+luau> 66
+luau> 0551:3
+luau> 87
+luau> 1095
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 47-32-70
+luau> 42
+luau> 1368
+luau> 179
+luau> 25
+luau> 120
+luau> 8178:3
+luau> 8
+luau> 1144
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 49-83-51
+luau> 42
+luau> 3256
+luau> 260
+luau> 12
+luau> 238
+luau> 1395:3
+luau> 66
+luau> 1153
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 16-15-97
+luau> 42
+luau> 3913
+luau> 299
+luau> 25
+luau> 137
+luau> 3975:3
+luau> 96
+luau> 1118
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 95-77-82
+luau> 42
+luau> 1296
+luau> 410
+luau> 3
+luau> 147
+luau> 0760:3
+luau> 82
+luau> 1087
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 43-11-94
+luau> 42
+luau> 0
+luau> 142
+luau> 1
+luau> 150
+luau> 0228:3
+luau> 92
+luau> 1084
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 86-80-87
+luau> 42
+luau> 153
+luau> 345
+luau> 17
+luau> 131
+luau> 4588:3
+luau> 61
+luau> 1102
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 52-0-2
+luau> 42
+luau> 3404
+luau> 178
+luau> 4
+luau> 126
+luau> 0576:3
+luau> 87
+luau> 1188
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 36-62-86
+luau> 42
+luau> 10710
+luau> 162
+luau> 19
+luau> 192
+luau> 1610:3
+luau> 30
+luau> 1176
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 79-95-89
+luau> 42
+luau> 9348
+luau> 217
+luau> 24
+luau> 167
+luau> 0928:3
+luau> 24
+luau> 1272
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 20-7-42
+luau> 42
+luau> 3567
+luau> 270
+luau> 24
+luau> 172
+luau> 0285:3
+luau> 51
+luau> 1100
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 81-65-91
+luau> 42
+luau> 4836
+luau> 400
+luau> 4
+luau> 229
+luau> 3234:3
+luau> 48
+luau> 1095
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 33-84-33
+luau> 42
+luau> 4484
+luau> 169
+luau> 24
+luau> 114
+luau> 2871:3
+luau> 62
+luau> 1091
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 92-32-36
+luau> 42
+luau> 6760
+luau> 164
+luau> 1
+luau> 64
+luau> 2139:3
+luau> 54
+luau> 1075
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 2-86-80
+luau> 42
+luau> 0
+luau> 172
+luau> 11
+luau> 220
+luau> 42
+luau> 0000:3
+luau> 68
+luau> 1164
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 41-26-34
+luau> 42
+luau> 4361
+luau> 305
+luau> 48
+luau> 129
+luau> 1020:3
+luau> 81
+luau> 1138
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 26-79-49
+luau> 42
+luau> 6497
+luau> 182
+luau> 24
+luau> 140
+luau> 0084:3
+luau> 31
+luau> 1108
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 28-30-7
+luau> 42
+luau> 1120
+luau> 376
+luau> 19
+luau> 132
+luau> 1855:3
+luau> 97
+luau> 1147
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 27-73-97
+luau> 42
+luau> 1854
+luau> 282
+luau> 12
+luau> 233
+luau> 0945:3
+luau> 89
+luau> 1112
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 10), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 94-48-31
+luau> 42
+luau> 6576
+luau> 316
+luau> 11
+luau> 216
+luau> 0043:3
+luau> 80
+luau> 1177
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 10), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 61-22-7
+luau> 42
+luau> 1892
+luau> 173
+luau> 1
+luau> 157
+luau> 2211:3
+luau> 46
+luau> 1108
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 72-65-84
+luau> 42
+luau> 6461
+luau> 162
+luau> 37
+luau> 40
+luau> 4928:3
+luau> 81
+luau> 1138
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 38-72-19
+luau> 42
+luau> 3240
+luau> 323
+luau> 1
+luau> 167
+luau> 1443:3
+luau> 79
+luau> 1176
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 60-68-37
+luau> 42
+luau> 9600
+luau> 234
+luau> 1
+luau> 174
+luau> 6048:3
+luau> 87
+luau> 1144
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 89-58-61
+luau> 42
+luau> 3904
+luau> 234
+luau> 11
+luau> 268
+luau> 6006:3
+luau> 66
+luau> 1110
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 30-70-87
+luau> 42
+luau> 891
+luau> 382
+luau> 25
+luau> 180
+luau> 3900:3
+luau> 41
+luau> 1145
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 49-17-61
+luau> 42
+luau> 5220
+luau> 330
+luau> 6
+luau> 216
+luau> 1080:3
+luau> 83
+luau> 1127
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 2-26-32
+luau> 42
+luau> 9243
+luau> 278
+luau> 4
+luau> 106
+luau> 1848:3
+luau> 86
+luau> 1194
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 18-33-41
+luau> 42
+luau> 1070
+luau> 334
+luau> 25
+luau> 244
+luau> 5166:3
+luau> 52
+luau> 1139
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 79-41-54
+luau> 42
+luau> 12462
+luau> 192
+luau> 7
+luau> 192
+luau> 8928:3
+luau> 88
+luau> 1199
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 10), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 37-60-19
+luau> 42
+luau> 1800
+luau> 109
+luau> 4
+luau> 231
+luau> 42
+luau> 5130:3
+luau> 40
+luau> 1194
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 58-71-17
+luau> 42
+luau> 3528
+luau> 100
+luau> 7
+luau> 164
+luau> 1620:3
+luau> 63
+luau> 1166
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 17-58-83
+luau> 42
+luau> 3886
+luau> 269
+luau> 24
+luau> 52
+luau> 0000:3
+luau> 27
+luau> 1191
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 91-15-69
+luau> 42
+luau> 4590
+luau> 213
+luau> 1
+luau> 150
+luau> 1776:3
+luau> 95
+luau> 1145
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 26-9-26
+luau> 42
+luau> 7788
+luau> 230
+luau> 27
+luau> 150
+luau> 3008:3
+luau> 50
+luau> 1121
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 2-33-50
+luau> 42
+luau> 9300
+luau> 260
+luau> 37
+luau> 173
+luau> 1092:3
+luau> 86
+luau> 1170
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 14-51-87
+luau> 42
+luau> 4960
+luau> 347
+luau> 11
+luau> 84
+luau> 0098:3
+luau> 67
+luau> 1031
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 22-84-91
+luau> 42
+luau> 7029
+luau> 215
+luau> 43
+luau> 185
+luau> 4891:3
+luau> 80
+luau> 1094
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 90-2-67
+luau> 42
+luau> 1440
+luau> 236
+luau> 16
+luau> 203
+luau> 4002:3
+luau> 82
+luau> 1216
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 83-82-43
+luau> 42
+luau> 0
+luau> 302
+luau> 6
+luau> 144
+luau> 0648:3
+luau> 71
+luau> 1059
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 36-40-93
+luau> 42
+luau> 2420
+luau> 288
+luau> 3
+luau> 82
+luau> 0000:3
+luau> 78
+luau> 1148
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 59-72-74
+luau> 42
+luau> 6786
+luau> 269
+luau> 36
+luau> 143
+luau> 0984:3
+luau> 10
+luau> 1223
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 3-75-53
+luau> 42
+luau> 2268
+luau> 301
+luau> 48
+luau> 145
+luau> 0770:3
+luau> 24
+luau> 1138
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 47-80-46
+luau> 42
+luau> 2091
+luau> 392
+luau> 1
+luau> 169
+luau> 0284:3
+luau> 88
+luau> 1140
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 18-4-51
+luau> 42
+luau> 10380
+luau> 219
+luau> 19
+luau> 172
+luau> 3660:3
+luau> 91
+luau> 1191
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 65-72-26
+luau> 42
+luau> 4860
+luau> 284
+luau> 36
+luau> 141
+luau> 0000:3
+luau> 96
+luau> 1128
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 72-51-16
+luau> 42
+luau> 3355
+luau> 278
+luau> 1
+luau> 139
+luau> 42
+luau> 0874:3
+luau> 94
+luau> 1145
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 29-42-36
+luau> 42
+luau> 9078
+luau> 128
+luau> 3
+luau> 154
+luau> 0682:3
+luau> 21
+luau> 1161
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 97-26-73
+luau> 42
+luau> 224
+luau> 312
+luau> 24
+luau> 189
+luau> 0063:3
+luau> 96
+luau> 1042
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 5-70-23
+luau> 42
+luau> 9792
+luau> 174
+luau> 33
+luau> 218
+luau> 3196:3
+luau> 57
+luau> 1206
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 31-96-94
+luau> 42
+luau> 5256
+luau> 166
+luau> 7
+luau> 217
+luau> 0644:3
+luau> 73
+luau> 1206
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 34-27-59
+luau> 42
+luau> 4576
+luau> 385
+luau> 3
+luau> 147
+luau> 3087:3
+luau> 96
+luau> 1104
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 59-91-58
+luau> 42
+luau> 2860
+luau> 320
+luau> 9
+luau> 211
+luau> 2450:3
+luau> 78
+luau> 1173
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 48-42-85
+luau> 42
+luau> 6006
+luau> 233
+luau> 4
+luau> 67
+luau> 5292:3
+luau> 49
+luau> 1160
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 59-52-2
+luau> 42
+luau> 7900
+luau> 322
+luau> 3
+luau> 143
+luau> 1860:3
+luau> 91
+luau> 1108
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 69-1-48
+luau> 42
+luau> 3434
+luau> 209
+luau> 48
+luau> 107
+luau> 5846:3
+luau> 45
+luau> 1124
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 9-44-71
+luau> 42
+luau> 1560
+luau> 281
+luau> 54
+luau> 74
+luau> 3192:3
+luau> 73
+luau> 1195
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 52-20-42
+luau> 42
+luau> 11815
+luau> 103
+luau> 6
+luau> 158
+luau> 3150:3
+luau> 84
+luau> 1166
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 33-37-62
+luau> 42
+luau> 6808
+luau> 237
+luau> 43
+luau> 229
+luau> 0450:3
+luau> 66
+luau> 1133
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 19-74-19
+luau> 42
+luau> 4370
+luau> 233
+luau> 33
+luau> 139
+luau> 0018:3
+luau> 91
+luau> 1125
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 38-88-41
+luau> 42
+luau> 4284
+luau> 282
+luau> 36
+luau> 92
+luau> 0592:3
+luau> 74
+luau> 1226
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 30-46-95
+luau> 42
+luau> 11160
+luau> 309
+luau> 6
+luau> 108
+luau> 0306:3
+luau> 49
+luau> 1214
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 61-56-2
+luau> 42
+luau> 3480
+luau> 164
+luau> 54
+luau> 198
+luau> 42
+luau> 4712:3
+luau> 95
+luau> 1145
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 57-29-84
+luau> 42
+luau> 4760
+luau> 356
+luau> 4
+luau> 169
+luau> 7644:3
+luau> 41
+luau> 1164
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 9-69-60
+luau> 42
+luau> 3774
+luau> 187
+luau> 48
+luau> 169
+luau> 4131:3
+luau> 32
+luau> 1112
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 61-54-85
+luau> 42
+luau> 736
+luau> 330
+luau> 37
+luau> 105
+luau> 1443:3
+luau> 50
+luau> 1251
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 93-36-16
+luau> 42
+luau> 5763
+luau> 270
+luau> 27
+luau> 202
+luau> 0793:3
+luau> 80
+luau> 1089
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 59-91-91
+luau> 42
+luau> 3306
+luau> 281
+luau> 7
+luau> 206
+luau> 0240:3
+luau> 60
+luau> 1179
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 5-27-74
+luau> 42
+luau> 1288
+luau> 326
+luau> 12
+luau> 129
+luau> 6156:3
+luau> 35
+luau> 1172
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 97-86-33
+luau> 42
+luau> 4692
+luau> 210
+luau> 36
+luau> 160
+luau> 0159:3
+luau> 94
+luau> 1153
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 66-93-9
+luau> 42
+luau> 9797
+luau> 300
+luau> 16
+luau> 106
+luau> 2255:3
+luau> 82
+luau> 1120
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 55-91-53
+luau> 42
+luau> 12775
+luau> 303
+luau> 25
+luau> 212
+luau> 3220:3
+luau> 50
+luau> 1070
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 78-70-88
+luau> 42
+luau> 3210
+luau> 244
+luau> 4
+luau> 210
+luau> 5074:3
+luau> 82
+luau> 1097
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 77-27-32
+luau> 42
+luau> 3526
+luau> 176
+luau> 27
+luau> 223
+luau> 4029:3
+luau> 96
+luau> 1212
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 42-89-66
+luau> 42
+luau> 6120
+luau> 332
+luau> 4
+luau> 100
+luau> 2604:3
+luau> 68
+luau> 1185
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 24-97-44
+luau> 42
+luau> 8814
+luau> 111
+luau> 1
+luau> 184
+luau> 2220:3
+luau> 91
+luau> 1074
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 62-62-55
+luau> 42
+luau> 1476
+luau> 228
+luau> 3
+luau> 114
+luau> 6806:3
+luau> 31
+luau> 1147
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 29-29-68
+luau> 42
+luau> 8245
+luau> 426
+luau> 36
+luau> 100
+luau> 3060:3
+luau> 29
+luau> 1105
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 38-36-43
+luau> 42
+luau> 11050
+luau> 307
+luau> 24
+luau> 92
+luau> 42
+luau> 1160:3
+luau> 89
+luau> 1095
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 20-24-49
+luau> 42
+luau> 2640
+luau> 235
+luau> 12
+luau> 114
+luau> 1680:3
+luau> 67
+luau> 1170
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 43-9-82
+luau> 42
+luau> 2652
+luau> 256
+luau> 24
+luau> 117
+luau> 3588:3
+luau> 91
+luau> 1161
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 41-91-95
+luau> 42
+luau> 4368
+luau> 150
+luau> 4
+luau> 170
+luau> 4876:3
+luau> 94
+luau> 1096
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 85-48-46
+luau> 42
+luau> 2300
+luau> 105
+luau> 16
+luau> 222
+luau> 0564:3
+luau> 63
+luau> 1086
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 75-97-57
+luau> 42
+luau> 66
+luau> 81
+luau> 48
+luau> 181
+luau> 4774:3
+luau> 56
+luau> 1202
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 20-31-31
+luau> 42
+luau> 3654
+luau> 229
+luau> 37
+luau> 126
+luau> 2256:3
+luau> 58
+luau> 1146
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 85-47-24
+luau> 42
+luau> 1820
+luau> 242
+luau> 25
+luau> 135
+luau> 0152:3
+luau> 54
+luau> 1142
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 1-63-95
+luau> 42
+luau> 5355
+luau> 210
+luau> 9
+luau> 230
+luau> 0420:3
+luau> 51
+luau> 1124
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 56-10-24
+luau> 42
+luau> 8448
+luau> 423
+luau> 54
+luau> 169
+luau> 6177:3
+luau> 40
+luau> 1252
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 96-39-28
+luau> 42
+luau> 5427
+luau> 262
+luau> 24
+luau> 71
+luau> 6480:3
+luau> 28
+luau> 1144
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 57-28-45
+luau> 42
+luau> 1067
+luau> 222
+luau> 12
+luau> 233
+luau> 0702:3
+luau> 89
+luau> 1044
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 37-7-79
+luau> 42
+luau> 4218
+luau> 119
+luau> 25
+luau> 206
+luau> 4352:3
+luau> 15
+luau> 1149
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 79-3-47
+luau> 42
+luau> 4263
+luau> 89
+luau> 48
+luau> 258
+luau> 4070:3
+luau> 45
+luau> 1074
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 50-34-23
+luau> 42
+luau> 6162
+luau> 183
+luau> 3
+luau> 112
+luau> 5264:3
+luau> 37
+luau> 1081
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 27-52-22
+luau> 42
+luau> 2040
+luau> 325
+luau> 43
+luau> 146
+luau> 5301:3
+luau> 77
+luau> 1191
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 24-34-25
+luau> 42
+luau> 10960
+luau> 130
+luau> 1
+luau> 126
+luau> 42
+luau> 0261:3
+luau> 77
+luau> 1161
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 69-25-96
+luau> 42
+luau> 1950
+luau> 255
+luau> 3
+luau> 140
+luau> 1222:3
+luau> 55
+luau> 1088
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 54-5-3
+luau> 42
+luau> 7000
+luau> 303
+luau> 27
+luau> 119
+luau> 0704:3
+luau> 36
+luau> 1150
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 8-80-85
+luau> 42
+luau> 3750
+luau> 224
+luau> 27
+luau> 93
+luau> 2236:3
+luau> 46
+luau> 1145
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 37-3-80
+luau> 42
+luau> 3510
+luau> 219
+luau> 37
+luau> 65
+luau> 1296:3
+luau> 86
+luau> 1184
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 81-59-1
+luau> 42
+luau> 101
+luau> 328
+luau> 37
+luau> 229
+luau> 0042:3
+luau> 78
+luau> 1095
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 95-2-83
+luau> 42
+luau> 5727
+luau> 294
+luau> 24
+luau> 130
+luau> 7614:3
+luau> 86
+luau> 1230
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 86-79-17
+luau> 42
+luau> 5440
+luau> 154
+luau> 16
+luau> 218
+luau> 5846:3
+luau> 75
+luau> 1174
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 39-82-90
+luau> 42
+luau> 3472
+luau> 248
+luau> 48
+luau> 84
+luau> 5340:3
+luau> 62
+luau> 1089
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 25-11-91
+luau> 42
+luau> 3675
+luau> 302
+luau> 9
+luau> 173
+luau> 1513:3
+luau> 86
+luau> 1192
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 26-34-72
+luau> 42
+luau> 7178
+luau> 348
+luau> 36
+luau> 54
+luau> 0420:3
+luau> 82
+luau> 1115
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 38-6-21
+luau> 42
+luau> 5940
+luau> 227
+luau> 43
+luau> 210
+luau> 3472:3
+luau> 97
+luau> 1169
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 51-61-5
+luau> 42
+luau> 5016
+luau> 208
+luau> 27
+luau> 36
+luau> 6552:3
+luau> 68
+luau> 1107
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 45-41-65
+luau> 42
+luau> 11786
+luau> 87
+luau> 6
+luau> 213
+luau> 2322:3
+luau> 73
+luau> 1131
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 95-49-40
+luau> 42
+luau> 2277
+luau> 284
+luau> 3
+luau> 168
+luau> 1770:3
+luau> 47
+luau> 1177
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 35-19-61
+luau> 42
+luau> 6222
+luau> 304
+luau> 33
+luau> 209
+luau> 3403:3
+luau> 88
+luau> 1168
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 11), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 63-59-62
+luau> 42
+luau> 3640
+luau> 172
+luau> 3
+luau> 196
+luau> 42
+luau> 6510:3
+luau> 49
+luau> 1207
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 94-25-17
+luau> 42
+luau> 3780
+luau> 228
+luau> 1
+luau> 92
+luau> 3854:3
+luau> 74
+luau> 1145
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 60-13-96
+luau> 42
+luau> 12558
+luau> 429
+luau> 4
+luau> 161
+luau> 0114:3
+luau> 74
+luau> 1072
+luau> Compile error: :1: Expected identifier when parsing expression, got ';'
+luau> 42
+luau> Compile error: :1: Malformed string; did you forget to finish it?
+luau> 42
+luau> Compile error: :1: Expected 'end' (to close 'then' at column 12), got <eof>
+luau> 42
+luau> Compile error: :1: Local n used in the repeat..until condition is undefined because continue statement on line 1 jumps over it
+luau> 42
+luau> Luau error: native:1: ordinary runtime error 96-11-7
+luau> 42
+luau> 5
+luau> 7
+luau> 45313
+luau> 5
+luau> -1
+luau> -1
+luau> 1
+luau> -1
+luau> 42
+luau> Compile error: :2: Expected identifier when parsing expression, got <eof>
+stored source not run
+luau> 42
+luau> EIDOLON_GUEST_REVOKED runtime-error
+eidolon> EIDOLON_GUEST_NOT_PUBLISHED rc=0b
+eidolon> generation 0001
+eidolon> 

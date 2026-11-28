@@ -1,0 +1,106 @@
+#ifndef EIDOLON_EFS_H
+#define EIDOLON_EFS_H
+#include <stddef.h>
+#include <stdint.h>
+
+enum { EFS_BLOCK=4096, EFS_PATH=72, EFS_EXTENTS=2048, EFS_LEAVES=4,
+       EFS_LEAF_ENTRIES=21, EFS_ENTRIES=EFS_LEAVES*EFS_LEAF_ENTRIES,
+       EFS_RAM_PAGES=64, EFS_EXTENTS_PER_PAGE=253, EFS_EXTENT_PAGES=9,
+       EFS_BANK=1+EFS_LEAVES+EFS_EXTENT_PAGES, EFS_FIRST_DATA=1+2*EFS_BANK };
+enum { EFS_PIN_COUNT=4, EFS_PIN_STRIDE=EFS_BANK+2,
+       EFS_PIN_SPAN=EFS_PIN_COUNT*EFS_PIN_STRIDE, EFS_FEATURE_PINS=1, EFS_FEATURE_RECYCLE=2 };
+typedef struct { uint8_t uuid[16]; uint64_t gen; uint8_t digest[32]; } efs_pin;
+enum { EFS_FILE=1, EFS_DIR=2, EFS_STREAM_MAX=16*1024*1024 };
+enum efs_reason { EFS_DIAG_NONE, EFS_DIAG_ENTRIES, EFS_DIAG_DRAFT, EFS_DIAG_SPACE,
+                  EFS_DIAG_EXTENTS, EFS_DIAG_GENERATION, EFS_DIAG_SIZE,
+                  EFS_DIAG_STAGE_IO, EFS_DIAG_PREPARE_IO, EFS_DIAG_PUBLICATION, EFS_DIAG_PINS, EFS_DIAG_RECOVERY_FENCE };
+typedef struct {
+    enum efs_reason reason;
+    uint64_t required, available, target_generation;
+    unsigned draft_retained, must_remount;
+} efs_diag;
+typedef struct { uint64_t size; unsigned kind; } efs_info;
+typedef enum { EFS_OK=0, EFS_IO, EFS_FORMAT, EFS_PATH_ERROR, EFS_MISSING,
+               EFS_EXISTS, EFS_KIND, EFS_LIMIT, EFS_STATE, EFS_STOP, EFS_UNSUPPORTED, EFS_DENIED, EFS_STALE } efs_rc;
+typedef struct {
+    void *ctx;
+    uint64_t blocks;
+    int (*read)(void *,uint64_t,void *);
+    int (*write)(void *,uint64_t,const void *);
+    /* A null flush requires a null write callback and is a trusted adapter
+       assertion that every read comes from an already-durable view. */
+    int (*flush)(void *);
+} efs_device;
+typedef struct { uint32_t logical, count; uint64_t physical; } efs_run;
+typedef struct {
+    char path[EFS_PATH];
+    uint64_t size;
+    uint32_t kind, nr, first;
+} efs_item;
+typedef struct { uint64_t gen; unsigned n, nrun, readonly; uint8_t id[16];
+                 uint64_t compat, rocompat, incompat; efs_item items[EFS_ENTRIES];
+                 efs_run runs[EFS_EXTENTS]; } efs_root;
+typedef struct {
+    char path[EFS_PATH];
+    uint32_t page;
+    unsigned used;
+} efs_dirty;
+typedef struct {
+    efs_device dev;
+    unsigned active, ready, editing, touched;
+    efs_diag diag;
+    struct { unsigned state; uint64_t base,size,written; char path[EFS_PATH]; } stream;
+    _Alignas(EFS_BLOCK) uint8_t stream_page[EFS_BLOCK];
+    char scope[EFS_PATH];
+    efs_root roots[2], overlay, pending, archived[EFS_PIN_COUNT];
+    /* In-memory retention for one committed file, not a durable pin. */
+    efs_root leased;
+    uint64_t lease_serial;
+    uint64_t data_end;
+    efs_pin pins[EFS_PIN_COUNT], retired[EFS_PIN_COUNT];
+    unsigned pin_damaged;
+    uint8_t chain[32+EFS_BLOCK];
+    efs_dirty dirty[EFS_RAM_PAGES];
+    _Alignas(EFS_BLOCK) uint8_t pages[EFS_RAM_PAGES][EFS_BLOCK];
+    _Alignas(EFS_BLOCK) uint8_t buf[EFS_BLOCK];
+    _Alignas(EFS_BLOCK) uint8_t leaf[EFS_BLOCK];
+} efs;
+typedef int (*efs_prepublished)(void *);
+uint32_t efs_crc(const void *,size_t);
+int efs_media_uuid(const uint8_t *,const uint8_t [16]);
+/* Zero-initialize the mount object before its first use; retain it on remount. */
+efs_rc efs_mount(efs *,efs_device);
+efs_rc efs_mount_expected(efs *,efs_device,const uint8_t [16]);
+uint64_t efs_generation(const efs *);
+efs_rc efs_begin(efs *,const char *);
+void efs_discard(efs *);
+efs_rc efs_create(efs *,const char *,unsigned);
+efs_rc efs_unlink(efs *,const char *);
+efs_rc efs_write(efs *,const char *,uint64_t,const void *,size_t);
+efs_rc efs_read(efs *,unsigned,const char *,uint64_t,void *,size_t,size_t *);
+efs_rc efs_stat(const efs *,unsigned,uint64_t,const char *,efs_info *);
+efs_rc efs_read_version(efs *,uint64_t,const char *,uint64_t,void *,size_t,size_t *);
+/* Trusted resident only. A serial belongs to this mount and one open file.
+ * It is invalid after close, remount or uncertain publication. */
+efs_rc efs_lease_open(efs *,const char *,uint64_t *,efs_info *);
+efs_rc efs_lease_read(efs *,uint64_t,uint64_t,void *,size_t,size_t *);
+efs_rc efs_lease_close(efs *,uint64_t);
+efs_rc efs_resize(efs *,const char *,uint64_t);
+efs_rc efs_replace(efs *,const char *,const void *,size_t);
+int efs_has_pin(const efs *,uint64_t);
+unsigned efs_pin_available(const efs *);
+efs_rc efs_pin_current(efs *,efs_pin *,efs_prepublished,void *);
+/* Exclusive maintenance only: no attached service/reader sessions and all
+ * external durable roots supplied by the owner. Not a worker capability. */
+efs_rc efs_retire_pin(efs *,const efs_pin *,const efs_pin *,size_t);
+efs_rc efs_read_pin(efs *,const efs_pin *,const char *,uint64_t,void *,size_t,size_t *);
+efs_rc efs_checkpoint(efs *);
+efs_rc efs_stream_begin(efs *,const char *,uint64_t);
+efs_rc efs_stream_push(efs *,const void *,size_t);
+efs_rc efs_stream_finish(efs *);
+const efs_item *efs_entry(const efs *,unsigned,unsigned);
+/* Hook observes the data+metadata durability fence. Returning 0 stops before
+ * publication (test harness). Return EFS_IO after uncertain publication:
+ * remount is then mandatory. Do not run from concurrent/reentrant callers. */
+efs_rc efs_commit(efs *,efs_prepublished,void *);
+#endif

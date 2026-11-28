@@ -1,0 +1,7 @@
+EFS worker: separate process, scoped IPC, denied publication, killed staging, cold reopen, pinned versions PASS
+Luau CLI: typed source, scoped reads, protected APIs, draft-only default, limits and no-write failure paths PASS
+Luau CLI: persisted and ran stored typed source; fresh REPL and independent inspector verified generation 3 PASS
+EFS recovery fence: repeated failed mounts, durable warm recovery, 21 next-commit cuts, read-only views PASS
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS read lease: normal and contiguous allocators, root rotation, close/remount/fault invalidation PASS
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS

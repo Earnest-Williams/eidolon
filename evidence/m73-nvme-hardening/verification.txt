@@ -1,0 +1,50 @@
+M73 emulation verification, 27 November 2026
+Machine: pc-q35-7.2, QEMU and OVMF
+$ make -j6 OUT=build-m56 MACHINE=pc-q35-7.2 check-guest-nvme-reset check-guest-broker-flush check-guest-broker-multi check-guest-broker-files check-guest-broker check-bootfs check-objects-nvme
+EFS pins: 4 versions retained across 70 later commits, 24 pin crash cases, live service reader, mirror recovery/quarantine PASS
+EFS recycle: 42 retirement/publication cuts, protected roots, physical reuse, remount/retry, I/O quarantine PASS
+nvme/before-publish: PASS (whole disk and cold boot)
+Q35 NVMe 512 B late: reset/reconciliation and cold reopen PASS
+Q35 NVMe 512 B early: reset/reconciliation and cold reopen PASS
+Q35 broker recovery 512: lost durable acknowledgement, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 scoped files 512: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 scoped files 4096: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 broker recovery 512: failed prepare flush, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+promote-512: exact boot pair and cold reopen PASS
+nvme/commit: PASS (whole disk and cold boot)
+nvme/torn-publication: PASS (whole disk and cold boot)
+Q35 NVMe 512 B gates: reset/reconciliation and cold reopen PASS
+nvme/masked: PASS (whole disk and cold boot)
+Q35 storage broker 4096: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 multi-client broker 512: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+Q35 broker input 512: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 storage broker 512: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 multi-client broker 4096: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+Q35 broker input 4096: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+promote-4k: exact boot pair and cold reopen PASS
+Q35 broker recovery 4096: lost durable acknowledgement, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 broker recovery 4096: failed prepare flush, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+watchdog: exact boot pair and cold reopen PASS
+Q35 NVMe 512 B volume: reset/reconciliation and cold reopen PASS
+Q35 NVMe 512 B offline: reset/reconciliation and cold reopen PASS
+orphan-pin: exact boot pair and cold reopen PASS
+Q35 NVMe 512 B pci: reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B early: reset/reconciliation and cold reopen PASS
+wrong-root: exact boot pair and cold reopen PASS
+nvme/namespace-7: PASS (whole disk and cold boot)
+wrong-uuid: exact boot pair and cold reopen PASS
+Q35 NVMe 4096 B late: reset/reconciliation and cold reopen PASS
+nvme/watchdog: PASS (whole disk and cold boot)
+Q35 NVMe 4096 B gates: reset/reconciliation and cold reopen PASS
+torn-pending: exact boot pair and cold reopen PASS
+cut-pending: exact boot pair and cold reopen PASS
+Q35 NVMe 4096 B offline: reset/reconciliation and cold reopen PASS
+wrong-package: exact boot pair and cold reopen PASS
+Q35 NVMe 4096 B volume: reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B pci: reset/reconciliation and cold reopen PASS
+full-catalog: full catalog leaves baseline running without writes to EidolonFS PASS
+cut-archive: exact boot pair and cold reopen PASS
+damaged-root: exact boot pair and cold reopen PASS
+damaged-package: exact boot pair and cold reopen PASS
+Status: exit 0. All twelve controller recovery cases passed.
+Normal broker image includes production reset path and no NVMe fixture marker.

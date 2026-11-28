@@ -1,0 +1,22 @@
+EidolonOS M47: raw content-addressed package objects
+2026-11-26 | pc-q35-7.2 | QEMU TCG + OVMF | emulation only
+
+$ make -j8 OUT=build-m47 check-guest-package-objects check-guest-packages check-guest-package-health check-guest-broker-multi check-efs-host
+Q35 multi-client broker 512: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+Q35 multi-client broker 4096: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+Q35 raw package objects 4096: one shared payload, cold boot for both versions, rollback, removal, exact logical exports PASS
+Q35 packages 4096: guest staging, verified atomic install, catalog-only require, rollback and cold recovery PASS
+Q35 raw package objects 512: one shared payload, cold boot for both versions, rollback, removal, exact logical exports PASS
+Q35 packages 512: guest staging, verified atomic install, catalog-only require, rollback and cold recovery PASS
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+
+$ make -j8 OUT=build-m47-cut GUEST_PKG_TEST=1 check-guest-package-objects
+Q35 raw package objects 4096: one shared payload, cold boot for both versions, rollback, removal, exact logical exports, pre-publication QEMU kill PASS
+Q35 raw package objects 512: one shared payload, cold boot for both versions, rollback, removal, exact logical exports, pre-publication QEMU kill PASS
+
+Reference build hashes:
+a2e80332a6d9745c4dca8507e5f665e3944429ac8a0f8eac391f51c867de36a4  build-m47/guest-package-objects/BOOTX64.EFI
+8b1f85f91c768783df4f7d7dc03b6ce464f82d171c35de17436848b1bd68b8d2  build-m47-cut/guest-package-objects/BOOTX64.EFI

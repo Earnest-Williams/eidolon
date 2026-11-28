@@ -1,0 +1,87 @@
+{
+  "artifacts": {
+    "build/guest-native-source/BOOTX64.EFI": "6b2392e88d767217e3663642f97511a22edd08534041c558e33f5baa149ebbaf",
+    "build/guest/native-source.elf": "1fa14e758a4c96ef7578cff672074baf89c37181a2b2fb3949c8e2704ea742c4"
+  },
+  "observed_toolchain": {
+    "archives": {
+      "libgcc.a": "c53c33f587ceaf0fc9a4b6bb5c5437082068f64ac70eb3b7a0d899e7ac5ffd3d",
+      "libgcc_eh.a": "4622efa3af50eaea4fbb4bc520ada4c88008c5343e0ad306633821fd2432102d",
+      "libstdc++.a": "3a7def7eb48c699651c0a301d1f5eb1263bbfd2ec186b152bfbc5debb60ad3d7"
+    },
+    "headers": {
+      "/usr/include": "1a46d15a0abe55b57dfd9e4b64646b2123b0d98264f99dac98e2eb91ef1ba0e4",
+      "/usr/include/c++/14": "f8c6d27e0d1e81aab8aac813404eeb4290d70893f57dbafa1c43c5d1c1bbd9d5",
+      "/usr/include/c++/14/backward": "e34a786f7404427ce711eb21db8e598c1335dd1fcacb49fa87e36fbf9bf0946a",
+      "/usr/include/x86_64-linux-gnu": "14eed34438888f2aa85626dd2cd5383341e02d18e3b42d98a69eac6702edfae0",
+      "/usr/include/x86_64-linux-gnu/c++/14": "5246b53389a09d01c87f2a240748e68b56cc8a340147a7884158883c2b7d21a4",
+      "/usr/lib/gcc/x86_64-linux-gnu/14/include": "5dfbaa6a7f87ef28a55b0ded45f2adbb718757dd92472d39a8936fff47156855",
+      "/usr/local/include": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "tools": {
+      "ar": {
+        "launcher_sha256": "f8fe09d485b40b1d47c534c96f5cbaaa9148e247aa0494c087104421f48ac5eb",
+        "version": "GNU ar (GNU Binutils for Debian) 2.44"
+      },
+      "as": {
+        "sha256": "07dd8551ea0aa065975e4dddb8e1bb7dc308d12d54eca22c3858db79467c7cb9"
+      },
+      "c++": {
+        "launcher_sha256": "6b3696e4dcb85e1c949c732a02befa50e3983ecf94ce7e8e58d9d503b954b79d",
+        "version": "c++ (Debian 14.2.0-19) 14.2.0"
+      },
+      "cc": {
+        "launcher_sha256": "a23ecab8ff08f09ad8c80602c2c5df7f49e09c25905cb8975902e101bf72635f",
+        "version": "cc (Debian 14.2.0-19) 14.2.0"
+      },
+      "cc1": {
+        "sha256": "02675980109a4a5496cddf67d5286de57942759edc830deaa525e36f9a2a0291"
+      },
+      "cc1plus": {
+        "sha256": "3064a74d411cc6a72fa3d8d2ce47d72925a42807d89d60618d8467b0eb10c948"
+      },
+      "clang": {
+        "launcher_sha256": "16436608e98133ff3160749ac1377ed35e93b8b96d34069fe9ae144625152bbf",
+        "version": "Debian clang version 19.1.7 (3+b1)"
+      },
+      "elfedit": {
+        "launcher_sha256": "051d380d58c51d67649191cb9a30c25cb78ba282b42f91417d79c3119a1a0ad5",
+        "version": "GNU elfedit (GNU Binutils for Debian) 2.44"
+      },
+      "ld.lld": {
+        "launcher_sha256": "16436608e98133ff3160749ac1377ed35e93b8b96d34069fe9ae144625152bbf",
+        "version": "Debian LLD 19.1.7 (compatible with GNU linkers)"
+      },
+      "lld-link": {
+        "launcher_sha256": "16436608e98133ff3160749ac1377ed35e93b8b96d34069fe9ae144625152bbf",
+        "version": "Debian LLD 19.1.7"
+      },
+      "make": {
+        "launcher_sha256": "8a229baf64671988cfb5af43ba3070c6ce7214cf32bcf96155115559d1466fa7",
+        "version": "GNU Make 4.4.1"
+      },
+      "objdump": {
+        "launcher_sha256": "96afb8521834982d0e711b5d6e9785252bf82129fb0106b93a6bd54d83fae11f",
+        "version": "GNU objdump (GNU Binutils for Debian) 2.44"
+      },
+      "python3": {
+        "launcher_sha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "version": "Python 3.12.14"
+      },
+      "readelf": {
+        "launcher_sha256": "4a387d80a70e6e97ef940a666fab59d5c38e7cf19ff907192fa983cb8505a7de",
+        "version": "GNU readelf (GNU Binutils for Debian) 2.44"
+      },
+      "tar": {
+        "launcher_sha256": "38adf50825f773d353d6bda1a7cd70c22f8877823e44821c1d2bd0a52ddc3871",
+        "version": "tar (GNU tar) 1.35"
+      }
+    }
+  },
+  "platform": {
+    "machine": "x86_64",
+    "system": "Linux"
+  },
+  "schema": 1,
+  "source_sha256": "3721b0d14d7ea35d766f870754f60b89785dd5c4d9d3d7a4f80c9d7070b791d0"
+}

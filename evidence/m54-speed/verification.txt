@@ -1,0 +1,30 @@
+Q35 TCG; emulated NVMe 512 and 4096 bytes; no physical tests.
+make -j8 OUT=build-m54-speed check-guest-native-abi check-guest-native-bootstrap check-guest-luau check-guest-package-deps check-guest-package-inspect check-guest-worker check-efs-host
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+EFS read lease: normal and contiguous allocators, root rotation, close/remount/fault invalidation PASS
+Freestanding native ELF: no dynamic interpreter, TLS, unresolved imports or personality reference PASS
+Native ELF validator: header/range/entry/stack validation and unchanged state on refusal PASS
+Native memory: exact byte counts, file/data/slack reset and cross-arena remap with neighbor canaries PASS
+Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 exact dependencies 4096: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 exact dependencies 512: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 native ABI 4096: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native ABI 512: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native Luau 4096: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 512: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 package inspection 4096: installed/active views, exact digests, active and retained blockers, cold read, draft preservation, retirement and corrupt catalog refusal PASS
+Q35 package inspection 512: installed/active views, exact digests, active and retained blockers, cold read, draft preservation, retirement and corrupt catalog refusal PASS
+
+ELF work per start: old clear=4194304 B; new clear=7377 B; file copy=4911 B in both; mapped image=12288 B
+Wall time includes the console round trip; OVMF boots are excluded. QEMU TCG, not hardware.
+512 B | session launch | n=12 per variant | reference 11.180 ms [9.575, 24.770] | optimized 5.912 ms [3.242, 8.557]
+512 B | 40 MiB map/unmap | n=12 per variant | reference 40.896 ms [36.361, 63.201] | optimized 11.062 ms [10.365, 14.652]
+4096 B | session launch | n=12 per variant | reference 10.000 ms [9.471, 34.691] | optimized 6.163 ms [3.231, 7.434]
+4096 B | 40 MiB map/unmap | n=12 per variant | reference 36.878 ms [35.756, 50.894] | optimized 11.517 ms [10.649, 14.083]
+
+Native ELF and EFI identical across same-host output directories PASS
+Existing Luau guest ELF unchanged from M54.1 on the verification host PASS
+87434ca305b1ca36bc27ccbce38cbb48ac8e8d5578fc37278ba0a2680fcb8c33  build-m54-speed/guest/native-user.elf
+cb695b91e9983d662ce7bbfb971e57f538a70d86a5dc7c90a31245b1c1b664fe  build-m54-speed/guest-native-abi/BOOTX64.EFI

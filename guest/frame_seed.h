@@ -1,0 +1,12 @@
+#ifndef EIDOLON_FRAME_SEED_H
+#define EIDOLON_FRAME_SEED_H
+#include "frame_pool.h"
+#include "../src/handoff.h"
+enum { FRAME_SEED_RECOVERY_FRAMES=16, FRAME_SEED_NVME_FRAMES=5 };
+#define FRAME_SEED_BROKER_BASE (UINT64_C(1)<<63)
+#define FRAME_SEED_RECOVERY_OWNER UINT64_MAX
+#define FRAME_SEED_NVME_OWNER (UINT64_MAX-1)
+int frame_seed_init(const eidolon_handoff *);
+fp_pool *frame_seed_pool(void);
+unsigned frame_seed_span(unsigned index);
+#endif

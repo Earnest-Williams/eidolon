@@ -1,0 +1,19 @@
+M86 targeted verification (2026-11-27 UTC)
+
+make -j8 OUT=build-m56 MACHINE=pc-q35-7.2 check-frame-pool-host check-guest-frame-pool check-guest-native-source
+Exit status: 0. Full archive gate not rerun.
+Frame pool host: 4096 reuse cycles; mapping, grant, scrub and serial invariants PASS
+Frame pool host: 360 reservation configurations/requests, declined batches and retained charges PASS
+Frame pool host: delegated ancestry limits, accounting and child drain PASS
+Frame pool host: 4096 read-only loan cycles; alias exclusion, stale tokens, owner accounting, retirement PASS
+Frame pool host: exact lease reclaim preserves other owners and neighboring dirty frames PASS
+Frame pool host: batch reclaim is atomic, owner-scoped and preserves unlisted frames PASS
+Frame pool host: closed owner renewed only after quarantine completion and scrub PASS
+Frame pool host: 5120 fragmented frames, every descriptor split, recovery reserve granted under exhaustion, fully scrubbed PASS
+Q35 512 B: flat and delegated reservations, atomic refusal, scrubbed return, modeled DMA quarantine, read-only loan, 5120 firmware frames, protected recovery, disk unchanged PASS
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 4096 B: flat and delegated reservations, atomic refusal, scrubbed return, modeled DMA quarantine, read-only loan, 5120 firmware frames, protected recovery, disk unchanged PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS

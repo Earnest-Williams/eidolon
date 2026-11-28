@@ -1,0 +1,1354 @@
+#include "guest_abi.h"
+#ifdef EIDOLON_NATIVE_BROKER_FS
+#include "native_fs_receipt.h"
+#endif
+#include "runtime.h"
+#ifdef EIDOLON_GUEST_NATIVE
+#include "byte_ops.h"
+#endif
+#ifdef EIDOLON_PKG_CODECS
+#include "object_codec.h"
+#ifdef EIDOLON_PKG_RECODE
+#include "../shell/eid_object.h"
+#endif
+#endif
+#if defined(EIDOLON_BROKER) || defined(EIDOLON_NATIVE_BROKER)
+#include "broker.h"
+#endif
+#ifdef EIDOLON_BROKER_CLIENT_LEASES
+#include "frame_seed.h"
+#endif
+#ifdef EIDOLON_FRAME_FIXTURE
+#include "frame_pool.h"
+#endif
+#ifdef EIDOLON_GUEST_LUAU
+#include "../shell/eid_package.h"
+#endif
+#include "../shell/eid_dispatch.h"
+#include "../src/handoff.h"
+#include "../src/serial.h"
+#include "../src/x86_io.h"
+
+#define PAGE 4096
+#define NX (UINT64_C(1)<<63)
+#define P 1
+#define RW 2
+#define US 4
+#define LARGE 128
+#define IDENTITY_LIMIT (UINT64_C(1)<<32)
+_Static_assert(sizeof(struct frame)==22*8 && offsetof(struct frame,cs)==18*8,"trap ABI");
+_Static_assert(sizeof(gu_mail)<=2*PAGE,"mailbox bounds");
+_Static_assert((GU_STACK&UINT64_C(0x1fffff))+GU_RUNTIME_STACK<=UINT64_C(0x200000),"user stack fits its page table");
+struct __attribute__((packed)) table { uint16_t limit; uint64_t base; };
+struct __attribute__((packed)) gate { uint16_t lo,cs; uint8_t ist,attr; uint16_t mid; uint32_t hi,zero; };
+struct __attribute__((packed)) tss {
+    uint32_t pad1; uint64_t rsp[3],pad2,ist[7],pad3; uint16_t pad4,iomap;
+};
+_Static_assert(sizeof(struct tss)==104 && offsetof(struct tss,rsp)==4,"TSS ABI");
+static _Alignas(16) struct tss task;
+static _Alignas(16) struct gate idt[256];
+static _Alignas(16) uint64_t gdt[7];
+static _Alignas(PAGE) uint64_t pml4[512],pdpt[512],low[4][512],up[512],pages[512];
+static _Alignas(PAGE) uint8_t mail[2*PAGE],trap_stack[4*PAGE];
+#ifdef EIDOLON_RT_DEMAND
+#define user_stack ((uint8_t *)0)
+#elif defined(EIDOLON_GUEST_LUAU)
+static _Alignas(PAGE) uint8_t user_stack[GU_RUNTIME_STACK];
+#else
+static _Alignas(PAGE) uint8_t code[4*PAGE],user_stack[4*PAGE];
+#endif
+#ifndef EIDOLON_BROKER
+static efs fs;
+static efs_service svc;
+static ei_reply reply;
+static uint64_t owner;
+static es_transaction tx;
+static int sealed;
+#ifdef EIDOLON_NATIVE_BROKER_FS
+static uint8_t draft_digest[32];
+enum { NATIVE_FS_COMMIT=0x100 };
+#endif
+#ifdef EIDOLON_GUEST_LUAU
+/* One sequential transfer for the one active worker. This is verified
+   source, not the VM's executed-module cache or package scratch space. */
+static struct {
+    uint8_t data[PK_SOURCE];
+    char leaf[PK_FILE+1];
+    unsigned view;
+    size_t size, next;
+} package_source;
+static uint64_t package_verified,package_continued;
+#endif
+#endif
+static volatile uint32_t *apic;
+struct frame gu_process;
+uint64_t gu_saved_rsp,gu_old_cr3,gu_new_cr3;
+_Alignas(16) uint8_t gu_kernel_fx[512],gu_user_fx[512];
+extern const uint8_t gu_blob_start[],gu_blob_end[];
+#if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
+extern const uint8_t gu_personality_blob[],gu_personality_blob_end[];
+static _Alignas(PAGE) uint8_t personality_code[4*PAGE],personality_event[PAGE],
+    personality_stack[GU_PERSONALITY_STACK_BYTES];
+_Static_assert(GU_STACK+GU_RUNTIME_STACK+PAGE<=GU_PERSONALITY_CODE &&
+               GU_PERSONALITY_CODE+sizeof(personality_code)<=GU_PERSONALITY_EVENT &&
+               GU_PERSONALITY_EVENT+2*PAGE<=GU_PERSONALITY_STACK &&
+               GU_PERSONALITY_STACK+GU_PERSONALITY_STACK_BYTES<=GU_CODE+2*1024*1024,
+               "personality code, event and stack mapping bounds");
+#endif
+void gu_install(const struct table *,const struct table *);
+void gu_resume(struct frame *);
+void gu_gp(void),gu_pf(void),gu_ud(void),gu_default(void),gu_othererr(void),gu_sys(void),gu_irq(void),gu_spurious(void);
+
+static void bytes(void *out,const void *in,size_t n) {
+#ifdef EIDOLON_GUEST_NATIVE
+    gu_copy_bytes(out,in,n);
+#else
+    volatile unsigned char *d=out; const unsigned char *s=in;
+    for(size_t i=0;i<n;i++) d[i]=s[i];
+#endif
+}
+static void clear(void *out,size_t n) {
+#ifdef EIDOLON_GUEST_NATIVE
+    gu_zero_bytes(out,n);
+#else
+    volatile unsigned char *d=out; for(size_t i=0;i<n;i++) d[i]=0;
+#endif
+}
+static uint64_t msr(unsigned n) {
+    unsigned a,d;
+    __asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(n));
+    return (uint64_t)d<<32|a;
+}
+static void set_msr(unsigned n,uint64_t v) {
+    __asm__ volatile("wrmsr"::"a"((unsigned)v),"d"((unsigned)(v>>32)),"c"(n):"memory");
+}
+static unsigned features(unsigned leaf,unsigned sub,unsigned reg) {
+    unsigned a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(leaf),"c"(sub));
+    return reg==0?a:reg==1?b:reg==2?c:d;
+}
+static void gate(unsigned n,void (*fn)(void),unsigned dpl) {
+    uint64_t addr=(uintptr_t)fn;
+    idt[n]=(struct gate){(uint16_t)addr,8,0,(uint8_t)(0x8e|(dpl<<5)),(uint16_t)(addr>>16),(uint32_t)(addr>>32),0};
+}
+static void map_user(uint64_t virt,const uint8_t *phys,unsigned n,uint64_t flags) {
+    for(unsigned i=0;i<n;i++) pages[((virt>>12)&511)+i]=(uintptr_t)(phys+i*PAGE)|P|US|flags;
+}
+#ifdef EIDOLON_GUEST_LUAU
+extern const uint8_t __ImageBase[];
+static unsigned peek(const uint8_t *p,unsigned n) {
+    unsigned v=0; for(unsigned i=0;i<n;i++) v|=(unsigned)p[i]<<(8*i);
+    return v;
+}
+static int safe_image_range(void) {
+    const uint8_t *p=__ImageBase;
+    const uint64_t base=(uintptr_t)p;
+    if(base>=IDENTITY_LIMIT || peek(p,2)!=0x5a4d) return 0;
+    unsigned off=peek(p+60,4);
+    if(off>PAGE-84 || peek(p+off,4)!=0x4550 || peek(p+off+24,2)!=0x20b) return 0;
+    uint64_t size=peek(p+off+24+56,4);
+    return size && size<=IDENTITY_LIMIT-base &&
+        (base+size<=GU_RT_WINDOW_BASE || base>=GU_RT_WINDOW_END);
+}
+#endif
+static int platform(void) {
+#ifdef EIDOLON_GUEST_LUAU
+    if(!safe_image_range()) { serial_write("EIDOLON_GUEST_IMAGE_RANGE_REFUSED\n"); return 0; }
+#endif
+    uintptr_t sp,cr4;
+    __asm__ volatile("mov %%rsp,%0; mov %%cr4,%1":"=r"(sp),"=r"(cr4));
+    if(sp>=IDENTITY_LIMIT || (uintptr_t)(trap_stack+sizeof(trap_stack))>=IDENTITY_LIMIT ||
+#ifndef EIDOLON_RT_DEMAND
+       (uintptr_t)(user_stack+sizeof(user_stack))>=IDENTITY_LIMIT ||
+#endif
+       !(cr4&(1u<<9)) || (cr4&(1u<<12)) ||
+       features(0x80000000,0,0)<0x80000001 || !(features(0x80000001,0,3)&(1u<<20)) ||
+       !(features(1,0,3)&(1u<<9))) return 0;
+#if defined(EIDOLON_RT_DEMAND) || defined(EIDOLON_BROKER_CLIENT_LEASES)
+    if(cr4&(UINT64_C(1)<<17)) return 0; /* recycle only without PCID */
+#endif
+    uint64_t a=msr(0x1b);
+    if((a&0xC00)!=0x800 || (a&UINT64_C(0x000ffffffffff000))!=0xfee00000) return 0;
+    apic=(volatile uint32_t *)(uintptr_t)0xfee00000;
+    /* Drop firmware global entries, unsaved AVX, and user-controlled FS/GS bases. */
+    cr4&=~((UINT64_C(1)<<7)|(UINT64_C(1)<<16)|(UINT64_C(1)<<18));
+    __asm__ volatile("mov %0,%%cr4"::"r"(cr4):"memory");
+    /* Keep the fixed interrupt ABI as the only user privilege transition;
+       do not inherit firmware fast syscall entry points. */
+    set_msr(0xc0000080,(msr(0xc0000080)|(1u<<11))&~UINT64_C(1));
+    if(features(1,0,3)&(1u<<11)) set_msr(0x174,0);
+#ifndef EIDOLON_GUEST_LUAU
+    size_t image=(uintptr_t)gu_blob_end-(uintptr_t)gu_blob_start;
+    if(!image || image>sizeof(code)) return 0;
+    bytes(code,gu_blob_start,image);
+#endif
+    pml4[0]=(uintptr_t)pdpt|P|RW|US;
+    for(unsigned g=0;g<4;g++) {
+        pdpt[g]=(uintptr_t)low[g]|P|RW;
+        for(unsigned i=0;i<512;i++) low[g][i]=((uint64_t)g<<30)|((uint64_t)i<<21)|P|RW|LARGE;
+    }
+    pdpt[4]=(uintptr_t)up|P|RW|US;
+    up[1]=(uintptr_t)pages|P|RW|US;
+#ifndef EIDOLON_GUEST_LUAU
+    map_user(GU_CODE,code,(unsigned)((image+PAGE-1)/PAGE),0);
+#else
+    pdpt[1]|=US; /* each low identity PDE independently stays supervisor-only */
+#ifndef EIDOLON_GUEST_NATIVE
+    size_t personality_bytes=(uintptr_t)gu_personality_blob_end-(uintptr_t)gu_personality_blob;
+    if(!personality_bytes || personality_bytes>sizeof(personality_code)) return 0;
+    bytes(personality_code,gu_personality_blob,personality_bytes);
+    map_user(GU_PERSONALITY_CODE,personality_code,(unsigned)((personality_bytes+PAGE-1)/PAGE),0);
+    map_user(GU_PERSONALITY_EVENT,personality_event,1,RW|NX);
+    map_user(GU_PERSONALITY_STACK,personality_stack,GU_PERSONALITY_STACK_BYTES/PAGE,RW|NX);
+#endif
+#endif
+    map_user(GU_MAIL,mail,2,RW|NX);
+#ifndef EIDOLON_RT_DEMAND
+    map_user(GU_STACK,user_stack,sizeof(user_stack)/PAGE,RW|NX);
+#endif
+    gu_new_cr3=(uintptr_t)pml4;
+    gdt[1]=UINT64_C(0x00af9a000000ffff); gdt[2]=UINT64_C(0x00cf92000000ffff);
+    gdt[3]=UINT64_C(0x00cff2000000ffff); gdt[4]=UINT64_C(0x00affa000000ffff);
+    uint64_t base=(uintptr_t)&task;
+    gdt[5]=(sizeof(task)-1)|((base&0xffffff)<<16)|UINT64_C(0x0000890000000000)|((base&0xff000000)<<32);
+    gdt[6]=base>>32;
+    task.rsp[0]=(uintptr_t)trap_stack+sizeof(trap_stack);
+    task.iomap=sizeof(task);
+    for(unsigned i=0;i<256;i++) gate(i,gu_default,0);
+    const unsigned errors[]={8,10,11,12,17,21,29,30};
+    for(unsigned i=0;i<sizeof(errors)/sizeof(*errors);i++) gate(errors[i],gu_othererr,0);
+    gate(6,gu_ud,0); gate(13,gu_gp,0); gate(14,gu_pf,0);
+    gate(64,gu_irq,0); gate(128,gu_sys,3); gate(255,gu_spurious,0);
+    struct table gd={sizeof(gdt)-1,(uintptr_t)gdt},id={sizeof(idt)-1,(uintptr_t)idt};
+    gu_install(&gd,&id);
+    x86_out8(0x21,0xff); x86_out8(0xa1,0xff);
+    apic[0x80/4]=0; apic[0xf0/4]=0x1ff;
+    apic[0x320/4]=0x10040; apic[0x3e0/4]=3;
+    return 1;
+}
+#ifdef EIDOLON_PKG_CODECS
+static _Alignas(PAGE) uint64_t codec_pt[512];
+static _Alignas(PAGE) uint8_t codec_rx[4*PAGE],codec_stack[4*PAGE],
+    codec_in[((OC_ENCODED_MAX+PAGE-1)/PAGE)*PAGE],codec_out[OC_MAX];
+extern const uint8_t gu_codec_blob[],gu_codec_blob_end[];
+#if EIDOLON_PKG_TEST
+static unsigned codec_spin;
+#endif
+static void codec_map(uint64_t virt,uint8_t *phys,unsigned count,uint64_t flags) {
+    for(unsigned i=0;i<count;i++) codec_pt[((virt>>12)&511)+i]=(uintptr_t)(phys+i*PAGE)|P|US|flags;
+}
+int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t want) {
+    size_t rx=(uintptr_t)gu_codec_blob_end-(uintptr_t)gu_codec_blob;
+    if(!rx || rx>sizeof(codec_rx) || n>OC_ENCODED_MAX || want>OC_MAX) return OC_FORMAT;
+    bytes(codec_rx,gu_codec_blob,rx);
+    clear(codec_pt,sizeof(codec_pt)); clear(codec_stack,sizeof(codec_stack));
+    clear(codec_in,sizeof(codec_in)); clear(codec_out,sizeof(codec_out));
+    bytes(codec_in,encoded,n);
+    codec_map(GU_CODE,codec_rx,(unsigned)((rx+PAGE-1)/PAGE),0);
+    codec_map(GU_STACK,codec_stack,4,RW|NX);
+    codec_map(OC_IN,codec_in,(unsigned)((n+PAGE-1)/PAGE),NX);
+    codec_map(OC_OUT,codec_out,(unsigned)((want+PAGE-1)/PAGE),RW|NX);
+
+    /* Called from the resident side, with the Luau caller already stopped.
+       Disable its low user mappings and replace its high PTE table entirely. */
+    uint64_t caller_low=pdpt[1],caller_high=up[1],caller_fs=gu_user_fs;
+    pdpt[1]&=~(uint64_t)US; /* includes native image and arenas */
+    up[1]=(uintptr_t)codec_pt|P|RW|US;
+    struct frame caller,job;
+    uint8_t caller_fx[512];
+    bytes(&caller,&gu_process,sizeof(caller)); bytes(caller_fx,gu_user_fx,sizeof(caller_fx));
+    gu_user_fs=0;
+    clear(gu_user_fx,sizeof(gu_user_fx));
+    gu_user_fx[0]=0x7f; gu_user_fx[1]=3; gu_user_fx[24]=0x80; gu_user_fx[25]=0x1f;
+    clear(&job,sizeof(job));
+    job.rip=GU_CODE; job.rsp=GU_STACK_END-8;
+    job.cs=0x23; job.ss=0x1b; job.flags=0x202;
+    job.rdi=mode; job.rsi=n; job.rdx=want;
+#if EIDOLON_PKG_TEST
+    job.rcx=codec_spin; codec_spin=0;
+#endif
+    unsigned ticks=8000000;
+    int rc=OC_TRAP;
+    apic[0x320/4]=64;
+    for(;;) {
+        apic[0x380/4]=ticks;
+        gu_resume(&job);
+        ticks=apic[0x390/4]; apic[0x380/4]=0;
+        if(gu_process.vec==64) {
+            apic[0xb0/4]=0;
+            rc=OC_TIMER;
+            break;
+        }
+        if(!ticks || gu_process.vec==255) {
+            if(!ticks) ticks=1;
+            bytes(&job,&gu_process,sizeof(job));
+            continue;
+        }
+        if(gu_process.vec==128 && gu_process.rax==OC_FINISH)
+            rc=gu_process.rdx==UINT64_MAX?OC_FORMAT:gu_process.rdx!=want?OC_LENGTH:OC_OK;
+        break;
+    }
+    pdpt[1]=caller_low; up[1]=caller_high; gu_user_fs=caller_fs;
+    bytes(&gu_process,&caller,sizeof(caller)); bytes(gu_user_fx,caller_fx,sizeof(caller_fx));
+    /* An invalid result cannot leave a prefix in the caller's buffer. */
+    if(rc==OC_OK) bytes(out,codec_out,want);
+    if(rc==OC_TIMER) serial_write("EIDOLON_CODEC_REVOKED timer\n");
+    else if(rc==OC_LENGTH) serial_write("EIDOLON_CODEC_REJECTED length\n");
+    else if(rc==OC_TRAP) serial_write("EIDOLON_CODEC_REVOKED trap\n");
+    return rc;
+}
+#endif
+static unsigned line(char *b) {
+    static int skip_lf;
+    unsigned n=0; int long_line=0;
+    while(1) {
+        if(!(x86_in8(0x3fd)&1)) { __asm__ volatile("pause"); continue; }
+        unsigned c=x86_in8(0x3f8);
+        if(skip_lf) { skip_lf=0; if(c=='\n') continue; }
+        if(c=='\r' || c=='\n') {
+            skip_lf=c=='\r';
+            b[n]=0; return long_line?GU_LINE_BYTES:n;
+        }
+        if((c==8 || c==127) && n) { --n; continue; }
+        if(c>=32 && c<127) {
+            if(n<GU_LINE_BYTES-1) b[n++]=(char)c;
+            else long_line=1;
+        }
+    }
+}
+#ifdef EIDOLON_BROKER
+unsigned b_line(char *b) { return line(b); }
+#endif
+#if defined(EIDOLON_BROKER) || defined(EIDOLON_NATIVE_BROKER)
+#ifdef EIDOLON_BROKER_CLIENT_LEASES
+#ifdef EIDOLON_NATIVE_BROKER
+static uint64_t b_incarnation=FRAME_SEED_BROKER_BASE+4;
+static _Alignas(PAGE) uint64_t broker_pt[512];
+#else
+static uint64_t b_incarnation=4;
+#endif
+void b_stop(b_task *t) {
+    if(!t->mail) return;
+    fp_pool *p=frame_seed_pool();
+    for(unsigned i=0;i<B_TASK_FRAMES;i++)
+        if(!fp_retire(p,t->leases[i])) eidolon_park();
+    if(!fp_scrub_many(p,t->frame_owner,t->leases,B_TASK_FRAMES) ||
+       !fp_close_budget(p,t->frame_owner)) eidolon_park();
+    serial_write("EIDOLON_BROKER_FRAMES_RETURN owner="); serial_hex(t->frame_owner);
+    serial_write(" pages=6\n");
+    t->mail=0;
+}
+static void b_task_backing(b_task *t) {
+    fp_pool *p=frame_seed_pool();
+    b_stop(t);
+    if(t->frames_started) {
+        if(b_incarnation>=FRAME_SEED_NVME_OWNER-1 || !fp_renew_root(p,t->frame_owner,++b_incarnation))
+            eidolon_park();
+        t->frame_owner=b_incarnation;
+    }
+    if(!fp_take_many(p,t->frame_owner,B_TASK_FRAMES,t->leases)) eidolon_park();
+    t->frames_started=1;
+    t->mail=fp_physical(p,t->leases[0].index);
+    serial_write("EIDOLON_BROKER_FRAMES_TAKE owner="); serial_hex(t->frame_owner);
+    serial_write(" pages=6\n");
+}
+static uint64_t b_page_address(unsigned i) {
+    return i<2?GU_MAIL+i*PAGE:GU_STACK+(i-2)*PAGE;
+}
+#endif
+void b_start(b_task *t) {
+#ifdef EIDOLON_BROKER_CLIENT_LEASES
+    b_task_backing(t);
+    clear(&t->frame,sizeof(t->frame));
+    clear(t->fx,sizeof(t->fx));
+#else
+    clear(t,sizeof(*t));
+#endif
+    t->frame.rip=GU_CODE; t->frame.rsp=GU_STACK_END-8;
+    t->frame.cs=0x23; t->frame.ss=0x1b; t->frame.flags=0x202;
+    t->fx[0]=0x7f; t->fx[1]=3; t->fx[24]=0x80; t->fx[25]=0x1f;
+}
+int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
+    if(!*remaining) return 64;
+    /* Separate physical stacks/mailboxes and RX images, one active mapping.
+       gu_resume switches CR3 (PCID not enabled by the existing profile). */
+#ifdef EIDOLON_NATIVE_BROKER
+    /* The native caller has already trapped. Use an independent high bank
+       and close the caller's entire low user subtree for the broker run. */
+    const uint64_t caller_low=pdpt[1], caller_high=up[1], caller_fs=gu_user_fs;
+    struct frame caller;
+    uint8_t caller_fx[512];
+    bytes(&caller,&gu_process,sizeof(caller));
+    bytes(caller_fx,gu_user_fx,sizeof(caller_fx));
+    gu_user_fs=0;
+    pdpt[1]&=~(uint64_t)US;
+    up[1]=(uintptr_t)broker_pt|P|RW|US;
+    for(unsigned i=0;i<4;i++)
+        broker_pt[((GU_CODE>>12)&511)+i]=i<n?((uintptr_t)(rx+i*PAGE)|P|US):0;
+#else
+    map_user(GU_CODE,rx,n,0);
+    for(unsigned i=n;i<4;i++) pages[((GU_CODE>>12)&511)+i]=0;
+#endif
+#ifdef EIDOLON_BROKER_CLIENT_LEASES
+    fp_pool *p=frame_seed_pool();
+    if(!t->mail) eidolon_park();
+    for(unsigned i=0;i<B_TASK_FRAMES;i++) {
+        uint8_t *page=fp_map(p,t->leases[i]);
+        if(!page) eidolon_park();
+#ifdef EIDOLON_NATIVE_BROKER
+        broker_pt[(b_page_address(i)>>12)&511]=(uintptr_t)page|P|US|RW|NX;
+#else
+        map_user(b_page_address(i),page,1,RW|NX);
+#endif
+    }
+#else
+    map_user(GU_MAIL,t->mail,2,RW|NX);
+    map_user(GU_STACK,t->stack,4,RW|NX);
+#endif
+    bytes(gu_user_fx,t->fx,sizeof(t->fx));
+    apic[0x320/4]=64;
+    /* The supervisor supplies the remaining time for this input/request.
+       On expiry, drain the physical timer before switching tasks. */
+    unsigned ticks=*remaining;
+    int expired=0;
+    for(;;) {
+        apic[0x380/4]=ticks;
+        gu_resume(&t->frame);
+        ticks=apic[0x390/4];
+        apic[0x380/4]=0;
+        if(gu_process.vec==64) { apic[0xb0/4]=0; expired=1; break; }
+        if(!ticks) expired=1;
+        if(!expired && gu_process.vec!=255) break;
+        if(expired) ticks=1; /* drain only; no software trap is accepted after expiry */
+        bytes(&t->frame,&gu_process,sizeof(t->frame));
+    }
+    bytes(&t->frame,&gu_process,sizeof(t->frame));
+    bytes(t->fx,gu_user_fx,sizeof(t->fx));
+#ifdef EIDOLON_BROKER_CLIENT_LEASES
+    for(unsigned i=0;i<B_TASK_FRAMES;i++)
+#ifdef EIDOLON_NATIVE_BROKER
+        broker_pt[(b_page_address(i)>>12)&511]=0;
+#else
+        pages[(b_page_address(i)>>12)&511]=0;
+#endif
+    __asm__ volatile("" ::: "memory");
+    for(unsigned i=0;i<B_TASK_FRAMES;i++)
+        if(!fp_unmapped(p,t->leases[i])) eidolon_park();
+#endif
+#ifdef EIDOLON_NATIVE_BROKER
+    pdpt[1]=caller_low; up[1]=caller_high; gu_user_fs=caller_fs;
+    bytes(&gu_process,&caller,sizeof(caller));
+    bytes(gu_user_fx,caller_fx,sizeof(caller_fx));
+#endif
+    *remaining=expired?0:ticks;
+    return expired?64:(int)t->frame.vec;
+}
+#ifdef EIDOLON_FRAME_FIXTURE
+#define FP_WINDOW (GU_MAIL+2*PAGE)
+#define FP_INPUT (FP_WINDOW+PAGE)
+_Static_assert(FP_INPUT+PAGE<=GU_STACK-PAGE && FP_BYTES==PAGE &&
+               FP_INPUT/(512*PAGE)==FP_WINDOW/(512*PAGE),"fixture mapping bounds");
+/* Single vCPU, non-global PTEs, no PCID: gu_resume restores host CR3
+   before returning, flushing guest translations before either receipt. */
+static int frame_step(b_task *t,uint64_t owner,uint8_t *rx,fp_pool *pool,
+                      fp_lease output,unsigned fill,fp_lease input,uint64_t loan) {
+    const unsigned dst=(FP_WINDOW>>12)&511, src=(FP_INPUT>>12)&511;
+    uintptr_t cr4;
+    __asm__ volatile("mov %%cr4,%0":"=r"(cr4));
+    if((cr4&(1u<<17)) || pages[dst] || pages[src] || output.owner!=owner ||
+       output.index>=pool->frames || (uintptr_t)fp_physical(pool,output.index)>IDENTITY_LIMIT-PAGE ||
+       (loan && (input.index>=pool->frames || input.index==output.index ||
+                 (uintptr_t)fp_physical(pool,input.index)>IDENTITY_LIMIT-PAGE))) return -1;
+    uint8_t *physical=fp_map(pool,output);
+    if(!physical) return -1;
+    if(loan) {
+        const uint8_t *source=fp_loan_map(pool,input,owner,loan);
+        if(!source) { fp_unmapped(pool,output); return -1; }
+        map_user(FP_INPUT,source,1,NX);
+    }
+    map_user(FP_WINDOW,physical,1,RW|NX);
+    t->frame.rip=GU_CODE;
+    t->frame.rdi=FP_WINDOW;
+    t->frame.rsi=loan?FP_INPUT:FP_WINDOW;
+    t->frame.rax=fill&255u;
+    unsigned ticks=B_CPU_TICKS;
+    int vector=b_enter(t,rx,1,&ticks);
+    pages[src]=pages[dst]=0;
+    __asm__ volatile("" ::: "memory");
+    int output_done=fp_unmapped(pool,output);
+    int input_done=!loan || fp_loan_unmapped(pool,input,owner,loan);
+    if(!output_done || !input_done || vector!=128 || t->frame.rax>255) return -1;
+    return (int)t->frame.rax;
+}
+int b_frame_step(b_task *t,uint64_t owner,uint8_t *rx,fp_pool *pool,fp_lease l,unsigned fill) {
+    return frame_step(t,owner,rx,pool,l,fill,(fp_lease){0},0);
+}
+int b_frame_loan_step(b_task *t,uint64_t owner,uint8_t *rx,fp_pool *pool,
+                      fp_lease output,unsigned mask,fp_lease input,uint64_t token) {
+    return token?frame_step(t,owner,rx,pool,output,mask,input,token):-1;
+}
+#endif
+#endif /* broker runner */
+#ifdef EIDOLON_BROKER
+void efs_fixture(efs_device d,const uint8_t id[16]) {
+    if(!platform()) { serial_write("EIDOLON_GUEST_SETUP_FAIL\n"); eidolon_park(); }
+    b_run(d,id);
+}
+#else
+static int equals(const char *a,const char *b) {
+    while(*a && *a==*b) { ++a; ++b; }
+    return *a==*b;
+}
+static void revoke(void) {
+#ifdef EIDOLON_GUEST_LUAU
+    package_source.view=0;
+#endif
+    es_disconnect(&svc,owner); tx.value=0; sealed=0;
+}
+static void fault(const char *reason) {
+    revoke();
+    serial_write("EIDOLON_GUEST_REVOKED "); serial_write(reason); serial_write("\n");
+}
+static void done(void) {
+    if(tx.value && sealed) serial_write("EIDOLON_GUEST_DRAFT_READY controller commit or discard\n");
+    else { revoke(); serial_write("EIDOLON_GUEST_EXIT no sealed draft\n"); }
+}
+#ifdef EIDOLON_GUEST_LUAU
+static void package_slice(unsigned draft,const pkg_ref *ref,unsigned view,const ei_request *q,
+                          size_t length,ei_reply *out) {
+    if(length>PK_FILE || !q->n || q->n>EI_DATA) {
+        package_source.view=0; out->rc=ES_PATH; return;
+    }
+    if(!q->offset) {
+        size_t got=0;
+        uint64_t total=0;
+        package_source.view=0;
+        out->rc=pkg_read_ref(&fs,draft,ref,length?q->path:0,0,package_source.data,
+                            sizeof(package_source.data),&got,&total);
+        if(out->rc) return;
+        if(total!=got) { out->rc=ES_FORMAT; return; }
+        bytes(package_source.leaf,q->path,length+1);
+        package_source.size=got;
+        package_source.next=0;
+        package_source.view=view;
+        if(package_verified!=UINT64_MAX) ++package_verified;
+    } else if(package_source.view!=view || package_source.next!=q->offset ||
+              !equals(package_source.leaf,q->path)) {
+        package_source.view=0; out->rc=ES_STALE; return;
+    } else if(package_continued!=UINT64_MAX) ++package_continued;
+    const size_t left=package_source.size-package_source.next;
+    const size_t n=left<q->n?left:q->n;
+    bytes(out->bytes,package_source.data+package_source.next,n);
+    out->rc=ES_OK; out->n=(unsigned)n; out->value=package_source.size;
+    package_source.next+=n;
+    if(n==left) package_source.view=0;
+}
+#endif
+#ifdef EIDOLON_NATIVE_BROKER
+#if EIDOLON_NATIVE_BROKER_TEST
+static unsigned broker_cut;
+#ifdef EIDOLON_NATIVE_BROKER_FS
+static unsigned fs_cut, fs_commit_cut, fs_package_cut;
+#endif
+#endif
+static void native_journal(const ei_request *q,ei_reply *r) {
+    _Static_assert((int)EI_JOURNAL_DATA==(int)B_DATA && (int)EI_PATH==(int)B_PATH,"journal bounds");
+    _Static_assert((int)EJ_OK==(int)B_OK && (int)EJ_ABSENT==(int)B_ABSENT &&
+        (int)EJ_STALE==(int)B_STALE && (int)EJ_CONFLICT==(int)B_CONFLICT &&
+        (int)EJ_RETRY==(int)B_RETRY && (int)EJ_REFUSED==(int)B_REFUSED &&
+        (int)EJ_STORAGE==(int)B_STORAGE && (int)EJ_LIMIT==(int)B_LIMIT,"journal status ABI");
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    r->rc=EJ_REFUSED; return;
+#endif
+    if(q->op==EI_JOURNAL_AVAILABLE) { r->value=1; return; }
+    b_message req;
+    clear(&req,sizeof(req));
+    switch(q->op) {
+    case EI_JOURNAL_OPEN: req.op=B_OPEN; bytes(req.path,q->path,sizeof(req.path)); break;
+    case EI_JOURNAL_READ: req.op=B_READ; req.handle=q->offset&UINT16_MAX; req.delta=q->offset>>16; break;
+    case EI_JOURNAL_APPEND:
+        r->rc=EJ_REFUSED;
+        if(q->offset==0 || q->offset>UINT16_MAX || !q->n || q->n>B_DATA) return;
+        req.op=B_ADD; req.id=q->offset; req.n=q->n;
+        /* The handle is serialized explicitly, independent of alignment. */
+        req.handle=(unsigned char)q->path[0]|((unsigned)(unsigned char)q->path[1]<<8);
+        bytes(req.data,q->bytes,q->n);
+#if EIDOLON_NATIVE_BROKER_TEST
+        req.fault=broker_cut; broker_cut=0;
+#endif
+        break;
+    case EI_JOURNAL_QUERY: req.op=B_QUERY; req.id=q->offset; break;
+    case EI_JOURNAL_CLOSE: req.op=B_CLOSE; req.handle=q->offset; break;
+    default: r->rc=EJ_REFUSED; return;
+    }
+    b_service_request(0,&req);
+    r->rc=(int)req.rc; r->value=req.value;
+    if(req.rc==B_OK && req.op==B_READ && req.n<=B_DATA) {
+        r->n=(unsigned)req.n;
+        bytes(r->bytes,req.data,r->n);
+    }
+}
+#endif
+static int worker_inner(const gu_health *health) {
+    if(tx.value) { serial_write("commit or discard the sealed draft first\n"); return 0; }
+    if(!health && (owner==UINT64_MAX || es_grant(&svc,++owner,"/work",0))) { serial_write("worker unavailable\n"); return 0; }
+    clear(mail,sizeof(mail));
+#ifndef EIDOLON_RT_DEMAND
+    clear(user_stack,sizeof(user_stack));
+#endif
+    clear(&gu_process,sizeof(gu_process));
+    clear(gu_user_fx,sizeof(gu_user_fx)); gu_user_fx[0]=0x7f; gu_user_fx[1]=3;
+    gu_user_fx[24]=0x80; gu_user_fx[25]=0x1f;
+#ifdef EIDOLON_GUEST_LUAU
+    _Static_assert(sizeof(health->package)==PK_LABEL+1,"health package name");
+    enum { TICKS=90000000, CALLS=16384 };
+    unsigned health_init=0,health_reads=0;
+    pkg_ref views[PK_VIEWS];
+    unsigned nview=0, invalid_views=0;
+    package_source.view=0;
+    gu_image_start image;
+    if(!gu_rt_prepare(gu_blob_start,(uintptr_t)gu_blob_end-(uintptr_t)gu_blob_start,low[1],pages,user_stack,&image)) {
+        fault("runtime-image"); return 0;
+    }
+#ifdef EIDOLON_GUEST_NATIVE
+    gu_process.rip=image.entry;
+    gu_process.rsp=image.stack_top-8; /* SysV x86-64 C entry alignment; no argv / auxv. */
+#else
+    unsigned handling=GU_EVENT_STARTUP;
+    struct frame trapped;
+    gu_event *event=(gu_event *)(void *)personality_event;
+    clear(personality_event,sizeof(personality_event));
+    clear(personality_stack,sizeof(personality_stack));
+    event->kind=GU_EVENT_STARTUP;
+    bytes(&event->image,&image,sizeof(image));
+    gu_process.rip=GU_PERSONALITY_CODE;
+    gu_process.rsp=GU_PERSONALITY_STACK+GU_PERSONALITY_STACK_BYTES-8;
+#endif
+#else
+    gu_process.rip=GU_CODE; gu_process.rsp=GU_STACK_END-8;
+    enum { TICKS=8000000, CALLS=EI_MAX_REQUESTS };
+#endif
+    gu_process.cs=0x23; gu_process.ss=0x1b; gu_process.flags=0x202;
+    gu_mail *m=(gu_mail *)(void *)mail;
+    unsigned budget=GU_CONSOLE_BYTES;
+#ifdef EIDOLON_GUEST_NATIVE
+    uint64_t map_budget=GU_NATIVE_MAP_BUDGET;
+#endif
+    unsigned ticks=TICKS;
+    unsigned calls=0;
+    for(;;) {
+        if(calls++>=CALLS) { fault("request-limit"); return 0; }
+        apic[0x320/4]=64;
+        apic[0x380/4]=ticks;
+        gu_resume(&gu_process);
+        ticks=apic[0x390/4];
+        apic[0x380/4]=0;
+        if(gu_process.vec==64) {
+            apic[0xb0/4]=0;
+            fault("timer"); return 0;
+        }
+        /* Consume an expired interrupt before allowing another worker. */
+        if(!ticks) { ticks=1; continue; }
+        if(gu_process.vec==255) continue;
+#if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
+        /* Deliver an admissible user exception without interpreting its
+           opcode or deciding what the trapped registers mean. */
+        if(gu_process.vec==6 && !handling && gu_rt_span(gu_process.rip,1,GU_PERM_EXEC)) {
+            bytes(&trapped,&gu_process,sizeof(trapped));
+            bytes(&event->trapped,&trapped,sizeof(trapped));
+            gu_process.rip=GU_PERSONALITY_CODE;
+            gu_process.rsp=GU_PERSONALITY_STACK+GU_PERSONALITY_STACK_BYTES-8;
+            gu_process.flags=0x202;
+            event->kind=handling=GU_EVENT_EXCEPTION;
+            continue;
+        }
+        if(handling && gu_process.vec==128) {
+            uint64_t op=gu_process.rax,a=gu_process.rdi,b=gu_process.rsi,c=gu_process.rdx;
+            const uint64_t ip=gu_process.rip;
+            if(ip<=GU_PERSONALITY_CODE || ip>=GU_PERSONALITY_CODE+sizeof(personality_code)) {
+                fault("event-context"); return 0;
+            }
+            if(op==GU_EVENT_LAUNCH && handling==GU_EVENT_STARTUP) {
+                if(a<GU_STACK || a>=GU_STACK+GU_RUNTIME_STACK || a%16) {
+                    fault("event-stack"); return 0;
+                }
+                clear(&gu_process,sizeof(gu_process));
+                gu_process.rip=image.entry; gu_process.rsp=a;
+                gu_process.cs=0x23; gu_process.ss=0x1b; gu_process.flags=0x202;
+                handling=0;
+                continue;
+            }
+            if(op==GU_EVENT_EXIT) {
+                if(a || handling!=GU_EVENT_EXCEPTION) { fault("runtime-error"); return 0; }
+                if(health) return health_init!=0;
+                done(); return 0;
+            }
+            if(op==GU_EVENT_DONE && handling==GU_EVENT_EXCEPTION) {
+                if(!gu_rt_span(event->next,1,GU_PERM_EXEC)) { fault("event-resume"); return 0; }
+                bytes(&gu_process,&trapped,sizeof(trapped));
+                gu_process.rax=event->value; gu_process.rip=event->next;
+                gu_process.rcx=event->clobber0; gu_process.r11=event->clobber1;
+                handling=0;
+                continue;
+            }
+            if(op==GU_EVENT_REFUSE && handling==GU_EVENT_EXCEPTION) {
+                bytes(&gu_process,&trapped,sizeof(trapped));
+                handling=0; /* report the original exception */
+            } else if(op==GU_VM_QUERY) {
+                gu_process.rax=c<=3 && gu_rt_span(a,b,(unsigned)c);
+                continue;
+            } else if(op==GU_VM_MAP || op==GU_VM_UNMAP || op==GU_VM_READONLY) {
+                gu_process.rax=gu_rt_pages((unsigned)op,a,b);
+                continue;
+            } else if(op==GU_VM_TLS) {
+                gu_process.rax=0;
+                if(!gu_user_fs && gu_rt_span(a,1,GU_PERM_WRITE)) { gu_user_fs=a; gu_process.rax=1; }
+                continue;
+            } else if(op!=GU_OUTPUT) {
+                fault("event-operation"); return 0;
+            }
+        }
+#endif
+        if(gu_process.vec!=128) {
+            uint64_t address=0;
+            if(gu_process.vec==14) {
+                __asm__ volatile("mov %%cr2,%0":"=r"(address));
+                if(address>=GU_STACK-PAGE && address<GU_STACK) {
+                    fault("stack-overflow"); return 0;
+                }
+            }
+            revoke(); serial_write("EIDOLON_GUEST_REVOKED fault=");
+            serial_hex_width(gu_process.vec,2); serial_write(" error=");
+            serial_hex_width(gu_process.error,4); serial_write(" rip="); serial_hex(gu_process.rip);
+            if(gu_process.vec==14) { serial_write(" cr2="); serial_hex(address); }
+            serial_write("\n"); return 0;
+        }
+        uint64_t op=gu_process.rax;
+        gu_process.rax=0;
+        if(op==GU_LINE) {
+            if(health) { fault("health-interactive"); return 0; }
+#ifdef EIDOLON_GUEST_LUAU
+            package_source.view=0;
+#endif
+            gu_process.rax=line((char *)m->q.bytes); ticks=TICKS; calls=0; budget=GU_CONSOLE_BYTES;
+#ifdef EIDOLON_GUEST_NATIVE
+            map_budget=GU_NATIVE_MAP_BUDGET;
+#endif
+        }
+#ifdef EIDOLON_GUEST_LUAU
+        else if(op==GU_HEALTH_INIT) {
+            if(health) {
+                if(health_init++) { fault("health-restart"); return 0; }
+                bytes(&m->health,health,sizeof(*health));
+                gu_process.rax=1;
+            }
+        }
+        else if(op==GU_BUDGET) gu_process.rax=ticks;
+#ifdef EIDOLON_GUEST_NATIVE
+        else if(op==GU_VM_QUERY) {
+            uint64_t perm=gu_process.rdx;
+            gu_process.rax=perm<=3 && gu_rt_span(gu_process.rdi,gu_process.rsi,(unsigned)perm);
+        } else if(op==GU_VM_MAP) {
+            const uint64_t n=gu_process.rsi;
+            if(n<=GU_NATIVE_MAP_BATCH && n<=map_budget && gu_rt_pages(GU_VM_MAP,gu_process.rdi,n)) {
+                map_budget-=n;
+                gu_process.rax=1;
+            }
+        } else if(op==GU_VM_UNMAP) {
+            gu_process.rax=gu_rt_pages(GU_VM_UNMAP,gu_process.rdi,gu_process.rsi);
+        }
+#endif
+#endif
+        else if(op==GU_OUTPUT) {
+            unsigned n=m->q.n;
+            if(n>EI_DATA || n>budget) { fault("output-limit"); return 0; }
+            budget-=n;
+            for(unsigned i=0;i<n;i++) {
+                unsigned c=m->q.bytes[i];
+                if(!serial_put_checked(c=='\n'||c=='\t'||(c>=32 && c<127)?(uint8_t)c:(uint8_t)'?')) { gu_process.rax=1; break; }
+            }
+        } else if(op==GU_SERVICE) {
+            /* The sole worker is stopped and cannot change this mailbox
+               during dispatch. No user pointer is dereferenced. */
+            clear(&reply,sizeof(reply));
+#ifdef EIDOLON_NATIVE_BROKER
+            if(m->q.op>=EI_JOURNAL_AVAILABLE && m->q.op<=EI_JOURNAL_CLOSE) {
+                if(health) reply.rc=EJ_REFUSED;
+                else native_journal(&m->q,&reply);
+                bytes(&m->a,&reply,sizeof(reply));
+                continue;
+            }
+#ifndef EIDOLON_NATIVE_BROKER_FS
+            /* No resident draft may coexist with broker publication/remount. */
+            if(m->q.op==EI_BEGIN || m->q.op==EI_WRITE || m->q.op==EI_WRITE_AT ||
+               m->q.op==EI_MKDIR || m->q.op==EI_SEAL || m->q.op==EI_DISCARD) {
+                reply.rc=ES_DENIED;
+                bytes(&m->a,&reply,sizeof(reply));
+                continue;
+            }
+#endif
+#endif
+#ifdef EIDOLON_NATIVE_BROKER_FS
+            unsigned cut=0;
+            const unsigned request=m->q.op;
+            const uint64_t before=efs_generation(&fs);
+#if EIDOLON_NATIVE_BROKER_TEST
+            if(request==EI_WRITE && fs_cut) { cut=fs_cut; fs_cut=0; }
+            if(request==EI_PACKAGE_READ && fs_package_cut) { cut=fs_package_cut; fs_package_cut=0; }
+#endif
+            if(!b_service_fs_begin(request,cut)) {
+                reply.rc=ES_IO;
+                bytes(&m->a,&reply,sizeof(reply));
+                continue;
+            }
+            if(before!=efs_generation(&fs)) {
+                package_source.view=0;
+                /* Do not reuse an old ID for a new package in this VM. */
+                invalid_views=nview;
+            }
+            if((health || tx.value) && !fs.editing) {
+                if(tx.value) { (void)es_abort(&svc,owner,tx); tx.value=0; sealed=0; }
+                reply.rc=ES_STALE;
+                (void)b_service_fs_end(request,0);
+                bytes(&m->a,&reply,sizeof(reply));
+                continue;
+            }
+#endif
+#ifdef EIDOLON_GUEST_LUAU
+            if(m->q.op!=EI_PACKAGE_READ) package_source.view=0;
+            if(m->q.op==EI_PACKAGE_RESOLVE || m->q.op==EI_PACKAGE_READ) {
+                if(health && health_reads++>=512) {
+#ifdef EIDOLON_NATIVE_BROKER_FS
+                    (void)b_service_fs_end(request,0);
+#endif
+                    fault("health-read-limit"); return 0;
+                }
+                unsigned end=0;
+                while(end<EI_PATH && m->q.path[end]) ++end;
+                reply.rc=ES_PATH;
+                if(end<EI_PATH && m->q.op==EI_PACKAGE_RESOLVE && m->q.offset<=nview &&
+                   (!m->q.offset || m->q.offset>invalid_views)) {
+                    const pkg_ref *from=m->q.offset?&views[m->q.offset-1]:0;
+                    pkg_ref next;
+                    reply.rc=pkg_resolve(&fs,health!=0,from,m->q.path,&next);
+                    if(!reply.rc) {
+                        unsigned i=invalid_views;
+                        while(i<nview && (!equals(views[i].name,next.name) ||
+                              !equals(views[i].version,next.version))) ++i;
+                        if(i==nview) {
+                            if(i==PK_VIEWS) reply.rc=ES_LIMIT;
+                            else { bytes(&views[nview],&next,sizeof(next)); ++nview; }
+                        } else {
+                            for(unsigned j=0;j<32;j++) if(views[i].hash[j]!=next.hash[j]) {
+                                reply.rc=ES_STALE; break;
+                            }
+                        }
+                        if(!reply.rc) reply.value=i+1;
+                    }
+                } else if(end<EI_PATH && m->q.op==EI_PACKAGE_READ && m->q.n<=EI_DATA) {
+                    unsigned id=m->q.bytes[0];
+                    if(id>invalid_views && id<=nview) package_slice(health!=0,&views[id-1],id,&m->q,end,&reply);
+                }
+                if(reply.rc) package_source.view=0;
+            } else if(m->q.op==EI_PACKAGE) {
+                if(health && health_reads++>=512) {
+#ifdef EIDOLON_NATIVE_BROKER_FS
+                    (void)b_service_fs_end(request,0);
+#endif
+                    fault("health-read-limit"); return 0;
+                }
+                unsigned end=0,slash=EI_PATH;
+                while(end<EI_PATH && m->q.path[end]) {
+                    if(m->q.path[end]=='/' && slash==EI_PATH) slash=end;
+                    ++end;
+                }
+                char *module=0;
+                if(slash<end) { m->q.path[slash]=0; module=m->q.path+slash+1; }
+                size_t got=0;
+                reply.rc=end<EI_PATH && m->q.n<=EI_DATA?
+                    pkg_read(&fs,health!=0,m->q.path,module,m->q.offset,reply.bytes,m->q.n,&got,&reply.value):ES_PATH;
+                reply.n=(unsigned)got;
+            } else if(health) reply.rc=ES_DENIED;
+            else
+#endif
+                eid_dispatch(&fs,&svc,owner,"/work",&tx,&sealed,&m->q,&reply);
+#ifdef EIDOLON_NATIVE_BROKER_FS
+            if(!reply.rc && request==EI_BEGIN) clear(draft_digest,sizeof(draft_digest));
+            if(tx.value && m->q.n<=EI_DATA &&
+               (request==EI_WRITE || request==EI_WRITE_AT || request==EI_MKDIR))
+                nf_digest(draft_digest,&m->q);
+            (void)b_service_fs_end(request,cut);
+            if(tx.value && !fs.editing) {
+                (void)es_abort(&svc,owner,tx); tx.value=0; sealed=0;
+            }
+#endif
+            bytes(&m->a,&reply,sizeof(reply));
+        } else if(op==GU_EXIT) {
+#ifdef EIDOLON_GUEST_NATIVE
+            if(gu_process.rdi) { fault("runtime-error"); return 0; }
+            if(health) return health_init!=0;
+            done();
+#elif defined(EIDOLON_GUEST_LUAU)
+            fault("wrong-exit-abi");
+#else
+            done();
+#endif
+            return 0;
+        } else { fault("bad-call"); return 0; }
+    }
+}
+static int worker(const gu_health *health) {
+    int result=worker_inner(health);
+#ifdef EIDOLON_NATIVE_BROKER
+    if(!health) b_service_forget_handles(0);
+#endif
+#ifdef EIDOLON_RT_DEMAND
+    unsigned live,peak,left;
+    uint32_t touched;
+    uint64_t incarnation=gu_rt_backing_owner();
+    unsigned image_frames=gu_rt_image_frames(), stack_frames=gu_rt_stack_frames();
+    gu_rt_backing_stats(&live,&peak,&touched);
+    gu_rt_backing_reclaim();
+    gu_rt_backing_stats(&left,&peak,&touched);
+    if(incarnation) {
+        serial_write("EIDOLON_BACKING_RELEASE before=");
+        serial_hex(live);
+        serial_write(" peak="); serial_hex(peak);
+        serial_write(" after="); serial_hex(left);
+        serial_write(" extents="); serial_hex(touched);
+        serial_write(" owner="); serial_hex(incarnation);
+        serial_write("\n");
+    }
+    if(image_frames) {
+        serial_write("EIDOLON_IMAGE_FRAMES_RELEASE before=");
+        serial_hex(image_frames);
+        serial_write(" after=");
+        serial_hex(gu_rt_image_frames());
+        serial_write(" owner=");
+        serial_hex(incarnation);
+        serial_write("\n");
+    }
+    if(stack_frames) {
+        serial_write("EIDOLON_STACK_FRAMES_RELEASE before=");
+        serial_hex(stack_frames);
+        serial_write(" after=");
+        serial_hex(gu_rt_stack_frames());
+        serial_write(" owner=");
+        serial_hex(incarnation);
+        serial_write("\n");
+    }
+    if(left || gu_rt_image_frames() || gu_rt_stack_frames()) eidolon_park();
+#endif
+    return result;
+}
+#ifdef EIDOLON_GUEST_LUAU
+static int prefix(const char *s,const char *p) {
+    while(*p && *s==*p) { ++s; ++p; }
+    return !*p;
+}
+#if EIDOLON_PKG_TEST
+static int package_cut(void *unused) {
+    (void)unused;
+    serial_write("EIDOLON_PKG_CUT pre-publication\n");
+    eidolon_park();
+}
+#endif
+/* These labels identify supported execution profiles, not artifact hashes.
+   Keep them distinct even when two profiles share a loader and disk format. */
+static const char *package_profile(void) {
+#if defined(EIDOLON_GUEST_NATIVE_PACKAGES)
+    return "native-v2";
+#elif defined(EIDOLON_GUEST_NATIVE)
+    return "native-fixture";
+#else
+    return "compat-v2";
+#endif
+}
+static int package_health(void *arg) {
+#if defined(EIDOLON_GUEST_NATIVE) && !defined(EIDOLON_GUEST_NATIVE_PACKAGES)
+    (void)arg;
+    serial_write("EIDOLON_PKG_HEALTH_UNAVAILABLE native ABI fixture\n");
+    return 0;
+#else
+    serial_write("EIDOLON_PKG_HEALTH_BEGIN unpublished catalog profile=");
+    serial_write(package_profile()); serial_write("\n");
+    int ok=worker(arg);
+    serial_write(ok?"EIDOLON_PKG_HEALTH_PASS profile=":"EIDOLON_PKG_HEALTH_FAIL profile=");
+    serial_write(package_profile()); serial_write("\n");
+    return ok;
+#endif
+}
+static void package_row(void *ctx,const pkg_report *r) {
+    unsigned *rows=ctx;
+    ++*rows;
+    serial_write(r->type==PK_REPORT_DEPENDENCY?"  pins ":r->type==PK_REPORT_BLOCKER?"  pinned by ":"  ");
+    serial_write(r->ref.name); serial_write(" "); serial_write(r->ref.version);
+    if(r->type!=PK_REPORT_DEPENDENCY) {
+        serial_write(r->active?" active":" retained");
+        if(r->type==PK_REPORT_VERSION) {
+            serial_write(r->strict?" EIDPKG2":" EIDPKG1");
+            serial_write(" entry="); serial_write(r->entry);
+        }
+    }
+    serial_write(" sha256=");
+    for(unsigned i=0;i<32;i++) serial_hex_width(r->ref.hash[i],2);
+    serial_write("\n");
+}
+static void package_query(char *cmd,unsigned op) {
+    char *version=0;
+    if(op!=PK_QUERY_LIST) {
+        version=cmd;
+        while(*version && *version!=' ') ++version;
+        if(!*version) { serial_write("usage: pkg show / why NAME VERSION\n"); return; }
+        *version++=0;
+    }
+    unsigned rows=0;
+    serial_write("EIDOLON_PKG_INSPECT committed generation=");
+    serial_hex_width(efs_generation(&fs),4); serial_write("\n");
+    int rc=pkg_inspect(&fs,op,cmd,version,package_row,&rows);
+    if(rc) {
+        serial_write("EIDOLON_PKG_INSPECT_REFUSED rc=");
+        serial_hex_width((unsigned)rc,2); serial_write("\n");
+    } else {
+        if(!rows) serial_write("  no installed versions\n");
+        else if(op==PK_QUERY_PINS && rows==1) serial_write("  no installed dependents\n");
+        serial_write("EIDOLON_PKG_INSPECT_OK\n");
+    }
+}
+#ifdef EIDOLON_PKG_OBJECTS
+static void package_retire(char *cmd) {
+    char *version=cmd;
+    while(*version && *version!=' ') ++version;
+    const char *why="usage: remove NAME VERSION";
+    pkg_report blocker={0};
+    int rc=ES_PATH;
+    if(*version) {
+        *version++=0;
+        if(tx.value) { rc=ES_STATE; why="worker-draft-pending"; }
+        else rc=pkg_retire(&fs,cmd,version,&why,&blocker);
+    }
+    if(rc) {
+        serial_write("EIDOLON_PKG_REFUSED "); serial_write(why);
+        if(blocker.type==PK_REPORT_BLOCKER) {
+            serial_write(" by "); serial_write(blocker.ref.name); serial_write(" ");
+            serial_write(blocker.ref.version); serial_write(blocker.active?" active":" retained");
+        }
+        serial_write("\n");
+    } else {
+        serial_write("EIDOLON_PKG_REMOVED "); serial_write(cmd); serial_write(" ");
+        serial_write(version); serial_write(" generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n");
+    }
+}
+#endif
+#ifdef EIDOLON_PKG_RECODE
+static eo_hold held_object;
+static uint8_t object_plain[OC_MAX];
+static int object_digit(char c) {
+    if(c>='0' && c<='9') return c-'0';
+    return c>='a' && c<='f'?c-'a'+10:-1;
+}
+static void object_command(const char *arg,unsigned op,int cut) {
+    uint8_t digest[32];
+    unsigned mode=0;
+    int rc=EFS_PATH_ERROR;
+    const char *event="refused";
+    if(tx.value) rc=EFS_STATE;
+    else if(op==3) {
+        mode=held_object.mode;
+        rc=eo_hold_finish(&fs,&held_object,object_plain,sizeof(object_plain));
+        event="resumed";
+    } else if(op==4) {
+        rc=eo_hold_drop(&fs,&held_object);
+        event="released";
+    } else {
+        for(unsigned i=0;i<32;i++) {
+            int a=object_digit(*arg);
+            if(a<0) goto result;
+            ++arg;
+            int b=object_digit(*arg);
+            if(b<0) goto result;
+            ++arg;
+            digest[i]=(uint8_t)(16*a+b);
+        }
+        if(op==0) {
+            if(*arg++!=' ') goto result;
+            char path[EFS_PATH]="/work/recode/";
+            size_t i=13;
+            for(;*arg;arg++) {
+                char c=*arg;
+                if(i>=45 || !((c>='a' && c<='z') || (c>='0' && c<='9') || c=='-')) goto result;
+                path[i++]=c;
+            }
+            if(i==13) goto result;
+            path[i]=0;
+            efs_prepublished hook=0;
+#if EIDOLON_PKG_TEST
+            if(cut) hook=package_cut;
+#else
+            (void)cut;
+#endif
+            rc=eo_recode(&fs,digest,path,object_plain,sizeof(object_plain),hook);
+            event="published";
+        } else if(!*arg && op==1) {
+            rc=eo_hold_open(&fs,digest,&held_object);
+            mode=held_object.mode;
+            event="held";
+        } else if(!*arg && op==2) {
+            rc=eo_verify(&fs,digest,object_plain,sizeof(object_plain),&mode);
+            event="verified";
+        }
+    }
+result:
+    serial_write("EIDOLON_OBJECT ");
+    if(rc) {
+        serial_write("refused rc="); serial_hex_width((unsigned)rc,2);
+    } else {
+        serial_write(event);
+        if(mode) { serial_write(" codec="); serial_write(eo_mode_name(mode)); }
+        serial_write(" generation="); serial_hex_width(efs_generation(&fs),4);
+    }
+    serial_write("\n");
+}
+#endif
+static void package_command(char *cmd,int cut,int activate,int checked) {
+    const char *reason="usage: install[-checked] / activate[-checked] NAME VERSION [BOOLEAN_EXPRESSION]";
+    char *version=cmd;
+    while(*version && *version!=' ') ++version;
+    int rc=ES_PATH;
+    if(*version) {
+        *version++=0;
+        char *check=version;
+        while(*check && *check!=' ') ++check;
+        if(checked && *check) *check++=0;
+        if(tx.value) { reason="worker-draft-pending"; rc=ES_STATE; }
+        else {
+            efs_prepublished hook=0;
+#if EIDOLON_PKG_TEST
+            if(cut) hook=package_cut;
+#else
+            (void)cut;
+#endif
+            gu_health health;
+            clear(&health,sizeof(health));
+            unsigned n=0;
+            while(n<PK_LABEL && cmd[n]) ++n;
+            bytes(health.package,cmd,n);
+            if(checked) {
+                n=0;
+                while(check[n]) ++n;
+                bytes(health.expression,check,n);
+            }
+            rc=activate?pkg_activate(&fs,cmd,version,checked?package_health:0,hook,&health,&reason):
+                        pkg_install(&fs,cmd,version,checked?package_health:0,hook,&health,&reason);
+        }
+    }
+    if(rc) {
+        serial_write("EIDOLON_PKG_REFUSED "); serial_write(reason); serial_write(" rc=");
+        serial_hex_width((unsigned)rc,2); serial_write("\n");
+    } else {
+        serial_write(activate?"EIDOLON_PKG_ACTIVATED ":"EIDOLON_PKG_INSTALLED "); serial_write(cmd); serial_write(" ");
+        serial_write(version); serial_write(" generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n");
+    }
+}
+
+static void package_checked_for(char *cmd,int activate) {
+    char *rest=cmd;
+    while(*rest && *rest!=' ') ++rest;
+    if(*rest) *rest++=0;
+    if(!equals(cmd,package_profile())) {
+        serial_write("EIDOLON_PKG_REFUSED runtime-profile active=");
+        serial_write(package_profile()); serial_write("\n");
+        return;
+    }
+    package_command(rest,0,activate,1);
+}
+
+#endif
+#ifdef EIDOLON_NATIVE_BROKER_FS
+static uint64_t request_id(const char *s) {
+    uint64_t id=0;
+    while(*s) {
+        if(*s<'0' || *s>'9' || id>(UINT64_C(9007199254740991)-(unsigned)(*s-'0'))/10) return 0;
+        id=10*id+(unsigned)(*s++-'0');
+    }
+    return id;
+}
+static void native_fs_status(const char *s,uint64_t id,uint64_t generation) {
+    serial_write(s); serial_write(" id="); serial_hex(id);
+    serial_write(" generation="); serial_hex_width(generation,4); serial_write("\n");
+}
+#if EIDOLON_NATIVE_BROKER_TEST
+static int native_fs_prepared_cut(void *unused) {
+    (void)unused;
+    serial_write("EIDOLON_NATIVE_FS_FIXTURE cut before superblock publication\n");
+    return 0;
+}
+#endif
+static void native_fs_commit(uint64_t id,int automatic) {
+    if((!id && !automatic) || !b_service_fs_ready()) {
+        serial_write("EIDOLON_NATIVE_FS_NOT_PUBLISHED invalid id or storage unavailable\n"); return;
+    }
+    const int has_draft=tx.value && sealed;
+    uint64_t generation,highest;
+    unsigned rc=nf_receipt(&fs,id,has_draft?draft_digest:0,&generation,&highest);
+    if(rc==NF_RECEIPT_OK) {
+        native_fs_status("EIDOLON_NATIVE_FS_RECEIPT",id,generation);
+        if(has_draft) revoke();
+        return;
+    }
+    if(rc==NF_RECEIPT_CONFLICT) { native_fs_status("EIDOLON_NATIVE_FS_CONFLICT",id,0); return; }
+    if(rc==NF_RECEIPT_RETIRED) { native_fs_status("EIDOLON_NATIVE_FS_RETIRED",id,0); return; }
+    if(rc!=NF_RECEIPT_ABSENT || !has_draft || (automatic && highest>=UINT64_C(9007199254740991))) {
+        serial_write("EIDOLON_NATIVE_FS_NOT_PUBLISHED no authorized sealed draft or storage unavailable\n"); return;
+    }
+    if(automatic) id=highest+1;
+    unsigned cut=0;
+    efs_prepublished hook=0;
+#if EIDOLON_NATIVE_BROKER_TEST
+    cut=fs_commit_cut; fs_commit_cut=0;
+    if(cut==B_BEFORE) { hook=native_fs_prepared_cut; cut=0; }
+#endif
+    if(!b_service_fs_begin(NATIVE_FS_COMMIT,cut)) {
+        native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED broker unavailable",id,0); return;
+    }
+    rc=nf_receipt_stage(&fs,id,draft_digest);
+    int published=rc==NF_RECEIPT_OK && !es_publish(&svc,owner,tx,hook,0);
+    int acknowledged=b_service_fs_end(NATIVE_FS_COMMIT,cut);
+    revoke();
+    if(!acknowledged || !efs_generation(&fs))
+        native_fs_status("EIDOLON_NATIVE_FS_QUERY_REQUIRED",id,0);
+    else if(!published) native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED",id,0);
+    else {
+        /* Retain the established generation prefix for serial clients. */
+        serial_write("EIDOLON_GUEST_PUBLISHED generation=");
+        serial_hex_width(efs_generation(&fs),4);
+        serial_write(" id="); serial_hex(id); serial_write("\n");
+    }
+}
+static void native_fs_query(uint64_t id) {
+    uint64_t generation,highest;
+    if(!id || !b_service_fs_ready()) {
+        native_fs_status("EIDOLON_NATIVE_FS_STORAGE",id,0); return;
+    }
+    unsigned rc=nf_receipt(&fs,id,0,&generation,&highest);
+    native_fs_status(rc==NF_RECEIPT_OK?"EIDOLON_NATIVE_FS_RECEIPT":
+        rc==NF_RECEIPT_ABSENT?"EIDOLON_NATIVE_FS_ABSENT":
+        rc==NF_RECEIPT_RETIRED?"EIDOLON_NATIVE_FS_RETIRED":"EIDOLON_NATIVE_FS_STORAGE",id,generation);
+}
+#endif
+void efs_fixture(efs_device d,const uint8_t id[16]) {
+#ifdef EIDOLON_NATIVE_BROKER
+    if(!platform() || !b_service_start(&fs,d,id)) {
+#else
+    if(efs_mount_expected(&fs,d,id) || !platform()) {
+#endif
+        serial_write("EIDOLON_GUEST_SETUP_FAIL\n"); eidolon_park();
+    }
+    es_bind(&svc,&fs);
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    serial_write("EIDOLON_NATIVE_STORAGE brokered receipts=rolling-64\n");
+#elif defined(EIDOLON_GUEST_NATIVE) && !defined(EIDOLON_NATIVE_BROKER)
+    serial_write("EIDOLON_NATIVE_STORAGE direct no-broker-receipts\n");
+#endif
+    serial_write("EIDOLON_GUEST_READY x64 serial controller\n");
+    while(1) {
+        char cmd[GU_LINE_BYTES];
+        serial_write("eidolon> ");
+        if(line(cmd)==GU_LINE_BYTES) { serial_write("line too long\n"); continue; }
+#ifdef EIDOLON_NATIVE_BROKER_FS
+        /* Package maintenance is still a controller operation. Fence it
+           before touching storage, not around its nested health worker. */
+        if((equals(cmd,"eid") || prefix(cmd,"install") || prefix(cmd,"activate") ||
+            prefix(cmd,"remove ") || prefix(cmd,"recode ") || prefix(cmd,"object-") ||
+            equals(cmd,"pkg list") || prefix(cmd,"pkg show ") || prefix(cmd,"pkg why ")) &&
+           !b_service_fs_ready()) {
+            serial_write("EIDOLON_NATIVE_FS_STORAGE fenced controller request\n");
+            continue;
+        }
+#endif
+        if(equals(cmd,"eid")) worker(0);
+#if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST
+#ifdef EIDOLON_NATIVE_BROKER_FS
+        else if(equals(cmd,"fs-cut-after")) {
+            fs_cut=B_AFTER; serial_write("EIDOLON_NATIVE_FS_FIXTURE armed after write\n");
+        } else if(equals(cmd,"fs-package-cut-after")) {
+            fs_package_cut=B_AFTER; serial_write("EIDOLON_NATIVE_FS_FIXTURE armed after package read\n");
+        } else if(equals(cmd,"fs-commit-cut-before")) {
+            fs_commit_cut=B_BEFORE; serial_write("EIDOLON_NATIVE_FS_FIXTURE armed before publication\n");
+        } else if(equals(cmd,"fs-commit-cut-after")) {
+            fs_commit_cut=B_AFTER; serial_write("EIDOLON_NATIVE_FS_FIXTURE armed after commit\n");
+        }
+#endif
+        else if(equals(cmd,"journal-cut-after")) {
+            broker_cut=B_AFTER; serial_write("EIDOLON_JOURNAL_FIXTURE armed after publication\n");
+        } else if(equals(cmd,"journal-cut-before")) {
+            broker_cut=B_BEFORE; serial_write("EIDOLON_JOURNAL_FIXTURE armed before publication\n");
+        }
+#endif
+#ifdef EIDOLON_GUEST_LUAU
+        else if(equals(cmd,"pkg runtime")) {
+            serial_write("EIDOLON_PKG_RUNTIME profile="); serial_write(package_profile()); serial_write("\n");
+        }
+        else if(equals(cmd,"pkg read-stats")) {
+            serial_write("verified="); serial_hex(package_verified);
+            serial_write(" continuation="); serial_hex(package_continued); serial_write("\n");
+        }
+        else if(equals(cmd,"pkg list")) package_query(0,PK_QUERY_LIST);
+        else if(prefix(cmd,"pkg show ")) package_query(cmd+9,PK_QUERY_SHOW);
+        else if(prefix(cmd,"pkg why ")) package_query(cmd+8,PK_QUERY_PINS);
+        else if(prefix(cmd,"install-checked-for ")) package_checked_for(cmd+20,0);
+        else if(prefix(cmd,"activate-checked-for ")) package_checked_for(cmd+21,1);
+        else if(prefix(cmd,"install-checked ")) package_command(cmd+16,0,0,1);
+        else if(prefix(cmd,"activate-checked ")) package_command(cmd+17,0,1,1);
+#ifdef EIDOLON_PKG_OBJECTS
+        else if(prefix(cmd,"remove ")) package_retire(cmd+7);
+#ifdef EIDOLON_PKG_RECODE
+        else if(prefix(cmd,"recode ")) object_command(cmd+7,0,0);
+        else if(prefix(cmd,"object-hold ")) object_command(cmd+12,1,0);
+        else if(prefix(cmd,"object-check ")) object_command(cmd+13,2,0);
+        else if(equals(cmd,"object-finish")) object_command(0,3,0);
+        else if(equals(cmd,"object-drop")) object_command(0,4,0);
+#if EIDOLON_PKG_TEST
+        else if(prefix(cmd,"recode-cut ")) object_command(cmd+11,0,1);
+#endif
+#endif
+#if defined(EIDOLON_PKG_CODECS) && EIDOLON_PKG_TEST
+        else if(equals(cmd,"codecspin")) { codec_spin=1; serial_write("EIDOLON_CODEC_TIMER_ARMED\n"); }
+#endif
+#ifdef EIDOLON_PKG_RECODE
+        else if(equals(cmd,"help")) serial_write("eid | commit | discard | pkg list / show / why / read-stats / runtime | install / activate NAME VERSION | remove NAME VERSION | recode SHA256 LABEL | object-hold / object-check SHA256 | object-finish | object-drop | install-checked-for / activate-checked-for PROFILE NAME VERSION [CHECK] | generation | reboot\n");
+#else
+        else if(equals(cmd,"help")) serial_write("eid | commit | discard | pkg list / show / why / read-stats / runtime | install / activate NAME VERSION | install-checked / activate-checked NAME VERSION [CHECK] | remove NAME VERSION | install-checked-for / activate-checked-for PROFILE NAME VERSION [CHECK] | generation | reboot\n");
+#endif
+#endif
+        else if(prefix(cmd,"install ")) package_command(cmd+8,0,0,0);
+        else if(prefix(cmd,"activate ")) package_command(cmd+9,0,1,0);
+#if EIDOLON_PKG_TEST
+        else if(prefix(cmd,"installcut ")) package_command(cmd+11,1,0,0);
+        else if(prefix(cmd,"install-checked-cut ")) package_command(cmd+20,1,0,1);
+#endif
+        else if(equals(cmd,"help")) serial_write("eid | commit | discard | pkg list / show / why / read-stats / runtime | install NAME VERSION | activate NAME VERSION | install-checked / activate-checked NAME VERSION [CHECK] | generation | reboot\n");
+#else
+        else if(equals(cmd,"help")) serial_write("eid | commit | discard | generation | reboot\n");
+#endif
+#ifdef EIDOLON_NATIVE_BROKER_FS
+        else if(equals(cmd,"commit")) native_fs_commit(0,1);
+        else if(prefix(cmd,"commit ")) native_fs_commit(request_id(cmd+7),0);
+        else if(prefix(cmd,"receipt ")) native_fs_query(request_id(cmd+8));
+#else
+        else if(equals(cmd,"commit")) {
+            int rc=tx.value && sealed?es_publish(&svc,owner,tx,0,0):ES_DENIED;
+            if(rc) { serial_write("EIDOLON_GUEST_NOT_PUBLISHED rc="); serial_hex_width((unsigned)rc,2); serial_write("\n"); }
+            else { serial_write("EIDOLON_GUEST_PUBLISHED generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n"); }
+            revoke();
+        }
+#endif
+        else if(equals(cmd,"discard")) { revoke(); serial_write("draft discarded\n"); }
+        else if(equals(cmd,"generation")) {
+            serial_write("generation "); serial_hex_width(efs_generation(&fs),4); serial_write("\n");
+        } else if(equals(cmd,"reboot")) { revoke(); x86_out8(0xcf9,6); eidolon_park(); }
+        else if(*cmd) serial_write("unknown command\n");
+    }
+}
+
+#endif /* EIDOLON_BROKER */

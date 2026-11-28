@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Exercise exact boot/FS pairing across real QEMU resets and process cuts."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import re
+import struct
+import tempfile
+
+from check_boot import firmware
+from check_generations import identity, launch, sha, write_slot
+from check_trial import config, journal, require
+from inspect_efs import evaluate, export
+from mkefs import BLOCK, PIN_SPAN, PIN_STRIDE, block, build_image
+
+BOOT=512
+BLOCKS=160
+PATH="/system/boot.eidb"
+UUID=bytes(range(16))
+END=re.compile(rb"EIDOLON_BOOTFS_(?:STABLE|STOP cut-[a-z-]+)\r?\n")
+RUN=re.compile(rb"EIDOLON_BOOTFS_RUNNING os=(\d) pinned=(\d+) live=(\d+) trial=(\d)\r?\n"
+               rb"([0-9a-f]{4})\r?\nEIDOLON_BOOTFS_EXECUTED")
+
+
+def capsule(number):
+    return b"EID\1\1\5\1"+struct.pack("<H",number)+b"\4\xff"
+
+
+def chain(pages):
+    digest=bytes(32)
+    for data in pages:
+        digest=sha(digest+data)
+    return digest
+
+
+def state(os_id, version, digest, package):
+    return struct.pack("<Q8s16sQ32s32sI",os_id,b"EIDPAIR1",UUID,version,digest,sha(package),
+                       len(package)).ljust(BOOT,b"\0")
+
+
+def tree_copy(fs, tree, gen):
+    root=bytearray(fs[BLOCK:2*BLOCK])
+    leaf=bytearray(fs[2*BLOCK:3*BLOCK])
+    ext=bytearray(fs[6*BLOCK:7*BLOCK])
+    assert struct.unpack_from("<III",root,16)==(1,3,2)
+    struct.pack_into("<Q",root,104,tree+1)
+    for page in (root,leaf,ext):
+        struct.pack_into("<Q",page,8,gen)
+    root,leaf,ext=[block(page[:4092]) for page in (root,leaf,ext)]
+    fs[tree*BLOCK:(tree+2)*BLOCK]=root+leaf
+    fs[(tree+5)*BLOCK:(tree+6)*BLOCK]=ext
+    return chain((root,ext,leaf))
+
+
+def provision(fs, slot=0, gen=1):
+    """Independent formatter for an initially pinned revision."""
+    a=BLOCKS-1-PIN_SPAN+slot*PIN_STRIDE
+    tree=a+2
+    digest=tree_copy(fs,tree,gen)
+    desc=block(struct.pack("<8sIIQQ16s32s",b"EFSPIN01",slot,0,gen,tree,UUID,digest))
+    fs[a*BLOCK:(a+2)*BLOCK]=desc+desc
+    return digest
+
+
+def fill_catalog(fs):
+    for slot in range(1,4):
+        provision(fs,slot,slot+1)
+    for at,base,gen in [(0,1,3),(BLOCKS-1,15,4)]:
+        tree_copy(fs,base,gen)
+        sb=bytearray(fs[:BLOCK])
+        struct.pack_into("<QQ",sb,24,gen,base)
+        fs[at*BLOCK:(at+1)*BLOCK]=block(sb[:4092])
+
+
+def outcome(log, expect, name):
+    actual=[(int(os),int(pin,16),int(live,16),int(trial),contents.decode())
+            for os,pin,live,trial,contents in RUN.findall(log)]
+    require(actual==expect,f"{name}: {actual} != {expect}\n{log[-2500:]!r}")
+    require(log.count(b"EIDOLON_KERNEL_OK post-exit-boot-services")==len(expect) and
+            log.count(b"EIDOLON_FS_NVME ns=00000007")==len(expect),
+            f"{name}: expected native storage after firmware exit")
+
+
+def scenario(args, code, variables, root, name, fault, logical):
+    boot=root/(name+"-boot.raw")
+    fs=root/(name+"-fs.raw")
+    old=(args.build_dir/"bootfs-old/BOOTX64.EFI").read_bytes()
+    new=(args.build_dir/"bootfs-new/BOOTX64.EFI").read_bytes()
+    old_package=capsule(0x3611)
+    raw=bytearray(build_image(BLOCKS,{PATH:old_package,"/system/proof":b"stage-stability"},pins=True))
+    pin=provision(raw)
+    if name=="full-catalog":
+        fill_catalog(raw)
+    fs.write_bytes(raw)
+    initial_state=state(1,1,pin,old_package)
+    old_id=identity(old,1,initial_state)
+    orig=bytearray(2048*BOOT)
+    tag=b"EIDOLON_M36_BOOTFS"
+    orig[:len(tag)]=tag
+    res,cfg=config(0,(len(old),len(new)))
+    cfg=bytearray(cfg)
+    cfg[16:19]=bytes((1,fault,1))
+    cfg[32:64]=sha(new)
+    orig[res*BOOT:(res+1)*BOOT]=cfg
+    write_slot(orig,0,old,initial_state)
+    write_slot(orig,1,new,bytes(BOOT))
+    lba,j=journal(1,0,0,old_id)
+    orig[lba*BOOT:(lba+1)*BOOT]=j
+    boot.write_bytes(orig)
+
+    def run(suffix,cut=False):
+        return launch(args,code,variables,root/(name+suffix),boot,"Haswell",name+suffix,
+                      selector="bootfs-selector",terminal=END,transport="nvme",
+                      prefix="bootfs",power_cut=cut,filesystem=fs,fs_logical=logical)
+
+    cut=fault in (2,5,6,8) or name in ("damaged-root","damaged-package")
+    initial=run("-initial",cut)
+    if name=="full-catalog":
+        old_record=(1,1,4,0,"3611")
+        outcome(initial,[old_record],name)
+        require(b"EIDOLON_BOOTFS_REFUSE pin-capacity-or-readonly" in initial and
+                b"EIDOLON_BOOTFS_PENDING" not in initial and fs.read_bytes()==raw,
+                "full catalog altered data or authorized an upgrade")
+        outcome(run("-cold"),[old_record],name+" cold")
+        print(name+": full catalog leaves baseline running without writes to EidolonFS PASS",flush=True)
+        return
+    base=(1,1,1,0,"3611")
+    trial=(2,2,4,1,"3662")
+    good=(2,2,4,0,"3662")
+    rollback=(1,1,4,0,"3611")
+    if cut:
+        outcome(initial,[base],name)
+        wanted={2:b"cut-after-pin-before-pending",8:b"cut-before-pin-publication"}.get(fault,b"cut-after-pending")
+        require(wanted in initial,"cut point not observed")
+    else:
+        route={0:[base,trial,good],1:[base,trial,rollback]}.get(fault,[base,rollback])
+        outcome(initial,route,name)
+        if fault==1:
+            require(b"EIDOLON_WATCHDOG_ARMED" in initial and b"injected-pre-health" in initial and
+                    b"EIDOLON_TRIAL_PROMOTED" not in initial,"watchdog did not roll back candidate")
+        if fault in (3,4,7):
+            require(b"EIDOLON_BOOTFS_REFUSE storage-binding" in initial and
+                    b"EIDOLON_TRIAL_LAUNCH" not in initial,"invalid pair launched")
+    after=fs.read_bytes()
+    p0=BLOCKS-1-PIN_SPAN
+    p1=p0+PIN_STRIDE
+    require(after[p0*BLOCK:p1*BLOCK]==raw[p0*BLOCK:p1*BLOCK],"baseline pin was overwritten")
+    pinblock=after[p1*BLOCK:(p1+1)*BLOCK]
+    if fault==8:
+        require(not any(pinblock) and b"EFSROOT2"==after[(p1+2)*BLOCK:(p1+2)*BLOCK+8],
+                "prepublication cut did not leave an invisible archive")
+    else:
+        require(pinblock[:8]==b"EFSPIN01" and pinblock==after[(p1+1)*BLOCK:(p1+2)*BLOCK],
+                "candidate archive was not durably mirrored")
+        tree=p1+2
+        digest=chain(after[i*BLOCK:(i+1)*BLOCK] for i in (tree,tree+5,tree+1))
+        require(digest==pinblock[48:80],"independent digest mismatch")
+        if name.startswith("damaged-"):
+            bad=bytearray(after)
+            if name=="damaged-root":
+                bad[(tree+1)*BLOCK+90]^=1
+            else:
+                ext=after[(tree+5)*BLOCK:(tree+6)*BLOCK]
+                at=struct.unpack_from("<Q",ext,40)[0]
+                require(after[at*BLOCK:at*BLOCK+len(old_package)]==capsule(0x3662),"candidate extent mismatch")
+                bad[at*BLOCK+8]^=1
+            fs.write_bytes(bad)
+    if cut:
+        cut_seq=[(1,1,2,0,"3611")] if fault==8 else ([trial,good] if fault==5 and
+                 not name.startswith("damaged-") else [rollback])
+        cold=run("-recover")
+        outcome(cold,cut_seq,name+" recover")
+        if name.startswith("damaged-"):
+            require(b"EIDOLON_BOOTFS_REFUSE storage-binding" in cold,"corruption not refused")
+        if fault==6:
+            require(b"EIDOLON_TRIAL_JOURNAL_DEGRADED" in cold,"torn journal not detected")
+    else:
+        cold=initial
+    live_verify=boot.read_bytes(),fs.read_bytes()
+    settled={0:good,5:good,8:(1,1,2,0,"3611")}.get(fault,rollback)
+    if name.startswith("damaged-"): settled=rollback
+    outcome(run("-cold"),[settled],name+" cold")
+    require((boot.read_bytes(),fs.read_bytes())==live_verify,"cold verification modified the media")
+    with fs.open("rb") as stream:
+        inspected=evaluate(stream)
+        require(inspected["selected"]==settled[2],"independent live-head verification")
+        archive=next((p for p in inspected["pins"] if p["valid"] and p["generation"]==settled[1]),None)
+        require(archive is not None and bool(inspected["pin_quarantine"])==(name=="damaged-root"),
+                "independent pin verification")
+        extracted=root/(name+".eidb")
+        export(stream,archive["files"][PATH],extracted)
+        require(extracted.read_bytes()==capsule(int(settled[4],16)),"independent pin export")
+    print(f"{name}: exact boot pair and cold reopen PASS",flush=True)
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--machine",required=True)
+    p.add_argument("--build-dir",type=Path,required=True)
+    p.add_argument("--qemu",default=os.environ.get("QEMU","qemu-system-x86_64"))
+    p.add_argument("--timeout",type=float,default=50)
+    p.add_argument("--only")
+    args=p.parse_args()
+    code,variables=firmware()
+    cases=[("promote-4k",0,4096),("promote-512",0,512),("watchdog",1,4096),
+           ("orphan-pin",2,4096),("wrong-root",3,4096),("wrong-uuid",4,4096),
+           ("cut-pending",5,4096),("torn-pending",6,4096),("wrong-package",7,4096),
+           ("cut-archive",8,4096),("full-catalog",0,4096),("damaged-root",5,4096),("damaged-package",5,4096)]
+    with tempfile.TemporaryDirectory(prefix="eidolon-m36-") as p,ThreadPoolExecutor(max_workers=3) as pool:
+        jobs=[pool.submit(scenario,args,code,variables,Path(p),*case) for case in cases
+              if args.only is None or args.only==case[0]]
+        if not jobs: raise SystemExit("unknown --only case")
+        for job in jobs: job.result()
+
+
+if __name__=="__main__":
+    main()

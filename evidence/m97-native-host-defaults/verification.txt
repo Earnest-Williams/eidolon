@@ -1,0 +1,11 @@
+Separate normal and forced compiler builds on the reference host; the ELF and EFI match byte for byte.
+Independent fresh M96 build also matches the normally built M97 ELF and EFI byte for byte.
+9e577fca78f7bb9767cf91e76335d5b07cb9798d72dbcf2dd458864d3568b218  build-m97/guest/native-source.elf
+3569653e37addb6879e3457cab5bfdbe7d7abcdf3bf85b06ba12108e0778d0be  build-m97/guest-native-source/BOOTX64.EFI
+Native host-defaults: forced glibc fortify and stack protector leave ELF and EFI byte-identical PASS
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+The musl C compile log also shows the forced C wrapper; musl compiles with -nostdinc.

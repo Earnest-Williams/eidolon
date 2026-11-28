@@ -1,0 +1,81 @@
+# Two cards. Addresses and literals in decimal, opcode map in assembler.
+.card 16
+    LIT 512
+    LIT 3
+    SSF
+    LIT 0
+    LIT 83
+    STD
+    LIT 30
+    IIO
+wait:
+    OPD 83
+    LIT 741
+    EQL
+    FALSENEXT not_ready
+    ITI
+    FWD load_fail
+not_ready:
+    OPD 32
+    LIT 1
+    SUB
+    LIT 32
+    SND
+    LIT 0
+    EQL
+    FALSEBACK wait
+    ITI
+    FWD load_fail
+.at 23
+# I/O unit 1 completion vector. ITI acknowledges the interrupt before branching here.
+    LIT 512
+    LIT 3
+    SSF
+    OPD 83
+    LIT 741
+    EQL
+    FALSENEXT load_fail
+    FWD stage2
+load_fail:
+    LIT 31
+    IIO
+stop1:
+    ZP1
+    BACK stop1
+.at 30
+    .readcard 64
+    .spo 33
+    .word 4096
+    .message EIDOLON LOAD FAIL
+
+.card 64
+stage2:
+    LIT 37
+    LIT 19
+    MUL
+    LIT 11
+    ADD
+    LIT 90
+    STD
+    OPD 90
+    OPD 75
+    EQL
+    FALSENEXT failed
+    LIT 76
+    IIO
+stop2:
+    ZP1
+    BACK stop2
+failed:
+    LIT 77
+    IIO
+stop3:
+    ZP1
+    BACK stop3
+.at 75
+    .word 714
+    .spo 78
+    .spo 81
+    .message EIDOLON B5500 BOOT OK
+    .message EIDOLON FAIL
+    .word 741

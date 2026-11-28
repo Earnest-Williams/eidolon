@@ -1,0 +1,26 @@
+Seed 00: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 01: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 02: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 03: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 04: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 05: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 06: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 07: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 08: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 09: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 10: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 11: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 12: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 13: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 14: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 15: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 16: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 17: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 18: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 19: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 20: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 21: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 22: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Seed 23: 128 cases, 112 reopened versions, 8 interrupted imports PASS
+Short destination write fails instead of reporting completion; immediate full retry PASS
+Total: 3072 generated file versions, 383,625,748 logical bytes, 2688 verified reopen restores, 192 read interruptions, 16 abrupt exits PASS

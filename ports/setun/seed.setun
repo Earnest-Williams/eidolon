@@ -1,0 +1,40 @@
+; Zone 0 is loaded by the operator's start.
+.zone 0
+.at 27
+    READ1 +000+
+    DRUMW +0+--
+    DRUMR -0+--
+    LOAD stamp
+    SUB marker
+    JZ stage2
+    STOP fail0
+marker: .word 17
+fail0: .word -1
+
+; Zone 1 on the tape first lands in the plus FRAM zone, then moves through
+; drum zone 5 to the minus FRAM zone. Labels below refer to the destination.
+.zone -
+    .tty SETUN PASS
+.at 8
+stage2:
+    LOAD lhs
+    ADD rhs
+    JN negative
+    STOP failed
+negative:
+    STORE scratch
+    LOAD scratch
+    SUB wanted
+    JZ passed
+    STOP failed
+passed:
+    TTY -0-00
+    STOP success
+lhs: .word 12
+rhs: .word -19
+wanted: .word -7
+scratch: .word 0
+success: .word 1
+failed: .word -1
+.at 53
+stamp: .word 17

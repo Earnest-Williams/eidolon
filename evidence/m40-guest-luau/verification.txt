@@ -1,0 +1,25 @@
+M40 verification, 2026-11-26
+
+make -j8 OUT=build-m40 check-guest-luau check-guest-worker check-eid check-efs-host check-efs-worker
+exit 0
+EFS worker: separate process, scoped IPC, denied publication, killed staging, cold reopen, pinned versions PASS
+Luau CLI: typed source, scoped reads, protected APIs, draft-only default, limits and no-write failure paths PASS
+Luau CLI: persisted and ran stored typed source; fresh REPL and independent inspector verified generation 3 PASS
+EFS fragmentation: 300 persisted extents in one file; all 300 pages verified
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS resources: mount=618496 bytes; dirty descriptors=5120, page arena=262144 bytes
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 native Luau 4096: serial source, compiled guest-side, exact files, warm and fresh-process reboot PASS
+Q35 native Luau 512: serial source, compiled guest-side, exact files, warm and fresh-process reboot PASS
+
+Two separately linked build directories produced byte-identical outputs:
+d7cd5e69bd69933052cb7ed9ad5d840a2365c05dd2835c45a2105df4f400e306  build-m40/guest/luau.elf
+efeca7b11c6f30d9f74bd341f06c9c0f48728b227f874e2c66ef0b14a1a730ac  build-m40/guest-luau/BOOTX64.EFI
+
+Host/toolchain:
+g++ (Debian 14.2.0-19) 14.2.0
+ldd (Debian GLIBC 2.41-12+deb13u5) 2.41
+QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+Debian clang version 19.1.7 (3+b1)

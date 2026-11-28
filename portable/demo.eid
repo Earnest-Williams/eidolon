@@ -1,0 +1,8 @@
+; A portable program: wrap around the 16-bit boundary, then multiply.
+push 65535
+push 3
+add
+push 357
+mul
+print
+end

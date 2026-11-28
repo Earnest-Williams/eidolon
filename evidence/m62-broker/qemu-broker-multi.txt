@@ -1,0 +1,4 @@
+Q35 multi-client broker 512: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+Q35 broker input 512: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 multi-client broker 4096: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+Q35 broker input 4096: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS

@@ -1,0 +1,8 @@
+# Mamba/Conda environment specification for eidolon
+# Generated/updated by sdc. Runtime Python package metadata is placed under pip:.
+name: eidolon
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip

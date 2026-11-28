@@ -1,0 +1,23 @@
+Q35 TCG; emulated NVMe 512 and 4096 bytes; no physical tests.
+make -j8 OUT=build-m52 check-guest-package-deps check-guest-package-modules check-guest-package-health check-guest-packages check-guest-package-recode check-guest-package-objects check-guest-luau
+Q35 exact dependencies 4096: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 exact dependencies 512: concurrent versions in one VM, pinned transitive imports, catalog switches and cold recovery, digest/missing/undeclared/legacy refusal, retained pin release PASS
+Q35 native Luau 4096: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 512: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 object recode 4096: refused wrong length/hash, raw reader survived two later commits, new and alternate LZ4 encodings verified cold with stable manifests PASS
+Q35 object recode 512: refused wrong length/hash, raw reader survived two later commits, new and alternate LZ4 encodings verified cold with stable manifests PASS
+Q35 package health 4096: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package health 512: isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package modules 4096: nested imports, per-package cache, version switch, cold rollback, cyclic/unlisted/traversal/entry-alias and digest refusal PASS
+Q35 package modules 512: nested imports, per-package cache, version switch, cold rollback, cyclic/unlisted/traversal/entry-alias and digest refusal PASS
+Q35 packages 4096: guest staging, verified atomic install, catalog-only require, rollback and cold recovery PASS
+Q35 packages 512: guest staging, verified atomic install, catalog-only require, rollback and cold recovery PASS
+Q35 raw package objects 4096: one shared payload, cold boot for both versions, rollback, removal, exact logical exports PASS
+Q35 raw package objects 512: one shared payload, cold boot for both versions, rollback, removal, exact logical exports PASS
+
+make -j8 OUT=build-m52-old GUEST_LUAU_ELF=build-m51/guest/luau.elf guest-package-recode
+python3 tools/check_guest_package_deps.py --machine pc-q35-7.2 --build-dir build-m52-old --legacy-shell
+Q35 previous M51 shell 4096: legacy packages run; strict packages refused on the old IPC PASS
+Q35 previous M51 shell 512: legacy packages run; strict packages refused on the old IPC PASS
+206d869a94519ed453c68ae0edda7c6d84cfaa7f8f673774edb4792c5c58f9a5  build-m52/guest-package-recode/BOOTX64.EFI
+e530a5604ed34b7c908d8249e7fed974e9d3d9b5a5e9797c2d10b592b0958c86  build-m51/guest/luau.elf

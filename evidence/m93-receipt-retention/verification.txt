@@ -1,0 +1,8 @@
+M91 4096: ordinary fs draft survives replacement; controller receipt, cold conflict and one publication PASS
+M91 512: ordinary fs draft survives replacement; controller receipt, cold conflict and one publication PASS
+M91 512: ordinary fs receipt withheld until recovery fence and broker probe PASS
+M91 4096: ordinary fs receipt withheld until recovery fence and broker probe PASS
+M92 4096: brokered source ingress, checked package read survives replacement, cold module PASS
+M92 512: brokered source ingress, checked package read survives replacement, cold module PASS
+M93 512: bounded receipt rollover, atomic before/after cuts, retired-ID refusal and cold replay PASS
+M93 4096: bounded receipt rollover, atomic before/after cuts, retired-ID refusal and cold replay PASS

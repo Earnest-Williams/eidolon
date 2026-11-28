@@ -1,0 +1,2 @@
+Q35 package disk handoff 512: four cold boots, both profiles write, profile-bound checks reject the wrong runtime without writes, exact dependency and LZ4 survive rollback PASS
+Q35 package disk handoff 4096: four cold boots, both profiles write, profile-bound checks reject the wrong runtime without writes, exact dependency and LZ4 survive rollback PASS

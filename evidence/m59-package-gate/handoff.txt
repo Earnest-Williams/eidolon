@@ -1,0 +1,2 @@
+Q35 package disk handoff 4096: four cold boots, both profiles write, retained exact dependency and LZ4 object survive activation rollback PASS
+Q35 package disk handoff 512: four cold boots, both profiles write, retained exact dependency and LZ4 object survive activation rollback PASS

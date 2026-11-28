@@ -1,0 +1,7 @@
+Debian 13 x86-64, one build host; separate clean source/output paths, 5 and 3 jobs
+Source snapshot: 3721b0d14d7ea35d766f870754f60b89785dd5c4d9d3d7a4f80c9d7070b791d0
+Compiler: c++ (Debian 14.2.0-19) 14.2.0
+Clang: Debian clang version 19.1.7 (3+b1)
+6b2392e88d767217e3663642f97511a22edd08534041c558e33f5baa149ebbaf  build/guest-native-source/BOOTX64.EFI
+1fa14e758a4c96ef7578cff672074baf89c37181a2b2fb3949c8e2704ea742c4  build/guest/native-source.elf
+Both clean builds and the independently built QEMU test artifacts match PASS

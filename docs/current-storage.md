@@ -1,0 +1,83 @@
+# Current storage: blocks, files, objects and recovery
+
+[Project status](../PROJECT-STATUS.md) · [Runtime and broker](current-runtime.md)
+· [Next steps](current-roadmap.md)
+
+## Device versus filesystem
+
+Modern VirtIO block and native NVMe are distinct device paths. The
+[early persistent fixture](durable-storage-m33.md) exercised a bounded named
+object store on both. The current native Luau filesystem profile uses the
+polled Q35 NVMe path. It maps supported 512-byte and 4 KiB logical sectors
+onto 4 KiB filesystem blocks; they are not two EidolonFS formats. The driver
+has four queue pages and one transfer page. The filesystem receives copies
+rather than issuing DMA into application mappings.
+
+When a command becomes uncertain, the device's five frame grants are put in
+quarantine. Revalidate the PCI function and observe a successful disable
+before returning the old grants. A failed preflight or disable leaves them
+held. Disabling bus mastering alone is not completion; a replacement can
+have its own uncertain grants. Reattach the expected volume and complete
+a durability fence before trusting receipt contents. See
+[M72](nvme-reset-m72.md), [M73](nvme-reset-hardening-m73.md) and
+[lease-backed storage](seed-backed-storage-m87.md). QEMU validates behavior
+under the modeled faults, not SSD latency, wear or cache policy.
+
+## EidolonFS and its limits
+
+The resident FS has alternating checksummed root generations. Changes
+stage into a bounded draft; new data and metadata are written and flushed
+before the inactive superblock is published and flushed. A cold mount
+validates recovery state and the expected media identity. A writable
+adapter that cannot fence is not silently treated as a read-only mount.
+The [read-only test](efs-write-protection-m83.md) uses a real read-only host
+descriptor. [M95](native-write-protection-m95.md) separately boots from a write-protected emulated EFI device and verifies publication refusal on a write-protected NVMe namespace.
+
+The [current declarations](../src/efs.h) bound paths to a 72-byte
+field (at most 71 bytes plus terminator), metadata to 84 entries and 2,048 extent records, active dirty RAM
+to 64 pages, and archived pins to four slots. These are prototype bounds,
+not external API promises. Sequential object construction can exceed the
+RAM draft window through the trusted bounded streaming API. Publication is
+still explicit. A filesystem version handle, retained boot pin, open
+reader lease, and RAM draft are four different references with different
+lifetimes. See [M34](eidolonfs-m34.md), [M35](eidolonfs-m35.md),
+[M36](eidolonfs-m36.md), and [M37](eidolonfs-m37.md).
+
+## Packages and content identity
+
+- An installation has immutable versioned files and a catalog; checked
+  activation evaluates the candidate in a fresh, scoped health worker
+  before switching the catalog. Explicit package access and exact
+  dependencies prevent convenient fallback to an unrelated active version.
+  [Package basics](eidolon-packages-m42.md) ·
+  [Checked activation](eidolon-package-health-m43.md) ·
+  [Exact dependencies](exact-package-dependencies-m52.md) ·
+  [Explicit access](explicit-luau-package-access-m68.md)
+- Package payloads can share one whole immutable object. A content ID is
+  the SHA-256 of decoded bytes. Raw, zero and LZ4 are storage encodings.
+  Validate decompressed length before hashing and do not hand out a
+  successful partial decode. Re-encoding replaces the physical selection
+  transactionally without changing content identity; live readers and
+  recoverable roots constrain reuse.
+  [Shared objects](raw-package-objects-m47.md) ·
+  [Bounded decoder](bounded-object-codecs-m48.md) ·
+  [Re-encoding](transactional-object-recode-m49.md) ·
+  [Verified package reads](verified-package-reads-m65.md)
+- Native whole-object packages are not file-wide deduplication. The
+  [chunking study](efs-chunking-study-m69.md) and the
+  [host manifest pool](file-manifest-pool-m70.md) are opt-in evidence for
+  future policies; [M71](file-manifest-stress-m71.md) adds stress coverage.
+  Nothing in the host SQLite experiment defines the native disk format.
+  Before importing real data, pin the pool's chunk parameters and golden
+  boundaries. Compressors may emit different encodings; decoder output,
+  hashes and chunk boundaries must remain exact.
+
+## Namespaces and mapping: not delivered
+
+The implemented boundary is a bounded, scoped service with controller
+publication. Full Usermode/Agentmode separation, automatic pre-action
+snapshots, a general CoW RAM sandbox layer, file views with huge-page
+backing, and model-weight mappings are design directions. DMA transfers
+data into memory; a disk sector is not itself an application or GPU
+virtual mapping. The [historical filesystem design](filesystem.md)
+explains proposed namespaces and mapping contracts.

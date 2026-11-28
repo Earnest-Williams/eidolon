@@ -1,0 +1,32 @@
+M88 targeted verification (2026-11-27 UTC)
+make -j9 OUT=build-m88 MACHINE=pc-q35-7.2 check-frame-pool-host check-guest-broker-multi check-guest-broker-flush check-guest-nvme-reset
+Exit status: 0.
+Frame pool host: 4096 reuse cycles; mapping, grant, scrub and serial invariants PASS
+Frame pool host: 360 reservation configurations/requests, declined batches and retained charges PASS
+Frame pool host: delegated ancestry limits, accounting and child drain PASS
+Frame pool host: 4096 read-only loan cycles; alias exclusion, stale tokens, owner accounting, retirement PASS
+Frame pool host: exact lease reclaim preserves other owners and neighboring dirty frames PASS
+Frame pool host: batch reclaim is atomic, owner-scoped and preserves unlisted frames PASS
+Frame pool host: closed owner renewed only after quarantine completion and scrub PASS
+Frame pool host: root renewal rechecks backing and preserves other reservations PASS
+Frame pool host: 5120 fragmented frames, every descriptor split, recovery reserve granted under exhaustion, fully scrubbed PASS
+Q35 broker recovery 512: failed prepare flush, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 broker recovery 512: lost durable acknowledgement, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 NVMe 512 B late: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 512 B early: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 broker recovery 4096: failed prepare flush, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 multi-client broker 512: independent request 7, live peer, leased client and service teardown, restart, cold replay and isolated saturation PASS
+Q35 broker input 512: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 multi-client broker 4096: independent request 7, live peer, leased client and service teardown, restart, cold replay and isolated saturation PASS
+Q35 broker input 4096: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 broker recovery 4096: lost durable acknowledgement, failed recovery fence, fenced receipt resolution, stale old handle, exactly once warm and cold PASS
+Q35 NVMe 512 B gates: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 512 B offline: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 512 B volume: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B early: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 512 B pci: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B late: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B gates: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B offline: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B volume: leased DMA quarantine, reset/reconciliation and cold reopen PASS
+Q35 NVMe 4096 B pci: leased DMA quarantine, reset/reconciliation and cold reopen PASS

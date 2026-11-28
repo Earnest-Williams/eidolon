@@ -1,0 +1,1 @@
+{"image_sha256":"316c4aa79d2d6b6d52f1c6e2f6fbfb4a2ec2585dbf01f1692e19c5a38311ad53","recipe_sha256":"2b30bc843411e21d4a72a08777d779dc140fb280fe004f11c3bec0fa9e40ee7f","requires":["avx","avx2","xsave","xstate-xmm","xstate-ymm"],"schema":1,"target":"catalog-avx2"}

@@ -1,0 +1,20 @@
+M83 verification (2026-11-27 UTC)
+
+make -j8 OUT=build-m56 MACHINE=pc-q35-7.2 check-efs
+
+Exit status: 0. Dedicated read-only test uses a host O_RDONLY descriptor. Q35 tests are existing writable profiles.
+EFS worker: separate process, scoped IPC, denied publication, killed staging, cold reopen, pinned versions PASS
+EFS recovery fence: repeated failed mounts, durable warm recovery, 21 next-commit cuts, read-only views PASS
+EFS write protection: durable O_RDONLY image mounts without flush; failed writable fence and writable no-flush adapter refused PASS
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS read lease: normal and contiguous allocators, root rotation, close/remount/fault invalidation PASS
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+commit model: 44 crash/flush outcomes valid; omitting first fence produces 8 counterexamples
+formatter: 2 MiB and 1 GiB offsets and exclusive creation PASS
+inspector: v1 archive validation and export PASS
+cut-512: PASS
+commit-512: PASS
+commit-4096: PASS
+discard-4096: PASS
+worker: streamed 320 KiB+ over scoped service, cold recovery PASS
+worker-cut: streamed 320 KiB+ over scoped service, cold recovery PASS

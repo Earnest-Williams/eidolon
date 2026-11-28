@@ -1,0 +1,927 @@
+#include "efs.h"
+#include "hash.h"
+
+#define LIMIT_SIZE ((uint64_t)UINT32_MAX * EFS_BLOCK)
+enum { HDR=32, RECORD=192, CRC_AT=EFS_BLOCK-4, INDEX_KEY=80 };
+_Static_assert(HDR+EFS_LEAF_ENTRIES*RECORD<=CRC_AT,"leaf entries fit");
+
+static void move(void *to,const void *from,size_t n) {
+    uint8_t *d=to; const uint8_t *s=from;
+    while(n--) *d++=*s++;
+}
+static void zero(void *to,size_t n) {
+    uint8_t *d=to; while(n--) *d++=0;
+}
+static efs_rc diagnostic(efs *f,efs_rc rc,enum efs_reason why,uint64_t need,uint64_t can) {
+    f->diag=(efs_diag){why,need,can,f->editing && f->overlay.gen!=UINT64_MAX?f->overlay.gen+1:0,f->editing,0};
+    return rc;
+}
+static int allzero(const void *p,size_t n) {
+    const uint8_t *s=p;
+    while(n--) if (*s++) return 0;
+    return 1;
+}
+static int same(const void *p,const void *q,size_t n) {
+    const uint8_t *a=p,*b=q;
+    while(n--) if (*a++!=*b++) return 0;
+    return 1;
+}
+static uint64_t get(const uint8_t *p,unsigned n) {
+    uint64_t x=0;
+    for(unsigned i=0;i<n;i++) x|=(uint64_t)p[i]<<(8*i);
+    return x;
+}
+static void put(uint8_t *p,unsigned n,uint64_t x) {
+    for(unsigned i=0;i<n;i++) p[i]=(uint8_t)(x>>(8*i));
+}
+uint32_t efs_crc(const void *p,size_t n) {
+    const uint8_t *s=p; uint32_t c=UINT32_MAX;
+    while(n--) {
+        c^=*s++;
+        for(unsigned i=0;i<8;i++) c=(c>>1)^((0u-(c&1u))&0x82f63b78u);
+    }
+    return ~c;
+}
+static int checked(const uint8_t *p,const char *magic) {
+    return same(p,magic,8) && get(p+CRC_AT,4)==efs_crc(p,CRC_AT);
+}
+int efs_media_uuid(const uint8_t *b,const uint8_t id[16]) {
+    return checked(b,"EIDFS002") && get(b+8,4)==2 && same(b+64,id,16);
+}
+static void seal(uint8_t *p) { put(p+CRC_AT,4,efs_crc(p,CRC_AT)); }
+static unsigned pathlen(const char *s) {
+    if (!s || s[0]!='/') return 0;
+    for(unsigned i=1,start=1;i<EFS_PATH;i++) {
+        unsigned c=(unsigned char)s[i];
+        if (!c && i==1) return i;
+        if (c=='/' || !c) {
+            unsigned n=i-start;
+            if (!n || (s[start]=='.' && (n==1 || (n==2 && s[start+1]=='.')))) return 0;
+            if (!c) return i;
+            start=i+1;
+        } else if (c<33 || c>126 || c=='\\') return 0;
+    }
+    return 0;
+}
+static int order(const char *a,const char *b) {
+    for(unsigned i=0;i<EFS_PATH;i++) {
+        unsigned x=(unsigned char)a[i],y=(unsigned char)b[i];
+        if(x!=y) return x<y?-1:1;
+        if(!x) return 0;
+    }
+    return 0;
+}
+static int within(const char *root,const char *p) {
+    if(!root[1]) return 1;
+    unsigned i=0;
+    while(root[i] && root[i]==p[i]) ++i;
+    return !root[i] && (!p[i] || p[i]=='/');
+}
+static unsigned seek(const efs_root *r,const char *path) {
+    unsigned lo=0,hi=r->n;
+    while(lo<hi) {
+        unsigned m=lo+(hi-lo)/2;
+        if(order(r->items[m].path,path)<0) lo=m+1; else hi=m;
+    }
+    return lo;
+}
+static const efs_item *lookup(const efs_root *r,const char *path) {
+    unsigned at=seek(r,path);
+    return at<r->n && !order(r->items[at].path,path)?&r->items[at]:0;
+}
+static int parent(const efs_root *r,const char *path,unsigned len) {
+    char p[EFS_PATH];
+    while(len>1 && path[len]!='/') --len;
+    if(len==1) return 1;
+    move(p,path,len); p[len]=0;
+    const efs_item *d=lookup(r,p);
+    return d && d->kind==EFS_DIR;
+}
+static uint64_t root_block(unsigned slot) { return 1+slot*EFS_BANK; }
+static uint64_t super_block(const efs *f,unsigned slot) { return slot?f->dev.blocks-1:0; }
+static uint64_t page_count(uint64_t size) { return (size+EFS_BLOCK-1)/EFS_BLOCK; }
+static int decode_item(efs_item *a,const uint8_t *p,unsigned bound,unsigned first) {
+    move(a->path,p,EFS_PATH);
+    unsigned n=pathlen(a->path);
+    if(n<=1 || !allzero(p+n,EFS_PATH-n)) return 0;
+    a->size=get(p+72,8); a->kind=(uint32_t)get(p+80,4); a->nr=(uint32_t)get(p+84,4);
+    a->first=(uint32_t)get(p+88,4);
+    return a->size<=LIMIT_SIZE && a->first==first && a->nr<=bound-first &&
+           (a->kind==EFS_FILE || (a->kind==EFS_DIR && !a->size && !a->nr)) &&
+           allzero(p+92,RECORD-92);
+}
+static void encode_item(uint8_t *p,const efs_item *a) {
+    move(p,a->path,EFS_PATH); put(p+72,8,a->size); put(p+80,4,a->kind);
+    put(p+84,4,a->nr); put(p+88,4,a->first);
+}
+static void runs_out(uint8_t *p,const efs_run *x) {
+    put(p,4,x->logical); put(p+4,4,x->count); put(p+8,8,x->physical);
+}
+static int runs_in(efs_run *x,const uint8_t *p,uint64_t last) {
+    x->logical=(uint32_t)get(p,4); x->count=(uint32_t)get(p+4,4); x->physical=get(p+8,8);
+    return x->count && x->physical>=EFS_FIRST_DATA && x->physical<last && x->count<=last-x->physical;
+}
+static int overlap(const efs_run *a,const efs_run *b) {
+    return a->physical<b->physical+b->count && b->physical<a->physical+a->count;
+}
+static uint64_t mapped(const efs_root *,const efs_item *,uint32_t);
+static void chain(efs *f,const uint8_t *block,uint8_t *digest) {
+    if(digest) {
+        move(f->chain,digest,32); move(f->chain+32,block,EFS_BLOCK);
+        tw_hash(f->chain,sizeof(f->chain),digest);
+    }
+}
+static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t last,uint8_t *digest) {
+    uint8_t *b=f->buf,*leaf=f->leaf;
+    r->gen=0; r->n=r->nrun=0;
+    if(digest) zero(digest,32);
+    if(!f->dev.read(f->dev.ctx,base,b)) return EFS_IO;
+    if(!checked(b,"EFSROOT2") || get(b+8,8)!=gen || !allzero(b+28,4)) return EFS_FORMAT;
+    unsigned leaves=(unsigned)get(b+16,4), entries=(unsigned)get(b+20,4);
+    unsigned nr=(unsigned)get(b+24,4), next=0;
+    if(nr>EFS_EXTENTS || entries>EFS_ENTRIES || leaves!=(entries+EFS_LEAF_ENTRIES-1)/EFS_LEAF_ENTRIES ||
+       !allzero(b+HDR+leaves*INDEX_KEY,CRC_AT-HDR-leaves*INDEX_KEY)) return EFS_FORMAT;
+    chain(f,b,digest);
+    for(unsigned i=0;i<nr;) {
+        unsigned pg=i/EFS_EXTENTS_PER_PAGE, count=nr-i;
+        if(count>EFS_EXTENTS_PER_PAGE) count=EFS_EXTENTS_PER_PAGE;
+        if(!f->dev.read(f->dev.ctx,base+1+EFS_LEAVES+pg,leaf)) return EFS_IO;
+        if(!checked(leaf,"EFSEXT02") || get(leaf+8,8)!=gen || get(leaf+16,4)!=pg ||
+           get(leaf+20,4)!=count || !allzero(leaf+24,8) ||
+           !allzero(leaf+HDR+count*16,CRC_AT-HDR-count*16)) return EFS_FORMAT;
+        chain(f,leaf,digest);
+        for(unsigned j=0;j<count;j++,i++) {
+            if(!runs_in(&r->runs[i],leaf+HDR+j*16,last)) return EFS_FORMAT;
+            for(unsigned k=0;k<i;k++)
+                if(overlap(&r->runs[i],&r->runs[k])) return EFS_FORMAT;
+        }
+    }
+    unsigned off=0;
+    for(unsigned i=0;i<leaves;i++) {
+        const uint8_t *k=b+HDR+i*INDEX_KEY;
+        unsigned count=entries-off; if(count>EFS_LEAF_ENTRIES) count=EFS_LEAF_ENTRIES;
+        if(get(k+EFS_PATH,8)!=base+1+i) return EFS_FORMAT;
+        if(!f->dev.read(f->dev.ctx,base+1+i,leaf)) return EFS_IO;
+        if(!checked(leaf,"EFSLEAF2") || get(leaf+8,8)!=gen || get(leaf+16,4)!=i ||
+           get(leaf+20,4)!=count || !allzero(leaf+24,8) ||
+           !allzero(leaf+HDR+count*RECORD,CRC_AT-HDR-count*RECORD) ||
+           !same(k,leaf+HDR,EFS_PATH)) return EFS_FORMAT;
+        chain(f,leaf,digest);
+        for(unsigned j=0;j<count;j++,off++) {
+            efs_item *a=&r->items[off];
+            if(!decode_item(a,leaf+HDR+j*RECORD,nr,next) ||
+               (off && order(r->items[off-1].path,a->path)>=0)) return EFS_FORMAT;
+            uint64_t end=0;
+            for(unsigned k=0;k<a->nr;k++) {
+                const efs_run *x=&r->runs[next++];
+                if(x->logical<end) return EFS_FORMAT;
+                end=(uint64_t)x->logical+x->count;
+                if(end>page_count(a->size)) return EFS_FORMAT;
+            }
+        }
+    }
+    if(next!=nr) return EFS_FORMAT;
+    r->nrun=nr;
+    r->n=entries;
+    for(unsigned i=0;i<entries;i++) {
+        const char *p=r->items[i].path;
+        if(!parent(r,p,pathlen(p))) { r->n=0; return EFS_FORMAT; }
+        uint64_t size=r->items[i].size;
+        unsigned tail=(unsigned)(size%EFS_BLOCK);
+        if(tail) {
+            uint64_t block=mapped(r,&r->items[i],(uint32_t)(size/EFS_BLOCK));
+            if(block && !f->dev.read(f->dev.ctx,block,leaf)) return EFS_IO;
+            if(block && !allzero(leaf+tail,EFS_BLOCK-tail)) { r->n=0; return EFS_FORMAT; }
+        }
+    }
+    r->gen=gen; return EFS_OK;
+}
+/* EFS_IO is deliberately distinct: an unreadable bank may own pages. */
+static efs_rc load(efs *f,unsigned slot) {
+    efs_root *r=&f->roots[slot]; r->gen=0; r->n=r->nrun=0;
+    uint8_t *b=f->buf;
+    uint64_t base=root_block(slot),last=f->dev.blocks-1;
+    if(!f->dev.read(f->dev.ctx,super_block(f,slot),b)) return EFS_IO;
+    if(same(b,"EIDFS",5) && get(b+CRC_AT,4)==efs_crc(b,CRC_AT) &&
+       (!same(b,"EIDFS002",8) || get(b+8,4)!=2)) return EFS_UNSUPPORTED;
+    if(!checked(b,"EIDFS002") || get(b+8,4)!=2 || get(b+12,4)!=EFS_BLOCK ||
+       get(b+16,8)!=f->dev.blocks || !get(b+24,8) || get(b+32,8)!=base ||
+       allzero(b+64,16) || !allzero(b+80,CRC_AT-80)) return EFS_FORMAT;
+    r->incompat=get(b+56,8);
+    if((r->incompat & ~(uint64_t)(EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE)) ||
+       ((r->incompat&EFS_FEATURE_RECYCLE) && !(r->incompat&EFS_FEATURE_PINS)))
+        return EFS_UNSUPPORTED;
+    if(r->incompat&EFS_FEATURE_PINS) {
+        if(last<=EFS_FIRST_DATA+EFS_PIN_SPAN+1) return EFS_FORMAT;
+        last-=EFS_PIN_SPAN;
+    }
+    r->compat=get(b+40,8); r->rocompat=get(b+48,8); r->readonly=r->rocompat!=0;
+    move(r->id,b+64,16);
+    uint64_t gen=get(b+24,8);
+    return load_tree(f,r,gen,base,last,0);
+}
+static uint64_t pin_base(const efs *f,unsigned i) { return f->data_end+i*EFS_PIN_STRIDE; }
+static int same_pin(const efs_pin *a,const efs_pin *b) {
+    return a->gen==b->gen && same(a->uuid,b->uuid,16) && same(a->digest,b->digest,32);
+}
+enum { PIN_IO=-2, PIN_BAD=-1, PIN_BLANK=0, PIN_SET=1, PIN_RETIRED=2 };
+/* Return blank, live, retired, or suspect. An unreadable/ambiguous record must never
+ * license reuse of blocks a once-published pin might own. */
+static int load_pin_record(efs *f,unsigned index,unsigned copy,efs_pin *pin) {
+    uint8_t *b=f->buf;
+    uint64_t at=pin_base(f,index);
+    if(!f->dev.read(f->dev.ctx,at+copy,b)) return PIN_IO;
+    if(allzero(b,EFS_BLOCK)) return 0;
+    int kind=checked(b,"EFSPIN01")?PIN_SET:
+        ((f->roots[f->active].incompat&EFS_FEATURE_RECYCLE) &&
+         checked(b,"EFSFREE2"))?PIN_RETIRED:PIN_BAD;
+    if(kind==PIN_BAD || get(b+8,4)!=index || !allzero(b+12,4) ||
+       !get(b+16,8) || get(b+24,8)!=at+2 ||
+       !same(b+32,f->roots[f->active].id,16) || allzero(b+48,32) ||
+       !allzero(b+80,CRC_AT-80)) return -1;
+    pin->gen=get(b+16,8); move(pin->uuid,b+32,16); move(pin->digest,b+48,32);
+    return kind;
+}
+static void load_pins(efs *f) {
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) {
+        efs_pin a,b;
+        int x=load_pin_record(f,i,0,&a), y=load_pin_record(f,i,1,&b);
+        if(x==PIN_IO || y==PIN_IO) { f->pin_damaged=1; continue; }
+        if(x==PIN_BLANK && y==PIN_BLANK) continue;
+        const efs_pin *p=x>0?&a:&b;
+        int kind=x>0?x:y;
+        if(x>0 && y>0) {
+            if(same_pin(&a,&b)) {
+                /* A durable retirement supersedes either mirror of that identity. */
+                kind=x>y?x:y;
+            } else if(!(x==PIN_SET && y==PIN_RETIRED && a.gen>b.gen)) {
+                /* Only publication writes a different generation, in copy 0 first. */
+                f->pin_damaged=1; continue;
+            }
+        }
+        if(kind==PIN_RETIRED) {
+            if(p->gen>=f->roots[f->active].gen) f->pin_damaged=1;
+            move(&f->retired[i],p,sizeof(*p));
+            continue;
+        }
+        if(kind!=PIN_SET) { f->pin_damaged=1; continue; }
+        efs_root *r=&f->archived[i];
+        uint8_t digest[32];
+        if(load_tree(f,r,p->gen,pin_base(f,i)+2,f->data_end,digest) ||
+           !same(digest,p->digest,32)) {
+            r->gen=0; f->pin_damaged=1; continue;
+        }
+        if(r->gen>f->roots[f->active].gen) f->pin_damaged=1;
+        move(&f->pins[i],p,sizeof(*p));
+    }
+}
+efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
+    f->ready=f->editing=f->touched=f->stream.state=0; f->dev=d; zero(&f->diag,sizeof(f->diag));
+    f->leased.gen=0;
+    if(!d.read || d.blocks<=EFS_FIRST_DATA+1) return EFS_FORMAT;
+    /* Only a read-only device can assert durable reads by omitting flush. */
+    if(d.write && !d.flush) return EFS_UNSUPPORTED;
+    efs_rc a=load(f,0), b=load(f,1);
+    if(a==EFS_IO || b==EFS_IO) return EFS_IO;
+    if(a==EFS_UNSUPPORTED || b==EFS_UNSUPPORTED) return EFS_UNSUPPORTED;
+    if(a && b) return EFS_FORMAT;
+    if(!a && !b && (!same(f->roots[0].id,f->roots[1].id,16) ||
+        f->roots[0].incompat!=f->roots[1].incompat)) return EFS_FORMAT;
+    if(!a && !b && (f->roots[0].gen==f->roots[1].gen ||
+       (f->roots[0].gen>f->roots[1].gen? f->roots[0].gen-f->roots[1].gen :
+                                             f->roots[1].gen-f->roots[0].gen)!=1)) return EFS_FORMAT;
+    f->active=a || (!b && f->roots[1].gen>f->roots[0].gen);
+    if(expected && !same(f->roots[f->active].id,expected,16)) return EFS_FORMAT;
+    /* A valid cached root is not evidence of durability. Fence the device
+       before offering any view, even a policy-read-only view, to callers.
+       A device without a flush must supply already durable read data. */
+    if(d.flush && !d.flush(d.ctx)) {
+        f->diag.reason=EFS_DIAG_RECOVERY_FENCE; f->diag.must_remount=1;
+        return EFS_IO;
+    }
+
+    f->pin_damaged=0; f->data_end=d.blocks-1;
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) f->retired[i].gen=f->pins[i].gen=f->archived[i].gen=0;
+    if(f->roots[f->active].incompat&EFS_FEATURE_PINS) {
+        f->data_end-=EFS_PIN_SPAN;
+        load_pins(f);
+    }
+    if(f->pin_damaged || (!a && f->roots[0].readonly) || (!b && f->roots[1].readonly)) {
+        f->dev.write=0; f->dev.flush=0;
+    }
+    f->ready=1; return EFS_OK;
+}
+efs_rc efs_mount(efs *f,efs_device d) { return efs_mount_expected(f,d,0); }
+uint64_t efs_generation(const efs *f) { return f->ready?f->roots[f->active].gen:0; }
+efs_rc efs_begin(efs *f,const char *scope) {
+    if(!f->ready || f->editing) return EFS_STATE;
+    unsigned n=pathlen(scope);
+    if(!n) return EFS_PATH_ERROR;
+    const efs_root *r=&f->roots[f->active];
+    if(n>1) {
+        const efs_item *a=lookup(r,scope);
+        if(!a) return EFS_MISSING;
+        if(a->kind!=EFS_DIR) return EFS_KIND;
+    }
+    move(f->scope,scope,n+1);
+    move(&f->overlay,r,sizeof(*r));
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++) f->dirty[i].used=0;
+    f->editing=1; f->touched=0; f->stream.state=0; return EFS_OK;
+}
+void efs_discard(efs *f) { f->editing=f->stream.state=0; }
+static efs_rc path_check(const efs *f,unsigned work,const char *path) {
+    if(!f->ready || (work && !f->editing)) return EFS_STATE;
+    if(!pathlen(path) || (work && !within(f->scope,path))) return EFS_PATH_ERROR;
+    return EFS_OK;
+}
+const efs_item *efs_entry(const efs *f,unsigned work,unsigned index) {
+    if(!f->ready || (work && !f->editing)) return 0;
+    const efs_root *r=work?&f->overlay:&f->roots[f->active];
+    for(unsigned i=0;i<r->n;i++)
+        if((!work || within(f->scope,r->items[i].path)) && !index--) return &r->items[i];
+    return 0;
+}
+efs_rc efs_create(efs *f,const char *path,unsigned kind) {
+    efs_rc rc=path_check(f,1,path);
+    if(rc) return rc;
+    if(kind!=EFS_FILE && kind!=EFS_DIR) return EFS_KIND;
+    if(!path[1]) return EFS_EXISTS;
+    unsigned len=pathlen(path);
+    efs_root *r=&f->overlay;
+    unsigned at=seek(r,path);
+    if(at<r->n && !order(r->items[at].path,path)) return EFS_EXISTS;
+    if(!parent(r,path,len)) return EFS_MISSING;
+    if(r->n==EFS_ENTRIES) return diagnostic(f,EFS_LIMIT,EFS_DIAG_ENTRIES,r->n+1,r->n);
+    for(unsigned i=r->n;i>at;i--) move(&r->items[i],&r->items[i-1],sizeof(efs_item));
+    efs_item *a=&r->items[at];
+    zero(a,sizeof(*a)); move(a->path,path,len); a->kind=kind;
+    r->n++; f->touched=1; return EFS_OK;
+}
+efs_rc efs_unlink(efs *f,const char *path) {
+    efs_rc rc=path_check(f,1,path);
+    if(rc) return rc;
+    if(!order(f->scope,path) || (f->stream.state && !order(f->stream.path,path))) return EFS_STATE;
+    efs_root *r=&f->overlay;
+    unsigned at=seek(r,path);
+    if(at==r->n || order(r->items[at].path,path)) return EFS_MISSING;
+    if(r->items[at].kind==EFS_DIR)
+        for(unsigned i=at+1;i<r->n;i++)
+            if(within(path,r->items[i].path)) return EFS_STATE;
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+        if(f->dirty[i].used && !order(f->dirty[i].path,path)) f->dirty[i].used=0;
+    --r->n;
+    for(unsigned i=at;i<r->n;i++) move(&r->items[i],&r->items[i+1],sizeof(efs_item));
+    f->touched=1; return EFS_OK;
+}
+static efs_dirty *dirty_at(efs *f,const char *path,uint32_t page) {
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+        if(f->dirty[i].used && f->dirty[i].page==page && !order(f->dirty[i].path,path)) return &f->dirty[i];
+    return 0;
+}
+static uint64_t mapped(const efs_root *r,const efs_item *a,uint32_t page) {
+    unsigned lo=0, hi=a->nr;
+    while(lo<hi) {
+        unsigned mid=lo+(hi-lo)/2;
+        const efs_run *x=&r->runs[a->first+mid];
+        if(page<x->logical) { hi=mid; continue; }
+        lo=mid+1;
+        if(page>=x->logical && page-x->logical<x->count) return x->physical+(page-x->logical);
+    }
+    return 0;
+}
+static int read_page(efs *f,const efs_root *r,const efs_item *a,uint32_t page,uint8_t *b) {
+    uint64_t p=mapped(r,a,page);
+    if(p) return f->dev.read(f->dev.ctx,p,b);
+    zero(b,EFS_BLOCK); return 1;
+}
+unsigned efs_pin_available(const efs *f) {
+    if(!f->ready || !f->dev.write || !f->dev.flush ||
+       !(f->roots[f->active].incompat&EFS_FEATURE_PINS)) return 0;
+    unsigned n=0;
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(!f->pins[i].gen) ++n;
+    return n;
+}
+int efs_has_pin(const efs *f,uint64_t gen) {
+    if(f->ready && gen)
+        for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(f->pins[i].gen==gen) return 1;
+    return 0;
+}
+static const efs_root *view(const efs *f,unsigned work,uint64_t version) {
+    if(!f->ready) return 0;
+    if(work) return f->editing?&f->overlay:0;
+    if(!version) return &f->roots[f->active];
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(f->pins[i].gen==version) return &f->archived[i];
+    for(unsigned i=0;i<2;i++) if(f->roots[i].gen==version) return &f->roots[i];
+    return 0;
+}
+efs_rc efs_stat(const efs *f,unsigned work,uint64_t version,const char *path,efs_info *out) {
+    efs_rc rc=path_check(f,work,path);
+    if(rc || !out) return rc?rc:EFS_STATE;
+    const efs_root *r=view(f,work,version);
+    if(!r) return EFS_STALE;
+    if(!path[1]) { *out=(efs_info){0,EFS_DIR}; return EFS_OK; }
+    const efs_item *a=lookup(r,path);
+    if(!a) return EFS_MISSING;
+    *out=(efs_info){a->size,a->kind}; return EFS_OK;
+}
+static efs_rc read_view(efs *f,unsigned work,uint64_t version,const char *path,uint64_t pos,
+                        void *out,size_t n,size_t *got,const efs_root *exact) {
+    if(!got || (!out && n)) return EFS_STATE;
+    *got=0;
+    efs_rc rc=path_check(f,work,path);
+    if(rc) return rc;
+    const efs_root *r=exact?exact:view(f,work,version);
+    if(!r) return EFS_STALE;
+    const efs_item *a=lookup(r,path);
+    if(!a) return EFS_MISSING;
+    if(a->kind!=EFS_FILE) return EFS_KIND;
+    while(n && pos<a->size) {
+        unsigned off=(unsigned)(pos%EFS_BLOCK),take=EFS_BLOCK-off;
+        uint32_t page=(uint32_t)(pos/EFS_BLOCK);
+        if(take>n) take=(unsigned)n;
+        if(take>a->size-pos) take=(unsigned)(a->size-pos);
+        efs_dirty *d=work?dirty_at(f,path,page):0;
+        if(!d) {
+            int ok=work && f->stream.state==2 && !order(path,f->stream.path)?
+                f->dev.read(f->dev.ctx,f->stream.base+page,f->buf):read_page(f,r,a,page,f->buf);
+            if(!ok) return EFS_IO;
+        }
+        move((uint8_t *)out+*got,(d?f->pages[d-f->dirty]:f->buf)+off,take);
+        *got+=take; pos+=take; n-=take;
+    }
+    return EFS_OK;
+}
+efs_rc efs_read(efs *f,unsigned work,const char *path,uint64_t pos,void *out,size_t n,size_t *got) {
+    return read_view(f,work,0,path,pos,out,n,got,0);
+}
+efs_rc efs_read_version(efs *f,uint64_t generation,const char *path,uint64_t pos,
+                        void *out,size_t n,size_t *got) {
+    return read_view(f,0,generation,path,pos,out,n,got,0);
+}
+efs_rc efs_read_pin(efs *f,const efs_pin *pin,const char *path,uint64_t pos,
+                    void *out,size_t n,size_t *got) {
+    if(!f->ready || !pin || !pin->gen) return EFS_STATE;
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++)
+        if(same_pin(&f->pins[i],pin))
+            return read_view(f,0,0,path,pos,out,n,got,&f->archived[i]);
+    return EFS_STALE;
+}
+efs_rc efs_lease_open(efs *f,const char *path,uint64_t *serial,efs_info *info) {
+    efs_rc rc=path_check(f,0,path);
+    if(rc) return rc;
+    if(!serial || !info || f->editing || f->leased.gen) return EFS_STATE;
+    if(f->lease_serial==UINT64_MAX) return EFS_LIMIT;
+    const efs_root *root=&f->roots[f->active];
+    const efs_item *item=lookup(root,path);
+    if(!item) return EFS_MISSING;
+    if(item->kind!=EFS_FILE) return EFS_KIND;
+    efs_root *held=&f->leased;
+    held->items[0]=*item;
+    held->items[0].first=0;
+    held->n=1;
+    held->nrun=item->nr;
+    move(held->runs,root->runs+item->first,item->nr*sizeof(efs_run));
+    held->gen=root->gen;
+    *serial=++f->lease_serial;
+    *info=(efs_info){item->size,item->kind};
+    return EFS_OK;
+}
+static int lease_ok(const efs *f,uint64_t serial) {
+    return f->ready && f->leased.gen && f->lease_serial==serial;
+}
+efs_rc efs_lease_read(efs *f,uint64_t serial,uint64_t pos,void *out,size_t n,size_t *got) {
+    if(!lease_ok(f,serial)) { if(got) *got=0; return EFS_STALE; }
+    return read_view(f,0,0,f->leased.items[0].path,pos,out,n,got,&f->leased);
+}
+efs_rc efs_lease_close(efs *f,uint64_t serial) {
+    if(!lease_ok(f,serial)) return EFS_STALE;
+    f->leased.gen=0;
+    return EFS_OK;
+}
+efs_rc efs_write(efs *f,const char *path,uint64_t pos,const void *in,size_t n) {
+    efs_rc rc=path_check(f,1,path);
+    if(rc) return rc;
+    efs_root *r=&f->overlay;
+    unsigned at=seek(r,path);
+    if(at==r->n || order(r->items[at].path,path)) return EFS_MISSING;
+    efs_item *a=&r->items[at];
+    if(a->kind!=EFS_FILE) return EFS_KIND;
+    if(f->stream.state && !order(path,f->stream.path)) return EFS_STATE;
+    if(!n) return EFS_OK;
+    if(!in) return EFS_STATE;
+    if(pos>=LIMIT_SIZE || n>LIMIT_SIZE-pos) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SIZE,n,LIMIT_SIZE);
+    uint32_t first=(uint32_t)(pos/EFS_BLOCK), last=(uint32_t)((pos+n-1)/EFS_BLOCK);
+    unsigned have=0,need=0;
+    if(last-first>=EFS_RAM_PAGES)
+        return diagnostic(f,EFS_LIMIT,EFS_DIAG_DRAFT,(uint64_t)last-first+1,EFS_RAM_PAGES);
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++) if(!f->dirty[i].used) have++;
+    for(uint32_t page=first;page<=last;page++) if(!dirty_at(f,path,page)) need++;
+    if(need>have) return diagnostic(f,EFS_LIMIT,EFS_DIAG_DRAFT,need,have);
+    /* Stage read-before-write pages first, without changing the file on failure. */
+    efs_dirty *pages[EFS_RAM_PAGES], *fresh[EFS_RAM_PAGES];
+    unsigned k=0;
+    for(uint32_t page=first;page<=last;page++) {
+        efs_dirty *d=dirty_at(f,path,page);
+        if(!d) {
+            unsigned i=0;
+            while(i<EFS_RAM_PAGES && f->dirty[i].used) ++i;
+            if(i==EFS_RAM_PAGES) { rc=EFS_LIMIT; break; }
+            d=&f->dirty[i];
+            uint64_t start=(uint64_t)page*EFS_BLOCK;
+            if(pos>start || pos+n<start+EFS_BLOCK) {
+                if(!read_page(f,r,a,page,f->pages[d-f->dirty])) { rc=EFS_IO; break; }
+                unsigned tail=(unsigned)(a->size%EFS_BLOCK);
+                if(tail && page==a->size/EFS_BLOCK) zero(f->pages[d-f->dirty]+tail,EFS_BLOCK-tail);
+            }
+            move(d->path,a->path,EFS_PATH); d->page=page; d->used=1; fresh[k++]=d;
+        }
+        pages[page-first]=d;
+    }
+    if(rc) { while(k) fresh[--k]->used=0; return rc; }
+    if(a->size<pos+n) a->size=pos+n;
+    const uint8_t *s=in;
+    while(n) {
+        unsigned off=(unsigned)(pos%EFS_BLOCK),take=EFS_BLOCK-off;
+        if(take>n) take=(unsigned)n;
+        move(f->pages[pages[pos/EFS_BLOCK-first]-f->dirty]+off,s,take);
+        pos+=take; n-=take; s+=take;
+    }
+    f->touched=1; return EFS_OK;
+}
+static efs_rc editable(efs *f,const char *path,efs_item **item) {
+    efs_rc rc=path_check(f,1,path);
+    if(rc) return rc;
+    efs_root *r=&f->overlay;
+    unsigned at=seek(r,path);
+    if(at>=r->n || order(r->items[at].path,path)) return EFS_MISSING;
+    if(r->items[at].kind!=EFS_FILE) return EFS_KIND;
+    if(f->stream.state && !order(f->stream.path,path)) return EFS_STATE;
+    *item=&r->items[at]; return EFS_OK;
+}
+efs_rc efs_replace(efs *f,const char *path,const void *data,size_t n) {
+    efs_item *a;
+    efs_rc rc=editable(f,path,&a);
+    if(rc || (!data && n)) return rc?rc:EFS_STATE;
+    if(n>(size_t)EFS_RAM_PAGES*EFS_BLOCK)
+        return diagnostic(f,EFS_LIMIT,EFS_DIAG_DRAFT,1+(n-1)/EFS_BLOCK,EFS_RAM_PAGES);
+    unsigned available=0;
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+        if(!f->dirty[i].used || !order(path,f->dirty[i].path)) available++;
+    uint64_t need=page_count(n);
+    if(need>available) return diagnostic(f,EFS_LIMIT,EFS_DIAG_DRAFT,need,available);
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+        if(f->dirty[i].used && !order(path,f->dirty[i].path)) f->dirty[i].used=0;
+    a->nr=0; a->size=n;
+    const uint8_t *p=data;
+    for(unsigned i=0,j=0;n;i++) if(!f->dirty[i].used) {
+        size_t take=n<EFS_BLOCK?n:EFS_BLOCK;
+        f->dirty[i].used=1; f->dirty[i].page=j++;
+        move(f->dirty[i].path,a->path,EFS_PATH);
+        move(f->pages[i],p,take);
+        if(take<EFS_BLOCK) zero(f->pages[i]+take,EFS_BLOCK-take);
+        n-=take; p+=take;
+    }
+    f->touched=1; return EFS_OK;
+}
+efs_rc efs_resize(efs *f,const char *path,uint64_t size) {
+    efs_item *a;
+    efs_rc rc=editable(f,path,&a);
+    if(rc) return rc;
+    if(size>LIMIT_SIZE) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SIZE,size,LIMIT_SIZE);
+    if(size==a->size) return EFS_OK;
+    if(size<a->size) {
+        uint32_t page=(uint32_t)(size/EFS_BLOCK);
+        unsigned tail=(unsigned)(size%EFS_BLOCK);
+        if(tail) {
+            efs_dirty *d=dirty_at(f,path,page);
+            if(!d && mapped(&f->overlay,a,page)) {
+                size_t got; uint8_t byte;
+                rc=efs_read(f,1,path,size-1,&byte,1,&got);
+                if(rc || !got) return rc?rc:EFS_STATE;
+                rc=efs_write(f,path,size-1,&byte,1);
+                if(rc) return rc;
+                d=dirty_at(f,path,page);
+            }
+            if(d) zero(f->pages[d-f->dirty]+tail,EFS_BLOCK-tail);
+        }
+        uint64_t end=page_count(size);
+        for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+            if(f->dirty[i].used && f->dirty[i].page>=end && !order(path,f->dirty[i].path))
+                f->dirty[i].used=0;
+        for(unsigned i=0;i<a->nr;i++) {
+            efs_run *x=&f->overlay.runs[a->first+i];
+            if(x->logical>=end) { a->nr=i; break; }
+            if((uint64_t)x->logical+x->count>end) {
+                x->count=(uint32_t)(end-x->logical); a->nr=i+1; break;
+            }
+        }
+    }
+    a->size=size; f->touched=1; return EFS_OK;
+}
+static uint64_t after_occupied(const efs_root *r,uint64_t p) {
+    uint64_t end=p;
+    if(r->gen)
+        for(unsigned j=0;j<r->nrun;j++) {
+            const efs_run *x=&r->runs[j];
+            if(p>=x->physical && p-x->physical<x->count &&
+               end<x->physical+x->count) end=x->physical+x->count;
+        }
+    return end;
+}
+static uint64_t skip_occupied(const efs *f,uint64_t p) {
+    uint64_t q=after_occupied(&f->roots[0],p);
+    if(q==p) q=after_occupied(&f->roots[1],p);
+    for(unsigned i=0;q==p && i<EFS_PIN_COUNT;i++)
+        q=after_occupied(&f->archived[i],p);
+    if(q==p) q=after_occupied(&f->leased,p);
+    return q;
+}
+static efs_rc unknown(efs *f,efs_rc ret,enum efs_reason stage) {
+    diagnostic(f,ret,stage,0,0);
+    f->diag.must_remount=1; f->diag.draft_retained=0;
+    f->ready=0; f->leased.gen=0; efs_discard(f); return ret;
+}
+static uint64_t next_occupied(const efs_root *r,uint64_t from,uint64_t end) {
+    if(r->gen)
+        for(unsigned i=0;i<r->nrun;i++)
+            if(r->runs[i].physical>from && r->runs[i].physical<end) end=r->runs[i].physical;
+    return end;
+}
+efs_rc efs_stream_begin(efs *f,const char *path,uint64_t size) {
+    efs_item *a;
+    efs_rc rc=editable(f,path,&a);
+    if(rc) return rc;
+    if(f->stream.state || !f->dev.write || !f->dev.flush) return EFS_STATE;
+    if(!size || size>EFS_STREAM_MAX)
+        return diagnostic(f,EFS_LIMIT,EFS_DIAG_SIZE,size,EFS_STREAM_MAX);
+    uint64_t need=page_count(size),max=0, p=EFS_FIRST_DATA,last=f->data_end;
+    while(p<last) {
+        uint64_t q=skip_occupied(f,p);
+        if(q!=p) { p=q; continue; }
+        q=next_occupied(&f->roots[0],p,last);
+        q=next_occupied(&f->roots[1],p,q);
+        for(unsigned i=0;i<EFS_PIN_COUNT;i++) q=next_occupied(&f->archived[i],p,q);
+        q=next_occupied(&f->leased,p,q);
+        if(q-p>=need) {
+            f->stream.state=1; f->stream.base=p; f->stream.size=size; f->stream.written=0;
+            move(f->stream.path,a->path,EFS_PATH); return EFS_OK;
+        }
+        if(q-p>max) max=q-p;
+        p=q;
+    }
+    return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,need,max);
+}
+efs_rc efs_stream_push(efs *f,const void *data,size_t n) {
+    if(!f->ready || !f->editing || f->stream.state!=1 || (!data && n)) return EFS_STATE;
+    if(n>f->stream.size-f->stream.written)
+        return diagnostic(f,EFS_LIMIT,EFS_DIAG_SIZE,n,f->stream.size-f->stream.written);
+    const uint8_t *p=data;
+    while(n) {
+        uint64_t at=f->stream.written;
+        unsigned offset=(unsigned)(at%EFS_BLOCK), take=EFS_BLOCK-offset;
+        if(take>n) take=(unsigned)n;
+        move(f->stream_page+offset,p,take);
+        f->stream.written+=take;
+        if(offset+take==EFS_BLOCK || f->stream.written==f->stream.size) {
+            if(offset+take<EFS_BLOCK) zero(f->stream_page+offset+take,EFS_BLOCK-offset-take);
+            if(!f->dev.write(f->dev.ctx,f->stream.base+at/EFS_BLOCK,f->stream_page))
+                return unknown(f,EFS_IO,EFS_DIAG_STAGE_IO);
+        }
+        p+=take; n-=take;
+    }
+    return EFS_OK;
+}
+efs_rc efs_stream_finish(efs *f) {
+    if(!f->ready || !f->editing || f->stream.state!=1 || f->stream.written!=f->stream.size)
+        return EFS_STATE;
+    efs_root *r=&f->overlay;
+    unsigned at=seek(r,f->stream.path);
+    if(at>=r->n || order(f->stream.path,r->items[at].path)) return EFS_STATE;
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+        if(f->dirty[i].used && !order(f->stream.path,f->dirty[i].path)) f->dirty[i].used=0;
+    r->items[at].size=f->stream.size; r->items[at].nr=0;
+    f->stream.state=2; f->touched=1;
+    return EFS_OK;
+}
+static uint64_t allocate(const efs *f,uint64_t p) {
+    uint64_t last=f->data_end;
+    while(p<last) {
+        uint64_t q=skip_occupied(f,p);
+        if(q==p && f->stream.state==2 && p>=f->stream.base &&
+           p-f->stream.base<page_count(f->stream.size)) q=f->stream.base+page_count(f->stream.size);
+        if(q==p) return p;
+        p=q;
+    }
+    return 0;
+}
+static int append(efs_root *r,unsigned first,efs_run x) {
+    if(r->nrun>first) {
+        efs_run *prev=&r->runs[r->nrun-1];
+        if((uint64_t)prev->logical+prev->count==x.logical &&
+           prev->physical+prev->count==x.physical) {
+            prev->count+=x.count; return 1;
+        }
+    }
+    if(r->nrun>=EFS_EXTENTS) return 0;
+    r->runs[r->nrun++]=x; return 1;
+}
+static int remap(efs_root *r,efs_item *out,const efs_item *a,const efs *f,
+                 const unsigned *ordered,const uint64_t *phys,unsigned n) {
+    unsigned first=r->nrun, i=0, j=0;
+    out->first=first;
+    efs_run old={0,0,0};
+    while(i<n || old.count || j<a->nr) {
+        if(!old.count && j<a->nr) old=f->overlay.runs[a->first+j++];
+        if(i==n) {
+            if(!append(r,first,old)) return 0;
+            old.count=0;
+            continue;
+        }
+        uint32_t page=f->dirty[ordered[i]].page;
+        if(old.count && page>=old.logical && page-old.logical>=old.count) {
+            if(!append(r,first,old)) return 0;
+            old.count=0;
+            continue;
+        }
+        if(old.count && page>=old.logical) {
+            uint32_t prefix=page-old.logical;
+            if(prefix && !append(r,first,(efs_run){old.logical,prefix,old.physical})) return 0;
+            old.logical+=prefix+1; old.physical+=prefix+1; old.count-=prefix+1;
+        }
+        if(!append(r,first,(efs_run){page,1,phys[i++]})) return 0;
+    }
+    out->nr=r->nrun-first; return 1;
+}
+static int store_tree(efs *f,const efs_root *r,uint64_t base) {
+    uint8_t *b=f->buf,*leaf=f->leaf;
+    unsigned leaves=(r->n+EFS_LEAF_ENTRIES-1)/EFS_LEAF_ENTRIES;
+    zero(b,EFS_BLOCK); move(b,"EFSROOT2",8);
+    put(b+8,8,r->gen); put(b+16,4,leaves); put(b+20,4,r->n); put(b+24,4,r->nrun);
+    unsigned off=0;
+    for(unsigned i=0;i<leaves;i++) {
+        uint8_t *k=b+HDR+i*INDEX_KEY;
+        move(k,r->items[off].path,EFS_PATH); put(k+EFS_PATH,8,base+1+i);
+        unsigned count=r->n-off; if(count>EFS_LEAF_ENTRIES) count=EFS_LEAF_ENTRIES;
+        zero(leaf,EFS_BLOCK); move(leaf,"EFSLEAF2",8);
+        put(leaf+8,8,r->gen); put(leaf+16,4,i); put(leaf+20,4,count);
+        for(unsigned j=0;j<count;j++,off++) encode_item(leaf+HDR+j*RECORD,&r->items[off]);
+        seal(leaf);
+        if(!f->dev.write(f->dev.ctx,base+1+i,leaf)) return 0;
+    }
+    for(unsigned at=0;at<r->nrun;) {
+        unsigned pg=at/EFS_EXTENTS_PER_PAGE, count=r->nrun-at;
+        if(count>EFS_EXTENTS_PER_PAGE) count=EFS_EXTENTS_PER_PAGE;
+        zero(leaf,EFS_BLOCK); move(leaf,"EFSEXT02",8);
+        put(leaf+8,8,r->gen); put(leaf+16,4,pg); put(leaf+20,4,count);
+        for(unsigned j=0;j<count;j++,at++) runs_out(leaf+HDR+j*16,&r->runs[at]);
+        seal(leaf);
+        if(!f->dev.write(f->dev.ctx,base+1+EFS_LEAVES+pg,leaf)) return 0;
+    }
+    seal(b);
+    return f->dev.write(f->dev.ctx,base,b);
+}
+static void encode_pin(efs *f,unsigned slot,const efs_pin *p,const char *magic) {
+    uint8_t *b=f->buf;
+    zero(b,EFS_BLOCK); move(b,magic,8);
+    put(b+8,4,slot); put(b+16,8,p->gen); put(b+24,8,pin_base(f,slot)+2);
+    move(b+32,p->uuid,16); move(b+48,p->digest,32); seal(b);
+}
+static int persist_pin(efs *f,unsigned slot,unsigned copy,const efs_pin *p,int kind) {
+    efs_pin check;
+    encode_pin(f,slot,p,kind==PIN_SET?"EFSPIN01":"EFSFREE2");
+    return f->dev.write(f->dev.ctx,pin_base(f,slot)+copy,f->buf) &&
+           f->dev.flush(f->dev.ctx) &&
+           load_pin_record(f,slot,copy,&check)==kind && same_pin(&check,p);
+}
+static int mirror_matches(efs *f,unsigned slot,unsigned copy,const efs_pin *p,int kind) {
+    efs_pin found;
+    return load_pin_record(f,slot,copy,&found)==kind && same_pin(&found,p);
+}
+efs_rc efs_retire_pin(efs *f,const efs_pin *p,const efs_pin *keep,size_t count) {
+    if(!f->ready || f->editing || !p || !p->gen || count>2*EFS_PIN_COUNT ||
+       (count && !keep)) return EFS_STATE;
+    if(!(f->roots[f->active].incompat&EFS_FEATURE_RECYCLE)) return EFS_UNSUPPORTED;
+    if(!f->dev.write || !f->dev.flush) return EFS_STATE;
+    for(size_t i=0;i<count;i++)
+        if(p->gen==keep[i].gen && same(p->uuid,keep[i].uuid,16)) return EFS_DENIED;
+    for(unsigned i=0;i<2;i++) if(p->gen==f->roots[i].gen) return EFS_DENIED;
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) {
+        if(same_pin(&f->retired[i],p)) return EFS_OK;
+        if(!same_pin(&f->pins[i],p)) continue;
+        efs_pin target;
+        move(&target,p,sizeof(target));
+        /* Preserve a known-live mirror until the first tombstone is durable. */
+        unsigned first=mirror_matches(f,i,0,&target,PIN_SET)?1:0;
+        if(!mirror_matches(f,i,first^1,&target,PIN_SET) ||
+           !persist_pin(f,i,first,&target,PIN_RETIRED) ||
+           !persist_pin(f,i,first^1,&target,PIN_RETIRED))
+            return unknown(f,EFS_IO,EFS_DIAG_PUBLICATION);
+        move(&f->retired[i],&target,sizeof(target));
+        f->pins[i].gen=f->archived[i].gen=0;
+        return EFS_OK;
+    }
+    return EFS_STALE;
+}
+efs_rc efs_pin_current(efs *f,efs_pin *out,efs_prepublished hook,void *arg) {
+    if(!f->ready || f->editing || !out) return EFS_STATE;
+    const efs_root *active=&f->roots[f->active];
+    if(!(active->incompat&EFS_FEATURE_PINS)) return EFS_UNSUPPORTED;
+    unsigned free=EFS_PIN_COUNT;
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) {
+        if(f->pins[i].gen==active->gen) { move(out,&f->pins[i],sizeof(*out)); return EFS_OK; }
+        if(!f->pins[i].gen && free==EFS_PIN_COUNT) free=i;
+    }
+    if(!f->dev.write || !f->dev.flush) return EFS_STATE;
+    if(free==EFS_PIN_COUNT) return diagnostic(f,EFS_LIMIT,EFS_DIAG_PINS,EFS_PIN_COUNT+1,EFS_PIN_COUNT);
+    uint64_t at=pin_base(f,free);
+    /* On recovery one copy can still be old or torn. Normalize both
+       tombstones before touching the archive bank, never overwrite the
+       last trustworthy record when repairing. */
+    const efs_pin *tombstone=&f->retired[free];
+    if(tombstone->gen) {
+        for(unsigned i=0;i<2;i++)
+            if(!mirror_matches(f,free,i,tombstone,PIN_RETIRED) &&
+               (!mirror_matches(f,free,i^1,tombstone,PIN_RETIRED) ||
+                !persist_pin(f,free,i,tombstone,PIN_RETIRED)))
+                return unknown(f,EFS_IO,EFS_DIAG_PREPARE_IO);
+    }
+    efs_pin p;
+    p.gen=active->gen; move(p.uuid,active->id,sizeof(p.uuid));
+    if(!store_tree(f,active,at+2) || !f->dev.flush(f->dev.ctx) ||
+       load_tree(f,&f->archived[free],p.gen,at+2,f->data_end,p.digest))
+        return unknown(f,EFS_IO,EFS_DIAG_PREPARE_IO);
+    if(hook && !hook(arg)) return unknown(f,EFS_STOP,EFS_DIAG_PREPARE_IO);
+    for(unsigned i=0;i<2;i++)
+        if(!persist_pin(f,free,i,&p,PIN_SET))
+            return unknown(f,EFS_IO,EFS_DIAG_PUBLICATION);
+    f->retired[free].gen=0;
+    move(&f->pins[free],&p,sizeof(p)); move(out,&p,sizeof(p));
+    return EFS_OK;
+}
+efs_rc efs_commit(efs *f,efs_prepublished hook,void *arg) {
+    if(!f->ready || !f->editing || !f->dev.write || !f->dev.flush) return EFS_STATE;
+    const unsigned slot=1-f->active;
+    zero(&f->diag,sizeof(f->diag));
+    if(f->stream.state==1) return EFS_STATE;
+    if(!f->touched) { efs_discard(f); return EFS_OK; }
+    if(f->overlay.gen==UINT64_MAX)
+        return diagnostic(f,EFS_LIMIT,EFS_DIAG_GENERATION,1,0);
+    move(&f->pending,&f->overlay,sizeof(f->pending));
+    ++f->pending.gen;
+    unsigned ordered[EFS_RAM_PAGES],n=0;
+    uint64_t phys[EFS_RAM_PAGES],from=EFS_FIRST_DATA;
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++) if(f->dirty[i].used) {
+        unsigned j=n;
+        while(j) {
+            const efs_dirty *a=&f->dirty[ordered[j-1]],*b=&f->dirty[i];
+            int cmp=order(a->path,b->path);
+            if(cmp<0 || (!cmp && a->page<b->page)) break;
+            ordered[j]=ordered[j-1]; --j;
+        }
+        ordered[j]=i; ++n;
+    }
+    /* Do allocation/extent-cap checks before any disk write. Draft pages
+       allocated earlier in this commit are below the increasing cursor. */
+    for(unsigned i=0;i<n;i++) {
+        phys[i]=allocate(f,from);
+        if(!phys[i]) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,n,i);
+        from=phys[i]+1;
+    }
+    f->pending.nrun=0;
+    for(unsigned i=0,j=0;i<f->overlay.n;i++) {
+        const efs_item *a=&f->overlay.items[i];
+        unsigned start=j;
+        while(j<n && !order(a->path,f->dirty[ordered[j]].path)) ++j;
+        efs_item *dest=&f->pending.items[i];
+        if(f->stream.state==2 && !order(f->stream.path,a->path)) {
+            dest->first=f->pending.nrun; dest->nr=1;
+            if(append(&f->pending,dest->first,(efs_run){0,(uint32_t)page_count(f->stream.size),f->stream.base}))
+                continue;
+        } else if(remap(&f->pending,dest,a,f,ordered+start,phys+start,j-start)) continue;
+            return diagnostic(f,EFS_LIMIT,EFS_DIAG_EXTENTS,EFS_EXTENTS+1,EFS_EXTENTS);
+    }
+    for(unsigned i=0;i<n;i++)
+        if(!f->dev.write(f->dev.ctx,phys[i],f->pages[ordered[i]])) return unknown(f,EFS_IO,EFS_DIAG_PREPARE_IO);
+    if(!store_tree(f,&f->pending,root_block(slot)) || !f->dev.flush(f->dev.ctx)) return unknown(f,EFS_IO,EFS_DIAG_PREPARE_IO);
+    if(hook && !hook(arg)) return unknown(f,EFS_STOP,EFS_DIAG_PREPARE_IO);
+    uint8_t *b=f->buf;
+    zero(b,EFS_BLOCK); move(b,"EIDFS002",8);
+    put(b+8,4,2); put(b+12,4,EFS_BLOCK); put(b+16,8,f->dev.blocks);
+    put(b+24,8,f->pending.gen); put(b+32,8,root_block(slot));
+    put(b+40,8,f->pending.compat); put(b+48,8,f->pending.rocompat); put(b+56,8,f->pending.incompat);
+    move(b+64,f->pending.id,16); seal(b);
+    if(!f->dev.write(f->dev.ctx,super_block(f,slot),b) || !f->dev.flush(f->dev.ctx))
+        return unknown(f,EFS_IO,EFS_DIAG_PUBLICATION);
+    move(&f->roots[slot],&f->pending,sizeof(f->pending));
+    f->active=slot; efs_discard(f);
+    return EFS_OK;
+}
+
+efs_rc efs_checkpoint(efs *f) {
+    efs_rc rc=efs_begin(f,"/");
+    if(rc) return rc;
+    f->touched=1;
+    rc=efs_commit(f,0,0);
+    if(rc && f->ready) efs_discard(f);
+    return rc;
+}

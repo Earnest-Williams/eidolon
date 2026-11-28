@@ -1,0 +1,11 @@
+M75 allocation admission verification, 27 November 2026
+$ make -j6 OUT=build-m56 MACHINE=pc-q35-7.2 check-frame-pool-host check-guest-frame-pool check-guest-broker-multi
+Frame pool host: 4096 reuse cycles; mapping, grant, scrub and serial invariants PASS
+Frame pool host: 360 reservation configurations/requests, declined batches and retained charges PASS
+Q35 512 B: reservations, atomic refusal, zeroed reuse, modeled DMA quarantine, disk unchanged PASS
+Q35 4096 B: reservations, atomic refusal, zeroed reuse, modeled DMA quarantine, disk unchanged PASS
+Q35 multi-client broker 4096: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+Q35 broker input 4096: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 multi-client broker 512: independent request 7, live peer, restart/new identities, cold replay and isolated saturation PASS
+Q35 broker input 512: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Exit status: 0.

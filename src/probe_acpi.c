@@ -1,0 +1,50 @@
+#include "probe_acpi.h"
+
+#define ACPI_20_GUID {0x8868e871,0xe4f1,0x11d3,{0xbc,0x22,0x00,0x80,0xc7,0x3c,0x88,0x81}}
+static int bytes_equal(const uint8_t *a, const void *data, unsigned n) {
+    const uint8_t *b = data;
+    for (unsigned i=0; i<n; ++i) if (a[i]!=b[i]) return 0;
+    return 1;
+}
+static uint32_t le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1]<<8) | ((uint32_t)p[2]<<16) | ((uint32_t)p[3]<<24);
+}
+static uintptr_t le64(const uint8_t *p) { return le32(p) | ((uint64_t)le32(p+4)<<32); }
+static int checksum(const uint8_t *p, uint32_t n) {
+    uint8_t sum=0;
+    for (uint32_t i=0; i<n; ++i) sum+=p[i];
+    return sum==0;
+}
+/* Firmware-owned table pointers supplied by UEFI, not addresses from disk. */
+static uint32_t table_len(const uint8_t *p, const char *sig, uint32_t minimum) {
+    if (!p || !bytes_equal(p,sig,4)) return 0;
+    const uint32_t n=le32(p+4);
+    return n>=minimum && n<=65536 && checksum(p,n) ? n : 0;
+}
+
+int probe_8042_advertised(const efi_system_table *st) {
+    static const efi_guid guid = ACPI_20_GUID;
+    if (!st || !st->configuration_table || st->configuration_count>1024) return 0;
+    const uint8_t *r=0;
+    for (size_t i=0; i<st->configuration_count; ++i) {
+        const efi_configuration_table *entry=st->configuration_table+i;
+        if (!bytes_equal((const uint8_t *)&entry->guid,&guid,sizeof(guid))) continue;
+        if (r || !entry->table) return 0;
+        r=entry->table;
+    }
+    if (!r || !bytes_equal(r,"RSD PTR ",8) || r[15]<2 || !checksum(r,20)) return 0;
+    const uint32_t rsdp_len=le32(r+20);
+    if (rsdp_len<36 || rsdp_len>4096 || !checksum(r,rsdp_len)) return 0;
+    const uint8_t *xsdt=(const uint8_t *)le64(r+24);
+    const uint32_t length=table_len(xsdt,"XSDT",36);
+    if (!length || (length-36)%8) return 0;
+    const uint8_t *fadt=0;
+    for (uint32_t i=36; i<length; i+=8) {
+        const uint8_t *t=(const uint8_t *)le64(xsdt+i);
+        if (!t || !bytes_equal(t,"FACP",4)) continue;
+        if (fadt || !table_len(t,"FACP",111) || t[8]<2) return 0;
+        fadt=t;
+    }
+    /* IA-PC Boot Architecture Flags, offset 109. Bit 1 means 8042 present. */
+    return fadt && (fadt[109]&2)!=0;
+}

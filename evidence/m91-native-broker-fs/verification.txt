@@ -1,0 +1,8 @@
+M90 512: exact payload and receipt audited; production cold replay unchanged PASS
+M91 4096: ordinary fs draft survives replacement; controller receipt, cold conflict and one publication PASS
+M90 4096: exact payload and receipt audited; production cold replay unchanged PASS
+M91 512: ordinary fs draft survives replacement; controller receipt, cold conflict and one publication PASS
+M91 512: ordinary fs receipt withheld until recovery fence and broker probe PASS
+M90 512: native receipt withheld until recovery fence and broker reprobe PASS
+M90 4096: native receipt withheld until recovery fence and broker reprobe PASS
+M91 4096: ordinary fs receipt withheld until recovery fence and broker probe PASS

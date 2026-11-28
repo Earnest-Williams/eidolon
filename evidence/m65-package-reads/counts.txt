@@ -1,0 +1,4 @@
+Q35 native package reads 512: one verified read for 64 KiB, 15 continuation slices, cached repeat, cross-profile cold import PASS
+Q35 compatibility package reads 4096: one verified read for 64 KiB, 15 continuation slices, cached repeat, cross-profile cold import PASS
+Q35 compatibility package reads 512: one verified read for 64 KiB, 15 continuation slices, cached repeat, cross-profile cold import PASS
+Q35 native package reads 4096: one verified read for 64 KiB, 15 continuation slices, cached repeat, cross-profile cold import PASS

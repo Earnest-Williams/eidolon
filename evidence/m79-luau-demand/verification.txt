@@ -1,0 +1,28 @@
+M79 verification (2026-11-27 UTC)
+
+make -j8 OUT=build-m56 MACHINE=pc-q35-7.2 check-guest-native-demand check-guest-native-source
+
+Exit status: 0. Native source and REPL checks ran against both the ordinary and demand profiles.
+EFI loaded image: eager 50151424 B, demand 8228864 B, removed 41922560 B PASS
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 512 B: independent peaks, retained heap, reset and syntax recovery; disk unchanged PASS
+Q35 512 B: independent peaks, retained heap, reset and syntax recovery; disk unchanged PASS
+Q35 demand 512 B: identical arena behavior; 458752 B backing at startup, compiler trim, VM reset, physical return, clean restart and OOM recovery PASS
+Q35 4096 B: independent peaks, retained heap, reset and syntax recovery; disk unchanged PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 4096 B: independent peaks, retained heap, reset and syntax recovery; disk unchanged PASS
+Q35 demand 4096 B: identical arena behavior; 458752 B backing at startup, compiler trim, VM reset, physical return, clean restart and OOM recovery PASS
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+
+Resident page counters (hex):
+EIDOLON_BACKING_RELEASE before=0000000000000070 peak=00000000000003c0 after=0000000000000000
+EIDOLON_BACKING_RELEASE before=0000000000000080 peak=0000000000000080 after=0000000000000000
+EIDOLON_BACKING_RELEASE before=0000000000000070 peak=00000000000003c0 after=0000000000000000
+EIDOLON_BACKING_RELEASE before=0000000000000080 peak=0000000000000080 after=0000000000000000

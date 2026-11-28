@@ -1,0 +1,48 @@
+# EidolonOS: M97 plus native image and stack backing checkpoint
+
+**Reference:** 27 November 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
+Eidolon is an experimental operating-system seed. It boots its own kernel,
+selects supported bindings from discovered hardware, runs a native Luau shell
+in ring 3, and persists explicitly approved changes on EidolonFS over NVMe.
+This is not yet a general-purpose OS or a real-hardware compatibility claim.
+
+## Read this first
+
+- [Architecture and failure boundaries](docs/current-architecture.md)
+- [Storage, NVMe, packages, and recovery](docs/current-storage.md)
+- [Native Luau, memory, and broker](docs/current-runtime.md)
+- [Hardware discovery, adaptation, and ports](docs/current-hardware.md)
+- [Building, testing, and reading the evidence](docs/current-verification.md)
+- [Decisions and next steps, in dependency order](docs/current-roadmap.md)
+- [Historical milestone overview through M89](docs/milestone-history-through-m89.md)
+
+**Labels used here:** *Default* means active in the named reference image,
+not necessarily built by bare `make`. *Opt-in* means a separate selectable
+image or build option. *Experiment* means it does not establish a production
+contract. *Planned* means not delivered. Evidence is specific to the
+machine, image, and failure cases named.
+
+| System | What is available now | Main gap |
+| --- | --- | --- |
+| UEFI seed and boot | Default bring-up image exits firmware, transfers a bounded handoff, inventories the machine, and emits a composition plan. Separate selector images exercise boot trials and paired rollback. | No unified installer or general signed update/recovery system. |
+| Hardware and code adaptation | x64 CPU/PCI discovery, read-only/reference peripheral probes, safe candidate recipes, and separate architecture experiments. | No arbitrary driver synthesis, generic hotplug, or physical certification. |
+| Memory | Q35 frame ownership, limits/reservations/delegation, 16 recovery frames, default on-demand native arenas, leased Luau executable and user stack pages, DMA quarantine, and leased broker task memory. | Not all fixed objects or legacy profiles use the pool. No SMP or IOMMU claim. |
+| Native shell | Ring-3 Luau source compiler, interpreter, REPL, stored source and package loading. | No JIT, general process ABI, POSIX shell or pipeline system. |
+| Storage | Resident 4 KiB CoW EidolonFS, scoped drafts, explicit controller publication, pins, streamed unpublished objects, and native NVMe recovery. | A bounded prototype, not a general-purpose VFS, native content-chunked filesystem, or GPU mapping stack. |
+| Broker | Standalone counter/scoped/multi-client variants; M90 opt-in journal; M91 opt-in ordinary `fs` dispatch with controller receipts; M92 brokers Luau package lookup and source reads; M93 rotates ordinary commit receipts without admitting old IDs; M94 makes this the default native path. | Direct storage remains an explicit diagnostic fallback. Controller package commands are fenced but keep their own publication protocol. |
+| Software and content | Versioned packages, explicit access, exact module dependencies, whole-payload sharing, bounded decoders, and transactional re-encoding. | General filesystem chunking is a host experiment; do not confuse paths, content IDs, and disk locations. |
+| Verification | A single exact-archive gate ties registered claims to fresh tests. The M92 package-ingress and native parity tests run on both NVMe sector sizes. | M96 bundles the exact C++ runtime archives. Independent-host reproduction is unverified. |
+
+The [M92 review](docs/native-broker-parity-m92.md) adds package and REPL parity to the brokered image. The M91 change is documented in [its milestone note](docs/native-broker-fs-m91.md);
+its focused results are [bundled here](evidence/m91-native-broker-fs/verification.txt).
+The full gate report travels separately and is valid for the exact archive
+hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire format. See [receipt retention and replay](docs/native-receipt-retention-m93.md).
+
+**M95:** [Write-protected EFI and NVMe boots](docs/native-write-protection-m95.md) are now in the release gate.
+
+**M96:** The [native C++ archives are bundled](docs/native-cxx-bundle-m96.md); the compiler and host headers are still separate inputs.
+
+**M97:** [Native host-default isolation](docs/native-host-defaults-m97.md) compares normal and forced compiler builds in the release gate.
+
+**Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/native-broker-default-m94.md). Verify independently provisioned hosts before making a cross-host build claim. Do not start the deferred mapping and storage
+features simply because a particular Q35 test is green.

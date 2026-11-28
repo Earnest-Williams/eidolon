@@ -1,0 +1,2 @@
+Q35 package health 4096 (compat-v1): isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS
+Q35 package health 512 (compat-v1): isolated proposed catalog, incompatible consumer, deadline, checked rollback and cold recovery PASS

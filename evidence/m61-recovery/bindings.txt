@@ -1,0 +1,3 @@
+Hosted Luau: closure rebinding, library shadowing, hidden _G PASS
+Q35 compatibility Luau 512: closure rebinding, library shadowing, hidden _G PASS
+Q35 compatibility Luau 4096: closure rebinding, library shadowing, hidden _G PASS

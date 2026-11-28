@@ -1,0 +1,21 @@
+M39 verification
+
+make -j8 OUT=build-m39 check-guest-worker check-eid check-efs-host check-efs-worker
+exit 0
+EFS worker: separate process, scoped IPC, denied publication, killed staging, cold reopen, pinned versions PASS
+Luau CLI: typed source, scoped reads, protected APIs, draft-only default, limits and no-write failure paths PASS
+Luau CLI: persisted and ran stored typed source; fresh REPL and independent inspector verified generation 3 PASS
+Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+EFS fragmentation: 300 persisted extents in one file; all 300 pages verified
+EFS compatibility: expected UUID, feature classes, conflict, v1 refusal PASS
+EFS resources: mount=618496 bytes; dirty descriptors=5120, page arena=262144 bytes
+EFS host: 27 power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS
+
+Byte-identical rebuild:
+fd0ffc670fe47556cb8e8913e389cda2cf867f5c36be39288c06a6a2f841aa81  build-m39/guest-worker/BOOTX64.EFI
+30fef9b1131d1a1310af8abadd4f52f914ccbecb12cc12bef8a03607757a317b  build-m39/guest/worker.bin
+
+Toolchain:
+QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+Debian clang version 19.1.7 (3+b1)

@@ -1,0 +1,522 @@
+{
+  "schema": 1,
+  "checks": {
+    "native-source": {
+      "target": "check-guest-native-source",
+      "expect": {
+        "elf": "Native source ELF:.* PASS",
+        "source-512": "Q35 native source 512:.* PASS",
+        "source-4096": "Q35 native source 4096:.* PASS",
+        "repl-512": "Q35 native REPL 512:.* PASS",
+        "repl-4096": "Q35 native REPL 4096:.* PASS"
+      }
+    },
+    "native-packages": {
+      "target": "check-guest-native-packages",
+      "expect": {
+        "lz4-parity": "LZ4 block parity:.* PASS",
+        "health-512": "Q35 package health 512 \\(native-v2\\):.* PASS",
+        "health-4096": "Q35 package health 4096 \\(native-v2\\):.* PASS",
+        "modules-512": "Q35 native package modules 512:.* PASS",
+        "modules-4096": "Q35 native package modules 4096:.* PASS",
+        "dependencies-512": "Q35 exact dependencies 512:.* PASS",
+        "dependencies-4096": "Q35 exact dependencies 4096:.* PASS",
+        "objects-512": "Q35 raw package objects 512:.* PASS",
+        "objects-4096": "Q35 raw package objects 4096:.* PASS",
+        "codecs-512": "Q35 package codecs 512:.* PASS",
+        "codecs-4096": "Q35 package codecs 4096:.* PASS",
+        "recode-512": "Q35 object recode 512:.* PASS",
+        "recode-4096": "Q35 object recode 4096:.* PASS",
+        "inspect-512": "Q35 package inspection 512:.* PASS",
+        "inspect-4096": "Q35 package inspection 4096:.* PASS"
+      }
+    },
+    "efs": {
+      "target": "check-efs",
+      "expect": {
+        "host-fence": "EFS recovery fence:.* PASS",
+        "host-write-protection": "EFS write protection:.* PASS",
+        "host-crash": "EFS host:.* PASS",
+        "worker-host": "EFS worker:.* PASS",
+        "cut-512": "cut\\-512: PASS",
+        "commit-512": "commit\\-512: PASS",
+        "commit-4096": "commit\\-4096: PASS",
+        "discard-4096": "discard\\-4096: PASS",
+        "worker": "worker:.* PASS",
+        "worker-cut": "worker-cut:.* PASS",
+        "formatter": "formatter:.* PASS",
+        "inspector": "inspector:.* PASS"
+      }
+    },
+    "broker": {
+      "target": "check-guest-broker",
+      "expect": {
+        "512": "Q35 storage broker 512:.* PASS",
+        "4096": "Q35 storage broker 4096:.* PASS"
+      }
+    },
+    "broker-files": {
+      "target": "check-guest-broker-files",
+      "expect": {
+        "512": "Q35 scoped files 512:.* PASS",
+        "4096": "Q35 scoped files 4096:.* PASS"
+      }
+    },
+    "broker-multi": {
+      "target": "check-guest-broker-multi",
+      "expect": {
+        "service-512": "Q35 multi-client broker 512:.*resident endpoint, leased client and service teardown.* PASS",
+        "service-4096": "Q35 multi-client broker 4096:.*resident endpoint, leased client and service teardown.* PASS",
+        "input-512": "Q35 broker input 512:.* PASS",
+        "input-4096": "Q35 broker input 4096:.* PASS"
+      }
+    },
+    "broker-fence": {
+      "target": "check-guest-broker-flush",
+      "expect": {
+        "lost-512": "Q35 broker recovery 512: lost durable acknowledgement,.* PASS",
+        "lost-4096": "Q35 broker recovery 4096: lost durable acknowledgement,.* PASS",
+        "prepare-512": "Q35 broker recovery 512: failed prepare flush,.* PASS",
+        "prepare-4096": "Q35 broker recovery 4096: failed prepare flush,.* PASS"
+      }
+    },
+    "nvme-reset": {
+      "target": "check-guest-nvme-reset",
+      "expect": {
+        "early-512": "Q35 NVMe 512 B early: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "early-4096": "Q35 NVMe 4096 B early: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "late-512": "Q35 NVMe 512 B late: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "late-4096": "Q35 NVMe 4096 B late: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "offline-512": "Q35 NVMe 512 B offline: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "offline-4096": "Q35 NVMe 4096 B offline: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "gates-512": "Q35 NVMe 512 B gates: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "gates-4096": "Q35 NVMe 4096 B gates: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "volume-512": "Q35 NVMe 512 B volume: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "volume-4096": "Q35 NVMe 4096 B volume: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "pci-512": "Q35 NVMe 512 B pci: leased DMA quarantine, reset/reconciliation and cold reopen PASS",
+        "pci-4096": "Q35 NVMe 4096 B pci: leased DMA quarantine, reset/reconciliation and cold reopen PASS"
+      }
+    },
+    "native-loader": {
+      "target": "check-guest-native-bootstrap",
+      "expect": {
+        "image": "Native ELF validator:.* PASS",
+        "memory": "Native memory:.* PASS"
+      }
+    },
+    "compat-luau": {
+      "target": "check-guest-luau",
+      "expect": {
+        "512": "Q35 native Luau 512:.* PASS",
+        "4096": "Q35 native Luau 4096:.* PASS"
+      }
+    },
+    "boot-history": {
+      "target": "check-bootfs",
+      "expect": {
+        "promote-4k": "promote-4k:.* PASS",
+        "promote-512": "promote-512:.* PASS",
+        "watchdog": "watchdog:.* PASS",
+        "orphan-pin": "orphan-pin:.* PASS",
+        "wrong-root": "wrong-root:.* PASS",
+        "wrong-uuid": "wrong-uuid:.* PASS",
+        "cut-pending": "cut-pending:.* PASS",
+        "torn-pending": "torn-pending:.* PASS",
+        "wrong-package": "wrong-package:.* PASS",
+        "cut-archive": "cut-archive:.* PASS",
+        "full-catalog": "full-catalog:.* PASS",
+        "damaged-root": "damaged-root:.* PASS",
+        "damaged-package": "damaged-package:.* PASS"
+      }
+    },
+    "frame-host": {
+      "target": "check-frame-pool-host",
+      "expect": {
+        "reuse": "Frame pool host: 4096 reuse cycles;.* PASS",
+        "reservation": "Frame pool host: 360 reservation.* PASS",
+        "tree": "Frame pool host: delegated ancestry.* PASS",
+        "loan": "Frame pool host: 4096 read-only loan.* PASS",
+        "renewal": "Frame pool host: closed owner renewed.* PASS",
+        "renewal-backing": "Frame pool host: root renewal rechecks backing.* PASS",
+        "exact-scrub": "Frame pool host: exact lease reclaim.* PASS",
+        "batch-scrub": "Frame pool host: batch reclaim.* PASS",
+        "scale": "Frame pool host: 5120 fragmented frames.* PASS",
+        "child-admission": "Frame pool host: atomic child admission, untouched recovery, 100 paired cycles and scrubbed reuse PASS",
+        "child-capacity": "Frame pool host: worker-sized admission, two peers, NVMe and recovery coexist at capacity PASS",
+        "child-identity": "Frame pool host: child identities skip recovery, stop before wraparound and cannot be reused as roots PASS"
+      }
+    },
+    "frame-q35": {
+      "target": "check-guest-frame-pool",
+      "expect": {
+        "512": "Q35 512 B: flat and delegated reservations,.*100 child allocator cycles, disk unchanged PASS",
+        "4096": "Q35 4096 B: flat and delegated reservations,.*100 child allocator cycles, disk unchanged PASS"
+      }
+    },
+    "memory-q35": {
+      "target": "check-native-backing-spans",
+      "expect": {
+        "host-plan": "Backing spans host: 5120 address round trips;.* PASS",
+        "host-proposed-envelope": "Backing spans host: proposed 6525-frame envelope fits 26 gapped spans PASS",
+        "spread-512": "Q35 spread 512 B:.* PASS",
+        "spread-4096": "Q35 spread 4096 B:.* PASS",
+        "demand-512": "Q35 demand 512 B:.* PASS",
+        "demand-4096": "Q35 demand 4096 B:.* PASS"
+      }
+    },
+    "compat-personality": {
+      "target": "check-release-ring3",
+      "expect": {
+        "512": "Q35 ring-3 personality 512:.* PASS",
+        "4096": "Q35 ring-3 personality 4096:.* PASS"
+      }
+    },
+    "package-parity": {
+      "target": "check-release-package-parity",
+      "expect": {
+        "compat-modules-512": "Q35 compatibility package modules 512:.* PASS",
+        "compat-modules-4096": "Q35 compatibility package modules 4096:.* PASS",
+        "compat-reads-512": "Q35 compatibility package reads 512:.* PASS",
+        "compat-reads-4096": "Q35 compatibility package reads 4096:.* PASS",
+        "native-reads-512": "Q35 native package reads 512:.* PASS",
+        "native-reads-4096": "Q35 native package reads 4096:.* PASS",
+        "handoff-512": "Q35 package disk handoff 512:.* PASS",
+        "handoff-4096": "Q35 package disk handoff 4096:.* PASS"
+      }
+    },
+    "native-repro": {
+      "target": "check-release-native-repro",
+      "expect": {
+        "same-host": "Native same-host independent output trees: ELF and EFI byte-identical PASS",
+        "bundled-cxx-link": "Native C\\+\\+ link maps: bundled runtime, no host archive members PASS"
+      }
+    },
+    "broker-endpoint": {
+      "target": "check-broker-service-object",
+      "expect": {
+        "service-only": "Broker service object: resident entry points without standalone console or client blob PASS"
+      }
+    },
+    "native-journal": {
+      "target": "check-guest-native-journal",
+      "expect": {
+        "replay-512": "M90 512: exact payload and receipt audited;.* PASS",
+        "fence-512": "M90 512: native receipt withheld.* PASS",
+        "replay-4096": "M90 4096: exact payload and receipt audited;.* PASS",
+        "fence-4096": "M90 4096: native receipt withheld.* PASS"
+      }
+    },
+    "native-broker-fs": {
+      "target": "check-guest-native-broker-fs",
+      "expect": {
+        "replay-512": "M91 512: ordinary fs draft survives.* PASS",
+        "fence-512": "M91 512: ordinary fs receipt withheld.* PASS",
+        "replay-4096": "M91 4096: ordinary fs draft survives.* PASS",
+        "fence-4096": "M91 4096: ordinary fs receipt withheld.* PASS",
+        "ingress-512": "M92 512: brokered source ingress,.* PASS",
+        "ingress-4096": "M92 4096: brokered source ingress,.* PASS",
+        "rollover-512": "M93 512: bounded receipt rollover,.* PASS",
+        "rollover-4096": "M93 4096: bounded receipt rollover,.* PASS"
+      }
+    },
+    "native-broker-parity": {
+      "target": "check-guest-native-broker-parity",
+      "expect": {
+        "native-source-elf": "Native source ELF:.* PASS",
+        "native-source-source-512": "Q35 native source 512:.* PASS",
+        "native-source-source-4096": "Q35 native source 4096:.* PASS",
+        "native-source-repl-512": "Q35 native REPL 512:.* PASS",
+        "native-source-repl-4096": "Q35 native REPL 4096:.* PASS",
+        "native-packages-lz4-parity": "LZ4 block parity:.* PASS",
+        "native-packages-health-512": "Q35 package health 512 \\(native-v2\\):.* PASS",
+        "native-packages-health-4096": "Q35 package health 4096 \\(native-v2\\):.* PASS",
+        "native-packages-modules-512": "Q35 native package modules 512:.* PASS",
+        "native-packages-modules-4096": "Q35 native package modules 4096:.* PASS",
+        "native-packages-dependencies-512": "Q35 exact dependencies 512:.* PASS",
+        "native-packages-dependencies-4096": "Q35 exact dependencies 4096:.* PASS",
+        "native-packages-objects-512": "Q35 raw package objects 512:.* PASS",
+        "native-packages-objects-4096": "Q35 raw package objects 4096:.* PASS",
+        "native-packages-codecs-512": "Q35 package codecs 512:.* PASS",
+        "native-packages-codecs-4096": "Q35 package codecs 4096:.* PASS",
+        "native-packages-recode-512": "Q35 object recode 512:.* PASS",
+        "native-packages-recode-4096": "Q35 object recode 4096:.* PASS",
+        "native-packages-inspect-512": "Q35 package inspection 512:.* PASS",
+        "native-packages-inspect-4096": "Q35 package inspection 4096:.* PASS"
+      }
+    },
+    "native-promotion": {
+      "target": "check-guest-native-promotion",
+      "expect": {
+        "512": "M94 512: brokered native default,.* PASS",
+        "4096": "M94 4096: brokered native default,.* PASS"
+      }
+    },
+    "native-write-protection": {
+      "target": "check-guest-native-write-protection",
+      "expect": {
+        "512": "M95 512: protected EFI boot, NVMe publication refused, cold receipt and writable control PASS",
+        "4096": "M95 4096: protected EFI boot, NVMe publication refused, cold receipt and writable control PASS"
+      }
+    },
+    "native-host-defaults": {
+      "target": "check-release-native-host-defaults",
+      "expect": {
+        "forced-baseline": "Native host-defaults: forced glibc fortify and stack protector leave ELF and EFI byte-identical PASS"
+      }
+    }
+  },
+  "claims": {
+    "controller-publishes": {
+      "claim": "Controller publishes; workers can only stage or seal.",
+      "checks": [
+        "native-source",
+        "efs"
+      ]
+    },
+    "repl-budgets": {
+      "claim": "Per-input renewal and fault/error revocation without publication.",
+      "checks": [
+        "compat-luau",
+        "native-source"
+      ]
+    },
+    "verified-package": {
+      "claim": "Verified package content; failed proposal keeps previous payload runnable.",
+      "checks": [
+        "native-packages"
+      ]
+    },
+    "health-view": {
+      "claim": "Health uses exact proposed catalog.",
+      "checks": [
+        "native-packages"
+      ]
+    },
+    "dependency-pins": {
+      "claim": "Exact pins survive catalog switches.",
+      "checks": [
+        "native-packages"
+      ]
+    },
+    "encoding-identity": {
+      "claim": "Re-encoding preserves identity; validate decoded data before exposure.",
+      "checks": [
+        "native-packages"
+      ]
+    },
+    "reader-retention": {
+      "claim": "Existing reader keeps its allocation across generation changes.",
+      "checks": [
+        "native-packages",
+        "efs"
+      ]
+    },
+    "stale-handles": {
+      "claim": "Broker replacement invalidates the prior handles.",
+      "checks": [
+        "broker",
+        "broker-files",
+        "broker-multi"
+      ]
+    },
+    "atomic-receipt": {
+      "claim": "Publish the receipt with the mutation; exact retry does not reapply.",
+      "checks": [
+        "broker",
+        "broker-files"
+      ]
+    },
+    "receipt-mismatch": {
+      "claim": "Reject a reused request ID with different contents in the file broker.",
+      "checks": [
+        "broker-files"
+      ]
+    },
+    "client-separation": {
+      "claim": "Independent clients share neither authority nor receipts.",
+      "checks": [
+        "broker-multi"
+      ]
+    },
+    "ring3-personality": {
+      "claim": "Linux personality runs outside ring 0.",
+      "checks": [
+        "compat-personality"
+      ]
+    },
+    "native-image": {
+      "claim": "Native images are validated before mapping, and writable/executable segments are refused.",
+      "checks": [
+        "native-loader",
+        "native-source"
+      ]
+    },
+    "shared-loader": {
+      "claim": "Verified imports, view-keyed caching, and failed-module cleanup.",
+      "checks": [
+        "native-packages"
+      ]
+    },
+    "mount-fence": {
+      "claim": "Recovery selects a root only behind a durability fence.",
+      "checks": [
+        "efs",
+        "broker-fence"
+      ]
+    },
+    "write-protection": {
+      "claim": "Durable host read-only/no-flush mount versus a failed writable fence.",
+      "checks": [
+        "efs"
+      ]
+    },
+    "dma-recovery": {
+      "claim": "Q35 reset, rediscovery, remount fence and no automatic replay.",
+      "checks": [
+        "nvme-reset"
+      ]
+    },
+    "broker-containment": {
+      "claim": "Contain one bad client and enforce cumulative request budgets.",
+      "checks": [
+        "broker-multi",
+        "broker-fence"
+      ]
+    },
+    "runtime-environment": {
+      "claim": "Shared Luau bindings across native and compatibility profiles, runtime-specific health.",
+      "checks": [
+        "native-source",
+        "native-packages",
+        "compat-luau",
+        "package-parity"
+      ]
+    },
+    "repro-same-host": {
+      "claim": "Two native builds on one pinned host reproduce.",
+      "checks": [
+        "native-source",
+        "native-repro"
+      ]
+    },
+    "readonly-loans": {
+      "claim": "Prototype read-only loans pin stable input and exclude writable aliases.",
+      "checks": [
+        "frame-host",
+        "frame-q35"
+      ]
+    },
+    "verified-once": {
+      "claim": "M65 verifies a module payload once per import rather than per 4 KiB slice.",
+      "checks": [
+        "native-packages",
+        "package-parity"
+      ]
+    },
+    "luau-backing": {
+      "claim": "Native on-demand backing from physical spans is returned after exit.",
+      "checks": [
+        "native-source",
+        "memory-q35"
+      ]
+    },
+    "frame-child-admission": {
+      "claim": "The resident frame allocator can atomically admit a temporary child account and return its slot after retirement and scrubbing. The child-account path is exercised by the host and allocator fixture, not yet by native workers.",
+      "checks": ["frame-host", "frame-q35", "memory-q35"],
+      "gap": "Luau image and stack frames use the rotating native owner, not a child account. The mailbox, private page tables, and codec/broker fixed backing remain outside this child-account contract; the 100-cycle Q35 runs are allocator fixture cycles."
+    },
+    "native-image-frame-backing": {
+      "claim": "Native Luau executable load pages and its user stack use the resident frame allocator and return on tested exits.",
+      "checks": ["native-source"]
+    },
+    "frame-revocation": {
+      "claim": "Prototype frame accounting, bounded revocation and modeled DMA quarantine.",
+      "checks": [
+        "frame-host",
+        "frame-q35"
+      ]
+    },
+    "backed-reservations": {
+      "claim": "Prototype limits, reservation and use are distinct; refusal leaks nothing.",
+      "checks": [
+        "frame-host",
+        "frame-q35"
+      ]
+    },
+    "boot-history": {
+      "claim": "Crash-safe boot history, not deliberate rollback protection.",
+      "checks": [
+        "boot-history"
+      ]
+    },
+    "storage-and-broker-frames": {
+      "claim": "Default native and multi-client broker Q35 profiles allocate NVMe DMA and broker-private frames through the seed allocator, with quarantine and independent teardown.",
+      "checks": [
+        "native-source",
+        "broker-multi",
+        "nvme-reset"
+      ]
+    },
+    "broker-resident-endpoint": {
+      "claim": "The resident broker entry points operate on a caller-owned EidolonFS mount and build independently of the console and client blob.",
+      "checks": [
+        "broker-endpoint",
+        "broker-multi",
+        "broker-fence"
+      ]
+    },
+    "native-journal-recovery": {
+      "claim": "The opt-in native Luau journal survives broker replacement, withholds uncertain receipts until recovery is fenced, rejects conflicting replays, and publishes each operation once.",
+      "checks": [
+        "native-journal"
+      ]
+    },
+    "native-broker-fs-recovery": {
+      "claim": "In the opt-in native broker filesystem image, one Luau session survives broker replacement during an ordinary draft write. Only the controller publishes, atomically with a durable receipt; fenced recovery and replay do not apply it twice.",
+      "checks": [
+        "native-broker-fs"
+      ]
+    },
+    "native-broker-package-reads": {
+      "claim": "In the opt-in native broker filesystem image, Luau package resolution and verified source reads share the restartable dispatch path, including checked activation; established native source and package tests pass on that same image.",
+      "checks": [
+        "native-broker-fs",
+        "native-broker-parity"
+      ]
+    },
+    "native-broker-receipt-retention": {
+      "claim": "The opt-in native broker filesystem rotates its 64 receipt records atomically with publication; pruned or skipped IDs below the durable high-water mark cannot become new writes across a fenced remount or cold boot.",
+      "checks": [
+        "native-broker-fs"
+      ]
+    },
+    "native-broker-default": {
+      "claim": "The default native Luau source image uses brokered storage and preserves its receipts when the explicit direct fallback reads the volume and the default is booted again.",
+      "checks": [
+        "native-promotion",
+        "native-broker-fs",
+        "native-source",
+        "native-packages"
+      ]
+    },
+    "native-write-protected-media": {
+      "claim": "Q35 native Luau boots from a protected EFI device, reads existing NVMe data and receipts, and cannot publish to a protected NVMe namespace. Cold boot preserves the entire namespace; a writable control can publish the same draft.",
+      "checks": [
+        "native-write-protection"
+      ]
+    },
+    "bundled-native-cxx-runtime": {
+      "claim": "Native Luau uses the bundled, hash-verified GCC 14 x86-64 C++/unwind archives; the native ELF link maps identify no host-provided members of these archives.",
+      "checks": [
+        "native-repro"
+      ]
+    },
+    "native-host-compile-defaults": {
+      "claim": "On the reference toolchain, forcing host fortify and stack-protector defaults ahead of the native compile flags produces the same normalized Luau ELF and native boot EFI as the normal build.",
+      "checks": [
+        "native-host-defaults",
+        "native-source"
+      ]
+    }
+  }
+}

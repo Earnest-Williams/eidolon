@@ -1,0 +1,5 @@
+Native compiler C++ archive hashes verified
+Building native Luau in a fresh source and output tree
+1fa14e758a4c96ef7578cff672074baf89c37181a2b2fb3949c8e2704ea742c4  build/guest/native-source.elf
+6b2392e88d767217e3663642f97511a22edd08534041c558e33f5baa149ebbaf  build/guest-native-source/BOOTX64.EFI
+Native build reproduction: ELF and EFI match; observed toolchain matches PASS

@@ -1,0 +1,30 @@
+Before the native C23 bridge fix (same original corpus on both Q35 NVMe widths):
+Compiler corpus seed=0xe1d056 sha256=a88cee585a31383aa322315b888f2750d23360693cbaede6cdd9aa84f70fb1c0
+Q35 native compiler fuzz 4096: 775 cases (454 valid, 257 compiler failures, 64 runtime failures), recovery and unpublished draft verified; 3 differential mismatches MISMATCH
+4096 case=768 sha256-prefix=446f02b301c5 expected=('ok', '5') got=('ok', '-1') input="return tonumber('0b101',2) or -1"
+4096 case=769 sha256-prefix=860a00a1a5dd expected=('ok', '7') got=('ok', '-1') input="return tonumber('0B111',2) or -1"
+4096 case=771 sha256-prefix=904b2ade08fd expected=('ok', '5') got=('ok', '-1') input="return tonumber('  +0b101',2) or -1"
+Q35 native compiler fuzz 512: 775 cases (454 valid, 257 compiler failures, 64 runtime failures), recovery and unpublished draft verified; 3 differential mismatches MISMATCH
+512 case=768 sha256-prefix=446f02b301c5 expected=('ok', '5') got=('ok', '-1') input="return tonumber('0b101',2) or -1"
+512 case=769 sha256-prefix=860a00a1a5dd expected=('ok', '7') got=('ok', '-1') input="return tonumber('0B111',2) or -1"
+512 case=771 sha256-prefix=904b2ade08fd expected=('ok', '5') got=('ok', '-1') input="return tonumber('  +0b101',2) or -1"
+
+After the fix: make -j8 OUT=build-m56 check-native-compiler-fuzz check-native-luau-integer check-guest-native-source check-guest-native-luau
+Native C23 numeric conversion: 17496 inputs across signed/unsigned variants, value/end/errno parity PASS
+Compiler corpus seed=0xe1d056 sha256=c7963916680c75a1a0dfc77676dcd7f6842e02bf5a22da48101f62e1b16d2b2a
+Native Luau artifact: zero unresolved imports, no dynamic loader, no TLS, no Linux syscall instruction or personality PASS
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 native compiler fuzz 512: 778 cases (457 valid, 257 compiler failures, 64 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+Q35 native compiler fuzz 4096: 778 cases (457 valid, 257 compiler failures, 64 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+Q35 native Luau 512: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+Q35 native Luau 4096: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline rollback, scoped commit and cold rerun PASS
+
+Extended campaign: python3 tools/check_native_compiler_fuzz.py --machine pc-q35-7.2 --build-dir build-m56 --seed 0x560fff --cases 2400
+Compiler corpus seed=0x560fff sha256=9d98ff7308cb2aa86657587aa3a1dfeac4e1c7be0c09a9fe3d840d8f3e5dad36
+Q35 native compiler fuzz 512: 2410 cases (1409 valid, 801 compiler failures, 200 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+Q35 native compiler fuzz 4096: 2410 cases (1409 valid, 801 compiler failures, 200 runtime failures), recovery and unpublished draft verified; 0 differential mismatches PASS
+6,376 native corpus executions (3,188 per sector size), plus recovery probes.
+0209be0832d7ac0ba5e2859e9bbc76fdda47ed2edd2d34fcb8a9ba28f7a7a48e  build-m56/guest/native-source.elf
+6b57b3f574edadd1474828ad4fe750b35d115c0267ef8b5253ed7789ecd75752  build-m56/guest-native-source/BOOTX64.EFI

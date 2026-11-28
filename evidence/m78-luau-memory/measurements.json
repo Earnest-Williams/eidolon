@@ -1,0 +1,266 @@
+[
+  {
+    "sector": 512,
+    "source_bytes": 63029,
+    "windows": {
+      "startup": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 75936,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 272208,
+          "peak": 272208,
+          "headers": 544,
+          "free": 3922064,
+          "largest": 3922064
+        }
+      },
+      "small-eval": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 91664,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 321408,
+          "peak": 321408,
+          "headers": 640,
+          "free": 3872864,
+          "largest": 3872864
+        }
+      },
+      "dense-source": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 3035008,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 374160,
+          "peak": 374160,
+          "headers": 704,
+          "free": 3820112,
+          "largest": 3820112
+        }
+      },
+      "retained-tables": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 95344,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 3469744,
+          "peak": 3469744,
+          "headers": 5952,
+          "free": 724368,
+          "largest": 665936
+        }
+      },
+      "reset": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 75936,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 272208,
+          "peak": 3469744,
+          "headers": 544,
+          "free": 3922064,
+          "largest": 3922064
+        }
+      },
+      "parse-error": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 1982976,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 272208,
+          "peak": 272208,
+          "headers": 544,
+          "free": 3922064,
+          "largest": 3922064
+        }
+      },
+      "recovery": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 91664,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 321408,
+          "peak": 321408,
+          "headers": 640,
+          "free": 3872864,
+          "largest": 3872864
+        }
+      }
+    }
+  },
+  {
+    "sector": 4096,
+    "source_bytes": 63029,
+    "windows": {
+      "startup": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 75936,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 272208,
+          "peak": 272208,
+          "headers": 544,
+          "free": 3922064,
+          "largest": 3922064
+        }
+      },
+      "small-eval": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 91664,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 321408,
+          "peak": 321408,
+          "headers": 640,
+          "free": 3872864,
+          "largest": 3872864
+        }
+      },
+      "dense-source": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 3035008,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 374160,
+          "peak": 374160,
+          "headers": 704,
+          "free": 3820112,
+          "largest": 3820112
+        }
+      },
+      "retained-tables": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 95344,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 3469744,
+          "peak": 3469744,
+          "headers": 5952,
+          "free": 724368,
+          "largest": 665936
+        }
+      },
+      "reset": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 75936,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 272208,
+          "peak": 3469744,
+          "headers": 544,
+          "free": 3922064,
+          "largest": 3922064
+        }
+      },
+      "parse-error": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 1982976,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 272208,
+          "peak": 272208,
+          "headers": 544,
+          "free": 3922064,
+          "largest": 3922064
+        }
+      },
+      "recovery": {
+        "compiler": {
+          "mapped": 16777216,
+          "live": 75936,
+          "peak": 91664,
+          "headers": 864,
+          "free": 16701216,
+          "largest": 16701184
+        },
+        "vm": {
+          "mapped": 4194304,
+          "live": 321408,
+          "peak": 321408,
+          "headers": 640,
+          "free": 3872864,
+          "largest": 3872864
+        }
+      }
+    }
+  }
+]
