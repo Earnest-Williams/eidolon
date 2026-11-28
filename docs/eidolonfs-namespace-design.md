@@ -19,12 +19,14 @@ generations.
 
 ## Where the current prototype stands
 
-The prototype keys each `efs_item` (see [`src/efs.h`](../src/efs.h)) by a
-72-byte path, and the item holds its extent runs directly. The path is
-therefore the object's identity: a rename is effectively a new object, one
-object cannot have two names, and drafts, streams and scope are keyed by
-name. That is acceptable for the bounded prototype. This design replaces it
-at the namespace milestone.
+The first structural step is delivered as an opt-in prototype; see the
+[namespace prototype](eidolonfs-namespace-prototype.md). Object records and
+name bindings are separate (see [`src/efs.h`](../src/efs.h)), renaming
+preserves identity, and writes and streams target objects. It departs from
+this design in bounded ways that the prototype note records: object IDs are
+sequential 64-bit numbers (see [Object IDs](#object-ids)), extra names are
+limited to the same directory, and the 71-byte full-path bound still
+applies. Volumes that do not enable the feature keep path-keyed semantics.
 
 ## Identities
 
@@ -54,6 +56,21 @@ granting changes who may act. None of these changes the object's identity.
   useless without a grant. Knowing an ID establishes nothing.
 - The mutable object ID is distinct from the content ID. Editing a file
   does not change its identity.
+- **Precondition: random 128-bit IDs before anything outside the volume
+  records an object ID.** The prototype allocates sequential, volume-local
+  64-bit IDs, which is acceptable only while IDs stay within trusted
+  resident code. Two properties of a counter break once broker grants,
+  receipts, publication records or any other durable state outside the
+  volume refer to objects:
+  - Restoring an older image rewinds the counter, so objects created after
+    the restore can receive IDs that the abandoned history already used.
+    A record held elsewhere would then name a different object.
+  - Sequential IDs reveal creation order and counts to anyone who sees
+    them.
+
+  The switch must therefore land before the broker or any grant model
+  stores object IDs, together with a format change that cannot be read as
+  the prototype's 64-bit IDs.
 
 ### Capabilities are the native access mechanism
 
@@ -308,12 +325,15 @@ own revocation designs.
 
 ## First structural step at the milestone
 
-Keep the current prototype bounds, and split `efs_item` into:
+**Delivered as an opt-in prototype** (PR #6; see the
+[namespace prototype](eidolonfs-namespace-prototype.md)). Within the current
+prototype bounds, `efs_item` is split into:
 
 - an object record: object ID, kind, size and content references (the
   existing extent runs);
 - a binding: parent directory ID, name and object ID.
 
 This gives rename without changing identity, and multiple file bindings,
-before any index work or broker changes. Moving broker `fs` dispatch from
-paths to capabilities follows.
+before any index work or broker changes. Next, in order: random 128-bit
+IDs (the precondition under [Object IDs](#object-ids)), then moving broker
+`fs` dispatch from paths to capabilities.
