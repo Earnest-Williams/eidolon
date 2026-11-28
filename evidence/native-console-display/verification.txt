@@ -1,6 +1,6 @@
 Eidolon native console and display: focused verification
-Tested source commit: 52953ece534af1cb74b5bfc63a43346b5daebd19
-Tested source tree: d34c821e5e7ddcb6dc4d93b82b9d040e6d2681b3
+Tested source commit: d7f13d858408193d0ae5f9689ca617110003d37a
+Tested source tree: a861884e28ca87e5ea11e3427bf8740645e11b2a
 The later evidence-only commit does not change the tested source.
 Machine: pc-q35-7.2, TCG, Debian OVMF 4 MiB
 QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
@@ -10,15 +10,13 @@ check-guest-worker check-guest-broker check-guest-broker-files check-guest-broke
 check-guest-native-abi check-guest-luau check-guest-native-luau check-guest-native-source
 check-guest-native-promotion check-release-gate-host
 Exit: 0
-Release gate host unit tests: Ran 5 tests in 0.319s (OK)
+Release gate host unit tests: Ran 5 tests in 0.114s (OK)
 Freestanding native ELF: no dynamic interpreter, TLS, unresolved imports or personality reference PASS
-Luau CLI: persisted and ran stored typed source; fresh REPL and independent inspector verified generation 3 PASS
-Luau CLI: typed source, scoped reads, protected APIs, draft-only default, limits and no-write failure paths PASS
 M94 4096: brokered native default, explicit direct fallback, cold return preserves receipt PASS
 M94 512: brokered native default, explicit direct fallback, cold return preserves receipt PASS
 Native Luau artifact: zero unresolved imports, no dynamic loader, no TLS, no Linux syscall instruction or personality PASS
-Native console 4096: UTF-8 highlight/edit, control/escape/tab handling, overflow/byte refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
-Native console 512: UTF-8 highlight/edit, control/escape/tab handling, overflow/byte refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
+Native console 4096: UTF-8/hidden-code-point highlight/edit, delayed escape/control/tab handling, overflow/byte refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
+Native console 512: UTF-8/hidden-code-point highlight/edit, delayed escape/control/tab handling, overflow/byte refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
 Native executable backing 4096: 297 image and 256 stack pages returned in each of 6 lifetimes
 Native executable backing 512: 297 image and 256 stack pages returned in each of 6 lifetimes
 Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
@@ -26,7 +24,7 @@ Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and war
 Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
 Q35 broker input 4096: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
 Q35 broker input 512: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
-Q35 display: 1280x800, physical 0x0000000080000000, UC, independent screenshot pixels confirm post-EBS board PASS
+Q35 display: 1280x800, physical 0x0000000080000000, UC- PAT (preserves WC MTRR), independent screenshot pixels confirm post-EBS board PASS
 Q35 display: absent VGA falls back to normal serial/PCI boot PASS
 Q35 multi-client broker 4096: independent request 7, live peer, resident endpoint, leased client and service teardown, restart, cold replay and isolated saturation PASS
 Q35 multi-client broker 512: independent request 7, live peer, resident endpoint, leased client and service teardown, restart, cold replay and isolated saturation PASS
@@ -45,7 +43,13 @@ Q35 scoped files 512: scope, stale handles, crossed 4 KiB boundary, two broker f
 Q35 storage broker 4096: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
 Q35 storage broker 512: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
 
-The release register parsed and its new native-console and display-probe profiles matched the run above.
-GOP capability experiments: VGA and Bochs with 5120x1440 EDID requests still selected 1280x800.
-With 5 GiB RAM and VGA, the base was still 0x80000000. No actual >4096 mode, above-4-GiB framebuffer or PAT-WC boot was obtained.
-Not run: full archive release gate, hosted CI, AArch64 console/display or physical machines.
+Additional console checks on both sector sizes: 40 ms split arrow bytes,
+bare ESC followed by typing after 180 ms, and highlighted hex plus whole-character
+DEL for bidi, zero-width, nonspacing, variation-selector, C1 and tag characters.
+Bottom-of-screen wrapped-line redraw is a documented visual limitation.
+
+Earlier Q35 GOP capability experiments on the same display implementation:
+VGA and Bochs with 5120x1440 EDID requests still selected 1280x800.
+With 5 GiB RAM and VGA, the base was still 0x80000000.
+Not verified: actual >4096 mode, above-4-GiB framebuffer, effective hardware WC,
+full archive release gate, hosted CI, AArch64 console/display or physical machines.
