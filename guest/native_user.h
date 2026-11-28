@@ -13,7 +13,8 @@ extern "C" {
 #endif
 uint64_t en_call(uint64_t op,uint64_t a,uint64_t b,uint64_t c);
 int en_write(const void *,size_t);
-int en_line(char [GU_LINE_BYTES]);
+/* -1: overlong, with a bounded prefix; -2: unsupported, no prefix. */
+int en_line(char [GU_LINE_BYTES],unsigned prompt);
 int en_health(gu_health *);
 int en_storage(const ei_request *,ei_reply *);
 void *en_map(uint64_t,size_t);

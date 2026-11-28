@@ -22,7 +22,8 @@ SCRIPT = ('local answer: number = 40\nanswer += 2\nfs.begin()\n'
 
 
 def host(eid, root, disk):
-    initial = build_image(192, {"/system/keep": b"baseline", "/work/nested/f": b"d"},
+    initial = build_image(192, {"/system/keep": b"baseline", "/work/nested/f": b"d",
+                                    "/work/caf.luau": b"return 92137"},
                           recycle_pins=True)
     disk.write_bytes(initial)
     base = [str(eid), "--image", str(disk)]
@@ -43,6 +44,13 @@ def host(eid, root, disk):
     cmd("runfs","/system/keep",success=False,marker=b"DENIED")
     cmd("-e", 'fs.begin(); fs.read("../system/keep")', success=False, marker=b"PATH")
     cmd("-e", 'fs.begin(); fs.write("escape\\0suffix", "x")', success=False, marker=b"PATH")
+    cmd("runfs", "caf.luau", marker=b"92137")
+    bad_path = b"PATH (invalid path; printable ASCII only)"
+    for rejected in (cmd("runfs", "café.luau", success=False, marker=bad_path),
+                     cmd("repl", input='fs.read("café.luau")\n:quit\n'.encode(),
+                         success=False, marker=bad_path)):
+        require(b"MISSING" not in rejected.stderr and b"92137" not in rejected.stdout,
+                "host treated unsupported name as missing or ran its ASCII neighbour")
     cmd("-e", 'fs.begin(); fs.write("scratch","discard"); assert(fs.read("scratch",1,3) == "isc"); fs.seal()')
     cmd("--commit","-e",'fs.begin(); fs.write("failed","unsealed")',success=False, marker=b"seal")
     cmd("--commit","-e",'fs.begin(); fs.write("failed","bad"); fs.seal(); error("deliberate")',

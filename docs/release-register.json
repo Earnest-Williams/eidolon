@@ -11,6 +11,20 @@
         "repl-4096": "Q35 native REPL 4096:.* PASS"
       }
     },
+    "native-console": {
+      "target": "check-guest-native-console",
+      "expect": {
+        "512": "Native console 512:.* PASS",
+        "4096": "Native console 4096:.* PASS"
+      }
+    },
+    "display-probe": {
+      "target": "check-display-probe",
+      "expect": {
+        "vga": "Q35 display:.*independent screenshot pixels.* PASS",
+        "headless": "Q35 display: absent VGA.* PASS"
+      }
+    },
     "native-packages": {
       "target": "check-guest-native-packages",
       "expect": {
@@ -510,6 +524,14 @@
       "checks": [
         "native-repro"
       ]
+    },
+    "native-console-input": {
+      "claim": "Native serial console tests cover editing and non-submission of unsupported name bytes, literal tab preservation, and explicit paste publication on both NVMe sector sizes.",
+      "checks": ["native-console"]
+    },
+    "post-ebs-display-probe": {
+      "claim": "The opt-in x86 Q35 display probe explicitly maps and draws into a linear GOP framebuffer after ExitBootServices; a headless boot still reaches PCI inventory.",
+      "checks": ["display-probe"]
     },
     "native-host-compile-defaults": {
       "claim": "On the reference toolchain, forcing host fortify and stack-protector defaults ahead of the native compile flags produces the same normalized Luau ELF and native boot EFI as the normal build.",

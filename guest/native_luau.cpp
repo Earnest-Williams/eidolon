@@ -529,6 +529,77 @@ int health_check(lua_State* L,const gu_health& check) {
     return rc || state.timed_out || state.output_failed || state.disconnected;
 }
 
+/* Assemble one independent draft. No command is compiled while receiving it.
+   Boot/controller publication is still explicit. Never abort a pre-existing draft. */
+const char* paste_path(const char* line) {
+    if(std::strncmp(line,":paste",6) || (line[6] && line[6]!=' ' && line[6]!='\t')) return nullptr;
+    const char* path=line+6;
+    while(*path==' ' || *path=='\t') ++path;
+    return path;
+}
+
+bool paste(const char* path,char (&source)[EI_SOURCE],Input& state) {
+    const size_t plen=path?std::strlen(path):0;
+    size_t used=0;
+    bool invalid=!plen || plen>=EI_PATH;
+    if(!path) say("paste: unfinished expression; discarding through :end or :cancel\n");
+    else if(invalid) say("paste: invalid path; discarding through :end or :cancel\n");
+    else say("Paste ASCII Luau, then :end; :cancel discards input.\n");
+    const volatile gu_mail* box=reinterpret_cast<const volatile gu_mail*>(GU_MAIL);
+    for(;;) {
+        char line[EI_DATA];
+        const uint64_t n=en_call(GU_PASTE_LINE,0,0,0);
+        if(n>=sizeof(line)) {
+            if(n==sizeof(line) && !invalid) say("paste: overlong line; waiting for :end or :cancel\n");
+            invalid=true;
+            continue;
+        }
+        for(size_t i=0;i<n;i++) line[i]=char(box->q.bytes[i]);
+        line[n]=0;
+        if(!std::strcmp(line,":cancel")) { say("paste cancelled\n"); return true; }
+        if(!std::strcmp(line,":end")) break;
+        if(invalid) continue;
+        const size_t skip=n>=2 && line[0]==':' && line[1]==':'?1:0;
+        if(n-skip+1>sizeof(source)-used) {
+            say("paste: exceeds 64 KiB; waiting for :end or :cancel\n");
+            invalid=true;
+            continue;
+        }
+        std::memcpy(source+used,line+skip,n-skip);
+        used+=n-skip;
+        source[used++]='\n';
+    }
+    if(invalid) { say("paste rejected; no draft created\n"); return false; }
+
+    ei_request q{};
+    ei_reply r{};
+    auto send=[&]() {
+        if(!en_storage(&q,&r)) state.disconnected=true;
+        return !state.disconnected && !r.rc;
+    };
+    q.op=EI_BEGIN;
+    if(!send()) { say("paste: cannot begin draft\n"); return false; }
+    std::memcpy(q.path,path,plen);
+    bool ok=true;
+    for(size_t at=0;;at+=q.n) {
+        q.op=at?EI_WRITE_AT:EI_WRITE;
+        q.offset=at;
+        q.n=unsigned(used-at>EI_DATA?size_t(EI_DATA):used-at);
+        std::memcpy(q.bytes,source+at,q.n);
+        if(!(ok=send()) || at+q.n==used) break;
+    }
+    if(ok) {
+        q.op=EI_SEAL; q.n=0;
+        if(send()) { say("paste sealed; :quit then commit to publish\n"); return true; }
+    }
+    if(!state.disconnected) {
+        q.op=EI_DISCARD; q.n=0;
+        if(!send()) state.disconnected=true;
+    }
+    say("paste: could not seal draft\n");
+    return false;
+}
+
 bool stored(lua_State* L,const char* path) {
     const size_t plen=std::strlen(path);
     if(!plen || plen>=EI_PATH) return false;
@@ -615,10 +686,23 @@ extern "C" [[noreturn]] void en_entry() {
     static char pending[EI_SOURCE];
     size_t length=0;
     for(;;) {
-        say(length?"...> ":"luau> ");
         char line[GU_LINE_BYTES];
-        int n=en_line(line);
+        int n=en_line(line,length?GU_PROMPT_CONTINUE:GU_PROMPT_NATIVE_LUAU);
         state=Input{};
+        if(n<-1) {
+            // Never interpret the prefix of a rejected header as :paste.
+            // Refuse an incomplete expression rather than compile it with
+            // a line silently omitted.
+            if(length) { say("unfinished expression discarded\n"); length=0; }
+            continue;
+        }
+        // A recognized ASCII paste consumes its body even on overflow.
+        // Passing null in a continuation leaves the pending source untouched.
+        if(const char* path=paste_path(line)) {
+            (void)paste(length?nullptr:n<0?"":path,pending,state);
+            if(state.disconnected) en_exit(1);
+            continue;
+        }
         if(n<0 || std::memchr(line,0,size_t(n))) {
             say(n<0?"input too long\n":"expected NUL-free Luau source\n");
             length=0; failed=true; continue;
@@ -644,7 +728,7 @@ extern "C" [[noreturn]] void en_entry() {
 #endif
             L=open_shell(owner,state);
         } else if(!length && !std::strcmp(line,":help")) {
-            say(":run PATH | :eval SOURCE | :cancel | :reset | :quit\n"
+            say(":paste PATH | :run PATH | :eval SOURCE | :cancel | :reset | :quit\n"
                 "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n");
         } else if(!length && !std::strncmp(line,":run ",5)) {
             if(!stored(L,line+5)) { say("stored source not run\n"); failed=true; }
@@ -673,9 +757,8 @@ extern "C" [[noreturn]] void en_entry() {
     say("EIDOLON_NATIVE_LUAU VM CPL3 host-compiled fixtures\n");
     bool failed=false;
     for(;;) {
-        say("luau-native> ");
         char line[GU_LINE_BYTES];
-        if(en_line(line)<0) continue;
+        if(en_line(line,GU_PROMPT_NATIVE_VM)<0) continue;
         double number=0;
         if(!std::strcmp(line,"run") || !std::strcmp(line,"save")) {
             if(run_fixture(nl_good,nl_good_end,&number)) { failed=true; continue; }

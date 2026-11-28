@@ -464,6 +464,7 @@ static void console(unsigned *lane) {
     char cmd[GU_LINE_BYTES];
     serial_write(*lane?"[B] ":"[A] "); serial_write("broker> ");
     unsigned n=b_line(cmd);
+    if(n==GU_LINE_REJECTED(GU_LINE_BYTES)) return;
     if(n<GU_LINE_BYTES && cmd[0]==':') {
         unsigned pick=*lane;
         if(same(cmd,":a") || same(cmd,":b")) {

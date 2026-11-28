@@ -44,5 +44,9 @@ hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire 
 
 **M97:** [Native host-default isolation](docs/native-host-defaults-m97.md) compares normal and forced compiler builds in the release gate.
 
+**Console and display checkpoint:** [Serial echo, staged paste and Q35 display proof](docs/native-console-display-checkpoint.md)
+adds visible command entry, bounded source staging, and an opt-in static framebuffer board.
+A native graphics service, keyboard events for Luau, and source beyond 64 KiB are still open.
+
 **Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/native-broker-default-m94.md). Verify independently provisioned hosts before making a cross-host build claim. Do not start the deferred mapping and storage
 features simply because a particular Q35 test is green.

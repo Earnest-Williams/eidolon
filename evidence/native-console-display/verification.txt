@@ -1,0 +1,65 @@
+Eidolon native console and display: focused verification
+Tested source commit: 57c7e6550e24d6b3d9a171736b1c1721e36d9c78
+Tested source tree: e9aef555c62cce320d4775295c66b5b16408f391
+The later documentation and evidence commit does not change the tested code.
+Machine: pc-q35-7.2, TCG, Debian OVMF 4 MiB
+QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+
+make -j12 MACHINE=pc-q35-7.2 check-guest-native-console check-display-probe check-eid
+check-guest-worker check-guest-broker check-guest-broker-files check-guest-broker-multi
+check-guest-native-abi check-guest-luau check-guest-native-luau check-guest-native-source
+check-guest-native-promotion check-release-gate-host
+Exit: 0
+Release gate host unit tests: Ran 5 tests in 0.165s (OK)
+Freestanding native ELF: no dynamic interpreter, TLS, unresolved imports or personality reference PASS
+M94 4096: brokered native default, explicit direct fallback, cold return preserves receipt PASS
+M94 512: brokered native default, explicit direct fallback, cold return preserves receipt PASS
+Native Luau artifact: zero unresolved imports, no dynamic loader, no TLS, no Linux syscall instruction or personality PASS
+Native console 4096: UTF-8/hidden-code-point highlight/edit, delayed escape/control/tab handling, overflow/byte refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
+Native console 512: UTF-8/hidden-code-point highlight/edit, delayed escape/control/tab handling, overflow/byte refusal, silent mode, paste/cancel, 65536 bytes persisted and executed after cold boot PASS
+Native executable backing 4096: 297 image and 256 stack pages returned in each of 6 lifetimes
+Native executable backing 512: 297 image and 256 stack pages returned in each of 6 lifetimes
+Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS
+Q35 NVMe 4096: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 NVMe 512: CPL3 worker, timer/fault revocation, explicit publication and warm/cold reboot PASS
+Q35 broker input 4096: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 broker input 512: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS
+Q35 display: 1280x800, physical 0x0000000080000000, UC- PAT (preserves WC MTRR), independent screenshot pixels confirm post-EBS board PASS
+Q35 display: absent VGA falls back to normal serial/PCI boot PASS
+Q35 multi-client broker 4096: independent request 7, live peer, resident endpoint, leased client and service teardown, restart, cold replay and isolated saturation PASS
+Q35 multi-client broker 512: independent request 7, live peer, resident endpoint, leased client and service teardown, restart, cold replay and isolated saturation PASS
+Q35 native ABI 4096: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native ABI 512: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS
+Q35 native Luau 4096: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 4096: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+Q35 native Luau 512: long REPL, stack/parser limits, write_at, warm and cold persistence PASS
+Q35 native Luau 512: real VM math/format/closure/iteration, protected error, soft deadline, allocation refusal, revoked drafts and cold result PASS
+Q35 native REPL 4096: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native REPL 512: state, globals shadowing, multiline, cancel, reset, scoped filesystem, cold-run and recoverable output with publication denied PASS
+Q35 native source 4096: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 native source 512: typed Luau, stored source, compiler unwind, deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS
+Q35 scoped files 4096: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 scoped files 512: scope, stale handles, crossed 4 KiB boundary, two broker faults, atomic receipts, cold replay PASS
+Q35 storage broker 4096: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+Q35 storage broker 512: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS
+
+Additional console checks on both sector sizes: 40 ms split arrow bytes,
+bare ESC followed by typing after 180 ms, and highlighted hex plus whole-character
+DEL for bidi, zero-width, nonspacing, variation-selector, C1 and tag characters.
+Interactive overflow on both sector sizes: repeated Enter refuses the prefix,
+extra bytes are counted, Ctrl-U clears without dispatch, and DEL allows the
+corrected displayed line to run.
+Bottom-of-screen wrapped-line redraw is a documented visual limitation.
+
+Earlier Q35 GOP capability experiments on the same display implementation:
+VGA and Bochs with 5120x1440 EDID requests still selected 1280x800.
+With 5 GiB RAM and VGA, the base was still 0x80000000.
+Supplemental large-mode experiment (test-only build of the same display code):
+Q35/OVMF with -device bochs-display,vgamem=128M exposed 7680x4320 via
+GOP QueryMode. Selecting it via GOP SetMode before the existing capture
+returned EFI_SUCCESS. At 0x80000000, the unmodified post-EBS mapping
+and drawing path used UC- PAT; QMP confirmed a 7680x4320 screenshot and
+verified the board pixels and the bottom-right pixel. The ordinary
+checkpoint build still uses the firmware-selected mode.
+Not verified: above-4-GiB framebuffer, effective hardware WC,
+full archive release gate, hosted CI, AArch64 console/display or physical machines.

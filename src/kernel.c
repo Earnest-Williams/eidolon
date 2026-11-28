@@ -1,4 +1,7 @@
 #include "handoff.h"
+#ifdef EIDOLON_DISPLAY_PROBE
+#include "display_probe.h"
+#endif
 #ifdef EIDOLON_FRAME_SEED
 #include "../guest/frame_seed.h"
 #endif
@@ -132,6 +135,10 @@ _Noreturn void eidolon_kernel_main(const eidolon_handoff *handoff) {
     serial_hex(conventional_pages);
     serial_write("\n");
 
+#ifdef EIDOLON_DISPLAY_PROBE
+    serial_write(eidolon_display_probe(handoff) ? "EIDOLON_DISPLAY_PATTERN post-EBS\n" :
+                 "EIDOLON_DISPLAY_UNAVAILABLE no validated linear GOP\n");
+#endif
 #ifdef EIDOLON_TRIAL_SLOT
     if (handoff->trial && handoff->trial->magic == TW_OPTIONS_MAGIC && handoff->trial->attempt &&
         handoff->trial->watchdog_mode == TW_WATCHDOG_EARLY_HANG) {

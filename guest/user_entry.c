@@ -3,7 +3,7 @@
 /* Freestanding position-independent C, linked with its own RX text/rodata. */
 static gu_mail *const io=(gu_mail *)(uintptr_t)GU_MAIL;
 static uint64_t ask(uint64_t op) {
-    __asm__ volatile("int $0x80" : "+a"(op) :: "memory", "cc");
+    __asm__ volatile("int $0x80" : "+a"(op) : "D"((uint64_t)GU_PROMPT_C) : "memory", "cc");
     return op;
 }
 static void output(const char *s) {
@@ -50,7 +50,6 @@ __attribute__((section(".text.gu_entry"), noreturn))
 void gu_entry(void) {
     output("eid C worker (Luau not loaded)\n");
     while(1) {
-        output("eid-c> ");
         uint64_t n=ask(GU_LINE);
         if(n>=GU_LINE_BYTES) continue;
         char line[GU_LINE_BYTES];
