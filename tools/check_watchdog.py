@@ -64,8 +64,11 @@ def monitor(args, code, template, name, selector, disk, directory, kind, present
                     elif "id" in msg:
                         captured[msg["id"]] = msg
                 payload = serial.read_bytes() if serial.exists() else b""
+                # Judge only complete lines: QEMU may be mid-way through writing
+                # one, and a partial expected marker must not read as a failure.
+                complete = payload[:payload.rfind(b"\n") + 1]
                 # Health failure is itself expected in the write-fault case.
-                filtered = payload.replace(b"EIDOLON_TRIAL_KERNEL_FAIL reason=health-commit", b"") if kind == "fault" else payload
+                filtered = complete.replace(b"EIDOLON_TRIAL_KERNEL_FAIL reason=health-commit", b"") if kind == "fault" else complete
                 if BAD.search(filtered):
                     break
                 if DONE in payload:

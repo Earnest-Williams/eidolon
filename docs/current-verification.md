@@ -60,6 +60,22 @@ suite/profile results and mapped claims, with logs separate. Compare its
 `sha256` to your ZIP; a docs-only edit changes the hash. No uncovered
 **registered** claims is not the same as every roadmap item being done.
 
+## Continuous integration
+
+[GitHub Actions](../.github/workflows/ci.yml) runs on every pull request and
+on pushes to `main`. It archives the commit under test with `git archive`
+(the gate refuses dotfiles, so dotfiles and dot directories such as `.github/` are excluded) and runs
+each register check as its own job through `tools/release_gate.py --only
+CHECK --scope mapped`. A separate job runs `make check` and the gate's unit
+tests. Jobs use a `debian:trixie` container with QEMU TCG, Debian's 4 MiB
+OVMF and GCC 14. Each job uploads its JSON report and logs.
+
+A sharded run reports `PARTIAL` per job, never `PASS`, and claims whose
+checks ran elsewhere are `not-run`. CI is a regression signal for pull
+requests, not a release verdict: a release still needs one full
+`check-release` run against the exact ZIP whose hash it reports. CI's
+archive is not byte-identical to a hand-made release ZIP.
+
 - [Invariant register](release-register.json)
 - [Gate design and result rules](release-gate-m84.md)
 - [M91 targeted evidence](../evidence/m91-native-broker-fs/verification.txt)
