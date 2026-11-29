@@ -184,6 +184,49 @@ static unsigned namespace_mode(uint64_t incompat) {
     if(incompat&EFS_FEATURE_RANDOM_IDS) return EFS_NS_RANDOM128;
     return (incompat&EFS_FEATURE_NAMESPACE)?EFS_NS_SEQUENTIAL:EFS_NS_NONE;
 }
+/* Locators are monotonic within one history, even between non-adjacent
+ * retained generations. IDs are only comparable after random activation. */
+static int namespace_sequence(const efs_root *old,const efs_root *newer) {
+    if(newer->namespace_mode<old->namespace_mode ||
+       (old->namespace_mode && newer->next_object<old->next_object)) return 0;
+    if(old->namespace_mode!=EFS_NS_RANDOM128) return 1;
+    if(!same(old->root_oid.bytes,newer->root_oid.bytes,16)) return 0;
+    for(unsigned i=0;i<newer->nobj;i++) {
+        const efs_object *o=&newer->objects[i];
+        unsigned j=object_slot(old,o->id);
+        if(j==EFS_ENTRIES) {
+            if(o->id<old->next_object || oid_used(old,&o->oid,old->nobj)) return 0;
+        } else if(o->kind!=old->objects[j].kind ||
+                  !same(old->objects[j].oid.bytes,o->oid.bytes,16)) return 0;
+    }
+    return 1;
+}
+/* Pin banks relocate their index pointers. Compare decoded trees rather
+ * than wire digests when the same generation is present in two places. */
+static int same_generation(const efs_root *a,const efs_root *b) {
+    if(a->namespace_mode!=b->namespace_mode || a->next_object!=b->next_object ||
+       !same(a->root_oid.bytes,b->root_oid.bytes,16) ||
+       a->n!=b->n || a->nobj!=b->nobj || a->nrun!=b->nrun) return 0;
+    for(unsigned i=0;i<a->n;i++) {
+        const efs_binding *x=&a->bindings[i],*y=&b->bindings[i];
+        if(order(x->path,y->path) || x->object!=y->object || x->parent!=y->parent) return 0;
+    }
+    for(unsigned i=0;i<a->nobj;i++) {
+        const efs_object *x=&a->objects[i],*y=&b->objects[i];
+        if(x->id!=y->id || x->kind!=y->kind || x->size!=y->size ||
+           x->first!=y->first || x->nr!=y->nr || !same(x->oid.bytes,y->oid.bytes,16)) return 0;
+    }
+    for(unsigned i=0;i<a->nrun;i++) {
+        const efs_run *x=&a->runs[i],*y=&b->runs[i];
+        if(x->logical!=y->logical || x->count!=y->count || x->physical!=y->physical) return 0;
+    }
+    return 1;
+}
+static int namespace_agrees(const efs_root *a,const efs_root *b) {
+    if(a->namespace_mode!=EFS_NS_RANDOM128 && b->namespace_mode!=EFS_NS_RANDOM128) return 1;
+    if(a->gen==b->gen) return same_generation(a,b);
+    return a->gen<b->gen ? namespace_sequence(a,b) : namespace_sequence(b,a);
+}
 static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t last,uint8_t *digest) {
     uint8_t *b=f->buf,*leaf=f->leaf;
     r->gen=0; r->n=r->nobj=r->nrun=0;
@@ -370,8 +413,29 @@ static void load_pins(efs *f) {
            !same(digest,p->digest,32)) {
             r->gen=0; f->pin_damaged=1; continue;
         }
-        if(r->gen>f->roots[f->active].gen) f->pin_damaged=1;
+        if(r->gen>f->roots[f->active].gen) {
+            f->pin_damaged=1;
+            if(r->namespace_mode==EFS_NS_RANDOM128 ||
+               f->roots[f->active].namespace_mode==EFS_NS_RANDOM128) {
+                r->gen=0; continue;
+            }
+        }
+        int agrees=1;
+        for(unsigned j=0;j<2;j++)
+            if(f->roots[j].gen && !namespace_agrees(r,&f->roots[j]))
+                agrees=0;
+        if(!agrees) { r->gen=0; f->pin_damaged=1; continue; }
         move(&f->pins[i],p,sizeof(*p));
+    }
+    /* No trustworthy winner between two conflicting archives. Decide all
+       conflicts before clearing any entry so slot order cannot pick one. */
+    unsigned bad=0;
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(f->pins[i].gen)
+        for(unsigned j=0;j<i;j++) if(f->pins[j].gen &&
+           !namespace_agrees(&f->archived[i],&f->archived[j]))
+            bad|=(1u<<i)|(1u<<j);
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(bad&(1u<<i)) {
+        f->pins[i].gen=f->archived[i].gen=0; f->pin_damaged=1;
     }
 }
 efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
@@ -380,7 +444,7 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     if(!d.read || d.blocks<=EFS_FIRST_DATA+1) return EFS_FORMAT;
     /* Only a read-only device can assert durable reads by omitting flush. */
     if(d.write && !d.flush) return EFS_UNSUPPORTED;
-    efs_super supers[2]={{0},{0}};
+    efs_super supers[2]={0};
     efs_rc a=load(f,0,&supers[0]), b=load(f,1,&supers[1]);
     if(a==EFS_IO || b==EFS_IO) return EFS_IO;
     if(a==EFS_UNSUPPORTED || b==EFS_UNSUPPORTED) return EFS_UNSUPPORTED;
@@ -390,20 +454,7 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
         const efs_root *newer=&f->roots[old==&f->roots[0]];
         const uint64_t ns=EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS;
         if(!same(old->id,newer->id,16) || ((old->incompat^newer->incompat)&~ns) ||
-           newer->namespace_mode<old->namespace_mode ||
-           (old->namespace_mode && newer->next_object<old->next_object)) return EFS_FORMAT;
-        if(old->namespace_mode==EFS_NS_RANDOM128) {
-            if(!same(old->root_oid.bytes,newer->root_oid.bytes,16)) return EFS_FORMAT;
-            for(unsigned i=0;i<newer->nobj;i++) {
-                const efs_object *o=&newer->objects[i];
-                unsigned j=object_slot(old,o->id);
-                /* Existing locators keep their identity; new locators may
-                   not take an identity held by another retained object. */
-                if(j!=EFS_ENTRIES ? !same(old->objects[j].oid.bytes,o->oid.bytes,16)
-                                  : (o->id<old->next_object || oid_used(old,&o->oid,old->nobj)))
-                    return EFS_FORMAT;
-            }
-        }
+           !namespace_sequence(old,newer)) return EFS_FORMAT;
     }
     if(!a && !b && (f->roots[0].gen==f->roots[1].gen ||
        (f->roots[0].gen>f->roots[1].gen? f->roots[0].gen-f->roots[1].gen :
@@ -760,6 +811,8 @@ efs_rc efs_lease_open(efs *f,const char *path,uint64_t *serial,efs_info *info) {
     held->objects[0]=*item;
     held->objects[0].first=0;
     held->n=0; held->nobj=1;
+    held->namespace_mode=root->namespace_mode;
+    held->root_oid=root->root_oid;
     held->nrun=item->nr;
     move(held->runs,root->runs+item->first,item->nr*sizeof(efs_run));
     held->gen=root->gen;

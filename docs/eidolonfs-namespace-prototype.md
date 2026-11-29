@@ -25,6 +25,7 @@ published format and names unchanged.
   counter, weak PRNG or cached fallback. Activation and allocating a new object
   in random-ID mode refuse if entropy is missing or fails; zero or a
   collision with an object in a retained view is retried at most eight times.
+  An open read lease retains the object's ID even after both banks rotate.
   Renames, links, content edits and reads do not allocate identities. The
   bounded prototype cannot detect a collision with forgotten history;
   independence from rollback depends on fresh entropy.
@@ -66,7 +67,12 @@ parent locators at offsets 92 and 100; its first row for each object stores
 the raw 16-byte ID at offset 108. Alias rows must keep those bytes and the
 metadata zero. The root and every canonical object must have distinct,
 nonzero IDs; adjacent complete random-mode banks must agree on the identity
-of surviving objects. Archive roots carry their own marker. Geometry,
+of surviving objects. Archive roots carry their own marker. A random-mode
+archive must agree with the live banks and other retained archives on
+identity history. Copies of a generation must match after decoding,
+regardless of physical metadata placement. Conflicting archives are not
+offered for reads and the mount becomes read-only. Pre-activation archives
+remain readable. Geometry,
 extent capacity, and guest/broker wire protocols are unchanged. Readers
 without support for bit `0x8` refuse switched media, not fall back silently
 to the older bank.

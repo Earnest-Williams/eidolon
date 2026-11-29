@@ -409,6 +409,11 @@ static void namespace_bindings(const char *witness) {
     assert(!efs_read_pin(&f,&legacy,"/work/data",0,scratch,8,&n) &&
            n==8 && !memcmp(scratch,"original",8));
     assert(!efs_pin_current(&f,&archived,0,0));
+    restart();
+    /* The same generation at a different physical metadata base is still
+       the same tree. Older pre-activation pins also remain available. */
+    assert(f.dev.write && efs_has_pin(&f,archived.gen) && efs_has_pin(&f,legacy.gen));
+    assert(!efs_identity(&f,0,archived.gen,"/moved/alias",&now) && oid_eq(now,file));
 
     assert(!efs_begin(&f,"/moved"));
     assert(efs_link(&f,"/moved/alias","/moved/forbidden")==EFS_DENIED);
@@ -651,6 +656,29 @@ static void namespace_random_ids(void) {
     puts("EFS random IDs: snapshot restore, atomic entropy refusal, retained collision and corrupt ID rejection PASS");
 }
 
+static void namespace_random_read_lease(void) {
+    efs_oid root, object, fresh;
+    efs_info info;
+    uint64_t lease;
+    size_t got;
+    format();
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/old",EFS_FILE) && !efs_write(&f,"/old",0,"old",3) &&
+           !efs_commit(&f,0,0));
+    assert(!efs_identity(&f,0,0,"/",&root) &&
+           !efs_identity(&f,0,0,"/old",&object) &&
+           !efs_lease_open(&f,"/old",&lease,&info));
+    assert(!efs_begin(&f,"/") && !efs_unlink(&f,"/old") &&
+           !efs_commit(&f,0,0) && !efs_checkpoint(&f));
+    assert(f.leased.gen==2 && f.leased.namespace_mode==EFS_NS_RANDOM128 &&
+           oid_eq(f.leased.root_oid,root) && oid_eq(f.leased.objects[0].oid,object));
+    assert(!efs_lease_read(&f,lease,0,scratch,3,&got) && got==3 && !memcmp(scratch,"old",3));
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/new",EFS_FILE) &&
+           !efs_identity(&f,1,0,"/new",&fresh) && !oid_eq(fresh,object) &&
+           !efs_commit(&f,0,0) && !efs_lease_close(&f,lease));
+    puts("EFS random ID lease: retains mode, IDs and old bytes across root rotation PASS");
+}
+
 static void namespace_sequential_upgrade(void) {
     efs_oid old, file, check;
     efs_info info;
@@ -723,7 +751,7 @@ int main(int argc,char **argv) {
     fragmentation(); replacements(); compatibility(); reader_lease();
     namespace_recovery(); namespace_aliased_operands();
     namespace_capacity(); namespace_rename_bounds();
-    namespace_random_ids(); namespace_sequential_upgrade();
+    namespace_random_ids(); namespace_random_read_lease(); namespace_sequential_upgrade();
     namespace_bindings(argc==2?argv[1]:0);
     printf("EFS resources: mount=%zu bytes; dirty descriptors=%zu, page arena=%zu bytes\n",
            sizeof(f),sizeof(f.dirty),sizeof(f.pages));

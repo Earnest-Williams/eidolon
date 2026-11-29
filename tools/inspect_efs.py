@@ -257,16 +257,44 @@ def namespace_sequence(old, new):
         return True
     if new["root_object_id"] != old["root_object_id"]:
         return False
-    ids = {entry["object_locator"]: entry["object_id"] for entry in old["files"].values()}
-    retained = set(ids.values())
+    ids = {entry["object_locator"]: (entry["object_id"], entry["kind"])
+           for entry in old["files"].values()}
+    retained = {oid for oid, _ in ids.values()}
     for entry in new["files"].values():
         locator, oid = entry["object_locator"], entry["object_id"]
         if locator in ids:
-            if ids[locator] != oid:
+            if ids[locator] != (oid, entry["kind"]):
                 return False
         elif locator < old["next_object_locator"] or oid in retained:
             return False
     return True
+
+def namespace_agrees(a, b):
+    if all(tree.get("namespace_mode") != 2 for tree in (a, b)):
+        return True
+    if a["generation"] == b["generation"]:
+        return all(a.get(key) == b.get(key) for key in
+                   ("namespace_mode", "root_object_id", "next_object_locator", "files"))
+    old, new = sorted((a, b), key=lambda tree: tree["generation"])
+    return namespace_sequence(old, new)
+
+
+def quarantine_pins(pins, banks):
+    newest = banks[-1]
+    for pin in pins:
+        if not pin["valid"]:
+            continue
+        if ((pin["generation"] > newest["generation"] and
+             (pin.get("namespace_mode") == 2 or newest.get("namespace_mode") == 2)) or
+                not all(namespace_agrees(pin, bank) for bank in banks)):
+            pin.update(valid=False, reason="archive disagrees with published generation history")
+    live = [pin for pin in pins if pin["valid"]]
+    conflicting = {p["slot"] for i, a in enumerate(live) for b in live[:i]
+                   if not namespace_agrees(a, b) for p in (a, b)}
+    for pin in live:
+        if pin["slot"] in conflicting:
+            pin.update(valid=False, reason="archive disagrees with another retained generation")
+
 
 def evaluate(f, expected=None):
     st = os.fstat(f.fileno())
@@ -294,6 +322,7 @@ def evaluate(f, expected=None):
             chosen = newest["generation"]
             if newest.get("pins_feature"):
                 pins=inspect_pins(f,blocks,newest["uuid"],newest.get("recycle_pins",False))
+                quarantine_pins(pins, success)
             reason = "newest complete generation" if len(success) == 2 else "only complete generation"
             if len(success) == 2:
                 previous = success[0]["allocated"]

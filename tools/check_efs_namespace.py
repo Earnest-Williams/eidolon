@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys
 
-from inspect_efs import evaluate, export
+from inspect_efs import evaluate, export, namespace_agrees, quarantine_pins
 
 
 def main():
@@ -27,6 +27,15 @@ def main():
         latest = banks[5]["files"]["/moved/alias"]
         assert prior["files"]["/moved/alias"]["object_id"] == identity
         assert len(bytes.fromhex(identity)) == 16 and latest["object_id"] != identity and latest["size"] == 0
+        # Exercise the inspector's decision on decoded metadata, without
+        # writing to the fixture. Relocated copies agree; different identities
+        # or bindings for a generation cannot be offered as readable pins.
+        matching = dict(prior, slot=0)
+        mismatch = dict(prior, slot=1, files={})
+        assert namespace_agrees(matching, prior) and not namespace_agrees(mismatch, prior)
+        quarantine_pins([matching, mismatch], [prior, banks[5]])
+        assert matching["valid"] and not mismatch["valid"]
+        assert namespace_agrees(pins[2], pinned)  # pre-activation pin stays readable
         for tree, path, expected in (
             (pins[2], "/work/data", b"original"),
             (pinned, "/moved/alias", b"updated!"),
