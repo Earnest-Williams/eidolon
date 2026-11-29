@@ -69,10 +69,12 @@ metadata zero. The root and every canonical object must have distinct,
 nonzero IDs; adjacent complete random-mode banks must agree on the identity
 of surviving objects. Archive roots carry their own marker. A random-mode
 archive must agree with the live banks and other retained archives on
-identity history. Copies of a generation must match after decoding,
-regardless of physical metadata placement. Conflicting archives are not
-offered for reads and the mount becomes read-only. Pre-activation archives
-remain readable. Geometry,
+identity history. Copies of a generation must match after decoding in
+every namespace mode, regardless of physical metadata placement. Conflicting
+archives are not offered for reads and the mount becomes read-only.
+Consistent pre-activation archives remain readable. The offline inspector
+refuses extraction, even with an explicit generation, if it cannot select
+a valid volume history. Geometry,
 extent capacity, and guest/broker wire protocols are unchanged. Readers
 without support for bit `0x8` refuse switched media, not fall back silently
 to the older bank.

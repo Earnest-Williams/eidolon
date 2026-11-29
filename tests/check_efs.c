@@ -406,7 +406,12 @@ static void namespace_bindings(const char *witness) {
     assert(!efs_identity(&f,0,0,"/moved/alias",&now) && oid_eq(now,file));
     assert(!efs_identity(&f,0,0,"/moved/renamed",&now) && oid_eq(now,file));
     assert(efs_identity(&f,0,legacy.gen,"/work/data",&now)==EFS_UNSUPPORTED);
+    /* The archive and the older live bank both describe generation 2.
+       Comparing their decoded legacy trees must preserve a genuine pin. */
+    assert(f.dev.write && efs_has_pin(&f,legacy.gen));
     assert(!efs_read_pin(&f,&legacy,"/work/data",0,scratch,8,&n) &&
+           n==8 && !memcmp(scratch,"original",8));
+    assert(!efs_read_version(&f,legacy.gen,"/work/data",0,scratch,8,&n) &&
            n==8 && !memcmp(scratch,"original",8));
     assert(!efs_pin_current(&f,&archived,0,0));
     restart();

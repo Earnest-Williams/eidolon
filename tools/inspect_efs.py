@@ -270,11 +270,11 @@ def namespace_sequence(old, new):
     return True
 
 def namespace_agrees(a, b):
-    if all(tree.get("namespace_mode") != 2 for tree in (a, b)):
-        return True
     if a["generation"] == b["generation"]:
         return all(a.get(key) == b.get(key) for key in
                    ("namespace_mode", "root_object_id", "next_object_locator", "files"))
+    if all(tree.get("namespace_mode") != 2 for tree in (a, b)):
+        return True
     old, new = sorted((a, b), key=lambda tree: tree["generation"])
     return namespace_sequence(old, new)
 
@@ -365,6 +365,8 @@ def main():
         with os.fdopen(fd, "rb") as f:
             result = evaluate(f, str(a.uuid) if a.uuid else None)
             if a.extract:
+                # A valid tree alone is not a validated volume history.
+                need(result["selected"] is not None, result["selection_reason"])
                 selected = result["selected"] if a.generation is None else a.generation
                 gen = next((b for b in (result["banks"] if a.generation is None else result["pins"]+result["banks"])
                             if b["valid"] and b["generation"] == selected

@@ -223,8 +223,9 @@ static int same_generation(const efs_root *a,const efs_root *b) {
     return 1;
 }
 static int namespace_agrees(const efs_root *a,const efs_root *b) {
-    if(a->namespace_mode!=EFS_NS_RANDOM128 && b->namespace_mode!=EFS_NS_RANDOM128) return 1;
+    /* A pin can shadow an explicit generation read even in legacy mode. */
     if(a->gen==b->gen) return same_generation(a,b);
+    if(a->namespace_mode!=EFS_NS_RANDOM128 && b->namespace_mode!=EFS_NS_RANDOM128) return 1;
     return a->gen<b->gen ? namespace_sequence(a,b) : namespace_sequence(b,a);
 }
 static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t last,uint8_t *digest) {
