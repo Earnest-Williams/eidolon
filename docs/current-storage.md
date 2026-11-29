@@ -80,7 +80,11 @@ snapshots, a general CoW RAM sandbox layer, file views with huge-page
 backing, and model-weight mappings are design directions. DMA transfers
 data into memory; a disk sector is not itself an application or GPU
 virtual mapping. The [historical filesystem design](filesystem.md)
-explains proposed namespaces and mapping contracts. The agreed
+explains proposed namespaces and mapping contracts. An opt-in
+[namespace prototype](eidolonfs-namespace-prototype.md) exists; if a
+namespace volume mounts read-only after a power cut or damage, see its
+[recovery quarantine](eidolonfs-namespace-prototype.md#recovery-quarantine)
+section, which explains how to lift it with `efs-recover`. The agreed
 [namespace design](eidolonfs-namespace-design.md) settles object identity,
 name bindings and capability rules for the future namespace milestone; it
 is not implemented.

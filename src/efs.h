@@ -78,6 +78,12 @@ typedef struct {
     uint64_t data_end;
     efs_pin pins[EFS_PIN_COUNT], retired[EFS_PIN_COUNT];
     unsigned pin_damaged;
+    /* Set by mount when writes were withheld only because the other bank or
+       superblock is damaged and might have held a newer namespace
+       publication. held is the device as mounted, before write and flush
+       were withdrawn; efs_namespace_accept_surviving restores them. */
+    unsigned quarantine;
+    efs_device held;
     uint8_t chain[32+EFS_BLOCK];
     efs_dirty dirty[EFS_RAM_PAGES];
     _Alignas(EFS_BLOCK) uint8_t pages[EFS_RAM_PAGES][EFS_BLOCK];
@@ -123,6 +129,17 @@ int efs_entry(const efs *,unsigned,unsigned,efs_entry_info *);
    random-ID root provides durable identities; draft IDs are provisional. */
 void efs_set_entropy(efs *,efs_entropy,void *);
 efs_rc efs_namespace_enable(efs *);
+/* Recovery quarantine. A namespace volume whose other superblock or root
+   bank is damaged mounts read-only, because the damaged copy might have
+   been a newer publication. efs_namespace_quarantined reports that state.
+   efs_namespace_accept_surviving is trusted maintenance, never a worker
+   operation: it discards whatever the damaged side held and republishes
+   the surviving generation as the next one, so later mounts are writable.
+   It refuses pin damage, read-only feature flags and sequential-ID volumes,
+   and requires a mounted, writable device with no open draft or stream.
+   The hook behaves as in efs_commit. On failure the quarantine remains. */
+int efs_namespace_quarantined(const efs *);
+efs_rc efs_namespace_accept_surviving(efs *,efs_prepublished,void *);
 efs_rc efs_identity(const efs *,unsigned,uint64_t,const char *,efs_oid *);
 efs_rc efs_rename(efs *,const char *,const char *);
 efs_rc efs_link(efs *,const char *,const char *);

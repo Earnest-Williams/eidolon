@@ -518,6 +518,148 @@ static void namespace_recovery(void) {
     puts("EFS namespace recovery: fallback is readable without reusing IDs; unpublished prepare can resume PASS");
 }
 
+/* A torn superblock write during a commit leaves a namespace volume in
+   recovery quarantine. Accepting the surviving generation must make it
+   writable again with contents and identities intact; an interrupted
+   acceptance must leave the quarantine in place. */
+static uint8_t saved[N][EFS_BLOCK];
+static int stop_accept(void *arg) { (void)arg; return 0; }
+static void tear_edit(const char *file,const char *created) {
+    assert(!efs_begin(&f,"/") && !efs_write(&f,file,0,"lost!!!!",8) &&
+           !efs_create(&f,created,EFS_FILE));
+}
+static unsigned tear_superblock(const char *file,const char *created) {
+    /* Measure one commit, then repeat it with its superblock write torn. */
+    memcpy(saved,persist,sizeof(saved));
+    tear_edit(file,created);
+    operation=0;
+    assert(!efs_commit(&f,0,0));
+    const unsigned ops=operation;
+    assert(ops>=2);
+    memcpy(persist,saved,sizeof(persist));
+    restart();
+    tear_edit(file,created);
+    operation=0; fail_at=ops-1; style=1; /* superblock write precedes the last flush */
+    assert(efs_commit(&f,0,0)==EFS_IO);
+    restart();
+    return ops;
+}
+static unsigned tear_next_superblock(void) { return tear_superblock("/keep/file","/keep/new"); }
+static void expect_survivor(uint64_t gen) {
+    efs_info info;
+    size_t n;
+    assert(efs_generation(&f)==gen);
+    assert(!efs_read(&f,0,"/keep/file",0,scratch,8,&n) && n==8 && !memcmp(scratch,"survives",8));
+    assert(efs_stat(&f,0,0,"/keep/new",&info)==EFS_MISSING);
+}
+static void namespace_accept_surviving(const char *quarantined_image) {
+    efs_oid id, now;
+    format();
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/keep",EFS_DIR) && !efs_create(&f,"/keep/file",EFS_FILE) &&
+           !efs_write(&f,"/keep/file",0,"survives",8) && !efs_commit(&f,0,0));
+    restart();
+    assert(!efs_namespace_quarantined(&f) && !efs_identity(&f,0,0,"/keep/file",&id));
+    assert(efs_namespace_accept_surviving(&f,0,0)==EFS_STATE); /* nothing to accept */
+    const uint64_t kept=efs_generation(&f);
+    tear_next_superblock();
+
+    /* Quarantined: the survivor is readable and writes are refused. */
+    assert(efs_namespace_quarantined(&f));
+    expect_survivor(kept);
+    if(quarantined_image) { /* durable bytes, for the efs-recover check */
+        FILE *out=fopen(quarantined_image,"wb");
+        assert(out && fwrite(persist,1,sizeof(persist),out)==sizeof(persist) && !fclose(out));
+    }
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/keep/other",EFS_FILE) &&
+           efs_commit(&f,0,0)==EFS_STATE);
+    efs_discard(&f);
+    assert(!efs_begin(&f,"/") && efs_namespace_accept_surviving(&f,0,0)==EFS_STATE);
+    efs_discard(&f);
+
+    /* Stopping before publication leaves the quarantine in place. */
+    assert(efs_namespace_accept_surviving(&f,stop_accept,0)==EFS_STOP);
+    restart();
+    assert(efs_namespace_quarantined(&f));
+    expect_survivor(kept);
+
+    /* Accepting publishes the survivor as the next generation. */
+    assert(!efs_namespace_accept_surviving(&f,0,0) && !efs_namespace_quarantined(&f));
+    expect_survivor(kept+1);
+    assert(!efs_identity(&f,0,0,"/keep/file",&now) && oid_eq(now,id));
+    restart();
+    assert(!efs_namespace_quarantined(&f));
+    expect_survivor(kept+1);
+    assert(!efs_identity(&f,0,0,"/keep/file",&now) && oid_eq(now,id));
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/keep/after",EFS_FILE) &&
+           !efs_write(&f,"/keep/after",0,"ok",2) && !efs_commit(&f,0,0));
+    restart();
+    assert(!efs_namespace_quarantined(&f) && efs_generation(&f)==kept+2);
+    assert(!efs_identity(&f,0,0,"/keep/file",&now) && oid_eq(now,id));
+
+    /* A damaged root bank behind a valid newer superblock: that generation
+       was published, and accepting the survivor discards it. */
+    const uint64_t before=efs_generation(&f);
+    size_t n;
+    assert(!efs_begin(&f,"/") && !efs_write(&f,"/keep/after",0,"no",2) && !efs_commit(&f,0,0));
+    persist[1+f.active*EFS_BANK][200]^=1;
+    restart();
+    assert(efs_namespace_quarantined(&f) && efs_generation(&f)==before);
+    assert(!efs_read(&f,0,"/keep/after",0,scratch,2,&n) && n==2 && !memcmp(scratch,"ok",2));
+    assert(!efs_namespace_accept_surviving(&f,0,0));
+    restart();
+    assert(!efs_namespace_quarantined(&f) && efs_generation(&f)==before+1);
+    assert(!efs_read(&f,0,"/keep/after",0,scratch,2,&n) && n==2 && !memcmp(scratch,"ok",2));
+    assert(!efs_identity(&f,0,0,"/keep/file",&now) && oid_eq(now,id));
+
+    /* A volume without the namespace feature never needs this. */
+    format();
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/keep",EFS_DIR) &&
+           !efs_create(&f,"/keep/file",EFS_FILE) && !efs_write(&f,"/keep/file",0,"survives",8) &&
+           !efs_commit(&f,0,0));
+    restart();
+    tear_next_superblock();
+    assert(!efs_namespace_quarantined(&f));
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/keep/other",EFS_FILE) && !efs_commit(&f,0,0));
+    puts("EFS namespace recovery acceptance: torn superblock and damaged bank quarantined, interrupted acceptance kept, survivor republished writable with identities PASS");
+}
+/* Sequential IDs may have left the volume, so their quarantine stays. */
+static void namespace_accept_refuses_sequential(void) {
+    format();
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/data",EFS_FILE) && !efs_write(&f,"/data",0,"legacy",6) &&
+           !efs_commit(&f,0,0));
+    uint8_t *super=persist[N-1], *index=persist[1+EFS_BANK], *leaf=persist[2+EFS_BANK];
+    put(super+56,8,EFS_FEATURE_NAMESPACE);
+    put(index+28,4,EFS_NS_SEQUENTIAL);
+    memset(index+360,0,16);
+    memset(leaf+32+108,0,16);
+    seal(super); seal(index); seal(leaf);
+    restart();
+    tear_superblock("/data","/created");
+    assert(efs_namespace_quarantined(&f));
+    assert(efs_namespace_accept_surviving(&f,0,0)==EFS_UNSUPPORTED && efs_namespace_quarantined(&f));
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/other",EFS_FILE) && efs_commit(&f,0,0)==EFS_STATE);
+    efs_discard(&f);
+
+    /* Pin damage is a separate problem; acceptance must not lift it. */
+    efs_pin pin;
+    format();
+    put(persist[0]+56,8,EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE); seal(persist[0]);
+    restart();
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) && !efs_create(&f,"/data",EFS_FILE) &&
+           !efs_write(&f,"/data",0,"pinned",6) && !efs_commit(&f,0,0));
+    restart();
+    assert(!efs_pin_current(&f,&pin,0,0) && efs_has_pin(&f,pin.gen));
+    const uint64_t pinned_tree=f.data_end+2; /* pin slot 0's archived root */
+    tear_superblock("/data","/created");
+    assert(efs_namespace_quarantined(&f));
+    persist[pinned_tree][200]^=1;
+    restart();
+    assert(f.pin_damaged && !f.dev.write && !efs_namespace_quarantined(&f));
+    assert(efs_namespace_accept_surviving(&f,0,0)==EFS_STATE && !f.dev.write);
+    puts("EFS namespace recovery acceptance: sequential-ID and pin-damaged quarantines refused and kept PASS");
+}
 /* Renaming a directory rewrites every descendant's cached path. If any
    projected path would exceed the bound, nothing may change. */
 static void namespace_rename_bounds(void) {
@@ -714,7 +856,7 @@ static void namespace_sequential_upgrade(void) {
 }
 
 int main(int argc,char **argv) {
-    assert(argc<=2);
+    assert(argc<=3);
     assert(efs_crc("123456789",9)==0xe3069283u);
     seeded(); restart(); check(0);
     edit();
@@ -755,9 +897,10 @@ int main(int argc,char **argv) {
     malformed();
     fragmentation(); replacements(); compatibility(); reader_lease();
     namespace_recovery(); namespace_aliased_operands();
-    namespace_capacity(); namespace_rename_bounds();
+    namespace_capacity(); namespace_rename_bounds(); namespace_accept_surviving(argc==3?argv[2]:0);
+    namespace_accept_refuses_sequential();
     namespace_random_ids(); namespace_random_read_lease(); namespace_sequential_upgrade();
-    namespace_bindings(argc==2?argv[1]:0);
+    namespace_bindings(argc>=2?argv[1]:0);
     printf("EFS resources: mount=%zu bytes; dirty descriptors=%zu, page arena=%zu bytes\n",
            sizeof(f),sizeof(f.dirty),sizeof(f.pages));
     printf("EFS host: %u power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS\n",failures);

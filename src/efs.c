@@ -442,6 +442,7 @@ static void load_pins(efs *f) {
 efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     f->ready=f->editing=f->touched=f->stream.state=0; f->dev=d; zero(&f->diag,sizeof(f->diag));
     f->leased.gen=0; f->entropy=0; f->entropy_ctx=0;
+    f->quarantine=0; f->held=d;
     if(!d.read || d.blocks<=EFS_FIRST_DATA+1) return EFS_FORMAT;
     /* Only a read-only device can assert durable reads by omitting flush. */
     if(d.write && !d.flush) return EFS_UNSUPPORTED;
@@ -492,10 +493,13 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
         f->data_end-=EFS_PIN_SPAN;
         load_pins(f);
     }
-    if(namespace_recovery || f->pin_damaged ||
-       (!a && f->roots[0].readonly) || (!b && f->roots[1].readonly)) {
+    const int policy_readonly=(!a && f->roots[0].readonly) || (!b && f->roots[1].readonly);
+    if(namespace_recovery || f->pin_damaged || policy_readonly) {
         f->dev.write=0; f->dev.flush=0;
     }
+    /* Only the namespace quarantine can be lifted by accepting the
+       survivor; pin damage and read-only feature flags are separate. */
+    f->quarantine=namespace_recovery && !f->pin_damaged && !policy_readonly && d.write;
     f->ready=1; return EFS_OK;
 }
 efs_rc efs_mount(efs *f,efs_device d) { return efs_mount_expected(f,d,0); }
@@ -624,6 +628,47 @@ efs_rc efs_namespace_enable(efs *f) {
     r->incompat|=EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS;
     r->namespace_mode=EFS_NS_RANDOM128;
     f->touched=1;
+    return EFS_OK;
+}
+int efs_namespace_quarantined(const efs *f) { return f->ready && f->quarantine; }
+/* Republish the surviving root as the next generation. The commit writes
+   the other bank and superblock, replacing the damaged copies, so the next
+   mount sees two valid adjacent generations and is writable again.
+   Sequential-ID volumes stay refused: their IDs may have left the volume,
+   so reusing their counter after a lost publication is unsafe. Random IDs
+   are drawn fresh, and locators are internal, but as defence in depth the
+   locator watermark is still raised past any readable damaged root. */
+efs_rc efs_namespace_accept_surviving(efs *f,efs_prepublished hook,void *arg) {
+    if(!f->ready || f->editing || f->stream.state) return EFS_STATE;
+    if(!f->quarantine) return EFS_STATE;
+    if(!f->held.write || !f->held.flush) return EFS_UNSUPPORTED;
+    const efs_root *active=&f->roots[f->active];
+    if(active->namespace_mode==EFS_NS_SEQUENTIAL) return EFS_UNSUPPORTED;
+    uint64_t watermark=active->next_object;
+    if(active->namespace_mode) {
+        uint8_t *b=f->buf;
+        if(!f->held.read(f->held.ctx,root_block(1-f->active),b)) return EFS_IO;
+        const unsigned mode=(unsigned)get(b+28,4);
+        if(checked(b,"EFSROOT2") && get(b+8,8)>=active->gen &&
+           (mode==EFS_NS_SEQUENTIAL || mode==EFS_NS_RANDOM128)) {
+            const uint64_t seen=get(b+HDR+EFS_LEAVES*INDEX_KEY,8);
+            if(seen>watermark && seen<UINT64_MAX) watermark=seen;
+        }
+    }
+    f->dev.write=f->held.write; f->dev.flush=f->held.flush;
+    efs_rc rc=efs_begin(f,"/");
+    if(!rc) {
+        if(active->namespace_mode) f->overlay.next_object=watermark;
+        f->touched=1;
+        rc=efs_commit(f,hook,arg);
+    }
+    if(rc) {
+        /* Never leave writes enabled on a volume still in quarantine. */
+        efs_discard(f);
+        f->dev.write=0; f->dev.flush=0;
+        return rc;
+    }
+    f->quarantine=0;
     return EFS_OK;
 }
 static efs_rc namespace_edit(const efs *f,const char *from,const char *to) {

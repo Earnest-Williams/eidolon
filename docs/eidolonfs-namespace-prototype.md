@@ -31,9 +31,11 @@ published format and names unchanged.
   independence from rollback depends on fresh entropy.
 - The volume still uses sequential 64-bit locators internally to join
   bindings and objects; never put locators in broker grants or receipts.
-  The older recovery quarantine stays in force when an alternate bank
+  The recovery quarantine stays in force when an alternate bank
   could witness a newer publication. A verifiably older superblock whose
   bank was reused by an unpublished prepare does not trigger quarantine.
+  See [Recovery quarantine](#recovery-quarantine) for what it means and how
+  to lift it.
 - `efs_rename` preserves identity and can move directory subtrees. It
   does not overwrite an existing destination or move a directory into itself.
   `efs_link` introduces another name only for a file in the **same directory**.
@@ -79,6 +81,90 @@ extent capacity, and guest/broker wire protocols are unchanged. Readers
 without support for bit `0x8` refuse switched media, not fall back silently
 to the older bank.
 
+## Recovery quarantine
+
+### What it is
+
+A namespace-enabled volume keeps two superblocks, each pointing at its own
+root bank, and alternates between them on every commit. If one superblock
+or its root bank is damaged, mount uses the other, surviving generation.
+On a volume without the namespace feature that is the end of it. On a
+namespace volume the mount cannot prove that the damaged copy never held
+a newer, published generation, whose object identities might have been
+recorded somewhere. Rather than risk handing those identities out again,
+it mounts the surviving generation **read-only**. This is the recovery
+quarantine.
+
+The most common cause is ordinary: power is lost while a commit is writing
+its superblock, and that write is torn. Media damage to a superblock or
+root bank has the same effect. The surviving generation is intact and
+readable throughout. Remounting does not clear the quarantine, because the
+damaged copy is still there.
+
+### What accepting the survivor does
+
+Accepting the surviving generation republishes it, unchanged, as the next
+generation. That commit overwrites the damaged superblock and root bank
+with valid ones, so every later mount sees two valid, adjacent generations
+and is writable as normal. File contents, names, and object identities in
+the surviving generation are preserved exactly.
+
+**It permanently discards whatever the damaged side held.** After a power
+cut during a commit, that is the interrupted commit, which never completed,
+so nothing that had been published is lost. After media damage it may be
+the most recent completed commit: the changes it made are gone, and the
+volume continues from the generation before it. If anything outside the
+volume recorded identities from that lost generation, they no longer refer
+to anything. Object identities are random 128-bit values, so new objects
+will not collide with them. As a precaution the internal locator counter is
+also moved past any value a still-readable damaged root shows.
+
+### How to lift it
+
+For a disk image, use the host command, built by `make check-efs-host` as
+`build/host/efs-recover`:
+
+```
+efs-recover IMAGE                      # report only; never writes the image
+efs-recover --accept-surviving IMAGE   # accept the survivor, then verify
+```
+
+The report names the surviving generation and explains the state. Exit
+status is 0 for a writable volume, 2 for a quarantined one, 3 when the
+volume is read-only for another reason or acceptance is refused, and 1 for
+usage or I/O errors. `--accept-surviving` remounts afterwards and succeeds
+only if the volume is then writable. It is safe to repeat: on a volume that
+is not quarantined it reports the state and changes nothing. The image is a
+raw EFS volume of 4096-byte blocks starting at block 0, the same form
+`tools/inspect_efs.py` reads.
+
+Trusted resident code uses the API directly:
+
+- `efs_namespace_quarantined(f)` reports whether a mount is in recovery
+  quarantine.
+- `efs_namespace_accept_surviving(f, hook, arg)` accepts the survivor. It
+  requires a mounted, writable device and no open draft or stream. The hook
+  behaves as in `efs_commit`. If it is stopped before publication the
+  volume stays quarantined. If it fails during publication, remount as
+  after any uncertain commit: the volume is then either writable or still
+  quarantined, never half-recovered, and a later attempt can try again.
+
+It is maintenance, never a worker operation. No broker, shell, or worker
+command exposes it in this milestone.
+
+### What it does not lift
+
+Acceptance applies only to the recovery quarantine, and refuses:
+
+- **Pin damage.** A retained pin that is damaged or disagrees with the
+  volume's identity history is a different problem. The volume stays
+  read-only and the report says so.
+- **Read-only feature flags** set on the volume.
+- **Former sequential-ID volumes.** Their IDs were sequential and may have
+  been handed out beyond the volume, so reusing their counter after a lost
+  publication is exactly the risk the quarantine exists for. Copy their
+  contents to a new volume instead.
+
 ## Verification
 
 `make check-efs` runs the host namespace fixture and independent inspector,
@@ -87,7 +173,15 @@ unpublished conversion, writes and streams through aliases, rename including
 a directory move, scope confinement, committed remount, last-binding
 removal, a full-image rollback with the locator reused but the ID changed,
 atomic refusal when entropy is absent or fails, bounded zero/collision
-retries, sequential format upgrade, and old/new pins and exports.
+retries, sequential format upgrade, and old/new pins and exports. Recovery
+quarantine tests tear a commit's superblock write and damage a published
+root bank, then check that each quarantines, that a stopped acceptance
+leaves the quarantine, that acceptance restores writes with contents and
+identities intact across remounts, that a volume without the namespace
+feature is never quarantined, and that pin damage and sequential-ID volumes
+are refused. `tools/check_efs_recover.py` runs `efs-recover` end to end on
+a quarantined image: report mode leaves it byte-identical, acceptance makes
+it writable, and the independent inspector decodes the result.
 An independent capacity check verifies 84 bindings across all four metadata
 leaves and rejects a duplicate metadata row for a shared object. Existing
 512-byte and 4096-byte Q35 runs exercise prior disk formats and twice cold
