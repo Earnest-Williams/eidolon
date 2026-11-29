@@ -48,6 +48,16 @@ void efs_fixture(efs_device dev,const uint8_t id[16]) {
     uint64_t gen=efs_generation(&fs);
     if(gen!=1 && gen!=2) fail("generation",EFS_FORMAT);
     verify(0,gen==2);
+#if EIDOLON_FS_OP==0
+    efs_oid oid;
+    efs_rc id_rc=efs_identity(&fs,0,0,"/work/weights.bin",&oid);
+    if(id_rc!=EFS_UNSUPPORTED) {
+        ok(id_rc,"random identity");
+        serial_write("EIDOLON_FS_RANDOM_ID ");
+        for(unsigned i=0;i<sizeof(oid.bytes);i++) serial_hex_width(oid.bytes[i],2);
+        serial_write("\n");
+    }
+#endif
 #if EIDOLON_FS_OP!=0
     if(gen!=1) fail("expected initial image",EFS_STATE);
     ok(efs_begin(&fs,"/work"),"begin");

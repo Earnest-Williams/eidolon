@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
+import secrets
 import struct
 import subprocess
 import sys
@@ -193,6 +194,57 @@ def check_v1_inspector(root):
     print("inspector: v1 archive validation and export PASS", flush=True)
 
 
+def random_namespace_reopen(args, code, variables, root, logical):
+    """Build a marker-2 image independently of the C writer, then cold boot."""
+    name = f"random-id-{logical}"
+    raw = bytearray(build_image(BLOCKS, BASE))
+    ids = {"/": secrets.token_bytes(16)}
+    locators = {"/": 1}
+
+    def seal(index, data):
+        struct.pack_into("<I", data, BLOCK-4, crc(data[:-4]))
+        raw[index*BLOCK:(index+1)*BLOCK] = data
+
+    superblock, index = raw[:BLOCK], raw[BLOCK:2*BLOCK]
+    incompat = struct.unpack_from("<Q", superblock, 56)[0]
+    struct.pack_into("<Q", superblock, 56, incompat | 12)
+    seal(0, superblock)
+    leaves, count = struct.unpack_from("<II", index, 16)
+    struct.pack_into("<I", index, 28, 2)
+    struct.pack_into("<Q", index, 352, count+2)
+    index[360:376] = ids["/"]
+    seal(1, index)
+
+    for i in range(leaves):
+        addr = 2+i
+        leaf = raw[addr*BLOCK:(addr+1)*BLOCK]
+        for j in range(struct.unpack_from("<I", leaf, 20)[0]):
+            off = 32+192*j
+            path = bytes(leaf[off:off+72]).rstrip(b"\0").decode("ascii")
+            parent = path.rsplit("/", 1)[0] or "/"
+            locators[path], ids[path] = len(locators)+1, secrets.token_bytes(16)
+            struct.pack_into("<QQ16s", leaf, off+92, locators[path], locators[parent], ids[path])
+        seal(addr, leaf)
+
+    disk = root / (name + ".raw")
+    disk.write_bytes(raw)
+    with disk.open("rb") as f:
+        parsed = evaluate(f)
+    require(parsed["selected"] == 1 and parsed["banks"][0]["namespace_mode"] == 2,
+            "inspector rejected an independently built random-ID image")
+    expected = ids["/work/weights.bin"].hex()
+    nsid = 7 if logical == 4096 else 1
+    for trial in (0, 1):
+        log = launch(args, code, variables, root / f"{name}-{trial}", disk, "Haswell", name,
+                     selector="efs-reopen", terminal=TERMINAL, prefix="efs",
+                     transport="nvme", nsid=nsid, logical=logical)
+        require(f"EIDOLON_FS_NVME ns={nsid:08x} sector={logical:04x}".encode() in log, "wrong media")
+        require(f"EIDOLON_FS_RANDOM_ID {expected}".encode() in log and
+                b"EIDOLON_FS_VERIFIED gen=0001" in log, f"{name}: {log[-2200:]!r}")
+    require(disk.read_bytes() == raw, "random-ID cold reopen changed the disk")
+    print(f"random namespace {logical}: portable wire, stable native identity and cold file data PASS", flush=True)
+
+
 def check_formatter(root):
     source = root / "weights.gguf"
     source.write_bytes(b"model-bytes")
@@ -224,6 +276,8 @@ def main():
         jobs = [pool.submit(scenario, args, code, variables, Path(tmp), case, logical)
                 for case, logical in [("commit", 512), ("commit", 4096), ("cut", 512), ("discard", 4096)]]
         jobs += [pool.submit(worker, args, code, variables, Path(tmp), cut) for cut in (False, True)]
+        jobs += [pool.submit(random_namespace_reopen, args, code, variables, Path(tmp), logical)
+                 for logical in (512, 4096)]
         for job in jobs:
             job.result()
 
