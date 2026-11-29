@@ -14,17 +14,25 @@ published format and names unchanged.
   cached projections used for bounded enumeration and serialization. Lookup
   resolves one parent/name pair at a time; data writes, dirty pages, and
   streaming target the object rather than a spelling of its name.
-- `efs_identity` exposes IDs only from namespace-enabled views. IDs are
-  monotonically allocated, **volume-local 64-bit numbers**, with root ID 1
-  and zero reserved as absent. Published IDs are not reused in the forward
-  history of a volume; restoring an older image also restores its counter.
-  Recovery from a potentially newer damaged namespace publication leaves
-  the surviving generation readable, but disables writes rather than
-  allocating from its older counter. A verifiably older superblock whose
-  bank was reused by an unpublished prepare does not require quarantine.
-  An ID in an unpublished draft is provisional and can be reused after
-  abort. These are not the design's final random 128-bit IDs, and are not
-  interchangeable with them or an authority to access an object.
+- `efs_identity` returns the committed 128-bit random identity of the
+  root directory or a bound object, independent of its name, extents, or
+  volume-local locator. It also accepts a retained generation. IDs from a
+  draft are provisional; legacy and former sequential views intentionally
+  return `EFS_UNSUPPORTED` rather than an externally ambiguous ID.
+- A trusted adapter binds an entropy provider with `efs_set_entropy` after
+  mounting. It must fill the requested 16 bytes using a CSPRNG whose state
+  does not rewind with the volume or machine snapshot. There is no clock,
+  counter, weak PRNG or cached fallback. Activation and allocating a new object
+  in random-ID mode refuse if entropy is missing or fails; zero or a
+  collision with an object in a retained view is retried at most eight times.
+  Renames, links, content edits and reads do not allocate identities. The
+  bounded prototype cannot detect a collision with forgotten history;
+  independence from rollback depends on fresh entropy.
+- The volume still uses sequential 64-bit locators internally to join
+  bindings and objects; never put locators in broker grants or receipts.
+  The older recovery quarantine stays in force when an alternate bank
+  could witness a newer publication. A verifiably older superblock whose
+  bank was reused by an unpublished prepare does not trigger quarantine.
 - `efs_rename` preserves identity and can move directory subtrees. It
   does not overwrite an existing destination or move a directory into itself.
   `efs_link` introduces another name only for a file in the **same directory**.
@@ -43,18 +51,25 @@ published format and names unchanged.
 
 ## Format and compatibility
 
-Legacy roots still decode to temporary internal IDs but retain the exact
-prior wire layout on ordinary commits. The namespace feature uses v2
-incompatible feature mask `0x4`, root header offset 28 marker 1,
-and a little-endian 64-bit allocation watermark at offset 352. The existing
-sorted leaf projection retains the full path and stores a target ID at
-entry offset 92 and parent ID at 100. Only an object's first path in sort
-order encodes its metadata and runs; later paths carry IDs with zero
-metadata. Object and binding records are therefore separate in RAM, while
-the v2 disk translation deliberately keeps the same slot size and geometry.
-Archives carry their own root marker. New readers validate both modes; old
-readers and inspectors refuse activated media rather than silently reducing
-it to path-only semantics.
+Unactivated roots keep the exact prior wire layout on ordinary commits.
+The former sequential namespace is still readable and keeps its wire layout
+until explicitly upgraded. `efs_namespace_enable` enables random IDs from
+either prior mode, allocating one for every canonical object and the root in
+the same draft. A failed conversion leaves the draft unchanged; older pins
+and retained roots keep their original format and content, with no conversion
+of old sequential references.
+
+V2 incompatible bits `0x4 | 0x8` require root header offset 28 marker 2.
+The root's random ID occupies bytes 360–375. Bytes 352–359 retain the
+internal locator watermark. The existing leaf projection keeps target and
+parent locators at offsets 92 and 100; its first row for each object stores
+the raw 16-byte ID at offset 108. Alias rows must keep those bytes and the
+metadata zero. The root and every canonical object must have distinct,
+nonzero IDs; adjacent complete random-mode banks must agree on the identity
+of surviving objects. Archive roots carry their own marker. Geometry,
+extent capacity, and guest/broker wire protocols are unchanged. Readers
+without support for bit `0x8` refuse switched media, not fall back silently
+to the older bank.
 
 ## Verification
 
@@ -62,8 +77,13 @@ it to path-only semantics.
 plus the existing host and Q35 tests. The new focused fixture covers
 unpublished conversion, writes and streams through aliases, rename including
 a directory move, scope confinement, committed remount, last-binding
-removal, no ID reuse in published history, and old/new pins and exports.
+removal, a full-image rollback with the locator reused but the ID changed,
+atomic refusal when entropy is absent or fails, bounded zero/collision
+retries, sequential format upgrade, and old/new pins and exports.
 An independent capacity check verifies 84 bindings across all four metadata
 leaves and rejects a duplicate metadata row for a shared object. Existing
-512-byte and 4096-byte Q35 runs exercise prior disk formats and native APIs,
-not worker-side namespace activation.
+512-byte and 4096-byte Q35 runs exercise prior disk formats and twice cold
+mount an independently built random-ID image to check its exact identity and
+contents. They do not exercise native allocation. The host test uses the Linux CSPRNG;
+no production native entropy adapter, broker grants, or guest activation
+command is wired by this milestone.

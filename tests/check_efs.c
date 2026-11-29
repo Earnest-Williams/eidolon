@@ -8,6 +8,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/random.h>
 
 enum { N=680 };
 static uint8_t persist[N][EFS_BLOCK], volatile_disk[N][EFS_BLOCK], golden[N][EFS_BLOCK];
@@ -38,10 +39,24 @@ static int flush(void *ctx) {
     return operation!=fail_at;
 }
 static efs_device dev={0,N,rd,wr,flush};
+/* Host fixture uses the kernel CSPRNG, not the volume or fuzz-test PRNG. */
+static int host_entropy(void *ctx,uint8_t id[16]) {
+    (void)ctx;
+    for(size_t n=0;n<16;) {
+        ssize_t got=getrandom(id+n,16-n,0);
+        if(got<0 && errno==EINTR) continue;
+        if(got<=0) return 0;
+        n+=(size_t)got;
+    }
+    return 1;
+}
+static int oid_eq(efs_oid a,efs_oid b) { return !memcmp(a.bytes,b.bytes,sizeof(a.bytes)); }
+
 static void restart(void) {
     memcpy(volatile_disk,persist,sizeof(persist));
     operation=fail_at=style=0;
     assert(efs_mount(&f,dev)==EFS_OK);
+    efs_set_entropy(&f,host_entropy,0);
     operation=0; /* mount fence is not a commit operation */
 }
 static void format(void) {
@@ -344,7 +359,8 @@ static int stop_before_namespace_publish(void *ctx) {
     (void)ctx; return 0;
 }
 static void namespace_bindings(const char *witness) {
-    uint64_t dir, file, other, now, lease;
+    efs_oid dir, file, other, now;
+    uint64_t lease;
     efs_info info;
     efs_pin legacy, archived;
     size_t n;
@@ -369,7 +385,7 @@ static void namespace_bindings(const char *witness) {
     assert(!efs_lease_open(&f,"/work/data",&lease,&info) && info.size==8);
     assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
            !efs_identity(&f,1,0,"/work",&dir) && !efs_identity(&f,1,0,"/work/data",&file) &&
-           !efs_identity(&f,1,0,"/outside",&other) && dir!=file && file!=other);
+           !efs_identity(&f,1,0,"/outside",&other) && !oid_eq(dir,file) && !oid_eq(file,other));
     assert(efs_link(&f,"/work/data","/outside/escape")==EFS_DENIED);
     assert(efs_link(&f,"/work","/again")==EFS_KIND);
     assert(!efs_link(&f,"/work/data","/work/alias") &&
@@ -378,17 +394,17 @@ static void namespace_bindings(const char *witness) {
     assert(efs_rename(&f,"/work","/work/sub")==EFS_PATH_ERROR);
     assert(efs_rename(&f,"/work","/outside")==EFS_EXISTS);
     assert(!efs_rename(&f,"/work/data","/work/renamed") && !efs_rename(&f,"/work","/moved"));
-    assert(!efs_identity(&f,1,0,"/moved",&now) && now==dir);
-    assert(!efs_identity(&f,1,0,"/moved/alias",&now) && now==file);
-    assert(!efs_identity(&f,1,0,"/moved/renamed",&now) && now==file);
+    assert(!efs_identity(&f,1,0,"/moved",&now) && oid_eq(now,dir));
+    assert(!efs_identity(&f,1,0,"/moved/alias",&now) && oid_eq(now,file));
+    assert(!efs_identity(&f,1,0,"/moved/renamed",&now) && oid_eq(now,file));
     assert(!efs_read(&f,1,"/moved/renamed",0,scratch,8,&n) && n==8 && !memcmp(scratch,"updated!",8));
     assert(!efs_read(&f,0,"/work/data",0,scratch,8,&n) && n==8 && !memcmp(scratch,"original",8));
     assert(!efs_commit(&f,0,0) && efs_generation(&f)==3);
     assert(!efs_lease_read(&f,lease,0,scratch,8,&n) && n==8 && !memcmp(scratch,"original",8));
     assert(!efs_lease_close(&f,lease));
     restart();
-    assert(!efs_identity(&f,0,0,"/moved/alias",&now) && now==file);
-    assert(!efs_identity(&f,0,0,"/moved/renamed",&now) && now==file);
+    assert(!efs_identity(&f,0,0,"/moved/alias",&now) && oid_eq(now,file));
+    assert(!efs_identity(&f,0,0,"/moved/renamed",&now) && oid_eq(now,file));
     assert(efs_identity(&f,0,legacy.gen,"/work/data",&now)==EFS_UNSUPPORTED);
     assert(!efs_read_pin(&f,&legacy,"/work/data",0,scratch,8,&n) &&
            n==8 && !memcmp(scratch,"original",8));
@@ -405,14 +421,14 @@ static void namespace_bindings(const char *witness) {
     assert(!efs_begin(&f,"/moved") && !efs_unlink(&f,"/moved/alias"));
     assert(!efs_read(&f,1,"/moved/renamed",0,scratch,8,&n) && n==7 && !memcmp(scratch,"stream!",7));
     assert(!efs_unlink(&f,"/moved/renamed") && !efs_create(&f,"/moved/alias",EFS_FILE) &&
-           !efs_identity(&f,1,0,"/moved/alias",&now) && now>file);
+           !efs_identity(&f,1,0,"/moved/alias",&now) && !oid_eq(now,file));
     assert(!efs_commit(&f,0,0));
     restart();
-    uint64_t fresh=0;
-    assert(!efs_identity(&f,0,0,"/moved/alias",&fresh) && fresh==now);
+    efs_oid fresh;
+    assert(!efs_identity(&f,0,0,"/moved/alias",&fresh) && oid_eq(fresh,now));
     assert(!efs_read_pin(&f,&archived,"/moved/alias",0,scratch,8,&n) &&
            n==8 && !memcmp(scratch,"updated!",8));
-    assert(!efs_identity(&f,0,archived.gen,"/moved/renamed",&now) && now==file);
+    assert(!efs_identity(&f,0,archived.gen,"/moved/renamed",&now) && oid_eq(now,file));
     if(witness) {
         FILE *out=fopen(witness,"wb");
         assert(out && fwrite(persist,EFS_BLOCK,N,out)==N && !fclose(out));
@@ -437,7 +453,7 @@ static void namespace_aliased_operands(void) {
     /* Insertion moves the record that owns the passed pathname. */
     assert(!efs_link(&f,"/work/model",draft_path("/zz/work/alias")+3));
     assert(!efs_create(&f,draft_path("/zz/new-root")+3,EFS_DIR));
-    uint64_t original, alias, dir;
+    efs_oid original, alias, dir;
     assert(!efs_identity(&f,1,0,"/work/model",&original));
     /* Both operands point into records, and this move rewrites descendants. */
     assert(!efs_identity(&f,1,0,"/zz/work",&dir));
@@ -448,9 +464,9 @@ static void namespace_aliased_operands(void) {
     restart();
     efs_info info;
     assert(efs_generation(&f)==2);
-    assert(!efs_identity(&f,0,0,"/work",&alias) && alias==dir);
+    assert(!efs_identity(&f,0,0,"/work",&alias) && oid_eq(alias,dir));
     assert(!efs_stat(&f,0,0,"/work/alias",&info) && info.size==0);
-    assert(!efs_identity(&f,0,0,"/moved/alias",&alias) && alias==original);
+    assert(!efs_identity(&f,0,0,"/moved/alias",&alias) && oid_eq(alias,original));
     assert(!efs_stat(&f,0,0,"/moved/model",&info) && info.size==5);
     puts("EFS namespace operands: overlay-backed insertions and subtree renames survive remount PASS");
 }
@@ -467,10 +483,10 @@ static void namespace_recovery(void) {
     memcpy(persist,golden,sizeof(persist));
     restart();
     assert(efs_generation(&f)==3 && f.dev.write);
-    uint64_t survivor, lost;
+    efs_oid survivor, lost;
     assert(!efs_identity(&f,0,0,"/activation",&survivor));
     assert(!efs_begin(&f,"/") && !efs_create(&f,"/lost",EFS_FILE) &&
-           !efs_identity(&f,1,0,"/lost",&lost) && lost>survivor && !efs_commit(&f,0,0));
+           !efs_identity(&f,1,0,"/lost",&lost) && !oid_eq(lost,survivor) && !efs_commit(&f,0,0));
     /* The new bank's valid superblock still witnesses publication, but its
        lost tree can no longer provide a trustworthy allocation watermark. */
     memcpy(golden,persist,sizeof(golden));
@@ -496,7 +512,7 @@ static void namespace_recovery(void) {
    projected path would exceed the bound, nothing may change. */
 static void namespace_rename_bounds(void) {
     char longest[EFS_PATH];
-    uint64_t dir, deep, sibling, now;
+    efs_oid dir, deep, sibling, now;
     efs_info info;
     size_t n;
     memcpy(longest,"/a/",3);
@@ -511,9 +527,9 @@ static void namespace_rename_bounds(void) {
            !efs_identity(&f,1,0,"/a/short",&sibling));
     /* One byte longer pushes only the deepest descendant past the bound. */
     assert(efs_rename(&f,"/a","/ab")==EFS_PATH_ERROR);
-    assert(!efs_identity(&f,1,0,"/a",&now) && now==dir);
-    assert(!efs_identity(&f,1,0,longest,&now) && now==deep);
-    assert(!efs_identity(&f,1,0,"/a/short",&now) && now==sibling);
+    assert(!efs_identity(&f,1,0,"/a",&now) && oid_eq(now,dir));
+    assert(!efs_identity(&f,1,0,longest,&now) && oid_eq(now,deep));
+    assert(!efs_identity(&f,1,0,"/a/short",&now) && oid_eq(now,sibling));
     assert(efs_stat(&f,1,0,"/ab",&info)==EFS_MISSING &&
            efs_stat(&f,1,0,"/ab/short",&info)==EFS_MISSING);
     /* The same length still fits, so the bound is not over-strict. */
@@ -521,12 +537,12 @@ static void namespace_rename_bounds(void) {
     memcpy(moved,longest,EFS_PATH);
     moved[1]='b';
     assert(!efs_rename(&f,"/a","/b"));
-    assert(!efs_identity(&f,1,0,"/b",&now) && now==dir);
-    assert(!efs_identity(&f,1,0,moved,&now) && now==deep);
+    assert(!efs_identity(&f,1,0,"/b",&now) && oid_eq(now,dir));
+    assert(!efs_identity(&f,1,0,moved,&now) && oid_eq(now,deep));
     assert(!efs_commit(&f,0,0));
     restart();
-    assert(!efs_identity(&f,0,0,moved,&now) && now==deep);
-    assert(!efs_identity(&f,0,0,"/b/short",&now) && now==sibling);
+    assert(!efs_identity(&f,0,0,moved,&now) && oid_eq(now,deep));
+    assert(!efs_identity(&f,0,0,"/b/short",&now) && oid_eq(now,sibling));
     assert(!efs_read(&f,0,moved,0,scratch,4,&n) && n==4 && !memcmp(scratch,"deep",4));
     assert(efs_stat(&f,0,0,longest,&info)==EFS_MISSING);
     puts("EFS namespace rename bounds: over-long descendant refused atomically, same length moves PASS");
@@ -544,14 +560,14 @@ static void namespace_capacity(void) {
     assert(efs_link(&f,"/work/name00","/work/overflow")==EFS_LIMIT);
     assert(!efs_commit(&f,0,0));
     restart();
-    uint64_t id;
+    efs_oid id;
     assert(!efs_identity(&f,0,0,"/work/name00",&id) && f.roots[f.active].n==EFS_ENTRIES &&
            f.roots[f.active].nobj==2 && f.roots[f.active].nrun==1);
     for(unsigned i=0;i<EFS_ENTRIES-1;i++) {
         char path[32];
-        uint64_t actual;
+        efs_oid actual;
         assert(snprintf(path,sizeof(path),"/work/name%02u",i)>0);
-        assert(!efs_identity(&f,0,0,path,&actual) && actual==id);
+        assert(!efs_identity(&f,0,0,path,&actual) && oid_eq(actual,id));
     }
     /* A later binding may not introduce a second canonical record. */
     const unsigned leaf=2+EFS_BANK+1;
@@ -559,6 +575,111 @@ static void namespace_capacity(void) {
     assert(!efs_mount(&f,dev) && efs_generation(&f)==1);
     puts("EFS namespace bounds: 84 bindings, shared runs across leaves, duplicate object metadata rejected PASS");
 }
+typedef struct { efs_oid id; unsigned calls, fail_after; } entropy_script;
+static int scripted_entropy(void *ctx,uint8_t id[16]) {
+    entropy_script *script=ctx;
+    if(++script->calls>script->fail_after) return 0;
+    memcpy(id,script->id.bytes,16);
+    return 1;
+}
+static void namespace_random_ids(void) {
+    efs_oid root, original, abandoned, fresh, check;
+    efs_info info;
+    format();
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/keep",EFS_DIR));
+    efs_set_entropy(&f,0,0);
+    assert(efs_namespace_enable(&f)==EFS_UNSUPPORTED);
+    entropy_script script={.id={{0x11}},.fail_after=1};
+    efs_set_entropy(&f,scripted_entropy,&script);
+    assert(efs_namespace_enable(&f)==EFS_IO && script.calls==2);
+    assert(efs_identity(&f,1,0,"/keep",&original)==EFS_UNSUPPORTED &&
+           !efs_stat(&f,1,0,"/keep",&info) && info.kind==EFS_DIR && !operation);
+    efs_set_entropy(&f,host_entropy,0);
+    assert(!efs_namespace_enable(&f) && !efs_identity(&f,1,0,"/",&root) &&
+           !efs_identity(&f,1,0,"/keep",&original) && !oid_eq(root,original));
+    assert(!efs_commit(&f,0,0));
+    memcpy(golden,persist,sizeof(golden));
+    restart();
+
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/keep/object",EFS_FILE));
+    const uint64_t locator=f.overlay.next_object-1;
+    assert(!efs_identity(&f,1,0,"/keep/object",&abandoned) && !efs_commit(&f,0,0));
+    /* Restore both banks and all data, not merely fall back within one mount. */
+    memcpy(persist,golden,sizeof(persist));
+    restart();
+    assert(efs_generation(&f)==2 && !efs_begin(&f,"/"));
+    assert(!efs_identity(&f,1,0,"/",&check) && oid_eq(check,root));
+    assert(!efs_identity(&f,1,0,"/keep",&check) && oid_eq(check,original));
+    assert(efs_stat(&f,1,0,"/keep/object",&info)==EFS_MISSING);
+    assert(f.overlay.next_object==locator);
+
+    efs_set_entropy(&f,0,0);
+    assert(efs_create(&f,"/keep/object",EFS_FILE)==EFS_UNSUPPORTED);
+    script=(entropy_script){.id=root,.fail_after=100};
+    efs_set_entropy(&f,scripted_entropy,&script);
+    assert(efs_create(&f,"/keep/object",EFS_FILE)==EFS_IO && script.calls==8);
+    script=(entropy_script){.fail_after=100};
+    assert(efs_create(&f,"/keep/object",EFS_FILE)==EFS_IO && script.calls==8);
+    assert(f.overlay.next_object==locator && !operation && !f.touched &&
+           efs_stat(&f,1,0,"/keep/object",&info)==EFS_MISSING);
+    efs_set_entropy(&f,host_entropy,0);
+    assert(!efs_create(&f,"/keep/object",EFS_FILE) && f.overlay.next_object==locator+1 &&
+           !efs_identity(&f,1,0,"/keep/object",&fresh) && !oid_eq(fresh,abandoned) &&
+           !efs_commit(&f,0,0));
+    restart();
+    assert(!efs_identity(&f,0,0,"/keep/object",&check) && oid_eq(check,fresh));
+    assert(!efs_identity(&f,0,0,"/",&check) && oid_eq(check,root));
+
+    /* The alternate bank still holds fresh even after deletion in the draft. */
+    assert(!efs_begin(&f,"/") && !efs_unlink(&f,"/keep/object"));
+    script=(entropy_script){.id=fresh,.fail_after=100};
+    efs_set_entropy(&f,scripted_entropy,&script);
+    assert(efs_create(&f,"/replacement",EFS_FILE)==EFS_IO && script.calls==8);
+    efs_discard(&f);
+
+    /* CRC-valid corruption: a canonical row may neither share an ID with
+       another object nor introduce zero. The older bank stays readable. */
+    const unsigned leaf=2;
+    uint8_t *rows=volatile_disk[leaf]+32;
+    memcpy(rows+192+108,rows+108,16);
+    seal(volatile_disk[leaf]);
+    assert(!efs_mount(&f,dev) && efs_generation(&f)==2 && !f.dev.write);
+    restart();
+    memset(rows+192+108,0,16);
+    seal(volatile_disk[leaf]);
+    assert(!efs_mount(&f,dev) && efs_generation(&f)==2 && !f.dev.write);
+    puts("EFS random IDs: snapshot restore, atomic entropy refusal, retained collision and corrupt ID rejection PASS");
+}
+
+static void namespace_sequential_upgrade(void) {
+    efs_oid old, file, check;
+    efs_info info;
+    format();
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/data",EFS_FILE) && !efs_write(&f,"/data",0,"legacy",6) &&
+           !efs_link(&f,"/data","/same") && !efs_commit(&f,0,0));
+    /* Materialize the precise former wire mode, including its alias row. */
+    uint8_t *super=persist[N-1], *index=persist[1+EFS_BANK];
+    uint8_t *leaf=persist[2+EFS_BANK];
+    put(super+56,8,EFS_FEATURE_NAMESPACE);
+    put(index+28,4,EFS_NS_SEQUENTIAL);
+    memset(index+360,0,16);
+    memset(leaf+32+108,0,16);
+    seal(super); seal(index); seal(leaf);
+    restart();
+    assert(efs_generation(&f)==2 && efs_identity(&f,0,0,"/data",&old)==EFS_UNSUPPORTED &&
+           !efs_stat(&f,0,0,"/same",&info) && info.size==6);
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_identity(&f,1,0,"/data",&file) && !efs_identity(&f,1,0,"/same",&check) &&
+           oid_eq(file,check) && !efs_commit(&f,0,0));
+    restart();
+    size_t n;
+    assert(efs_generation(&f)==3 && efs_identity(&f,0,2,"/same",&old)==EFS_UNSUPPORTED &&
+           !efs_identity(&f,0,0,"/same",&check) && oid_eq(check,file) &&
+           !efs_read_version(&f,2,"/same",0,scratch,6,&n) && n==6 && !memcmp(scratch,"legacy",6));
+    puts("EFS random IDs: former sequential namespace upgrades explicitly, retaining old aliases and bytes PASS");
+}
+
 int main(int argc,char **argv) {
     assert(argc<=2);
     assert(efs_crc("123456789",9)==0xe3069283u);
@@ -602,6 +723,7 @@ int main(int argc,char **argv) {
     fragmentation(); replacements(); compatibility(); reader_lease();
     namespace_recovery(); namespace_aliased_operands();
     namespace_capacity(); namespace_rename_bounds();
+    namespace_random_ids(); namespace_sequential_upgrade();
     namespace_bindings(argc==2?argv[1]:0);
     printf("EFS resources: mount=%zu bytes; dirty descriptors=%zu, page arena=%zu bytes\n",
            sizeof(f),sizeof(f.dirty),sizeof(f.pages));

@@ -46,7 +46,7 @@ def reader(f, blocks):
     return read, record
 
 
-def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None, identity_feature=None):
+def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None, namespace_mode=None):
     def page(i, kind):
         raw = record(i, kind)
         if hashes is not None:
@@ -54,16 +54,19 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
         return raw
     b = page(base, f"EFSROOT{v}".encode())
     g, leaves, names, run_count, marker = unpack("QIIII", b, 8)
-    identity = marker == 1 and v == 2
+    identity = marker in (1, 2) and v == 2
+    random_ids = marker == 2 and v == 2
+    root_oid = b[360:376] if random_ids else b""
     next_object = unpack("Q", b, 352)[0] if identity else 0
-    zero_tail = (not any(b[32 + leaves*80:352]) and not any(b[360:4092])
+    zero_tail = (not any(b[32 + leaves*80:352]) and not any(b[376 if random_ids else 360:4092])
                  if identity else not any(b[32 + leaves*80:4092]))
     need(g == generation and 0 <= names <= 84 and leaves == (names + 20) // 21 and
-         marker in ((0, 1) if v == 2 else (0,)) and
-         (identity_feature is None or identity_feature == identity) and
-         (not identity or next_object >= 2) and
+         marker in ((0, 1, 2) if v == 2 else (0,)) and
+         (namespace_mode is None or namespace_mode == marker) and
+         (not identity or next_object >= 2) and (not random_ids or any(root_oid)) and
          run_count <= (0 if v == 1 else 2048) and zero_tail,
          f"invalid index at block {base}")
+    oids = {root_oid}
     shared = []
     for i in range(0, run_count, 253):
         block_number = base + 5 + i // 253
@@ -93,13 +96,13 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
                  f"missing directory parent for {name}")
             if identity:
                 obj, parent_id = unpack("QQ", row, 92)
-                expected = items[parent]["object_id"] if parent else 1
-                need(2 <= obj < next_object and parent_id == expected and not any(row[108:]),
+                expected = items[parent]["object_locator"] if parent else 1
+                need(2 <= obj < next_object and parent_id == expected and not any(row[124 if random_ids else 108:]),
                      f"invalid object or parent for {name}")
                 if obj in objects:
                     first_row = objects[obj]
-                    need(first_row["kind"] == "file" and first_row["parent_id"] == parent_id and
-                         not any(row[72:92]), f"invalid alias for {name}")
+                    need(first_row["kind"] == "file" and first_row["parent_locator"] == parent_id and
+                         not any(row[72:92]) and (not random_ids or not any(row[108:124])), f"invalid alias for {name}")
                     items[name] = dict(first_row)
                     continue
             need(size <= 0xffffffff*BLOCK and (kind == 1 or (kind == 2 and not n and not size)),
@@ -129,14 +132,22 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
             items[name] = {"size": size, "kind": "file" if kind == 1 else "directory",
                            "extent_count": n, "extents": runs, "sparse_blocks": hole}
             if identity:
-                items[name].update(object_id=obj, parent_id=parent_id)
+                items[name].update(object_locator=obj, parent_locator=parent_id)
+                if random_ids:
+                    oid = row[108:124]
+                    need(any(oid) and oid not in oids, f"zero or duplicate object ID for {name}")
+                    oids.add(oid)
+                    parent_oid = items[parent]["object_id"] if parent else root_oid.hex()
+                    items[name].update(object_id=oid.hex(), parent_id=parent_oid)
                 objects[obj] = items[name]
     need(cursor == run_count, "unowned extent records")
     allocated.sort()
     need(all(a[1] <= b[0] for a, b in zip(allocated, allocated[1:])), "overlapping physical extents")
     report = dict(valid=True, files=items, allocated=allocated)
     if identity:
-        report.update(namespace=True, next_object_id=next_object)
+        report.update(namespace=True, namespace_mode=marker, next_object_locator=next_object)
+        if random_ids:
+            report["root_object_id"] = root_oid.hex()
     return report
 
 
@@ -167,7 +178,7 @@ def inspect_bank(f, blocks, slot):
             report.update(uuid=str(uuid.UUID(bytes=idb)), compatible=comp, read_only=bool(ro))
             report["pins_feature"] = bool(inc & 1)
             report["recycle_pins"] = bool(inc & 2)
-            if inc not in (0, 1, 3, 4, 5, 7):
+            if inc not in (0, 1, 3, 4, 5, 7, 12, 13, 15):
                 report["unsupported"] = True
                 raise Invalid(f"unsupported incompatible feature mask 0x{inc:x}")
         else:
@@ -175,7 +186,7 @@ def inspect_bank(f, blocks, slot):
         end_data = blocks-1-(PIN_SPAN if report.get("pins_feature") else 0)
         need(end_data > first+1, "pin reservation leaves insufficient data space")
         report.update(inspect_tree(read, record, v, generation, base, first, end_data,
-                                   identity_feature=v == 2 and bool(inc & 4)))
+                                   namespace_mode=(2 if inc & 8 else int(bool(inc & 4))) if v == 2 else 0))
     except (Invalid, UnicodeError, ValueError) as exc:
         report["reason"] = str(exc)
     return report
@@ -237,6 +248,26 @@ def inspect_pins(f, blocks, identity, recycle):
     return rows
 
 
+def namespace_sequence(old, new):
+    """Check format direction and the identity of retained objects."""
+    prev, cur = old.get("namespace_mode", 0), new.get("namespace_mode", 0)
+    if cur < prev or new.get("next_object_locator", 0) < old.get("next_object_locator", 0):
+        return False
+    if prev != 2:
+        return True
+    if new["root_object_id"] != old["root_object_id"]:
+        return False
+    ids = {entry["object_locator"]: entry["object_id"] for entry in old["files"].values()}
+    retained = set(ids.values())
+    for entry in new["files"].values():
+        locator, oid = entry["object_locator"], entry["object_id"]
+        if locator in ids:
+            if ids[locator] != oid:
+                return False
+        elif locator < old["next_object_locator"] or oid in retained:
+            return False
+    return True
+
 def evaluate(f, expected=None):
     st = os.fstat(f.fileno())
     need(stat.S_ISREG(st.st_mode) and not st.st_size % BLOCK and st.st_size >= 13*BLOCK,
@@ -254,8 +285,7 @@ def evaluate(f, expected=None):
                                       newest["format"] != success[0]["format"] or
                                       newest.get("pins_feature") != success[0].get("pins_feature") or
                                       newest.get("recycle_pins") != success[0].get("recycle_pins") or
-                                      (success[0].get("namespace") and
-                                       newest.get("next_object_id", 0) < success[0]["next_object_id"]) or
+                                      not namespace_sequence(success[0], newest) or
                                       newest["generation"] != success[0]["generation"]+1):
             reason = "valid banks disagree on identity or generation sequence"
         elif expected and newest.get("uuid") != expected:

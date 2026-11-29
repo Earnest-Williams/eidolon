@@ -8,7 +8,13 @@ enum { EFS_BLOCK=4096, EFS_PATH=72, EFS_EXTENTS=2048, EFS_LEAVES=4,
        EFS_RAM_PAGES=64, EFS_EXTENTS_PER_PAGE=253, EFS_EXTENT_PAGES=9,
        EFS_BANK=1+EFS_LEAVES+EFS_EXTENT_PAGES, EFS_FIRST_DATA=1+2*EFS_BANK };
 enum { EFS_PIN_COUNT=4, EFS_PIN_STRIDE=EFS_BANK+2,
-       EFS_PIN_SPAN=EFS_PIN_COUNT*EFS_PIN_STRIDE, EFS_FEATURE_PINS=1, EFS_FEATURE_RECYCLE=2, EFS_FEATURE_NAMESPACE=4 };
+       EFS_PIN_SPAN=EFS_PIN_COUNT*EFS_PIN_STRIDE, EFS_FEATURE_PINS=1, EFS_FEATURE_RECYCLE=2, EFS_FEATURE_NAMESPACE=4,
+       EFS_FEATURE_RANDOM_IDS=8 };
+enum { EFS_NS_NONE, EFS_NS_SEQUENTIAL, EFS_NS_RANDOM128 };
+typedef struct { uint8_t bytes[16]; } efs_oid;
+/* Fill all 16 bytes from a trusted, snapshot-independent entropy source.
+ * Return nonzero on success; do not call back into the filesystem. */
+typedef int (*efs_entropy)(void *, uint8_t [16]);
 typedef struct { uint8_t uuid[16]; uint64_t gen; uint8_t digest[32]; } efs_pin;
 enum { EFS_FILE=1, EFS_DIR=2, EFS_STREAM_MAX=16*1024*1024 };
 enum efs_reason { EFS_DIAG_NONE, EFS_DIAG_ENTRIES, EFS_DIAG_DRAFT, EFS_DIAG_SPACE,
@@ -33,7 +39,8 @@ typedef struct {
 } efs_device;
 typedef struct { uint32_t logical, count; uint64_t physical; } efs_run;
 typedef struct {
-    uint64_t id, size;
+    uint64_t id, size; /* id is a volume-local locator, not an object ID */
+    efs_oid oid;
     uint32_t kind, nr, first;
 } efs_object;
 typedef struct {
@@ -46,7 +53,8 @@ typedef struct {
 typedef struct { char path[EFS_PATH]; uint64_t size; unsigned kind, nr; } efs_entry_info;
 typedef struct { uint64_t gen; unsigned n, nobj, nrun, readonly; uint8_t id[16];
                  uint64_t compat, rocompat, incompat, next_object;
-                 unsigned has_identity;
+                 unsigned namespace_mode;
+                 efs_oid root_oid;
                  efs_binding bindings[EFS_ENTRIES]; efs_object objects[EFS_ENTRIES];
                  efs_run runs[EFS_EXTENTS]; } efs_root;
 typedef struct {
@@ -56,6 +64,8 @@ typedef struct {
 } efs_dirty;
 typedef struct {
     efs_device dev;
+    efs_entropy entropy;
+    void *entropy_ctx;
     unsigned active, ready, editing, touched;
     efs_diag diag;
     struct { unsigned state; uint64_t base,size,written,object; } stream;
@@ -108,10 +118,12 @@ efs_rc efs_stream_begin(efs *,const char *,uint64_t);
 efs_rc efs_stream_push(efs *,const void *,size_t);
 efs_rc efs_stream_finish(efs *);
 int efs_entry(const efs *,unsigned,unsigned,efs_entry_info *);
-/* Trusted resident operations, never part of the worker ABI. Enable on a
-   root-scoped draft; legacy-root objects have no exposed durable ID. */
+/* Trusted resident only. Mount clears the entropy provider; bind it again
+   after remount. Enable/upgrade on a root-scoped draft. Only a committed
+   random-ID root provides durable identities; draft IDs are provisional. */
+void efs_set_entropy(efs *,efs_entropy,void *);
 efs_rc efs_namespace_enable(efs *);
-efs_rc efs_identity(const efs *,unsigned,uint64_t,const char *,uint64_t *);
+efs_rc efs_identity(const efs *,unsigned,uint64_t,const char *,efs_oid *);
 efs_rc efs_rename(efs *,const char *,const char *);
 efs_rc efs_link(efs *,const char *,const char *);
 /* Hook observes the data+metadata durability fence. Returning 0 stops before

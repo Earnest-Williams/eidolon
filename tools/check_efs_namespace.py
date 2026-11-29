@@ -17,15 +17,16 @@ def main():
         assert set(banks) == {4, 5} and set(pins) == {2, 3}
         prior, pinned = banks[4], pins[3]
         assert not pins[2].get("namespace") and "object_id" not in pins[2]["files"]["/work/data"]
-        assert all(b["namespace"] for b in (prior, banks[5], pinned))
+        assert all(b["namespace_mode"] == 2 for b in (prior, banks[5], pinned))
         for tree in (prior, pinned):
             a, b = (tree["files"][f"/moved/{x}"] for x in ("alias", "renamed"))
             assert a == b and a["parent_id"] == tree["files"]["/moved"]["object_id"]
             assert len(tree["allocated"]) == a["extent_count"] == 1
+        assert len({b["root_object_id"] for b in (prior, banks[5], pinned)}) == 1
         identity = pinned["files"]["/moved/alias"]["object_id"]
         latest = banks[5]["files"]["/moved/alias"]
         assert prior["files"]["/moved/alias"]["object_id"] == identity
-        assert latest["object_id"] > identity and latest["size"] == 0
+        assert len(bytes.fromhex(identity)) == 16 and latest["object_id"] != identity and latest["size"] == 0
         for tree, path, expected in (
             (pins[2], "/work/data", b"original"),
             (pinned, "/moved/alias", b"updated!"),
