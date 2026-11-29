@@ -84,6 +84,7 @@ An independent capacity check verifies 84 bindings across all four metadata
 leaves and rejects a duplicate metadata row for a shared object. Existing
 512-byte and 4096-byte Q35 runs exercise prior disk formats and twice cold
 mount an independently built random-ID image to check its exact identity and
-contents. They do not exercise native allocation. The host test uses the Linux CSPRNG;
+contents. They do not exercise native allocation. The host test uses the
+Linux CSPRNG;
 no production native entropy adapter, broker grants, or guest activation
 command is wired by this milestone.

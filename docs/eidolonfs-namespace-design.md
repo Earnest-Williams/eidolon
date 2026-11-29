@@ -324,7 +324,8 @@ prototype bounds, `efs_item` is split into:
 - a binding: parent directory ID, name and object ID.
 
 This gives rename without changing identity, and multiple file bindings,
-before any index work or broker changes. The random 128-bit on-disk format and trusted entropy hook are implemented.
+before any index work or broker changes. The random 128-bit on-disk format
+and trusted entropy hook are implemented.
 Before broker `fs` dispatch moves from paths to capabilities, wire and
 validate an appropriate native entropy source for any path that creates
 objects in the new mode.

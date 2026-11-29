@@ -233,11 +233,12 @@ def random_namespace_reopen(args, code, variables, root, logical):
     require(parsed["selected"] == 1 and parsed["banks"][0]["namespace_mode"] == 2,
             "inspector rejected an independently built random-ID image")
     expected = ids["/work/weights.bin"].hex()
+    nsid = 7 if logical == 4096 else 1
     for trial in (0, 1):
         log = launch(args, code, variables, root / f"{name}-{trial}", disk, "Haswell", name,
                      selector="efs-reopen", terminal=TERMINAL, prefix="efs",
-                     transport="nvme", nsid=1, logical=logical)
-        require(f"EIDOLON_FS_NVME ns=00000001 sector={logical:04x}".encode() in log, "wrong media")
+                     transport="nvme", nsid=nsid, logical=logical)
+        require(f"EIDOLON_FS_NVME ns={nsid:08x} sector={logical:04x}".encode() in log, "wrong media")
         require(f"EIDOLON_FS_RANDOM_ID {expected}".encode() in log and
                 b"EIDOLON_FS_VERIFIED gen=0001" in log, f"{name}: {log[-2200:]!r}")
     require(disk.read_bytes() == raw, "random-ID cold reopen changed the disk")
