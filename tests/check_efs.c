@@ -851,6 +851,50 @@ static void namespace_random_ids(void) {
     puts("EFS random IDs: snapshot restore, atomic entropy refusal, retained collision and corrupt ID rejection PASS");
 }
 
+static void namespace_object_target(void) {
+    efs_target target, invalid;
+    efs_info info;
+    size_t got;
+    char out[8];
+    format();
+    assert(efs_target_file(&f,"/",&target)==EFS_UNSUPPORTED);
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/alpha",EFS_FILE) && !efs_create(&f,"/scoped",EFS_DIR) &&
+           !efs_replace(&f,"/alpha","abcdef",6) &&
+           !efs_commit(&f,0,0));
+    assert(efs_target_file(&f,"/",&target)==EFS_KIND);
+    assert(!efs_target_file(&f,"/alpha",&target));
+    assert(!efs_target_stat(&f,&target,&info) && info.size==6 && info.kind==EFS_FILE);
+    assert(!efs_begin(&f,"/scoped") && efs_target_write(&f,&target,0,"wrong",5)==EFS_DENIED);
+    efs_discard(&f);
+    assert(!efs_begin(&f,"/") && !efs_rename(&f,"/alpha","/beta") &&
+           !efs_link(&f,"/beta","/alias") && !efs_create(&f,"/alpha",EFS_FILE) &&
+           !efs_replace(&f,"/alpha","other",5) && !efs_target_replace(&f,&target,"draft!",6));
+    assert(!efs_target_read(&f,&target,1,out,4,&got) && got==4 && !memcmp(out,"bcde",4));
+    assert(!efs_commit(&f,0,0));
+    restart();
+    assert(!efs_target_read(&f,&target,1,out,4,&got) && got==4 && !memcmp(out,"raft",4));
+    assert(!efs_target_read(&f,&target,6,out,sizeof(out),&got) && !got);
+    assert(!efs_begin(&f,"/") && !efs_target_write(&f,&target,1,"JET",3) && !efs_commit(&f,0,0));
+    assert(!efs_read(&f,0,"/alias",0,out,sizeof(out),&got) && got==6 && !memcmp(out,"dJETt!",6));
+    assert(!efs_read(&f,0,"/alpha",0,out,sizeof(out),&got) && got==5 && !memcmp(out,"other",5));
+    assert(!efs_begin(&f,"/") && !efs_unlink(&f,"/beta") && !efs_commit(&f,0,0));
+    assert(!efs_target_stat(&f,&target,&info) && info.size==6);
+    invalid=target; invalid.volume[0]^=1;
+    assert(efs_target_stat(&f,&invalid,&info)==EFS_STALE && !info.size);
+    assert(!efs_begin(&f,"/") && efs_target_replace(&f,&invalid,"wrong",5)==EFS_STALE);
+    efs_discard(&f);
+    invalid=target; invalid.root.bytes[0]^=1;
+    assert(efs_target_stat(&f,&invalid,&info)==EFS_STALE);
+    invalid=target; invalid.minimum_generation=efs_generation(&f)+1;
+    assert(efs_target_read(&f,&invalid,0,out,sizeof(out),&got)==EFS_STALE && !got);
+    assert(!efs_begin(&f,"/") && !efs_unlink(&f,"/alias") && !efs_commit(&f,0,0));
+    assert(efs_target_read(&f,&target,0,out,sizeof(out),&got)==EFS_STALE && !got);
+    assert(!efs_begin(&f,"/") && efs_target_write(&f,&target,0,"wrong",5)==EFS_STALE);
+    efs_discard(&f);
+    puts("EFS target: path-free reads and writes survive rename, alias and remount; stale after final unlink PASS");
+}
+
 static void namespace_random_read_lease(void) {
     efs_oid root, object, fresh;
     efs_info info;
@@ -1031,7 +1075,18 @@ static void timestamps_namespace(const char *witness) {
     leaf[32+2*192+124]=1; seal(leaf);
     restart();
     assert(efs_generation(&f)==gen-1);
-    puts("EFS timestamps: renames and links keep object times; alias rows carry none; no downgrade PASS");
+    memcpy(persist,golden,sizeof(golden)); restart();
+    efs_set_clock(&f,scripted_clock,&c);
+    /* Object-bound writes (file capabilities) are stamped like path writes. */
+    efs_target target;
+    assert(!efs_target_file(&f,"/d/y",&target));
+    c.now=40;
+    assert(!efs_begin(&f,"/") && !efs_target_write(&f,&target,4,"!",1) && !efs_commit(&f,0,0));
+    assert(!efs_target_stat(&f,&target,&info) && info.timed && info.created==10 && info.modified==40);
+    assert(stat_of("/d/z").modified==40);
+    restart();
+    assert(efs_generation(&f)==5 && stat_of("/d/y").modified==40 && stat_of("/d/y").created==10);
+    puts("EFS timestamps: renames and links keep object times; object-bound writes stamp; alias rows carry none; no downgrade PASS");
 }
 int main(int argc,char **argv) {
     assert(argc<=4);
@@ -1079,6 +1134,7 @@ int main(int argc,char **argv) {
     namespace_accept_legacy_survivor();
     namespace_accept_refuses_sequential();
     namespace_random_ids(); namespace_random_read_lease(); namespace_sequential_upgrade();
+    namespace_object_target();
     namespace_bindings(argc>=2?argv[1]:0);
     timestamps(); timestamps_namespace(argc>=4?argv[3]:0);
     printf("EFS resources: mount=%zu bytes; dirty descriptors=%zu, page arena=%zu bytes\n",

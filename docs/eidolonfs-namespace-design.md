@@ -351,4 +351,5 @@ before any index work or broker changes. The random 128-bit on-disk format
 and trusted entropy hook are implemented, and since
 [M98](native-time-entropy-m98.md) a health-tested native hardware source is
 bound after every mount, so objects can be created in the new mode inside
-Eidolon. Broker `fs` dispatch can now move from paths to capabilities.
+Eidolon. Broker `fs` dispatch has begun moving from paths to capabilities
+with [single-file grants](native-file-capabilities.md).

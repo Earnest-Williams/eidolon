@@ -292,14 +292,20 @@ int fs_op(lua_State* L,unsigned op) {
     ei_request q{};
     ei_reply r{};
     q.op=op;
+    if(op>=EI_CAP_READ && op<=EI_CAP_SEAL) {
+        size_t n=0;
+        const char* handle=luaL_checklstring(L,1,&n);
+        if(n!=sizeof(q.capability)) luaL_error(L,"fs: invalid file capability");
+        std::memcpy(&q.capability,handle,n);
+    }
     if(op==EI_WRITE || op==EI_WRITE_AT || op==EI_READ || op==EI_STAT || op==EI_MKDIR)
         pathname(L,q);
-    if(op==EI_READ || op==EI_WRITE_AT)
+    if(op==EI_READ || op==EI_CAP_READ || op==EI_WRITE_AT || op==EI_CAP_WRITE_AT)
         q.offset=number(L,2,0,uint64_t(UINT32_MAX)*4096);
-    if(op==EI_READ) q.n=unsigned(number(L,3,EI_DATA,EI_DATA));
-    if(op==EI_WRITE || op==EI_WRITE_AT) {
+    if(op==EI_READ || op==EI_CAP_READ) q.n=unsigned(number(L,3,EI_DATA,EI_DATA));
+    if(op==EI_WRITE || op==EI_WRITE_AT || op==EI_CAP_WRITE || op==EI_CAP_WRITE_AT) {
         size_t n=0;
-        const char* data=luaL_checklstring(L,op==EI_WRITE?2:3,&n);
+        const char* data=luaL_checklstring(L,(op==EI_WRITE || op==EI_CAP_WRITE)?2:3,&n);
         if(n>EI_DATA) luaL_error(L,"fs: write limit");
         q.n=unsigned(n);
         std::memcpy(q.bytes,data,n);
@@ -309,11 +315,15 @@ int fs_op(lua_State* L,unsigned op) {
         luaL_error(L,"fs: controller connection lost");
     }
     if(r.rc) luaL_error(L,"fs: request refused (%d)",r.rc);
-    if(op==EI_READ) {
+    if(op==EI_CAP_GRANTED) {
+        lua_pushlstring(L,reinterpret_cast<const char*>(&r.value),sizeof(r.value));
+        return 1;
+    }
+    if(op==EI_READ || op==EI_CAP_READ) {
         lua_pushlstring(L,reinterpret_cast<const char*>(r.bytes),r.n);
         return 1;
     }
-    if(op==EI_STAT) {
+    if(op==EI_STAT || op==EI_CAP_STAT) {
         lua_createtable(L,0,4);
         lua_pushstring(L,r.kind==2?"directory":"file"); lua_setfield(L,-2,"kind");
         lua_pushnumber(L,double(r.value)); lua_setfield(L,-2,"size");
@@ -405,7 +415,11 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
     static const luaL_Reg ops[]={
         {"begin",fs_call<EI_BEGIN>},{"write",fs_call<EI_WRITE>},{"seal",fs_call<EI_SEAL>},
         {"discard",fs_call<EI_DISCARD>},{"generation",fs_call<EI_GENERATION>},{"read",fs_call<EI_READ>},
-        {"write_at",fs_call<EI_WRITE_AT>},{"stat",fs_call<EI_STAT>},{"mkdir",fs_call<EI_MKDIR>},{nullptr,nullptr}
+        {"write_at",fs_call<EI_WRITE_AT>},{"stat",fs_call<EI_STAT>},{"mkdir",fs_call<EI_MKDIR>},
+        {"granted",fs_call<EI_CAP_GRANTED>},{"read_cap",fs_call<EI_CAP_READ>},
+        {"stat_cap",fs_call<EI_CAP_STAT>},{"close_cap",fs_call<EI_CAP_CLOSE>},
+        {"write_cap",fs_call<EI_CAP_WRITE>},{"write_at_cap",fs_call<EI_CAP_WRITE_AT>},
+        {"seal_cap",fs_call<EI_CAP_SEAL>},{nullptr,nullptr}
     };
     if(!health) {
         luaL_register(owner,"fs",ops); lua_pop(owner,1);
@@ -752,7 +766,9 @@ extern "C" [[noreturn]] void en_entry() {
             L=open_shell(owner,state);
         } else if(!length && !std::strcmp(line,":help")) {
             say(":paste PATH | :run PATH | :eval SOURCE | :cancel | :reset | :quit\n"
-                "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n");
+                "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n"
+                "eid-cap: fs.granted, read_cap, stat_cap, close_cap\n"
+                "eid-cap-rw also: fs.write_cap, write_at_cap, seal_cap\n");
         } else if(!length && !std::strncmp(line,":run ",5)) {
             if(!stored(L,line+5)) { say("stored source not run\n"); failed=true; }
         } else if(!length && !std::strncmp(line,":eval ",6)) {

@@ -342,7 +342,7 @@ wave 0.
 
 | Wave | Items | Why this order |
 | --- | --- | --- |
-| 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations; writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
+| 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations ([single-file grants](native-file-capabilities.md) landed); writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
 | 1 | F1 interrupts; F3 lifecycle vocabulary; **timestamps in receipts and logs** (clocks in M98, on-disk timestamps in M99); **logging** (in-memory and persisted); **keyboard** (PS/2); **graphics** phase 1 (framebuffer text console). | Small, independent, and they make every later system debuggable and usable without a serial line. |
 | 2 | **Settings that inherit**; **agent interface** v1 (local); **crash dumps**; F2 execution model (loading from storage, spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
 | 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |

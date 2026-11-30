@@ -68,6 +68,21 @@ static uint64_t owner;
 static es_transaction tx;
 static int sealed;
 #ifdef EIDOLON_NATIVE_BROKER_FS
+/* One boot-local grant for the active native worker.
+ * Zero is invalid. The worker never supplies an identity or a path. */
+static struct {
+    efs_target target;
+    uint64_t session;
+    unsigned restricted, writable;
+} file_grant;
+/* One bounded mutation. Until the worker exits successfully this is private
+   staging; the controller alone may put a sealed draft on disk. */
+static struct {
+    efs_target target;
+    uint64_t offset;
+    unsigned op, n, sealed;
+    uint8_t data[EI_DATA], digest[32];
+} file_draft;
 static uint8_t draft_digest[32];
 enum { NATIVE_FS_COMMIT=0x100 };
 #endif
@@ -790,6 +805,9 @@ static void revoke(void) {
 #ifdef EIDOLON_GUEST_LUAU
     package_source.view=0;
 #endif
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    clear(&file_draft,sizeof(file_draft));
+#endif
     es_disconnect(&svc,owner); tx.value=0; sealed=0;
 }
 static void fault(const char *reason) {
@@ -797,7 +815,11 @@ static void fault(const char *reason) {
     serial_write("EIDOLON_GUEST_REVOKED "); serial_write(reason); serial_write("\n");
 }
 static void done(void) {
-    if(tx.value && sealed) serial_write("EIDOLON_GUEST_DRAFT_READY controller commit or discard\n");
+    if((tx.value && sealed)
+#ifdef EIDOLON_NATIVE_BROKER_FS
+       || file_draft.sealed
+#endif
+    ) serial_write("EIDOLON_GUEST_DRAFT_READY controller commit or discard\n");
     else { revoke(); serial_write("EIDOLON_GUEST_EXIT no sealed draft\n"); }
 }
 #ifdef EIDOLON_GUEST_LUAU
@@ -836,6 +858,7 @@ static void package_slice(unsigned draft,const pkg_ref *ref,unsigned view,const 
 static unsigned broker_cut;
 #ifdef EIDOLON_NATIVE_BROKER_FS
 static unsigned fs_cut, fs_commit_cut, fs_package_cut;
+static unsigned fs_cap_cut;
 #endif
 #endif
 static void native_journal(const ei_request *q,ei_reply *r) {
@@ -876,9 +899,76 @@ static void native_journal(const ei_request *q,ei_reply *r) {
     }
 }
 #endif
+#ifdef EIDOLON_NATIVE_BROKER_FS
+static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
+    a->rc=ES_DENIED;
+    if(!file_grant.session || file_grant.session!=owner || q->n>EI_DATA) return;
+    if(q->op==EI_CAP_GRANTED) {
+        a->rc=ES_OK; a->value=file_grant.session; return;
+    }
+    if(q->capability!=file_grant.session) return;
+    if(q->op==EI_CAP_CLOSE) {
+        file_grant.session=0;
+        clear(&file_draft,sizeof(file_draft));
+        a->rc=ES_OK;
+    } else if(q->op==EI_CAP_STAT) {
+        efs_info info;
+        a->rc=efs_target_stat(&fs,&file_grant.target,&info);
+        if(!a->rc) {
+            a->kind=info.kind; a->value=info.size;
+            /* Same encoding as the path stat reply on a timed volume. */
+            if(info.timed) {
+                for(unsigned i=0;i<8;i++) {
+                    a->bytes[i]=(uint8_t)(info.created>>(8*i));
+                    a->bytes[8+i]=(uint8_t)(info.modified>>(8*i));
+                }
+                a->n=16;
+            }
+        }
+    } else if(q->op==EI_CAP_READ) {
+        size_t got=0;
+        a->rc=efs_target_read(&fs,&file_grant.target,q->offset,a->bytes,q->n,&got);
+        if(!a->rc) a->n=(unsigned)got;
+    } else if(file_grant.writable && !file_draft.sealed) {
+        if(q->op==EI_CAP_SEAL && file_draft.op) {
+            nf_target_digest(file_draft.digest,&file_draft.target,file_draft.op,
+                             file_draft.offset,file_draft.data,file_draft.n);
+            file_draft.sealed=1; a->rc=ES_OK;
+        } else if((q->op==EI_CAP_WRITE || q->op==EI_CAP_WRITE_AT) && !file_draft.op) {
+            const uint64_t limit=(uint64_t)UINT32_MAX*4096;
+            if(q->op==EI_CAP_WRITE_AT && (!q->n || q->offset>=limit || q->n>limit-q->offset)) {
+                a->rc=ES_LIMIT; return;
+            }
+            efs_info info;
+            a->rc=efs_target_stat(&fs,&file_grant.target,&info);
+            if(a->rc) return;
+            if(!nf_target_writable(&fs,&file_grant.target)) { a->rc=ES_DENIED; return; }
+            file_draft.target=file_grant.target;
+            file_draft.offset=q->op==EI_CAP_WRITE_AT?q->offset:0;
+            bytes(file_draft.data,q->bytes,q->n);
+            file_draft.n=q->n; file_draft.op=q->op;
+        }
+    }
+}
+#endif
+static int worker_draft_pending(void) {
+    return tx.value
+#ifdef EIDOLON_NATIVE_BROKER_FS
+        || file_draft.sealed
+#endif
+        ;
+}
 static int worker_inner(const gu_health *health) {
-    if(tx.value) { serial_write("commit or discard the sealed draft first\n"); return 0; }
-    if(!health && (owner==UINT64_MAX || es_grant(&svc,++owner,"/work",0))) { serial_write("worker unavailable\n"); return 0; }
+    if(worker_draft_pending()) { serial_write("commit or discard the sealed draft first\n"); return 0; }
+    if(!health) {
+        if(owner==UINT64_MAX) { serial_write("worker unavailable\n"); return 0; }
+        ++owner;
+#ifdef EIDOLON_NATIVE_BROKER_FS
+        if(file_grant.restricted) file_grant.session=owner;
+        else
+#endif
+        if(es_grant(&svc,owner,"/work",0)) { serial_write("worker unavailable\n"); return 0; }
+    }
     clear(mail,sizeof(mail));
 #ifndef EIDOLON_RT_DEMAND
     clear(user_stack,sizeof(user_stack));
@@ -1082,7 +1172,11 @@ static int worker_inner(const gu_health *health) {
                during dispatch. No user pointer is dereferenced. */
             clear(&reply,sizeof(reply));
 #ifdef EIDOLON_NATIVE_BROKER
-            if(m->q.op>=EI_JOURNAL_AVAILABLE && m->q.op<=EI_JOURNAL_CLOSE) {
+            if(m->q.op>=EI_JOURNAL_AVAILABLE && m->q.op<=EI_JOURNAL_CLOSE
+#ifdef EIDOLON_NATIVE_BROKER_FS
+               && !file_grant.restricted
+#endif
+            ) {
                 if(health) reply.rc=EJ_REFUSED;
                 else native_journal(&m->q,&reply);
                 bytes(&m->a,&reply,sizeof(reply));
@@ -1101,9 +1195,16 @@ static int worker_inner(const gu_health *health) {
 #ifdef EIDOLON_NATIVE_BROKER_FS
             unsigned cut=0;
             const unsigned request=m->q.op;
+            if((file_grant.restricted && (request<EI_CAP_GRANTED || request>EI_CAP_SEAL)) ||
+               (!file_grant.restricted && request>=EI_CAP_GRANTED && request<=EI_CAP_SEAL)) {
+                reply.rc=ES_DENIED;
+                bytes(&m->a,&reply,sizeof(reply));
+                continue;
+            }
             const uint64_t before=efs_generation(&fs);
 #if EIDOLON_NATIVE_BROKER_TEST
             if(request==EI_WRITE && fs_cut) { cut=fs_cut; fs_cut=0; }
+            if(request==EI_CAP_READ && fs_cap_cut) { cut=fs_cap_cut; fs_cap_cut=0; }
             if(request==EI_PACKAGE_READ && fs_package_cut) { cut=fs_package_cut; fs_package_cut=0; }
 #endif
             if(!b_service_fs_begin(request,cut)) {
@@ -1180,6 +1281,10 @@ static int worker_inner(const gu_health *health) {
                 reply.n=(unsigned)got;
             } else if(health) reply.rc=ES_DENIED;
             else
+#endif
+#ifdef EIDOLON_NATIVE_BROKER_FS
+                if(file_grant.restricted) dispatch_file_grant(&m->q,&reply);
+                else
 #endif
                 eid_dispatch(&fs,&svc,owner,"/work",&tx,&sealed,&m->q,&reply);
 #ifdef EIDOLON_NATIVE_BROKER_FS
@@ -1334,7 +1439,7 @@ static void package_retire(char *cmd) {
     int rc=ES_PATH;
     if(*version) {
         *version++=0;
-        if(tx.value) { rc=ES_STATE; why="worker-draft-pending"; }
+        if(worker_draft_pending()) { rc=ES_STATE; why="worker-draft-pending"; }
         else rc=pkg_retire(&fs,cmd,version,&why,&blocker);
     }
     if(rc) {
@@ -1362,7 +1467,7 @@ static void object_command(const char *arg,unsigned op,int cut) {
     unsigned mode=0;
     int rc=EFS_PATH_ERROR;
     const char *event="refused";
-    if(tx.value) rc=EFS_STATE;
+    if(worker_draft_pending()) rc=EFS_STATE;
     else if(op==3) {
         mode=held_object.mode;
         rc=eo_hold_finish(&fs,&held_object,object_plain,sizeof(object_plain));
@@ -1430,7 +1535,7 @@ static void package_command(char *cmd,int cut,int activate,int checked) {
         char *check=version;
         while(*check && *check!=' ') ++check;
         if(checked && *check) *check++=0;
-        if(tx.value) { reason="worker-draft-pending"; rc=ES_STATE; }
+        if(worker_draft_pending()) { reason="worker-draft-pending"; rc=ES_STATE; }
         else {
             efs_prepublished hook=0;
 #if EIDOLON_PKG_TEST
@@ -1483,6 +1588,21 @@ static uint64_t request_id(const char *s) {
     }
     return id;
 }
+static void native_cap_worker(const char *path,unsigned writable) {
+    if(worker_draft_pending()) { serial_write("commit or discard the sealed draft first\n"); return; }
+    if(!b_service_fs_ready()) { serial_write("file grant storage unavailable\n"); return; }
+    efs_rc rc=efs_target_file(&fs,path,&file_grant.target);
+    if(!rc && writable && (!prefix(path,"/work/") || !fs.dev.write || !fs.dev.flush ||
+                           !nf_target_writable(&fs,&file_grant.target)))
+        rc=EFS_DENIED;
+    if(rc) {
+        serial_write("file grant refused rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
+        return;
+    }
+    file_grant.restricted=1; file_grant.writable=writable;
+    worker(0);
+    clear(&file_grant,sizeof(file_grant));
+}
 static void native_fs_status(const char *s,uint64_t id,uint64_t generation) {
     serial_write(s); serial_write(" id="); serial_hex(id);
     serial_write(" generation="); serial_hex_width(generation,4); serial_write("\n");
@@ -1494,13 +1614,27 @@ static int native_fs_prepared_cut(void *unused) {
     return 0;
 }
 #endif
+static int native_cap_publish(uint64_t id,efs_prepublished hook) {
+    if(!nf_target_writable(&fs,&file_draft.target) || !fs.dev.write || !fs.dev.flush ||
+       efs_begin(&fs,"/")) return 0;
+    int rc=file_draft.op==EI_CAP_WRITE
+        ?efs_target_replace(&fs,&file_draft.target,file_draft.data,file_draft.n)
+        :efs_target_write(&fs,&file_draft.target,file_draft.offset,file_draft.data,file_draft.n);
+    if(!rc && nf_receipt_stage(&fs,id,file_draft.digest)==NF_RECEIPT_OK)
+        rc=efs_commit(&fs,hook,0);
+    else rc=EFS_STATE;
+    efs_discard(&fs);
+    return rc==EFS_OK;
+}
 static void native_fs_commit(uint64_t id,int automatic) {
     if((!id && !automatic) || !b_service_fs_ready()) {
         serial_write("EIDOLON_NATIVE_FS_NOT_PUBLISHED invalid id or storage unavailable\n"); return;
     }
-    const int has_draft=tx.value && sealed;
+    const int capable=file_draft.sealed;
+    const int has_draft=capable || (tx.value && sealed);
+    const uint8_t *digest=capable?file_draft.digest:has_draft?draft_digest:0;
     uint64_t generation,highest;
-    unsigned rc=nf_receipt(&fs,id,has_draft?draft_digest:0,&generation,&highest);
+    unsigned rc=nf_receipt(&fs,id,digest,&generation,&highest);
     if(rc==NF_RECEIPT_OK) {
         native_fs_status("EIDOLON_NATIVE_FS_RECEIPT",id,generation);
         if(has_draft) revoke();
@@ -1521,8 +1655,8 @@ static void native_fs_commit(uint64_t id,int automatic) {
     if(!b_service_fs_begin(NATIVE_FS_COMMIT,cut)) {
         native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED broker unavailable",id,0); return;
     }
-    rc=nf_receipt_stage(&fs,id,draft_digest);
-    int published=rc==NF_RECEIPT_OK && !es_publish(&svc,owner,tx,hook,0);
+    int published=capable?native_cap_publish(id,hook):
+        nf_receipt_stage(&fs,id,digest)==NF_RECEIPT_OK && !es_publish(&svc,owner,tx,hook,0);
     int acknowledged=b_service_fs_end(NATIVE_FS_COMMIT,cut);
     revoke();
     if(!acknowledged || !efs_generation(&fs))
@@ -1547,7 +1681,12 @@ static void native_fs_query(uint64_t id) {
 }
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
-#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH"
+#ifdef EIDOLON_NATIVE_BROKER_FS
+#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH"
+#else
+#define NATIVE_CAP_HELP ""
+#endif
+#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH" NATIVE_CAP_HELP
 static void serial_dec(uint64_t v,unsigned width) {
     char b[21];
     unsigned n=0;
@@ -1621,7 +1760,7 @@ static void namespace_enable(void) {
     efs_oid root;
     const char *why=0;
     efs_rc rc=EFS_OK;
-    if(tx.value) why="worker-draft-pending";
+    if(worker_draft_pending()) why="worker-draft-pending";
 #ifdef EIDOLON_NATIVE_BROKER_FS
     else if(!b_service_fs_ready()) why="storage-unavailable";
 #endif
@@ -1653,7 +1792,7 @@ static void timestamps_enable(void) {
     const char *why=0;
     efs_rc rc=EFS_OK;
     uint64_t published=0;
-    if(tx.value) why="worker-draft-pending";
+    if(worker_draft_pending()) why="worker-draft-pending";
 #ifdef EIDOLON_NATIVE_BROKER_FS
     else if(!b_service_fs_ready()) why="storage-unavailable";
 #endif
@@ -1756,10 +1895,28 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
             serial_write(console_echo?"console echo on\n":"console echo off\n");
         }
         else if(equals(cmd,"eid")) worker(0);
+#ifdef EIDOLON_NATIVE_BROKER_FS
+        else if(prefix(cmd,"eid-cap ")) native_cap_worker(cmd+8,0);
+        else if(prefix(cmd,"eid-cap-rw ")) native_cap_worker(cmd+11,1);
+#endif
 #if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST
 #ifdef EIDOLON_NATIVE_BROKER_FS
-        else if(equals(cmd,"fs-cut-after")) {
+        else if(equals(cmd,"fs-cap-test-rebind")) {
+            /* Test image only. Publish a separate namespace generation so
+               receipt replay is tested against a genuinely changed binding. */
+            int rc=worker_draft_pending() || !b_service_fs_ready()?EFS_STATE:efs_begin(&fs,"/");
+            if(!rc) {
+                rc=efs_rename(&fs,"/work/start","/work/moved");
+                if(!rc) rc=efs_create(&fs,"/work/start",EFS_FILE);
+                if(!rc) rc=efs_replace(&fs,"/work/start","replacement",11);
+                if(!rc) rc=efs_commit(&fs,0,0);
+                efs_discard(&fs);
+            }
+            serial_write(rc?"EIDOLON_NATIVE_FS_FIXTURE rebind refused\n":"EIDOLON_NATIVE_FS_FIXTURE rebound\n");
+        } else if(equals(cmd,"fs-cut-after")) {
             fs_cut=B_AFTER; serial_write("EIDOLON_NATIVE_FS_FIXTURE armed after write\n");
+        } else if(equals(cmd,"fs-cap-cut-after")) {
+            fs_cap_cut=B_AFTER; serial_write("EIDOLON_NATIVE_FS_FIXTURE armed after capability read\n");
         } else if(equals(cmd,"fs-package-cut-after")) {
             fs_package_cut=B_AFTER; serial_write("EIDOLON_NATIVE_FS_FIXTURE armed after package read\n");
         } else if(equals(cmd,"fs-commit-cut-before")) {

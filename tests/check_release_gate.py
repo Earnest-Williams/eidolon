@@ -8,10 +8,16 @@ import unittest
 from zipfile import ZipFile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
-from release_gate import extract, select, validate
+from release_gate import extract, matrix, select, validate
 
 
 class Gate(unittest.TestCase):
+    def test_repository_register_is_valid(self) -> None:
+        # The gate validates the register before running anything, so an
+        # invalid register (such as a check no claim lists) fails every job.
+        register: Path = Path(__file__).resolve().parents[1] / "docs/release-register.json"
+        matrix(register.read_text(encoding="utf-8"))
+
     def setUp(self):
         self.check={"expect":{"512":r"case 512: PASS","4096":r"case 4096: PASS"}}
 

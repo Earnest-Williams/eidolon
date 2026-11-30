@@ -25,8 +25,10 @@
    revocation and ownership designs. Namespaces follow the agreed
    [namespace design](eidolonfs-namespace-design.md). The native entropy
    source that random-ID volumes need arrived in
-   [M98](native-time-entropy-m98.md); capability-based broker file
-   operations are next.
+   [M98](native-time-entropy-m98.md). Capability-based broker file
+   operations have started with [single-file grants](native-file-capabilities.md);
+   creation, directories, multi-operation drafts, delegation and durable
+   grants are next.
 3. **Keep discovery claims bounded as coverage widens.** Add untuned
    emulated targets and validate independent real I/O on supported
    peripherals. Do not call inventory a working driver. Emulator
