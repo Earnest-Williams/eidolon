@@ -84,6 +84,11 @@ extent capacity, and guest/broker wire protocols are unchanged. Readers
 without support for bit `0x8` refuse switched media, not fall back silently
 to the older bank.
 
+The timestamps feature ([M99](eidolonfs-timestamps-m99.md)) is orthogonal
+to the namespace modes. It adds incompatible bit `0x10`, root word bit
+`0x100` with the publication time at offset 376, and created and modified
+times at row offsets 124 and 132, which alias rows must leave zero.
+
 ## Recovery quarantine
 
 ### What it is

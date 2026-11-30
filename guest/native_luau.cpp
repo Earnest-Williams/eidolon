@@ -277,6 +277,17 @@ uint64_t number(lua_State* L,int index,uint64_t fallback,uint64_t max) {
         luaL_error(L,"fs: expected bounded nonnegative integer");
     return uint64_t(n);
 }
+// Stat replies from a timed volume carry created and modified UTC
+// nanoseconds; expose known ones as Unix seconds.
+static void stat_times(lua_State* L,const ei_reply& a) {
+    if(a.n!=16) return;
+    const char* names[2]={"created","modified"};
+    for(unsigned k=0;k<2;k++) {
+        uint64_t ns=0;
+        for(unsigned i=0;i<8;i++) ns|=uint64_t(a.bytes[8*k+i])<<(8*i);
+        if(ns) { lua_pushnumber(L,double(ns)*1e-9); lua_setfield(L,-2,names[k]); }
+    }
+}
 int fs_op(lua_State* L,unsigned op) {
     ei_request q{};
     ei_reply r{};
@@ -303,9 +314,10 @@ int fs_op(lua_State* L,unsigned op) {
         return 1;
     }
     if(op==EI_STAT) {
-        lua_createtable(L,0,2);
+        lua_createtable(L,0,4);
         lua_pushstring(L,r.kind==2?"directory":"file"); lua_setfield(L,-2,"kind");
         lua_pushnumber(L,double(r.value)); lua_setfield(L,-2,"size");
+        stat_times(L,r);
         return 1;
     }
     if(op==EI_GENERATION) {

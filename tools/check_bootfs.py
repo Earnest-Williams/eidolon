@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import struct
 import tempfile
+import time
 
 from check_boot import firmware
 from check_generations import identity, launch, sha, write_slot
@@ -16,6 +17,7 @@ from mkefs import BLOCK, PIN_SPAN, PIN_STRIDE, block, build_image
 
 BOOT=512
 BLOCKS=160
+FORMATTED=1_600_000_000*10**9  # 2020-09-13: the timed case's format-time stamp
 PATH="/system/boot.eidb"
 UUID=bytes(range(16))
 END=re.compile(rb"EIDOLON_BOOTFS_(?:STABLE|STOP cut-[a-z-]+)\r?\n")
@@ -88,7 +90,10 @@ def scenario(args, code, variables, root, name, fault, logical):
     old=(args.build_dir/"bootfs-old/BOOTX64.EFI").read_bytes()
     new=(args.build_dir/"bootfs-new/BOOTX64.EFI").read_bytes()
     old_package=capsule(0x3611)
-    raw=bytearray(build_image(BLOCKS,{PATH:old_package,"/system/proof":b"stage-stability"},pins=True))
+    timed=name=="promote-timed"
+    raw=bytearray(build_image(BLOCKS,{PATH:old_package,"/system/proof":b"stage-stability"},pins=True,
+                              times=FORMATTED if timed else None))
+    started=time.time_ns()
     pin=provision(raw)
     if name=="full-catalog":
         fill_catalog(raw)
@@ -191,7 +196,18 @@ def scenario(args, code, variables, root, name, fault, logical):
         extracted=root/(name+".eidb")
         export(stream,archive["files"][PATH],extracted)
         require(extracted.read_bytes()==capsule(int(settled[4],16)),"independent pin export")
-    print(f"{name}: exact boot pair and cold reopen PASS",flush=True)
+        if timed:
+            # The trial kernel stamps its own publications from the RTC,
+            # which QEMU sets to host UTC: the package it replaced carries
+            # the new time, the file it never touched keeps the format time.
+            live=next(b for b in inspected["banks"] if b["valid"] and b["generation"]==settled[2])
+            window=range(started-120*10**9,time.time_ns()+120*10**9)
+            require(live["timestamps"] and live["published_ns"] in window,"trial kernel publication time")
+            require(live["files"][PATH]["modified_ns"] in window and
+                    live["files"][PATH]["created_ns"]==FORMATTED,"replaced package times")
+            require(live["files"]["/system/proof"]["modified_ns"]==FORMATTED,"untouched file time")
+    stamped=" with trial-kernel timestamps" if timed else ""
+    print(f"{name}: exact boot pair and cold reopen{stamped} PASS",flush=True)
 
 
 def main():
@@ -206,7 +222,8 @@ def main():
     cases=[("promote-4k",0,4096),("promote-512",0,512),("watchdog",1,4096),
            ("orphan-pin",2,4096),("wrong-root",3,4096),("wrong-uuid",4,4096),
            ("cut-pending",5,4096),("torn-pending",6,4096),("wrong-package",7,4096),
-           ("cut-archive",8,4096),("full-catalog",0,4096),("damaged-root",5,4096),("damaged-package",5,4096)]
+           ("cut-archive",8,4096),("full-catalog",0,4096),("damaged-root",5,4096),("damaged-package",5,4096),
+           ("promote-timed",0,4096)]
     with tempfile.TemporaryDirectory(prefix="eidolon-m36-") as p,ThreadPoolExecutor(max_workers=3) as pool:
         jobs=[pool.submit(scenario,args,code,variables,Path(p),*case) for case in cases
               if args.only is None or args.only==case[0]]

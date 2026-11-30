@@ -60,7 +60,18 @@ void eid_dispatch(efs *fs,efs_service *svc,uint64_t owner,const char *scope,es_t
         case EI_STAT: {
             es_info info;
             a->rc=es_stat(svc,owner,object,&info);
-            if(!a->rc) { a->value=info.size; a->kind=info.kind; }
+            if(!a->rc) {
+                a->value=info.size; a->kind=info.kind;
+                /* On a timed volume the reply carries created then modified,
+                   little-endian UTC nanoseconds (0 unknown). */
+                if(info.timed) {
+                    for(unsigned i=0;i<8;i++) {
+                        a->bytes[i]=(unsigned char)(info.created>>(8*i));
+                        a->bytes[8+i]=(unsigned char)(info.modified>>(8*i));
+                    }
+                    a->n=16;
+                }
+            }
             break;
         }
         }
