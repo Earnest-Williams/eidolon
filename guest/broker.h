@@ -52,9 +52,9 @@ int b_service_fs_begin(unsigned op,unsigned cut);
 int b_service_fs_end(unsigned op,unsigned cut);
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
-/* Defined by the native kernel. Mount clears an EidolonFS entropy
-   provider, so every successful mount binds the kernel source again. */
-void gk_bind_entropy(efs *);
+/* Defined by the native kernel. Mount clears the EidolonFS entropy and
+   clock providers, so every successful mount binds the kernel's again. */
+void gk_bind_storage(efs *);
 #endif
 #ifndef EIDOLON_BROKER_SERVICE_ONLY
 _Noreturn void b_run(efs_device,const uint8_t [16]);

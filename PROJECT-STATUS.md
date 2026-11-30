@@ -1,4 +1,4 @@
-# EidolonOS: M98 kernel time and entropy
+# EidolonOS: M99 timestamps in EidolonFS
 
 **Reference:** 30 November 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
@@ -43,6 +43,15 @@ hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire 
 **M96:** The [native C++ archives are bundled](docs/native-cxx-bundle-m96.md); the compiler and host headers are still separate inputs.
 
 **M97:** [Native host-default isolation](docs/native-host-defaults-m97.md) compares normal and forced compiler builds in the release gate.
+
+**M99:** [Timestamps in EidolonFS](docs/eidolonfs-timestamps-m99.md):
+- per-object created and modified times and per-generation publication
+  times, behind an incompatible feature bit that older builds refuse;
+- `timestamps enable` and `stat PATH` on the console, and `created` and
+  `modified` in Luau's `fs.stat`;
+- the trial kernels stamp their own publications from the real-time clock.
+
+Times are a record, never an ordering source; 0 means unknown.
 
 **M98:** [Kernel time and entropy](docs/native-time-entropy-m98.md):
 - a PIT-calibrated monotonic clock;

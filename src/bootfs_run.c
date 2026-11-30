@@ -1,4 +1,5 @@
 #include "bootfs.h"
+#include "clock.h"
 #include "handoff.h"
 #include "serial.h"
 #include "watchdog.h"
@@ -10,6 +11,17 @@ static uint8_t image[TW_IMAGE_SECTORS*TW_SECTOR],capsule[BOOTFS_CAPSULE];
 static const uint8_t new_payload[]={'E','I','D',1,1,5,1,0x62,0x36,4,0xff};
 static const uint8_t later_payload[]={'E','I','D',1,1,5,1,0x03,0x99,4,0xff};
 static uint8_t config[TW_SECTOR];
+/* The trial kernel publishes EidolonFS generations, so on a volume with
+   timestamps it must stamp them. It reads the real-time clock at each
+   commit rather than calibrating a TSC: a date to the second, at no boot
+   cost. 0 (unknown) when the RTC holds no valid date. */
+static uint64_t rtc_ns(void *ctx) {
+    (void)ctx;
+    int64_t s;
+    if(!clk_rtc_unix(clk_century_index(eidolon_rtc_century),&s,0) || s<0 ||
+       (uint64_t)s>UINT64_MAX/UINT64_C(1000000000)) return 0;
+    return (uint64_t)s*UINT64_C(1000000000);
+}
 static _Noreturn void stop(const char *why) {
     serial_write("EIDOLON_BOOTFS_STOP "); serial_write(why); serial_write("\n");
     eidolon_park();
@@ -167,6 +179,7 @@ void bootfs_run(const txn_fixture *boot,efs_device storage,const uint8_t expecte
     check(tw_bytes_equal(hash,o->pair.state,32) && tw_read64(state)==o->pair.generation &&
           bootfs_decode(state,&bind) && tw_bytes_equal(bind.pin.uuid,expected,16),"native-binding");
     check(!efs_mount_expected(&fs,storage,expected) && bootfs_verify(&fs,&bind,capsule),"native-version");
+    efs_set_clock(&fs,rtc_ns,0);
     serial_write("EIDOLON_BOOTFS_RUNNING os="); serial_hex_width(o->pair.generation,1);
     serial_write(" pinned="); serial_hex_width(bind.pin.gen,4);
     serial_write(" live="); serial_hex_width(efs_generation(&fs),4);

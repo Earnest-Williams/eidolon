@@ -161,6 +161,27 @@ static unsigned invariant_tsc(void) {
     return (d>>8)&1;
 }
 
+unsigned clk_century_index(int century_register) {
+    return century_register>=CLK_CENTURY_FIRST && century_register<=CLK_CENTURY_LAST?
+        (unsigned)century_register:0;
+}
+
+int clk_rtc_unix(unsigned century_register,int64_t *seconds,unsigned *century) {
+    /* Two identical snapshots outside an update cycle are one instant. */
+    clk_rtc_raw a,b;
+    for(unsigned tries=0;tries<8;tries++) {
+        if(!rtc_snapshot(&a,century_register) || !rtc_snapshot(&b,century_register)) continue;
+        if(!same(&a,&b)) continue;
+        clk_civil c;
+        unsigned decoded;
+        if(!clk_rtc_decode(&a,&c,&decoded)) return 0;
+        if(century) *century=century_register?decoded:CLK_CENTURY_ASSUMED;
+        *seconds=clk_unix_from_civil(&c);
+        return 1;
+    }
+    return 0;
+}
+
 void clk_init(clk_state *s,int century_register) {
     enum { COUNT=59659 }; /* 50 ms at 1.193182 MHz */
     const uint64_t interval=(uint64_t)COUNT*UINT64_C(1000000000)/1193182;
@@ -177,21 +198,10 @@ void clk_init(clk_state *s,int century_register) {
     s->tsc0=tsc();
     s->calibrated=s->mult!=0;
     s->invariant=invariant_tsc();
-    s->century_register=century_register>=CLK_CENTURY_FIRST && century_register<=CLK_CENTURY_LAST?
-        (unsigned)century_register:0;
-    /* Two identical snapshots outside an update cycle are one instant. */
-    clk_rtc_raw a,b;
-    for(unsigned tries=0;tries<8;tries++) {
-        if(!rtc_snapshot(&a,s->century_register) || !rtc_snapshot(&b,s->century_register)) continue;
-        if(!same(&a,&b)) continue;
-        clk_civil c;
-        if(clk_rtc_decode(&a,&c,&s->century)) {
-            if(!s->century_register) s->century=CLK_CENTURY_ASSUMED;
-            s->wall0=clk_unix_from_civil(&c);
-            s->wall_tsc=tsc();
-            s->wall_valid=s->calibrated;
-        }
-        break;
+    s->century_register=clk_century_index(century_register);
+    if(clk_rtc_unix(s->century_register,&s->wall0,&s->century)) {
+        s->wall_tsc=tsc();
+        s->wall_valid=s->calibrated;
     }
 }
 

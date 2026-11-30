@@ -371,8 +371,9 @@ check-efs: efs check-efs-host
 	$(PYTHON) tools/model_efs_commit.py
 	$(PYTHON) tools/check_efs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-efs-host: $(OUT)/host/check_efs $(OUT)/host/efs-recover
-	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_efs "$(OUT)/host/efs-namespace.raw" "$(OUT)/host/efs-quarantined.raw"
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_efs "$(OUT)/host/efs-namespace.raw" "$(OUT)/host/efs-quarantined.raw" "$(OUT)/host/efs-times.raw"
 	$(PYTHON) tools/check_efs_namespace.py "$(OUT)/host/efs-namespace.raw"
+	$(PYTHON) tools/check_efs_times.py "$(OUT)/host/efs-times.raw"
 	$(PYTHON) tools/check_efs_recover.py "$(OUT)/host/efs-recover" "$(OUT)/host/efs-quarantined.raw"
 # Lifts the namespace recovery quarantine on a raw image without hand-editing.
 $(OUT)/host/efs-recover: tools/efs_recover.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
@@ -399,7 +400,7 @@ $(OUT)/host/check_efs_worker: tests/check_efs_worker.c src/efs.c src/efs.h src/t
 check-efs: check-efs-worker
 
 # M36: exact OS/pinned-FS trial pairs, two namespaces on the same Q35 NVMe.
-BOOTFS_KERNEL = $(filter-out src/efs_fixture.c,$(FS_SOURCES)) src/bootfs.h src/bootfs_wire.c src/bootfs_run.c src/trial.c src/trial_wire.c src/watchdog.c $(PORT_COMMON) $(PORT_HEADERS)
+BOOTFS_KERNEL = $(filter-out src/efs_fixture.c,$(FS_SOURCES)) src/bootfs.h src/bootfs_wire.c src/bootfs_run.c src/trial.c src/trial_wire.c src/watchdog.c src/clock.c src/clock.h src/probe_acpi.c src/probe_acpi.h $(PORT_COMMON) $(PORT_HEADERS)
 # The trial slot holds at most 64 KiB (TW_IMAGE_SECTORS). Per-function and
 # per-object sections let lld-link's default /OPT:REF drop the EidolonFS code
 # this kernel never calls; -Oz then favours size over speed, which costs

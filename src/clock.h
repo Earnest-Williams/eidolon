@@ -59,6 +59,12 @@ uint64_t clk_hz_from_samples(uint64_t ticks[CLK_SAMPLES],uint64_t interval_ns);
    usable one no CMOS byte is guessed at: the century is assumed to be 20
    and reported as assumed. */
 void clk_init(clk_state *,int century_register);
+/* The usable CMOS century index for a FADT value, or 0 for none. */
+unsigned clk_century_index(int century_register);
+/* One validated real-time clock reading in Unix seconds, without TSC
+   calibration: for short-lived kernels that need a date, not a timer.
+   Second resolution. Returns 0 when the RTC holds no valid date. */
+int clk_rtc_unix(unsigned century_register,int64_t *seconds,unsigned *century);
 uint64_t clk_monotonic_ns(const clk_state *);
 /* 1 with UTC seconds and nanoseconds, 0 when wall time is unavailable. */
 int clk_wall(const clk_state *,int64_t *seconds,uint32_t *nanoseconds);

@@ -6,7 +6,8 @@ typedef struct efs_service efs_service;
 typedef struct { uint64_t value; } es_transaction;
 typedef struct { uint64_t value; } es_version;
 typedef struct { uint64_t value; } es_object;
-typedef struct { uint64_t size; unsigned kind; } es_info;
+/* created/modified: UTC nanoseconds, 0 unknown; timed: the volume keeps times. */
+typedef struct { uint64_t size; unsigned kind; uint64_t created, modified; unsigned timed; } es_info;
 /* Owner IDs are supplied by the trusted transport, never the request. These
  * are session-local references, not bearer credentials. Zero is invalid. */
 enum { ES_FILE=1, ES_DIR=2 };

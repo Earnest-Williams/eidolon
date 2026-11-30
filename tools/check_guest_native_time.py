@@ -373,6 +373,91 @@ def namespace_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
     return root_id
 
 
+def stat_fields(s: Session, path: str) -> dict[str, str]:
+    return fields(line_starting(s.command(f"stat {path}", TOP), "stat "))
+
+
+def timestamps_profile(args: argparse.Namespace, root: Path) -> str:
+    """Enable timestamps inside Eidolon, stamp a create and a rewrite on
+    different days, and agree with the host inspector across reboot."""
+    disk: Path = root / "timed.raw"
+    disk.write_bytes(build_image(224, {"/work/seed": b"seed"}))
+    first: int = calendar.timegm((2031, 2, 3, 4, 5, 6))
+    with vm(
+        args, root, disk, 512, "ts-enable", extra=("-rtc", "base=2031-02-03T04:05:06")
+    ) as s:
+        require(
+            stat_fields(s, "/work/seed").get("times") == "off", "times before enable"
+        )
+        enabled: str = line_starting(
+            s.command("timestamps enable", TOP), "EIDOLON_TIMESTAMPS"
+        )
+        info: dict[str, str] = fields(enabled)
+        require(
+            enabled.startswith("EIDOLON_TIMESTAMPS_ENABLED")
+            and info["generation"] == "0002",
+            enabled,
+        )
+        require(first <= utc_seconds(info["published"]) <= first + 90, enabled)
+        again: str = line_starting(
+            s.command("timestamps enable", TOP), "EIDOLON_TIMESTAMPS"
+        )
+        require(again.startswith("EIDOLON_TIMESTAMPS_ENABLED already"), again)
+        seed: dict[str, str] = stat_fields(s, "/work/seed")
+        require(
+            seed["created"] == "unknown" and seed["modified"] == "unknown", str(seed)
+        )
+        out: bytes = write_file(s, "fresh", "abc")
+        require(b"true" in out, f"create on a timed volume: {out!r}")
+        s.command("commit", TOP, b"PUBLISHED generation=0003")
+        fresh: dict[str, str] = stat_fields(s, "/work/fresh")
+        created: int = utc_seconds(fresh["created"])
+        require(
+            first <= created <= first + 90 and fresh["modified"] == fresh["created"],
+            str(fresh),
+        )
+        s.command("eid", LUAU)
+        seen: str = luau(s, 'fs.stat("fresh").created')
+        require(abs(float(seen) - created) < 2, f"Luau fs.stat created {seen}")
+        require(luau(s, 'fs.stat("seed").created') == "nil", "unknown time must be nil")
+        s.command(":quit", TOP)
+    later: int = calendar.timegm((2032, 7, 8, 9, 10, 11))
+    with vm(
+        args, root, disk, 512, "ts-rewrite", extra=("-rtc", "base=2032-07-08T09:10:11")
+    ) as s:
+        require(
+            fields(line_starting(s.command("stat /work/fresh", TOP), "stat "))[
+                "created"
+            ]
+            == fresh["created"],
+            "reboot changed a creation time",
+        )
+        out = write_file(s, "seed", "rewritten")
+        require(b"true" in out, f"rewrite on a timed volume: {out!r}")
+        s.command("commit", TOP, b"PUBLISHED generation=0004")
+        seed = stat_fields(s, "/work/seed")
+        require(seed["created"] == "unknown", str(seed))
+        require(later <= utc_seconds(seed["modified"]) <= later + 90, str(seed))
+        require(
+            stat_fields(s, "/work/fresh")["modified"] == fresh["modified"],
+            "untouched file",
+        )
+        published: int = utc_seconds(stat_fields(s, "/")["published"])
+        require(later <= published <= later + 90, "publication time")
+    generation, files = current(disk)
+    require(generation == 4, f"host selected generation {generation}")
+    host_seed: dict[str, Any] = files["/work/seed"]
+    host_fresh: dict[str, Any] = files["/work/fresh"]
+    require(host_seed["created_ns"] == 0, "host: seed creation is unknown")
+    require(
+        host_seed["modified_ns"] // 10**9 == utc_seconds(seed["modified"]), "host seed"
+    )
+    require(host_fresh["created_ns"] // 10**9 == created, "host fresh")
+    return (
+        "enabled inside Eidolon; create and rewrite stamped on their days; host agrees"
+    )
+
+
 def main() -> None:
     p: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--build-dir", type=Path, required=True)
@@ -388,8 +473,10 @@ def main() -> None:
         with ThreadPoolExecutor(max_workers=2) as pool:
             clock = pool.submit(clock_profile, args, root)
             entropy = pool.submit(entropy_profile, args, root)
+            stamps = pool.submit(timestamps_profile, args, root)
             print(f"Q35 clock: {clock.result()} PASS", flush=True)
             print(f"Q35 entropy: {entropy.result()} PASS", flush=True)
+            print(f"Q35 timestamps: {stamps.result()} PASS", flush=True)
             roots: list[str] = list(
                 pool.map(
                     lambda sector: namespace_profile(args, root, sector), (512, 4096)
