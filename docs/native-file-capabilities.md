@@ -12,8 +12,10 @@ luau> fs.close_cap(fs.granted())
 luau> :quit
 ```
 
-The file must exist in the committed view of a random-ID volume. The
-controller resolves the path once. The resident then keeps the file ID,
+The file must exist in the committed view of a random-ID volume. A
+read-only grant may name any such file, including system files such as the
+package store or the receipt ledger: the trusted controller chooses what to
+show. The controller resolves the path once. The resident then keeps the file ID,
 volume UUID, root ID and a minimum generation. Later lookups inspect the
 object table, not bindings. Renames and aliases do not retarget a grant.
 Removing the last binding makes it stale, even if another object takes
@@ -40,7 +42,14 @@ eidolon> receipt 42
 
 `eid-cap` stays read-only. `eid-cap-rw` explicitly grants one existing file
 named under `/work` on writable storage; it never grants a directory or
-allows creation. The system receipt ledger is excluded by object identity.
+allows creation. The `/work` rule is checked once, by name, when the grant is
+issued. Like the rest of the grant, the write then follows the object, not
+its name: if the controller later renames the file out of `/work` or links
+it elsewhere, a sealed write still publishes to it. Package and object
+commands refuse while a sealed write is pending, so only a deliberate
+controller action can do that. The one object refused by identity, both at
+grant time and again at publication, is whatever is currently bound as the
+system receipt ledger.
 A session can stage exactly one replacement (`fs.write_cap`, including
 empty content) or nonempty offset write (`fs.write_at_cap`). Reads and stat
 continue to see committed data. The offset write patches the same object's

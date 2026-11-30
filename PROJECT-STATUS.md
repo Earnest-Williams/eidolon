@@ -44,6 +44,16 @@ hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire 
 
 **M97:** [Native host-default isolation](docs/native-host-defaults-m97.md) compares normal and forced compiler builds in the release gate.
 
+**Native file capabilities:** [Object-bound broker file grants](docs/native-file-capabilities.md):
+- `eid-cap PATH` starts a restricted Luau session that can read one file by
+  its object ID, with no path, package or journal authority;
+- `eid-cap-rw PATH` lets that session stage one write to an existing `/work`
+  file, published only by controller `commit`, together with a receipt
+  bound to the object rather than its name.
+
+Grants are boot-local and resolve the name once; renames and aliases do not
+retarget them.
+
 **M98:** [Kernel time and entropy](docs/native-time-entropy-m98.md):
 - a PIT-calibrated monotonic clock;
 - a validated UTC wall clock from the real-time clock, with dates past 2038;
@@ -68,5 +78,5 @@ again by accepting its surviving generation, with `efs-recover` on an image or
 `efs_namespace_accept_surviving` in trusted code; see
 [Recovery quarantine](docs/eidolonfs-namespace-prototype.md#recovery-quarantine).
 
-**Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/native-broker-default-m94.md). The build-evidence gate is met on the reference Debian toolchain, so the open gate is expanding storage and execution authority, in this order: capability-based broker file operations as the [namespace design](docs/eidolonfs-namespace-design.md) specifies, then writable copy-on-write workspaces. The native entropy source that came first in this list arrived in M98. See the [roadmap](docs/current-roadmap.md). Systems beyond it are planned in the [future systems plan](docs/future-systems-plan.md). Do not start the deferred mapping and storage
+**Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/native-broker-default-m94.md). The build-evidence gate is met on the reference Debian toolchain, so the open gate is expanding storage and execution authority, in this order: capability-based broker file operations as the [namespace design](docs/eidolonfs-namespace-design.md) specifies, then writable copy-on-write workspaces. The native entropy source that came first in this list arrived in M98. The first capability operations have landed, as [single-file grants](docs/native-file-capabilities.md); creation, directories, multi-operation drafts, delegation and durable grants remain. See the [roadmap](docs/current-roadmap.md). Systems beyond it are planned in the [future systems plan](docs/future-systems-plan.md). Do not start the deferred mapping and storage
 features simply because a particular Q35 test is green.

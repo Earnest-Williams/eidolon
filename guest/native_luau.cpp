@@ -755,7 +755,8 @@ extern "C" [[noreturn]] void en_entry() {
         } else if(!length && !std::strcmp(line,":help")) {
             say(":paste PATH | :run PATH | :eval SOURCE | :cancel | :reset | :quit\n"
                 "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n"
-                "eid-cap only: fs.granted, read_cap, stat_cap, close_cap\n");
+                "eid-cap: fs.granted, read_cap, stat_cap, close_cap\n"
+                "eid-cap-rw also: fs.write_cap, write_at_cap, seal_cap\n");
         } else if(!length && !std::strncmp(line,":run ",5)) {
             if(!stored(L,line+5)) { say("stored source not run\n"); failed=true; }
         } else if(!length && !std::strncmp(line,":eval ",6)) {

@@ -1825,7 +1825,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"fs-cap-test-rebind")) {
             /* Test image only. Publish a separate namespace generation so
                receipt replay is tested against a genuinely changed binding. */
-            int rc=tx.value || !b_service_fs_ready()?EFS_STATE:efs_begin(&fs,"/");
+            int rc=worker_draft_pending() || !b_service_fs_ready()?EFS_STATE:efs_begin(&fs,"/");
             if(!rc) {
                 rc=efs_rename(&fs,"/work/start","/work/moved");
                 if(!rc) rc=efs_create(&fs,"/work/start",EFS_FILE);

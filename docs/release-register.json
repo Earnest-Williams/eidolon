@@ -576,6 +576,10 @@
     "native-random-ids": {
       "claim": "A volume can be switched to random 128-bit identities inside Eidolon, and those identities survive reboot and match an independent host reading.",
       "checks": ["native-time"]
+    },
+    "native-file-capabilities": {
+      "claim": "A native worker granted one file by the controller reaches only that object by its ID, never by name; its single sealed write publishes atomically with an ID-bound receipt, and only through controller commit.",
+      "checks": ["native-file-capabilities"]
     }
   }
 }
