@@ -52,6 +52,16 @@ static void acpi_tests(void) {
     memcpy(fadt,"FACP",4); put(fadt+4,sizeof fadt,4);
     fadt[8]=3; fadt[109]=2; fix(fadt,sizeof fadt,9);
     assert(probe_8042_advertised(&st));
+    assert(acpi_rtc_century(&st)==0);           /* FADT: no century register */
+    fadt[108]=0x32; fix(fadt,sizeof fadt,9);
+    assert(acpi_rtc_century(&st)==0x32 && probe_8042_advertised(&st));
+    fadt[8]=1; fix(fadt,sizeof fadt,9);           /* ACPI 1.0 FADT still has CENTURY */
+    assert(acpi_rtc_century(&st)==0x32 && !probe_8042_advertised(&st));
+    fadt[8]=3; fix(fadt,sizeof fadt,9);
+    fadt[108]^=1; fadt[9]^=0;                     /* bad checksum */
+    assert(acpi_rtc_century(&st)==-1);
+    fadt[108]=0; fix(fadt,sizeof fadt,9);
+    assert(acpi_rtc_century(NULL)==-1);
     fadt[109]=0; fix(fadt,sizeof fadt,9); assert(!probe_8042_advertised(&st));
     fadt[109]=2; assert(!probe_8042_advertised(&st)); /* bad FADT checksum */
     fix(fadt,sizeof fadt,9);
@@ -64,6 +74,7 @@ static void acpi_tests(void) {
     st.configuration_count=1;
     put(xsdt+4,52,4); put(xsdt+44,(uintptr_t)fadt,8); fix(xsdt,52,9);
     assert(!probe_8042_advertised(&st)); /* duplicate FADT */
+    assert(acpi_rtc_century(&st)==-1);
     put(xsdt+4,44,4); fix(xsdt,44,9);
     rsdp[32]^=1; assert(!probe_8042_advertised(&st));
     rsdp[32]^=1; xsdt[9]^=1; assert(!probe_8042_advertised(&st));

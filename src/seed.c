@@ -1,6 +1,7 @@
 #include "efi.h"
 #include "handoff.h"
 #include "serial.h"
+#include "probe_acpi.h"
 #ifdef EIDOLON_DISPLAY_PROBE
 #include "display_probe.h"
 #endif
@@ -19,7 +20,7 @@ enum { MAX_ATTEMPTS = 4 };
  * ExitBootServices can retry without using any other firmware service. */
 _Alignas(16) static unsigned char map[128 * 1024];
 /* The initialized pointer also gives the PE linker a base relocation. */
-static eidolon_handoff handoff = { .memory_map = map };
+static eidolon_handoff handoff = { .memory_map = map, .rtc_century = -1 };
 
 static _Noreturn void fail(efi_status status) {
     serial_init();
@@ -58,6 +59,7 @@ efi_status efi_main(efi_handle image, efi_system_table *st) {
 #ifdef EIDOLON_DISPLAY_PROBE
     eidolon_capture_display(&handoff.display, st);
 #endif
+    handoff.rtc_century = acpi_rtc_century(st);
     for (uint32_t attempt = 1; attempt <= MAX_ATTEMPTS; ++attempt) {
         size_t key;
         handoff.exit_attempt = attempt;

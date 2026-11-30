@@ -17,11 +17,16 @@ typedef struct {
     uint32_t descriptor_version;
     uint32_t exit_attempt;
     const struct trial_options *trial;
+    /* From the FADT before ExitBootServices: the CMOS index of the RTC
+       century register, 0 for none, -1 when no valid FADT was found. */
+    int32_t rtc_century;
 #ifdef EIDOLON_DISPLAY_PROBE
     eidolon_display display;
 #endif
 } eidolon_handoff;
 
+/* The handoff's rtc_century, kept by the kernel for later drivers. */
+extern int32_t eidolon_rtc_century;
 _Noreturn void eidolon_enter_kernel(const eidolon_handoff *handoff);
 _Noreturn void eidolon_park(void);
 #endif

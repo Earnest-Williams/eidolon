@@ -1576,13 +1576,16 @@ static void entropy_report(const char *prefix) {
     serial_write(" samples="); serial_dec(boot_entropy.samples,1);
 }
 static void native_time_boot(void) {
-    clk_init(&boot_clock);
+    clk_init(&boot_clock,eidolon_rtc_century);
     serial_write("EIDOLON_CLOCK tsc_hz=");
     if(boot_clock.calibrated) serial_dec(boot_clock.hz,1);
     else serial_write("unavailable");
     serial_write(" invariant_tsc="); serial_write(boot_clock.invariant?"1":"0");
     serial_write(" century=");
     serial_write(boot_clock.century==CLK_CENTURY_RTC?"rtc":"assumed");
+    serial_write(" century_register=");
+    if(boot_clock.century_register) { serial_write("0x"); serial_hex_width(boot_clock.century_register,2); }
+    else serial_write(eidolon_rtc_century<0?"no-fadt":"none");
     time_report(" wall=");
     (void)ent_detect(&boot_entropy);
     entropy_report("EIDOLON_ENTROPY ");

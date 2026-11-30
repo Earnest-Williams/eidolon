@@ -139,12 +139,12 @@ static uint8_t cmos(uint8_t reg) {
     return x86_in8(0x71);
 }
 
-static int rtc_snapshot(clk_rtc_raw *r) {
+static int rtc_snapshot(clk_rtc_raw *r,unsigned century) {
     for(unsigned spin=0;spin<1000000 && (cmos(0x0a)&0x80);spin++) __asm__ volatile("pause");
     if(cmos(0x0a)&0x80) return 0;
     r->second=cmos(0x00); r->minute=cmos(0x02); r->hour=cmos(0x04);
     r->day=cmos(0x07); r->month=cmos(0x08); r->year=cmos(0x09);
-    r->century=cmos(CLK_CENTURY_REGISTER); r->status_b=cmos(0x0b);
+    r->century=century?cmos((uint8_t)century):0xff; r->status_b=cmos(0x0b);
     return 1;
 }
 
@@ -161,7 +161,7 @@ static unsigned invariant_tsc(void) {
     return (d>>8)&1;
 }
 
-void clk_init(clk_state *s) {
+void clk_init(clk_state *s,int century_register) {
     enum { COUNT=59659 }; /* 50 ms at 1.193182 MHz */
     const uint64_t interval=(uint64_t)COUNT*UINT64_C(1000000000)/1193182;
     uint64_t ticks[CLK_SAMPLES];
@@ -177,13 +177,16 @@ void clk_init(clk_state *s) {
     s->tsc0=tsc();
     s->calibrated=s->mult!=0;
     s->invariant=invariant_tsc();
+    s->century_register=century_register>=CLK_CENTURY_FIRST && century_register<=CLK_CENTURY_LAST?
+        (unsigned)century_register:0;
     /* Two identical snapshots outside an update cycle are one instant. */
     clk_rtc_raw a,b;
     for(unsigned tries=0;tries<8;tries++) {
-        if(!rtc_snapshot(&a) || !rtc_snapshot(&b)) continue;
+        if(!rtc_snapshot(&a,s->century_register) || !rtc_snapshot(&b,s->century_register)) continue;
         if(!same(&a,&b)) continue;
         clk_civil c;
         if(clk_rtc_decode(&a,&c,&s->century)) {
+            if(!s->century_register) s->century=CLK_CENTURY_ASSUMED;
             s->wall0=clk_unix_from_civil(&c);
             s->wall_tsc=tsc();
             s->wall_valid=s->calibrated;
