@@ -363,9 +363,14 @@ efs: $(foreach v,edit reopen cut discard,$(OUT)/efs-$(v)/BOOTX64.EFI)
 check-efs: efs check-efs-host
 	$(PYTHON) tools/model_efs_commit.py
 	$(PYTHON) tools/check_efs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
-check-efs-host: $(OUT)/host/check_efs
-	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_efs "$(OUT)/host/efs-namespace.raw"
+check-efs-host: $(OUT)/host/check_efs $(OUT)/host/efs-recover
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_efs "$(OUT)/host/efs-namespace.raw" "$(OUT)/host/efs-quarantined.raw"
 	$(PYTHON) tools/check_efs_namespace.py "$(OUT)/host/efs-namespace.raw"
+	$(PYTHON) tools/check_efs_recover.py "$(OUT)/host/efs-recover" "$(OUT)/host/efs-quarantined.raw"
+# Lifts the namespace recovery quarantine on a raw image without hand-editing.
+$(OUT)/host/efs-recover: tools/efs_recover.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Isrc tools/efs_recover.c src/efs.c src/trial_hash.c -o $@
 $(OUT)/host/check_efs: tests/check_efs.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -Isrc tests/check_efs.c src/efs.c src/trial_hash.c -o $@

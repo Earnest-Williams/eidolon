@@ -50,7 +50,11 @@ A native graphics service, keyboard events for Luau, and source beyond 64 KiB ar
 
 **Namespace prototype:** [Object identity and name bindings](docs/eidolonfs-namespace-prototype.md) are available in an explicitly activated trusted draft. The ordinary format stays unchanged until activation; the worker and broker APIs do not change. A separate
 incompatible root mode provides random 128-bit identities; native entropy
-integration is still open.
+integration is still open. A volume left read-only by the recovery
+quarantine (for example after a torn superblock write) can be made writable
+again by accepting its surviving generation, with `efs-recover` on an image or
+`efs_namespace_accept_surviving` in trusted code; see
+[Recovery quarantine](docs/eidolonfs-namespace-prototype.md#recovery-quarantine).
 
 **Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/native-broker-default-m94.md). Verify independently provisioned hosts before making a cross-host build claim. Do not start the deferred mapping and storage
 features simply because a particular Q35 test is green.
