@@ -389,13 +389,15 @@ def timestamps_profile(args: argparse.Namespace, root: Path) -> str:
         require(
             stat_fields(s, "/work/seed").get("times") == "off", "times before enable"
         )
+        # Random IDs too, so a file capability can read the times.
+        s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED mode=random128")
         enabled: str = line_starting(
             s.command("timestamps enable", TOP), "EIDOLON_TIMESTAMPS"
         )
         info: dict[str, str] = fields(enabled)
         require(
             enabled.startswith("EIDOLON_TIMESTAMPS_ENABLED")
-            and info["generation"] == "0002",
+            and info["generation"] == "0003",
             enabled,
         )
         require(first <= utc_seconds(info["published"]) <= first + 90, enabled)
@@ -409,7 +411,7 @@ def timestamps_profile(args: argparse.Namespace, root: Path) -> str:
         )
         out: bytes = write_file(s, "fresh", "abc")
         require(b"true" in out, f"create on a timed volume: {out!r}")
-        s.command("commit", TOP, b"PUBLISHED generation=0003")
+        s.command("commit", TOP, b"PUBLISHED generation=0004")
         fresh: dict[str, str] = stat_fields(s, "/work/fresh")
         created: int = utc_seconds(fresh["created"])
         require(
@@ -438,7 +440,7 @@ def timestamps_profile(args: argparse.Namespace, root: Path) -> str:
         )
         out = write_file(s, "seed", "rewritten")
         require(b"true" in out, f"rewrite on a timed volume: {out!r}")
-        s.command("commit", TOP, b"PUBLISHED generation=0004")
+        s.command("commit", TOP, b"PUBLISHED generation=0005")
         seed = stat_fields(s, "/work/seed")
         require(seed["created"] == "unknown", str(seed))
         require(later <= utc_seconds(seed["modified"]) <= later + 90, str(seed))
@@ -449,7 +451,7 @@ def timestamps_profile(args: argparse.Namespace, root: Path) -> str:
         published: int = utc_seconds(stat_fields(s, "/")["published"])
         require(later <= published <= later + 90, "publication time")
     generation, files = current(disk)
-    require(generation == 4, f"host selected generation {generation}")
+    require(generation == 5, f"host selected generation {generation}")
     host_seed: dict[str, Any] = files["/work/seed"]
     host_fresh: dict[str, Any] = files["/work/fresh"]
     require(host_seed["created_ns"] == 0, "host: seed creation is unknown")
