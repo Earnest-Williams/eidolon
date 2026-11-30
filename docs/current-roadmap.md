@@ -29,5 +29,11 @@
    peripherals. Do not call inventory a working driver. Emulator
    throughput is not a basis for real-device codec policy.
 
+Systems not yet on this roadmap (self-hosting, kernel update without a
+reboot, the detachable boot seed, inheriting settings, an agent interface,
+keyboard, clock, multiprocessor and IOMMU, networking, graphics, per-object
+encryption, backup, and logging and crash dumps) are planned, in
+dependency order, in the [future systems plan](future-systems-plan.md).
+
 The purpose and proposed interfaces in the historical notes explain where
 these systems may go. They are not functionality delivered by M94.
