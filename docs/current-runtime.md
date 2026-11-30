@@ -32,7 +32,10 @@ unavailable. For options and limits see [M91](native-broker-fs-m91.md).
 
 The native runtime maps a bounded included ELF, checks segment ranges and
 permissions, uses a guarded stack, and exposes a small native trap ABI.
-Luau starts without unrestricted host OS access. The resident side grants
+Luau starts without unrestricted host OS access. Its `os` library has only
+the clock functions (`time`, `date`, `clock`, `difftime`) over the kernel
+clocks, in UTC, and is absent in package health checks; see
+[M98](native-time-entropy-m98.md). The resident side grants
 scope and validates paths rather than trusting the language environment.
 The REPL renews input budgets and is backed by hardware timer enforcement;
 an uncaught failure makes the session non-publishable. Native means executing

@@ -70,7 +70,7 @@ def command(args, code, variables, root, disk, logical):
     if qmp:
         for suffix in (".in", ".out"):
             os.mkfifo(str(qmp) + suffix, 0o600)
-    return [args.qemu,"-machine",args.machine,"-accel","tcg","-cpu","Haswell","-smp","1","-m",str(getattr(args,"memory",512)),
+    return [args.qemu,"-machine",args.machine,"-accel","tcg","-cpu",getattr(args,"cpu","Haswell"),"-smp","1","-m",str(getattr(args,"memory",512)),
          "-nodefaults","-display","none","-monitor","none","-nic","none",
          "-serial","stdio",
          "-drive",f"if=pflash,format=raw,unit=0,readonly=on,file={code}",
@@ -79,7 +79,7 @@ def command(args, code, variables, root, disk, logical):
          "-device",esp_device,
          "-drive",f"if=none,id=state,format=raw,cache=writeback,{state_ro}file={escaped_disk}",
          "-device","nvme,id=nv,serial=EIDOLON-M39,bus=pcie.0,addr=0x06",
-         "-device",f"nvme-ns,bus=nv,drive=state,nsid=7,logical_block_size={logical},physical_block_size={logical}"] + (["-qmp", f"pipe:{qmp}"] if qmp else [])
+         "-device",f"nvme-ns,bus=nv,drive=state,nsid=7,logical_block_size={logical},physical_block_size={logical}"] + (["-qmp", f"pipe:{qmp}"] if qmp else []) + list(getattr(args,"qemu_extra",()))
 @contextmanager
 def boot(args, code, variables, root, disk, logical, name):
     cmd=command(args,code,variables,root,disk,logical)
@@ -107,7 +107,7 @@ def boot(args, code, variables, root, disk, logical, name):
             if last:
                 logs=args.build_dir/"serial"
                 logs.mkdir(parents=True,exist_ok=True)
-                (logs/f"{name if name.startswith(('m40-','m41-','m42-','m43-','m44-','m45-','m46-','m47-','m48-','m49-','m50-','m51-','m52-','m53-','m54-','m55-','m56-')) else 'm39-'+name}.log").write_bytes(last.log)
+                (logs/f"{name if name.startswith(('m40-','m41-','m42-','m43-','m44-','m45-','m46-','m47-','m48-','m49-','m50-','m51-','m52-','m53-','m54-','m55-','m56-','m98-')) else 'm39-'+name}.log").write_bytes(last.log)
             if vm.poll() is None:
                 vm.terminate()
                 try: vm.wait(timeout=3)

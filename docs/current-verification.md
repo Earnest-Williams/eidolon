@@ -65,6 +65,7 @@ make MACHINE=pc-q35-7.2 check-guest-native-journal check-guest-native-broker-fs
 make MACHINE=pc-q35-7.2 check-guest-native-broker-parity check-guest-native-promotion
 make MACHINE=pc-q35-7.2 check-guest-native-write-protection
 make MACHINE=pc-q35-7.2 check-release-native-host-defaults
+make MACHINE=pc-q35-7.2 check-guest-native-time  # M98 clocks, entropy, random IDs
 ```
 
 `make check` checks the base seed rather than the complete project. The

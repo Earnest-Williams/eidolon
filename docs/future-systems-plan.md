@@ -342,8 +342,8 @@ wave 0.
 
 | Wave | Items | Why this order |
 | --- | --- | --- |
-| 0 (roadmap, in progress) | Native entropy; capability-based broker file operations; writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
-| 1 | F1 interrupts; F3 lifecycle vocabulary; **clock and timestamps**; **logging** (in-memory and persisted); **keyboard** (PS/2); **graphics** phase 1 (framebuffer text console). | Small, independent, and they make every later system debuggable and usable without a serial line. |
+| 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations; writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
+| 1 | F1 interrupts; F3 lifecycle vocabulary; **timestamps** (clocks delivered in M98); **logging** (in-memory and persisted); **keyboard** (PS/2); **graphics** phase 1 (framebuffer text console). | Small, independent, and they make every later system debuggable and usable without a serial line. |
 | 2 | **Settings that inherit**; **agent interface** v1 (local); **crash dumps**; F2 execution model (loading from storage, spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
 | 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
 | 4 | **Self-hosting**; graphics service; real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff; per-sandbox images and branching. | The long programmes, built on everything above. |
@@ -784,9 +784,14 @@ composite devices are not covered by the existing USB work.
 
 **Goal:** Real dates and times for files, receipts, logs and settings.
 
-**Where it stands:** There is no wall clock. Budgets use local APIC ticks
-and the kernel reads the TSC, but nothing reads the CMOS real-time clock,
-UEFI time or the HPET, and nothing on disk carries a date.
+**Where it stands:** Milestone 1 is delivered by
+[M98](native-time-entropy-m98.md). The kernel has two clocks:
+- a monotonic clock from a PIT-calibrated TSC;
+- a UTC wall clock read from the CMOS real-time clock with 64-bit dates.
+
+Luau has `os.time`, `os.date` and `os.clock`. Package health checks get no
+clock. Nothing on disk carries a date yet, the wall clock cannot be
+corrected, and UEFI time, the HPET and CPUID frequency leaves are unused.
 
 **Approach:**
 
@@ -806,8 +811,9 @@ UEFI time or the HPET, and nothing on disk carries a date.
 
 **Milestones:**
 
-1. **Clocks (S):** monotonic and wall time available in the kernel, with
-   tests that wall-clock corrections never move the monotonic clock.
+1. **Clocks (S), delivered in M98:** monotonic and wall time are available
+   in the kernel and Luau. The test that wall-clock corrections never move
+   the monotonic clock waits for a correction source (network time).
 2. **Timestamps on disk (M):** per-object and per-generation times behind
    a feature bit; older readers refuse such volumes; the inspector
    decodes them.

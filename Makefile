@@ -352,7 +352,7 @@ $(OUT)/host/check_objects: tests/check_objects.c src/object_store.c src/object_s
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -Isrc tests/check_objects.c src/object_store.c src/trial_hash.c -o $@
 
 # M34: mount a separate preformatted native filesystem after firmware exit.
-FS_SOURCES = src/efs.c src/efs.h src/efs_fixture.c src/nvme.c src/nvme.h src/trial_hash.c src/hash.h
+FS_SOURCES = src/efs.c src/efs.h src/efs_fixture.c src/nvme.c src/nvme.h src/trial_hash.c src/hash.h src/clock.c src/clock.h src/entropy.c src/entropy.h
 $(eval $(call build_efi,efs-edit,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=1))
 $(eval $(call build_efi,efs-reopen,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=0))
 $(eval $(call build_efi,efs-cut,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=2))
@@ -697,7 +697,7 @@ $(OUT)/host/compile-luau-fixture: tools/compile_luau_fixture.cpp $(M55_LUAU)/.pi
 $(OUT)/guest/native-%.bc: guest/luau-fixtures/%.luau $(OUT)/host/compile-luau-fixture
 	mkdir -p $(@D)
 	$(OUT)/host/compile-luau-fixture "$<" "$@"
-$(OUT)/guest/native-luau.elf: guest/native_luau.cpp guest/native_luau_integer.c guest/native_luau_lib.c guest/native_luau_jump.S guest/native_jump.S guest/native_luau_blob.S guest/native_user.c guest/native_user.h guest/native_luau.ld $(GUEST_HEADERS) $(OUT)/guest/native-vm.a $(M55_MUSL)/lib/libc.a $(foreach f,good fail spin oom,$(OUT)/guest/native-$(f).bc) Makefile
+$(OUT)/guest/native-luau.elf: guest/native_luau.cpp guest/native_luau_integer.c guest/native_luau_lib.c src/clock.c src/clock.h guest/native_luau_jump.S guest/native_jump.S guest/native_luau_blob.S guest/native_user.c guest/native_user.h guest/native_luau.ld $(GUEST_HEADERS) $(OUT)/guest/native-vm.a $(M55_MUSL)/lib/libc.a $(foreach f,good fail spin oom,$(OUT)/guest/native-$(f).bc) Makefile
 	$(HOST_CXX) -std=c++17 $(M55_FLAGS) -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-gnu-unique -I"$(M55_LUAU)/VM/include" -Wall -Wextra -Werror -c "$<" -o $(@D)/native-luau.o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -Wall -Wextra -Werror -I"$(M55_MUSL)/src/errno" -c guest/native_luau_lib.c -o $(@D)/native-luau-lib.o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -c guest/native_user.c -o $(@D)/native-luau-rt.o
@@ -722,7 +722,7 @@ verify-native-cxx-runtime:
 	$(PYTHON) tools/check_native_cxx_archives.py vendor/native-cxx-gcc14.sha256 $(M56_CXX_ARCHIVES)
 $(OUT)/guest/native-cc.a: tools/build_native_luau_compiler.py $(M55_LUAU)/.pinned
 	$(PYTHON) "$<" --source "$(M55_LUAU)" --output "$@" --cxx "$(HOST_CXX)"
-$(OUT)/guest/native-source.elf $(OUT)/guest/native-memory.elf $(OUT)/guest/native-demand.elf: guest/native_luau.cpp shell/eid_luau_packages.inl shell/eid_package_limits.h guest/native_luau_integer.c guest/native_luau_lib.c guest/native_cxx_platform.c guest/native_luau_jump.S guest/native_jump.S guest/native_user.c guest/native_user.h guest/native_luau_source.ld tools/normalize_native_elf.py tools/check_native_cxx_archives.py vendor/native-cxx-gcc14.sha256 $(M56_CXX_ARCHIVES) $(GUEST_HEADERS) $(OUT)/guest/native-vm.a $(OUT)/guest/native-cc.a $(M55_MUSL)/lib/libc.a Makefile | verify-native-cxx-runtime
+$(OUT)/guest/native-source.elf $(OUT)/guest/native-memory.elf $(OUT)/guest/native-demand.elf: guest/native_luau.cpp shell/eid_luau_packages.inl shell/eid_package_limits.h guest/native_luau_integer.c guest/native_luau_lib.c src/clock.c src/clock.h guest/native_cxx_platform.c guest/native_luau_jump.S guest/native_jump.S guest/native_user.c guest/native_user.h guest/native_luau_source.ld tools/normalize_native_elf.py tools/check_native_cxx_archives.py vendor/native-cxx-gcc14.sha256 $(M56_CXX_ARCHIVES) $(GUEST_HEADERS) $(OUT)/guest/native-vm.a $(OUT)/guest/native-cc.a $(M55_MUSL)/lib/libc.a Makefile | verify-native-cxx-runtime
 	$(HOST_CXX) -std=c++17 $(filter-out -fno-unwind-tables -fno-asynchronous-unwind-tables,$(M55_FLAGS)) -fasynchronous-unwind-tables -fno-gnu-unique -fno-threadsafe-statics -DEID_NATIVE_SOURCE=1 $(if $(filter native-memory.elf native-demand.elf,$(@F)),-DEID_NATIVE_MEMORY=1) $(if $(filter native-source.elf native-demand.elf,$(@F)),-DEID_NATIVE_DEMAND=1) -I"$(M55_LUAU)/VM/include" -I"$(M55_LUAU)/Compiler/include" -Wall -Wextra -Werror -c "$<" -o $(@:.elf=).o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -Wall -Wextra -Werror -I"$(M55_MUSL)/src/errno" -c guest/native_luau_lib.c -o $(@:.elf=)-lib.o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -Wall -Wextra -Werror -c guest/native_cxx_platform.c -o $(@:.elf=)-platform.o
@@ -881,6 +881,20 @@ $(eval $(call build_native_broker,guest-native-broker-fs-fence,0,-DEIDOLON_NATIV
 guest-native-broker-fs: $(OUT)/guest-native-broker-fs/BOOTX64.EFI
 check-guest-native-broker-fs: guest-native-broker-fs $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI $(OUT)/guest-native-broker-fs-fence/BOOTX64.EFI
 	$(PYTHON) tools/check_guest_native_broker_fs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+# M98: kernel clocks, entropy and random-ID volumes inside Eidolon.
+$(OUT)/host/check_entropy: tests/check_entropy.c src/entropy.c src/entropy.h src/trial_hash.c src/hash.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_entropy.c src/entropy.c src/trial_hash.c -o "$@"
+$(OUT)/host/check_clock: tests/check_clock.c src/clock.c src/clock.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_clock.c src/clock.c -o "$@"
+.PHONY: check-native-time-host check-guest-native-time
+check-native-time-host: $(OUT)/host/check_entropy $(OUT)/host/check_clock
+	$(OUT)/host/check_entropy
+	$(OUT)/host/check_clock
+check-guest-native-time: guest-native-source check-native-time-host
+	$(PYTHON) tools/check_guest_native_time.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
 .PHONY: check-guest-native-write-protection
 check-guest-native-write-protection: guest-native-source

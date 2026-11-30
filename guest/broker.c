@@ -161,8 +161,11 @@ static int reopen(void) {
     if(!d.flush) return 0;
     d.flush=fixture_reset_flush;
 #endif
-    return efs_mount_expected(fs,d,volume)==EFS_OK &&
-           !nvme_volume_needs_recovery(&disk);
+    if(efs_mount_expected(fs,d,volume)!=EFS_OK) return 0;
+#ifdef EIDOLON_GUEST_NATIVE
+    gk_bind_entropy(fs);
+#endif
+    return !nvme_volume_needs_recovery(&disk);
 }
 static int probe(b_task *task,unsigned version) {
     b_start(task);

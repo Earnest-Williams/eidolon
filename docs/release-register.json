@@ -280,6 +280,17 @@
       "expect": {
         "forced-baseline": "Native host-defaults: forced glibc fortify and stack protector leave ELF and EFI byte-identical PASS"
       }
+    },
+    "native-time": {
+      "target": "check-guest-native-time",
+      "expect": {
+        "host-entropy": "Entropy: health tests, latching, retry bounds, known-answer conditioning PASS",
+        "host-clock": "Clock: proleptic calendar years 1-9999, Unix conversion, RTC decoding, TSC scaling PASS",
+        "q35-clock": "Q35 clock:.* PASS",
+        "q35-entropy": "Q35 entropy:.* PASS",
+        "random-ids-512": "Q35 random-ID volume 512:.* PASS",
+        "random-ids-4096": "Q35 random-ID volume 4096:.* PASS"
+      }
     }
   },
   "claims": {
@@ -546,6 +557,18 @@
         "native-host-defaults",
         "native-source"
       ]
+    },
+    "native-time": {
+      "claim": "The native kernel calibrates a monotonic clock, reads a validated UTC wall clock, and exposes both to Luau except in package health checks.",
+      "checks": ["native-time"]
+    },
+    "native-entropy": {
+      "claim": "Kernel entropy comes only from a hardware source that passes startup and continuous health tests; without one, random-ID creation is refused and nothing is written.",
+      "checks": ["native-time"]
+    },
+    "native-random-ids": {
+      "claim": "A volume can be switched to random 128-bit identities inside Eidolon, and those identities survive reboot and match an independent host reading.",
+      "checks": ["native-time"]
     }
   }
 }

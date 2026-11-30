@@ -397,6 +397,8 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
     };
     if(!health) {
         luaL_register(owner,"fs",ops); lua_pop(owner,1);
+        // Package health checks get no clock: an install must not depend on when it ran.
+        bind(owner,"os",luaopen_os);
         ei_request q{};
         ei_reply r{};
         q.op=EI_JOURNAL_AVAILABLE;
@@ -642,6 +644,15 @@ extern "C" void* calloc(size_t a,size_t b) noexcept {
     return p;
 }
 #endif
+
+// os.clock(): seconds since boot on the kernel's calibrated monotonic
+// clock, not processor time. A C++ symbol, like the lua_clock it replaces
+// in loslib.cpp.
+double eid_os_clock() {
+    gu_time now;
+    if(!en_clock(GU_CLOCK_MONOTONIC,&now)) return 0.0;
+    return double(now.seconds)+double(now.nanoseconds)*1e-9;
+}
 
 double lua_clock() {
     // Internal GC/profiling timebase only. No wall clock or Lua os module.

@@ -59,7 +59,10 @@ def exercise(args, code, variables, sector):
             s.command("eid",PROMPT,READY)
             s.command(expr,PROMPT,result)
             s.command(":run example.luau",PROMPT,b"25\r\n")
-            s.command('assert(os==nil and io==nil and fs.commit==nil); print("scope")',PROMPT,b"scope")
+            # M98: os holds only the clock functions; no process, file or environment access.
+            s.command('local k={} for n in pairs(os) do table.insert(k,n) end table.sort(k) '
+                      'assert(table.concat(k,",")=="clock,date,difftime,time" and io==nil and fs.commit==nil); '
+                      'print("scope")',PROMPT,b"scope")
             s.command('fs.begin(); fs.write("failed","return 314159"); fs.seal()',PROMPT)
             s.command(":run failed",PROMPT,b"stored source not run")
             s.command("local =",PROMPT,b"Compile error:")

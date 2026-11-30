@@ -25,6 +25,9 @@ published format and names unchanged.
   counter, weak PRNG or cached fallback. Activation and allocating a new object
   in random-ID mode refuse if entropy is missing or fails; zero or a
   collision with an object in a retained view is retried at most eight times.
+  Since [M98](native-time-entropy-m98.md) the native kernel binds its
+  health-tested RDSEED or RDRAND source after every mount, and the trusted
+  `namespace enable` console command activates the mode inside Eidolon.
   An open read lease retains the object's ID even after both banks rotate.
   Renames, links, content edits and reads do not allocate identities. The
   bounded prototype cannot detect a collision with forgotten history;
@@ -199,7 +202,7 @@ An independent capacity check verifies 84 bindings across all four metadata
 leaves and rejects a duplicate metadata row for a shared object. Existing
 512-byte and 4096-byte Q35 runs exercise prior disk formats and twice cold
 mount an independently built random-ID image to check its exact identity and
-contents. They do not exercise native allocation. The host test uses the
-Linux CSPRNG;
-no production native entropy adapter, broker grants, or guest activation
-command is wired by this milestone.
+contents. The host test uses the Linux CSPRNG. Native allocation, the
+kernel entropy adapter and the guest activation command arrived later, in
+[M98](native-time-entropy-m98.md), which tests them on Q35. Broker grants
+remain unwired.

@@ -1,6 +1,6 @@
-# EidolonOS: M97 plus native image and stack backing checkpoint
+# EidolonOS: M98 kernel time and entropy
 
-**Reference:** 27 November 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
+**Reference:** 30 November 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
 selects supported bindings from discovered hardware, runs a native Luau shell
 in ring 3, and persists explicitly approved changes on EidolonFS over NVMe.
@@ -27,7 +27,7 @@ machine, image, and failure cases named.
 | UEFI seed and boot | Default bring-up image exits firmware, transfers a bounded handoff, inventories the machine, and emits a composition plan. Separate selector images exercise boot trials and paired rollback. | No unified installer or general signed update/recovery system. |
 | Hardware and code adaptation | x64 CPU/PCI discovery, read-only/reference peripheral probes, safe candidate recipes, and separate architecture experiments. | No arbitrary driver synthesis, generic hotplug, or physical certification. |
 | Memory | Q35 frame ownership, limits/reservations/delegation, 16 recovery frames, default on-demand native arenas, leased Luau executable and user stack pages, DMA quarantine, and leased broker task memory. | Not all fixed objects or legacy profiles use the pool. No SMP or IOMMU claim. |
-| Native shell | Ring-3 Luau source compiler, interpreter, REPL, stored source and package loading. | No JIT, general process ABI, POSIX shell or pipeline system. |
+| Native shell | Ring-3 Luau source compiler, interpreter, REPL, stored source and package loading; the `os` library over kernel clocks (M98). | No JIT, general process ABI, POSIX shell or pipeline system. |
 | Storage | Resident 4 KiB CoW EidolonFS, scoped drafts, explicit controller publication, pins, streamed unpublished objects, and native NVMe recovery. | A bounded prototype, not a general-purpose VFS, native content-chunked filesystem, or GPU mapping stack. |
 | Broker | Standalone counter/scoped/multi-client variants; M90 opt-in journal; M91 opt-in ordinary `fs` dispatch with controller receipts; M92 brokers Luau package lookup and source reads; M93 rotates ordinary commit receipts without admitting old IDs; M94 makes this the default native path. | Direct storage remains an explicit diagnostic fallback. Controller package commands are fenced but keep their own publication protocol. |
 | Software and content | Versioned packages, explicit access, exact module dependencies, whole-payload sharing, bounded decoders, and transactional re-encoding. | General filesystem chunking is a host experiment; do not confuse paths, content IDs, and disk locations. |
@@ -44,17 +44,29 @@ hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire 
 
 **M97:** [Native host-default isolation](docs/native-host-defaults-m97.md) compares normal and forced compiler builds in the release gate.
 
+**M98:** [Kernel time and entropy](docs/native-time-entropy-m98.md):
+- a PIT-calibrated monotonic clock;
+- a validated UTC wall clock from the real-time clock, with dates past 2038;
+- a health-tested RDSEED or RDRAND entropy source, bound to EidolonFS on
+  every mount;
+- the Luau `os` library;
+- console commands `time`, `entropy`, `namespace enable` and `identity`.
+
+Without a hardware source, random-ID creation is refused rather than
+weakened.
+
 **Console and display checkpoint:** [Serial echo, staged paste and Q35 display proof](docs/native-console-display-checkpoint.md)
 adds visible command entry, bounded source staging, and an opt-in static framebuffer board.
 A native graphics service, keyboard events for Luau, and source beyond 64 KiB are still open.
 
 **Namespace prototype:** [Object identity and name bindings](docs/eidolonfs-namespace-prototype.md) are available in an explicitly activated trusted draft. The ordinary format stays unchanged until activation; the worker and broker APIs do not change. A separate
-incompatible root mode provides random 128-bit identities; native entropy
-integration is still open. A volume left read-only by the recovery
+incompatible root mode provides random 128-bit identities. Since M98 they
+work inside Eidolon: the trusted `namespace enable` command converts a
+volume, and objects can then be created through the ordinary broker path. A volume left read-only by the recovery
 quarantine (for example after a torn superblock write) can be made writable
 again by accepting its surviving generation, with `efs-recover` on an image or
 `efs_namespace_accept_surviving` in trusted code; see
 [Recovery quarantine](docs/eidolonfs-namespace-prototype.md#recovery-quarantine).
 
-**Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/native-broker-default-m94.md). The build-evidence gate is met on the reference Debian toolchain, so the open gate is expanding storage and execution authority, in this order: a native entropy source so random-ID volumes work inside Eidolon, capability-based broker file operations as the [namespace design](docs/eidolonfs-namespace-design.md) specifies, then writable copy-on-write workspaces. See the [roadmap](docs/current-roadmap.md). Systems beyond it are planned in the [future systems plan](docs/future-systems-plan.md). Do not start the deferred mapping and storage
+**Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/native-broker-default-m94.md). The build-evidence gate is met on the reference Debian toolchain, so the open gate is expanding storage and execution authority, in this order: capability-based broker file operations as the [namespace design](docs/eidolonfs-namespace-design.md) specifies, then writable copy-on-write workspaces. The native entropy source that came first in this list arrived in M98. See the [roadmap](docs/current-roadmap.md). Systems beyond it are planned in the [future systems plan](docs/future-systems-plan.md). Do not start the deferred mapping and storage
 features simply because a particular Q35 test is green.

@@ -52,6 +52,20 @@ int en_storage(const ei_request *q,ei_reply *r) {
     for(size_t i=0;i<sizeof(*r);i++) out[i]=buf[i];
     return r->n<=EI_DATA;
 }
+int en_clock(unsigned which,gu_time *out) {
+    if(!out || !en_call(GU_CLOCK,which,0,0)) return 0;
+    const volatile unsigned char *m=mailbox->q.bytes;
+    unsigned char *p=(unsigned char *)out;
+    for(size_t i=0;i<sizeof(*out);i++) p[i]=m[i];
+    return 1;
+}
+int en_random(void *out,size_t n) {
+    if(!out || n>GU_RANDOM_MAX || !en_call(GU_RANDOM,n,0,0)) return 0;
+    unsigned char *p=out;
+    volatile unsigned char *m=mailbox->q.bytes;
+    for(size_t i=0;i<n;i++) { p[i]=m[i]; m[i]=0; }
+    return 1;
+}
 void *en_map(uint64_t at,size_t n) {
     return en_call(GU_VM_MAP,at,n,0)?(void *)(uintptr_t)at:0;
 }
