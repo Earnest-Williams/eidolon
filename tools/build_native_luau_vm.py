@@ -6,6 +6,16 @@ from pathlib import Path
 import subprocess
 
 
+# Per-file renames route the pinned VM's libc time calls to Eidolon's own
+# implementations in guest/native_luau_lib.c instead of musl's, which would
+# reach for time zone files and Linux system calls.
+PLATFORM={
+    "lmathlib.cpp":["-Dtime=eid_seed_time","-Dclock=eid_seed_clock"],
+    "loslib.cpp":["-Dtime=eid_os_time","-Dlua_clock=eid_os_clock","-Dgmtime_r=eid_gmtime_r",
+                  "-Dlocaltime_r=eid_localtime_r","-Dstrftime=eid_strftime","-Ddifftime=eid_difftime"],
+}
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--source",required=True,type=Path)
@@ -27,7 +37,7 @@ def main():
     flags += ["-I"+str(root/part/"include") for part in parts]
     def build(path):
         out=target.parent/(path.parent.parent.name+"-"+path.stem+".o")
-        platform=["-Dtime=eid_seed_time","-Dclock=eid_seed_clock"] if path.name=="lmathlib.cpp" else []
+        platform=PLATFORM.get(path.name,[])
         subprocess.run([a.cxx,*flags,*platform,"-c",str(path),"-o",str(out)],check=True)
         return out
     with ThreadPoolExecutor(max_workers=6) as pool:

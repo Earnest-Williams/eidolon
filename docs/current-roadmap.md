@@ -23,7 +23,10 @@
    or enabling general object import. Moving the FS service out of the
    kernel is later work. Shared mappings and DMA still need explicit
    revocation and ownership designs. Namespaces follow the agreed
-   [namespace design](eidolonfs-namespace-design.md).
+   [namespace design](eidolonfs-namespace-design.md). The native entropy
+   source that random-ID volumes need arrived in
+   [M98](native-time-entropy-m98.md); capability-based broker file
+   operations are next.
 3. **Keep discovery claims bounded as coverage widens.** Add untuned
    emulated targets and validate independent real I/O on supported
    peripherals. Do not call inventory a working driver. Emulator
@@ -31,7 +34,8 @@
 
 Systems not yet on this roadmap (self-hosting, kernel update without a
 reboot, the detachable boot seed, inheriting settings, an agent interface,
-keyboard, clock, multiprocessor and IOMMU, networking, graphics, per-object
+keyboard, timestamps (kernel clocks arrived in
+[M98](native-time-entropy-m98.md)), multiprocessor and IOMMU, networking, graphics, per-object
 encryption, backup, and logging and crash dumps) are planned, in
 dependency order, in the [future systems plan](future-systems-plan.md).
 

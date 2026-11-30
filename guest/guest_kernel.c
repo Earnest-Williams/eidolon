@@ -6,6 +6,8 @@
 #include "runtime.h"
 #ifdef EIDOLON_GUEST_NATIVE
 #include "byte_ops.h"
+#include "../src/clock.h"
+#include "../src/entropy.h"
 #endif
 #ifdef EIDOLON_PKG_CODECS
 #include "object_codec.h"
@@ -80,6 +82,16 @@ static struct {
 } package_source;
 static uint64_t package_verified,package_continued;
 #endif
+#endif
+#ifdef EIDOLON_GUEST_NATIVE
+/* Boot-lifetime kernel time and entropy, set up before storage mounts. */
+static clk_state boot_clock;
+static ent_state boot_entropy;
+void gk_bind_entropy(efs *f) {
+    /* An unhealthy or absent source is never bound: random-ID creation
+       then reports EFS_UNSUPPORTED instead of drawing from it. */
+    efs_set_entropy(f,boot_entropy.status==ENT_OK?ent_efs:0,&boot_entropy);
+}
 #endif
 static volatile uint32_t *apic;
 struct frame gu_process;
@@ -1016,6 +1028,23 @@ static int worker_inner(const gu_health *health) {
         }
         else if(op==GU_BUDGET) gu_process.rax=ticks;
 #ifdef EIDOLON_GUEST_NATIVE
+        else if(op==GU_CLOCK) {
+            gu_time t={0,0};
+            if(health) { /* package health checks stay independent of time */ }
+            else if(gu_process.rdi==GU_CLOCK_MONOTONIC && boot_clock.calibrated) {
+                const uint64_t ns=clk_monotonic_ns(&boot_clock);
+                t.seconds=(int64_t)(ns/UINT64_C(1000000000));
+                t.nanoseconds=(uint32_t)(ns%UINT64_C(1000000000));
+                gu_process.rax=1;
+            } else if(gu_process.rdi==GU_CLOCK_WALL)
+                gu_process.rax=(uint64_t)clk_wall(&boot_clock,&t.seconds,&t.nanoseconds);
+            _Static_assert(sizeof(t)<=sizeof(m->q.bytes),"clock reply fits the mailbox");
+            bytes(m->q.bytes,&t,sizeof(t));
+        } else if(op==GU_RANDOM) {
+            const uint64_t n=gu_process.rdi;
+            if(!health && n<=GU_RANDOM_MAX && ent_fill(&boot_entropy,m->q.bytes,(size_t)n)==ENT_OK)
+                gu_process.rax=1;
+        }
         else if(op==GU_VM_QUERY) {
             uint64_t perm=gu_process.rdx;
             gu_process.rax=perm<=3 && gu_rt_span(gu_process.rdi,gu_process.rsi,(unsigned)perm);
@@ -1507,7 +1536,119 @@ static void native_fs_query(uint64_t id) {
         rc==NF_RECEIPT_RETIRED?"EIDOLON_NATIVE_FS_RETIRED":"EIDOLON_NATIVE_FS_STORAGE",id,generation);
 }
 #endif
+#ifdef EIDOLON_GUEST_NATIVE
+#define NATIVE_HELP " | time | entropy | namespace enable | identity PATH"
+static void serial_dec(uint64_t v,unsigned width) {
+    char b[21];
+    unsigned n=0;
+    do { b[n++]=(char)('0'+v%10); v/=10; } while(v || n<width);
+    char one[2]={0,0};
+    while(n) { one[0]=b[--n]; serial_write(one); }
+}
+static void serial_signed(int64_t v) {
+    if(v<0) { serial_write("-"); serial_dec((uint64_t)0-(uint64_t)v,1); }
+    else serial_dec((uint64_t)v,1);
+}
+/* ISO 8601 UTC. The wall clock only produces years 1 to 9999. */
+static void serial_utc(int64_t t) {
+    clk_civil c;
+    clk_civil_from_unix(t,&c,0,0);
+    serial_dec((uint64_t)c.year,4); serial_write("-"); serial_dec(c.month,2);
+    serial_write("-"); serial_dec(c.day,2); serial_write("T"); serial_dec(c.hour,2);
+    serial_write(":"); serial_dec(c.minute,2); serial_write(":"); serial_dec(c.second,2);
+    serial_write("Z");
+}
+static void time_report(const char *prefix) {
+    int64_t s;
+    uint32_t ns;
+    serial_write(prefix);
+    if(clk_wall(&boot_clock,&s,&ns)) {
+        serial_utc(s); serial_write(" unix="); serial_signed(s);
+    } else serial_write("unavailable");
+    serial_write(" monotonic_ns=");
+    if(boot_clock.calibrated) serial_dec(clk_monotonic_ns(&boot_clock),1);
+    else serial_write("unavailable");
+    serial_write("\n");
+}
+static void entropy_report(const char *prefix) {
+    serial_write(prefix); serial_write("source="); serial_write(ent_source_name(boot_entropy.source));
+    serial_write(" status="); serial_write(ent_status_name(boot_entropy.status));
+    serial_write(" samples="); serial_dec(boot_entropy.samples,1);
+}
+static void native_time_boot(void) {
+    clk_init(&boot_clock);
+    serial_write("EIDOLON_CLOCK tsc_hz=");
+    if(boot_clock.calibrated) serial_dec(boot_clock.hz,1);
+    else serial_write("unavailable");
+    serial_write(" invariant_tsc="); serial_write(boot_clock.invariant?"1":"0");
+    serial_write(" century=");
+    serial_write(boot_clock.century==CLK_CENTURY_RTC?"rtc":"assumed");
+    time_report(" wall=");
+    (void)ent_detect(&boot_entropy);
+    entropy_report("EIDOLON_ENTROPY ");
+    serial_write("\n");
+}
+static void entropy_command(void) {
+    uint8_t sample[16];
+    entropy_report("entropy ");
+    if(ent_fill(&boot_entropy,sample,sizeof(sample))==ENT_OK) {
+        serial_write(" sample=");
+        for(unsigned i=0;i<sizeof(sample);i++) serial_hex_width(sample[i],2);
+    } else {
+        serial_write(" sample=refused reason="); serial_write(ent_status_name(boot_entropy.status==ENT_OK?ENT_UNAVAILABLE:boot_entropy.status));
+    }
+    serial_write("\n");
+}
+static void oid_write(const efs_oid *id) {
+    for(unsigned i=0;i<sizeof(id->bytes);i++) serial_hex_width(id->bytes[i],2);
+}
+/* Trusted controller maintenance, fenced like package publication. The
+   volume becomes incompatible with readers that predate random IDs. */
+static void namespace_enable(void) {
+    efs_oid root;
+    const char *why=0;
+    efs_rc rc=EFS_OK;
+    if(tx.value) why="worker-draft-pending";
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    else if(!b_service_fs_ready()) why="storage-unavailable";
+#endif
+    else if(efs_identity(&fs,0,0,"/",&root)==EFS_OK) {
+        serial_write("EIDOLON_NAMESPACE_ENABLED already root="); oid_write(&root);
+        serial_write(" generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n");
+        return;
+    }
+    else if((rc=efs_begin(&fs,"/"))!=EFS_OK) why="draft-unavailable";
+    else if((rc=efs_namespace_enable(&fs))!=EFS_OK) {
+        efs_discard(&fs);
+        why=rc==EFS_UNSUPPORTED?"no-entropy-source":"entropy-failed";
+    } else if((rc=efs_commit(&fs,0,0))!=EFS_OK) {
+        if(fs.editing) efs_discard(&fs);
+        why="not-published";
+    }
+    if(why) {
+        serial_write("EIDOLON_NAMESPACE_REFUSED "); serial_write(why);
+        serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
+        return;
+    }
+    (void)efs_identity(&fs,0,0,"/",&root);
+    serial_write("EIDOLON_NAMESPACE_ENABLED mode=random128 root="); oid_write(&root);
+    serial_write(" generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n");
+}
+static void identity_command(const char *path) {
+    efs_oid id;
+    const efs_rc rc=efs_identity(&fs,0,0,path,&id);
+    serial_write("identity "); serial_write(path);
+    if(rc) { serial_write(" refused rc="); serial_hex_width((unsigned)rc,2); }
+    else { serial_write(" "); oid_write(&id); }
+    serial_write("\n");
+}
+#else
+#define NATIVE_HELP ""
+#endif
 void efs_fixture(efs_device d,const uint8_t id[16]) {
+#ifdef EIDOLON_GUEST_NATIVE
+    native_time_boot();
+#endif
 #ifdef EIDOLON_NATIVE_BROKER
     if(!platform() || !b_service_start(&fs,d,id)) {
 #else
@@ -1515,6 +1656,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #endif
         serial_write("EIDOLON_GUEST_SETUP_FAIL\n"); eidolon_park();
     }
+#if defined(EIDOLON_GUEST_NATIVE) && !defined(EIDOLON_NATIVE_BROKER)
+    gk_bind_entropy(&fs);
+#endif
     es_bind(&svc,&fs);
 #ifdef EIDOLON_NATIVE_BROKER_FS
     serial_write("EIDOLON_NATIVE_STORAGE brokered receipts=rolling-64\n");
@@ -1592,9 +1736,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"codecspin")) { codec_spin=1; serial_write("EIDOLON_CODEC_TIMER_ARMED\n"); }
 #endif
 #ifdef EIDOLON_PKG_RECODE
-        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | pkg list / show / why / read-stats / runtime | install / activate NAME VERSION | remove NAME VERSION | recode SHA256 LABEL | object-hold / object-check SHA256 | object-finish | object-drop | install-checked-for / activate-checked-for PROFILE NAME VERSION [CHECK] | generation | reboot\n");
+        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | pkg list / show / why / read-stats / runtime | install / activate NAME VERSION | remove NAME VERSION | recode SHA256 LABEL | object-hold / object-check SHA256 | object-finish | object-drop | install-checked-for / activate-checked-for PROFILE NAME VERSION [CHECK] | generation" NATIVE_HELP " | reboot\n");
 #else
-        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | pkg list / show / why / read-stats / runtime | install / activate NAME VERSION | install-checked / activate-checked NAME VERSION [CHECK] | remove NAME VERSION | install-checked-for / activate-checked-for PROFILE NAME VERSION [CHECK] | generation | reboot\n");
+        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | pkg list / show / why / read-stats / runtime | install / activate NAME VERSION | install-checked / activate-checked NAME VERSION [CHECK] | remove NAME VERSION | install-checked-for / activate-checked-for PROFILE NAME VERSION [CHECK] | generation" NATIVE_HELP " | reboot\n");
 #endif
 #endif
         else if(prefix(cmd,"install ")) package_command(cmd+8,0,0,0);
@@ -1603,9 +1747,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(prefix(cmd,"installcut ")) package_command(cmd+11,1,0,0);
         else if(prefix(cmd,"install-checked-cut ")) package_command(cmd+20,1,0,1);
 #endif
-        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | pkg list / show / why / read-stats / runtime | install NAME VERSION | activate NAME VERSION | install-checked / activate-checked NAME VERSION [CHECK] | generation | reboot\n");
+        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | pkg list / show / why / read-stats / runtime | install NAME VERSION | activate NAME VERSION | install-checked / activate-checked NAME VERSION [CHECK] | generation" NATIVE_HELP " | reboot\n");
 #else
-        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | generation | reboot\n");
+        else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | generation" NATIVE_HELP " | reboot\n");
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
         else if(equals(cmd,"commit")) native_fs_commit(0,1);
@@ -1618,6 +1762,12 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
             else { serial_write("EIDOLON_GUEST_PUBLISHED generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n"); }
             revoke();
         }
+#endif
+#ifdef EIDOLON_GUEST_NATIVE
+        else if(equals(cmd,"time")) time_report("time ");
+        else if(equals(cmd,"entropy")) entropy_command();
+        else if(equals(cmd,"namespace enable")) namespace_enable();
+        else if(prefix(cmd,"identity ")) identity_command(cmd+9);
 #endif
         else if(equals(cmd,"discard")) { revoke(); serial_write("draft discarded\n"); }
         else if(equals(cmd,"generation")) {

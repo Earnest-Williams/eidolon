@@ -353,6 +353,9 @@ $(OUT)/host/check_objects: tests/check_objects.c src/object_store.c src/object_s
 
 # M34: mount a separate preformatted native filesystem after firmware exit.
 FS_SOURCES = src/efs.c src/efs.h src/efs_fixture.c src/nvme.c src/nvme.h src/trial_hash.c src/hash.h
+# M98: kernel clocks and entropy, only in images that run the guest kernel.
+# Kept out of FS_SOURCES so size-bounded images such as bootfs do not grow.
+TIME_SOURCES = src/clock.c src/clock.h src/entropy.c src/entropy.h
 $(eval $(call build_efi,efs-edit,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=1))
 $(eval $(call build_efi,efs-reopen,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=0))
 $(eval $(call build_efi,efs-cut,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=2))
@@ -460,7 +463,7 @@ $(OUT)/guest/$(1).obj: guest/$(1).S $(OUT)/guest/worker.bin Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DGU_FLAT_FILE=\"$(OUT)/guest/worker.bin\" -c "$$<" -o "$$@"
 endef
 $(foreach f,guest_enter worker_blob,$(eval $(call build_guest_asm,$(f))))
-$(eval $(call build_efi,guest-worker,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c shell/eid_dispatch.c src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/worker_blob.obj,-DEIDOLON_NATIVE_FS=1))
+$(eval $(call build_efi,guest-worker,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c shell/eid_dispatch.c src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/worker_blob.obj,-DEIDOLON_NATIVE_FS=1))
 
 .PHONY: guest-worker check-guest-worker
 guest-worker: $(OUT)/guest-worker/BOOTX64.EFI
@@ -490,7 +493,7 @@ $(OUT)/guest/personality-linux.bin: guest/personality_linux.c guest/runtime.h $(
 	$(GUEST_ELF_LINK) -T guest/worker.ld --oformat=binary --no-undefined $(@:.bin=.o) -o "$@"
 $(OUT)/guest/personality-blob.obj: guest/personality_blob.S $(OUT)/guest/personality-linux.bin Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DGU_PERSONALITY_FILE=\"$(OUT)/guest/personality-linux.bin\" -c "$<" -o "$@"
-$(eval $(call build_efi,guest-luau,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/luau-blob.obj $(OUT)/guest/personality-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
+$(eval $(call build_efi,guest-luau,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/luau-blob.obj $(OUT)/guest/personality-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
 .PHONY: guest-luau check-guest-luau
 guest-luau: $(OUT)/guest-luau/BOOTX64.EFI
 check-guest-luau: guest-luau
@@ -511,7 +514,7 @@ $(OUT)/guest/broker-%.bin: guest/broker_user.c guest/broker.h guest/worker.ld $(
 	$(GUEST_ELF_LINK) -T guest/worker.ld --oformat=binary --no-undefined $(@:.bin=.o) -o "$@"
 $(OUT)/guest/broker_blobs.obj: guest/broker_blobs.S $(foreach i,0 1 2 3,$(OUT)/guest/broker-$(i).bin) Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DB_CLIENT=\"$(OUT)/guest/broker-0.bin\" -DB_FIRST=\"$(OUT)/guest/broker-1.bin\" -DB_NEXT=\"$(OUT)/guest/broker-2.bin\" -DB_BAD=\"$(OUT)/guest/broker-3.bin\" -c "$<" -o "$@"
-$(eval $(call build_efi,guest-broker,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/broker.c guest/broker.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1))
+$(eval $(call build_efi,guest-broker,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/broker.c guest/broker.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1))
 .PHONY: guest-broker check-guest-broker
 guest-broker: $(OUT)/guest-broker/BOOTX64.EFI
 check-guest-broker: guest-broker
@@ -524,7 +527,7 @@ $(OUT)/guest/broker-file-0.bin: guest/broker_user.c guest/broker.h guest/worker.
 	$(GUEST_ELF_LINK) -T guest/worker.ld --oformat=binary --no-undefined $(@:.bin=.o) -o "$@"
 $(OUT)/guest/broker_file_blobs.obj: guest/broker_blobs.S $(OUT)/guest/broker-file-0.bin $(foreach i,1 2 3,$(OUT)/guest/broker-$(i).bin) Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DB_CLIENT=\"$(OUT)/guest/broker-file-0.bin\" -DB_FIRST=\"$(OUT)/guest/broker-1.bin\" -DB_NEXT=\"$(OUT)/guest/broker-2.bin\" -DB_BAD=\"$(OUT)/guest/broker-3.bin\" -c "$<" -o "$@"
-$(eval $(call build_efi,guest-broker-files,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/broker.c guest/broker_files.c guest/broker_files.h guest/broker.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_file_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_BROKER_FILES=1))
+$(eval $(call build_efi,guest-broker-files,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/broker.c guest/broker_files.c guest/broker_files.h guest/broker.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_file_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_BROKER_FILES=1))
 .PHONY: guest-broker-files check-guest-broker-files
 guest-broker-files: $(OUT)/guest-broker-files/BOOTX64.EFI
 check-guest-broker-files: guest-broker-files
@@ -537,7 +540,7 @@ $(OUT)/guest/broker-multi-0.bin: guest/broker_user.c guest/broker.h guest/worker
 	$(GUEST_ELF_LINK) -T guest/worker.ld --oformat=binary --no-undefined $(@:.bin=.o) -o "$@"
 $(OUT)/guest/broker_multi_blobs.obj: guest/broker_blobs.S $(OUT)/guest/broker-multi-0.bin $(foreach i,1 2 3,$(OUT)/guest/broker-$(i).bin) Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DB_CLIENT=\"$(OUT)/guest/broker-multi-0.bin\" -DB_FIRST=\"$(OUT)/guest/broker-1.bin\" -DB_NEXT=\"$(OUT)/guest/broker-2.bin\" -DB_BAD=\"$(OUT)/guest/broker-3.bin\" -c "$<" -o "$@"
-$(eval $(call build_efi,guest-broker-multi,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/broker.c guest/broker_files.c guest/broker_files.h guest/broker.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/backing_spans.c guest/backing_spans.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_multi_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_BROKER_CLIENT_LEASES=1))
+$(eval $(call build_efi,guest-broker-multi,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/broker.c guest/broker_files.c guest/broker_files.h guest/broker.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/backing_spans.c guest/backing_spans.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_multi_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_BROKER_CLIENT_LEASES=1))
 .PHONY: guest-broker-multi check-guest-broker-multi
 guest-broker-multi: $(OUT)/guest-broker-multi/BOOTX64.EFI
 check-guest-broker-multi: guest-broker-multi
@@ -556,15 +559,15 @@ check-broker-service-object: $(OUT)/guest/broker-service-only.obj
 	@echo 'Broker service object: resident entry points without standalone console or client blob PASS'
 
 # M63 test-only block flush faults; never linked into normal broker images.
-$(eval $(call build_efi,guest-broker-flush,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/broker.c guest/broker_files.c guest/broker_files.h guest/broker.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/backing_spans.c guest/backing_spans.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_multi_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_BROKER_CLIENT_LEASES=1 -DEIDOLON_BROKER_FLUSH_FIXTURE=2))
-$(eval $(call build_efi,guest-broker-prepare-flush,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/broker.c guest/broker_files.c guest/broker_files.h guest/broker.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/backing_spans.c guest/backing_spans.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_multi_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_BROKER_CLIENT_LEASES=1 -DEIDOLON_BROKER_FLUSH_FIXTURE=1))
+$(eval $(call build_efi,guest-broker-flush,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/broker.c guest/broker_files.c guest/broker_files.h guest/broker.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/backing_spans.c guest/backing_spans.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_multi_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_BROKER_CLIENT_LEASES=1 -DEIDOLON_BROKER_FLUSH_FIXTURE=2))
+$(eval $(call build_efi,guest-broker-prepare-flush,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/broker.c guest/broker_files.c guest/broker_files.h guest/broker.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/backing_spans.c guest/backing_spans.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_multi_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_BROKER_CLIENT_LEASES=1 -DEIDOLON_BROKER_FLUSH_FIXTURE=1))
 .PHONY: check-guest-broker-flush
 check-guest-broker-flush: guest-broker-multi $(OUT)/guest-broker-flush/BOOTX64.EFI $(OUT)/guest-broker-prepare-flush/BOOTX64.EFI
 	$(PYTHON) tools/check_guest_broker_flush.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
 # M72: withhold NVMe completions only in dedicated recovery test images.
 define build_nvme_reset_fixture
-$(call build_efi,guest-nvme-reset-$(1),0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/broker.c guest/broker_files.c guest/broker_files.h guest/broker.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/backing_spans.c guest/backing_spans.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_multi_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_BROKER_CLIENT_LEASES=1 -DEIDOLON_NVME_RESET_FIXTURE=$(2))
+$(call build_efi,guest-nvme-reset-$(1),0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/broker.c guest/broker_files.c guest/broker_files.h guest/broker.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/backing_spans.c guest/backing_spans.h $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/broker_multi_blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_BROKER_CLIENT_LEASES=1 -DEIDOLON_NVME_RESET_FIXTURE=$(2))
 endef
 $(eval $(call build_nvme_reset_fixture,early,1))
 $(eval $(call build_nvme_reset_fixture,late,2))
@@ -577,7 +580,7 @@ check-guest-nvme-reset: guest-broker-multi $(foreach mode,early late offline gat
 	$(PYTHON) tools/check_guest_nvme_reset.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
 # M47 prototype: hash-indexed raw package objects on unchanged EidolonFS.
-$(eval $(call build_efi,guest-package-objects,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/luau-blob.obj $(OUT)/guest/personality-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
+$(eval $(call build_efi,guest-package-objects,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/luau-blob.obj $(OUT)/guest/personality-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
 .PHONY: guest-package-objects check-guest-package-objects
 guest-package-objects: $(OUT)/guest-package-objects/BOOTX64.EFI
 check-guest-package-objects: guest-package-objects
@@ -591,7 +594,7 @@ $(OUT)/guest/object-codec.bin: guest/object_codec.c guest/object_codec.h guest/w
 	$(GUEST_ELF_LINK) -T guest/worker.ld --oformat=binary --no-undefined $(@:.bin=.o) -o "$@"
 $(OUT)/guest/object_codec_blob.obj: guest/object_codec_blob.S $(OUT)/guest/object-codec.bin Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DGU_CODEC_FILE=\"$(OUT)/guest/object-codec.bin\" -c "$<" -o "$@"
-$(eval $(call build_efi,guest-package-codecs,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/luau-blob.obj $(OUT)/guest/personality-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
+$(eval $(call build_efi,guest-package-codecs,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/luau-blob.obj $(OUT)/guest/personality-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
 .PHONY: guest-package-codecs check-guest-package-codecs
 guest-package-codecs: $(OUT)/guest-package-codecs/BOOTX64.EFI
 check-guest-package-codecs: guest-package-codecs
@@ -603,7 +606,7 @@ check-guest-package-codecs: $(OUT)/host/object-codec.so
 
 
 # M49: verified operator representation replacement and transient EFS read lease.
-$(eval $(call build_efi,guest-package-recode,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/luau-blob.obj $(OUT)/guest/personality-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
+$(eval $(call build_efi,guest-package-recode,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/luau-blob.obj $(OUT)/guest/personality-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
 .PHONY: guest-package-recode check-guest-package-recode
 guest-package-recode: $(OUT)/guest-package-recode/BOOTX64.EFI
 check-guest-package-recode: guest-package-recode
@@ -643,7 +646,7 @@ $(OUT)/guest/native-user.elf: guest/native_user.c guest/native_user.h guest/nati
 	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/native-user.o $(@D)/native-probe.o $(@D)/native-jump.o -o "$@"
 $(OUT)/guest/native-blob.obj: guest/worker_blob.S $(OUT)/guest/native-user.elf Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DGU_FLAT_FILE=\"$(OUT)/guest/native-user.elf\" -c "$<" -o "$@"
-$(eval $(call build_efi,guest-native-abi,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 $(if $(filter 1,$(GUEST_RT_REFERENCE)),-DEIDOLON_RT_REF=1)))
+$(eval $(call build_efi,guest-native-abi,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 $(if $(filter 1,$(GUEST_RT_REFERENCE)),-DEIDOLON_RT_REF=1)))
 .PHONY: guest-native-abi check-guest-native-abi
 guest-native-abi: $(OUT)/guest-native-abi/BOOTX64.EFI
 check-guest-native-abi: guest-native-abi
@@ -697,7 +700,7 @@ $(OUT)/host/compile-luau-fixture: tools/compile_luau_fixture.cpp $(M55_LUAU)/.pi
 $(OUT)/guest/native-%.bc: guest/luau-fixtures/%.luau $(OUT)/host/compile-luau-fixture
 	mkdir -p $(@D)
 	$(OUT)/host/compile-luau-fixture "$<" "$@"
-$(OUT)/guest/native-luau.elf: guest/native_luau.cpp guest/native_luau_integer.c guest/native_luau_lib.c guest/native_luau_jump.S guest/native_jump.S guest/native_luau_blob.S guest/native_user.c guest/native_user.h guest/native_luau.ld $(GUEST_HEADERS) $(OUT)/guest/native-vm.a $(M55_MUSL)/lib/libc.a $(foreach f,good fail spin oom,$(OUT)/guest/native-$(f).bc) Makefile
+$(OUT)/guest/native-luau.elf: guest/native_luau.cpp guest/native_luau_integer.c guest/native_luau_lib.c src/clock.c src/clock.h guest/native_luau_jump.S guest/native_jump.S guest/native_luau_blob.S guest/native_user.c guest/native_user.h guest/native_luau.ld $(GUEST_HEADERS) $(OUT)/guest/native-vm.a $(M55_MUSL)/lib/libc.a $(foreach f,good fail spin oom,$(OUT)/guest/native-$(f).bc) Makefile
 	$(HOST_CXX) -std=c++17 $(M55_FLAGS) -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-gnu-unique -I"$(M55_LUAU)/VM/include" -Wall -Wextra -Werror -c "$<" -o $(@D)/native-luau.o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -Wall -Wextra -Werror -I"$(M55_MUSL)/src/errno" -c guest/native_luau_lib.c -o $(@D)/native-luau-lib.o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -c guest/native_user.c -o $(@D)/native-luau-rt.o
@@ -707,7 +710,7 @@ $(OUT)/guest/native-luau.elf: guest/native_luau.cpp guest/native_luau_integer.c 
 	$(GUEST_ELF_LINK) -T guest/native_luau.ld --gc-sections --build-id=none --no-undefined -z max-page-size=4096 --wrap=fwrite -Map=$(@D)/native-luau.map $(@D)/native-luau.o $(@D)/native-luau-lib.o $(@D)/native-luau-integer.o $(@D)/native-luau-rt.o $(@D)/native-luau-jump.o $(@D)/native-luau-fixtures.o $(@D)/native-vm.a $(M55_MUSL)/lib/libc.a -o "$@"
 $(OUT)/guest/native-luau-blob.obj: guest/worker_blob.S $(OUT)/guest/native-luau.elf Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DGU_FLAT_FILE=\"$(OUT)/guest/native-luau.elf\" -c "$<" -o "$@"
-$(eval $(call build_efi,guest-native-luau,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-luau-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1))
+$(eval $(call build_efi,guest-native-luau,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-luau-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1))
 .PHONY: guest-native-luau check-guest-native-luau
 guest-native-luau: $(OUT)/guest-native-luau/BOOTX64.EFI
 check-guest-native-luau: guest-native-luau
@@ -722,7 +725,7 @@ verify-native-cxx-runtime:
 	$(PYTHON) tools/check_native_cxx_archives.py vendor/native-cxx-gcc14.sha256 $(M56_CXX_ARCHIVES)
 $(OUT)/guest/native-cc.a: tools/build_native_luau_compiler.py $(M55_LUAU)/.pinned
 	$(PYTHON) "$<" --source "$(M55_LUAU)" --output "$@" --cxx "$(HOST_CXX)"
-$(OUT)/guest/native-source.elf $(OUT)/guest/native-memory.elf $(OUT)/guest/native-demand.elf: guest/native_luau.cpp shell/eid_luau_packages.inl shell/eid_package_limits.h guest/native_luau_integer.c guest/native_luau_lib.c guest/native_cxx_platform.c guest/native_luau_jump.S guest/native_jump.S guest/native_user.c guest/native_user.h guest/native_luau_source.ld tools/normalize_native_elf.py tools/check_native_cxx_archives.py vendor/native-cxx-gcc14.sha256 $(M56_CXX_ARCHIVES) $(GUEST_HEADERS) $(OUT)/guest/native-vm.a $(OUT)/guest/native-cc.a $(M55_MUSL)/lib/libc.a Makefile | verify-native-cxx-runtime
+$(OUT)/guest/native-source.elf $(OUT)/guest/native-memory.elf $(OUT)/guest/native-demand.elf: guest/native_luau.cpp shell/eid_luau_packages.inl shell/eid_package_limits.h guest/native_luau_integer.c guest/native_luau_lib.c src/clock.c src/clock.h guest/native_cxx_platform.c guest/native_luau_jump.S guest/native_jump.S guest/native_user.c guest/native_user.h guest/native_luau_source.ld tools/normalize_native_elf.py tools/check_native_cxx_archives.py vendor/native-cxx-gcc14.sha256 $(M56_CXX_ARCHIVES) $(GUEST_HEADERS) $(OUT)/guest/native-vm.a $(OUT)/guest/native-cc.a $(M55_MUSL)/lib/libc.a Makefile | verify-native-cxx-runtime
 	$(HOST_CXX) -std=c++17 $(filter-out -fno-unwind-tables -fno-asynchronous-unwind-tables,$(M55_FLAGS)) -fasynchronous-unwind-tables -fno-gnu-unique -fno-threadsafe-statics -DEID_NATIVE_SOURCE=1 $(if $(filter native-memory.elf native-demand.elf,$(@F)),-DEID_NATIVE_MEMORY=1) $(if $(filter native-source.elf native-demand.elf,$(@F)),-DEID_NATIVE_DEMAND=1) -I"$(M55_LUAU)/VM/include" -I"$(M55_LUAU)/Compiler/include" -Wall -Wextra -Werror -c "$<" -o $(@:.elf=).o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -Wall -Wextra -Werror -I"$(M55_MUSL)/src/errno" -c guest/native_luau_lib.c -o $(@:.elf=)-lib.o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -Wall -Wextra -Werror -c guest/native_cxx_platform.c -o $(@:.elf=)-platform.o
@@ -734,7 +737,7 @@ $(OUT)/guest/native-source.elf $(OUT)/guest/native-memory.elf $(OUT)/guest/nativ
 	mv "$@.tmp" "$@"
 $(OUT)/guest/native-source-blob.obj: guest/worker_blob.S $(OUT)/guest/native-source.elf Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DGU_FLAT_FILE=\"$(OUT)/guest/native-source.elf\" -c "$<" -o "$@"
-$(eval $(call build_efi,guest-native-direct,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-source-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
+$(eval $(call build_efi,guest-native-direct,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-source-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
 .PHONY: guest-native-source guest-native-direct check-guest-native-source
 guest-native-source: $(OUT)/guest-native-source/BOOTX64.EFI
 guest-native-direct: $(OUT)/guest-native-direct/BOOTX64.EFI
@@ -748,7 +751,7 @@ check-guest-native-console: guest-native-source
 # M78: opt-in memory diagnostics; the ordinary source profile has no counters.
 $(OUT)/guest/native-memory-blob.obj: guest/worker_blob.S $(OUT)/guest/native-memory.elf Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DGU_FLAT_FILE=\"$(OUT)/guest/native-memory.elf\" -c "$<" -o "$@"
-$(eval $(call build_efi,guest-native-memory,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-memory-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
+$(eval $(call build_efi,guest-native-memory,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-memory-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
 .PHONY: check-guest-native-memory
 check-guest-native-memory: $(OUT)/guest-native-memory/BOOTX64.EFI $(OUT)/guest-native-source/BOOTX64.EFI
 	$(PYTHON) tools/check_guest_native_memory.py --machine "$(MACHINE)" --build-dir "$(OUT)"
@@ -756,8 +759,8 @@ check-guest-native-memory: $(OUT)/guest-native-memory/BOOTX64.EFI $(OUT)/guest-n
 # M79: opt-in physical backing for the native source arenas.
 $(OUT)/guest/native-demand-blob.obj: guest/worker_blob.S $(OUT)/guest/native-demand.elf Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DGU_FLAT_FILE=\"$(OUT)/guest/native-demand.elf\" -c "$<" -o "$@"
-$(eval $(call build_efi,guest-native-demand,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-demand-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
-$(eval $(call build_efi,guest-native-demand-spread,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-demand-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_RT_SPREAD_TEST=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
+$(eval $(call build_efi,guest-native-demand,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-demand-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
+$(eval $(call build_efi,guest-native-demand-spread,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-demand-blob.obj $(OUT)/guest/object_codec_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_RT_SPREAD_TEST=1 -DEIDOLON_PKG_TEST=$(GUEST_PKG_TEST)))
 .PHONY: check-guest-native-demand
 check-guest-native-demand: $(OUT)/guest-native-demand/BOOTX64.EFI $(OUT)/guest-native-memory/BOOTX64.EFI
 	$(PYTHON) tools/check_guest_native_demand.py --machine "$(MACHINE)" --build-dir "$(OUT)"
@@ -807,7 +810,7 @@ check-native-package-gate: guest-native-source guest-package-recode $(OUT)/host/
 $(OUT)/guest/frame_blob.obj: guest/frame_blob.S Makefile
 	mkdir -p $(@D)
 	$(CLANG) --target=x86_64-unknown-windows-msvc -Wall -Werror -c "$<" -o "$@"
-$(eval $(call build_efi,guest-frame-pool,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/broker.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/backing_spans.c guest/backing_spans.h guest/frame_fixture.c $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/frame_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_FRAME_FIXTURE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_FRAME_SPREAD_TEST=1))
+$(eval $(call build_efi,guest-frame-pool,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/broker.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/backing_spans.c guest/backing_spans.h guest/frame_fixture.c $(GUEST_HEADERS) $(OUT)/guest/guest_enter.obj $(OUT)/guest/frame_blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_BROKER=1 -DEIDOLON_FRAME_FIXTURE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_FRAME_SPREAD_TEST=1))
 .PHONY: check-guest-frame-pool
 check-guest-frame-pool: $(OUT)/guest-frame-pool/BOOTX64.EFI
 	$(PYTHON) tools/check_guest_frame_pool.py --machine "$(MACHINE)" --build-dir "$(OUT)"
@@ -859,7 +862,7 @@ check-release-native-host-defaults: guest-native-source
 $(OUT)/guest/native-broker-blobs.obj: guest/broker_blobs.S $(foreach i,1 2 3,$(OUT)/guest/broker-$(i).bin) Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DB_FIRST=\"$(OUT)/guest/broker-1.bin\" -DB_NEXT=\"$(OUT)/guest/broker-2.bin\" -DB_BAD=\"$(OUT)/guest/broker-3.bin\" -c "$<" -o "$@"
 define build_native_broker
-$(call build_efi,$(1),0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-source-blob.obj $(OUT)/guest/object_codec_blob.obj guest/broker.c guest/broker.h guest/broker_files.c guest/broker_files.h $(4) $(OUT)/guest/native-broker-blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_PKG_TEST=$(if $(5),$(5),0) -DEIDOLON_NATIVE_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_BROKER_CLIENT_LEASES=1 -DEIDOLON_BROKER_SERVICE_ONLY=1 -DEIDOLON_NATIVE_BROKER_TEST=$(2) $(3))
+$(call build_efi,$(1),0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-source-blob.obj $(OUT)/guest/object_codec_blob.obj guest/broker.c guest/broker.h guest/broker_files.c guest/broker_files.h $(4) $(OUT)/guest/native-broker-blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_PKG_TEST=$(if $(5),$(5),0) -DEIDOLON_NATIVE_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_BROKER_CLIENT_LEASES=1 -DEIDOLON_BROKER_SERVICE_ONLY=1 -DEIDOLON_NATIVE_BROKER_TEST=$(2) $(3))
 endef
 $(eval $(call build_native_broker,guest-native-journal,0))
 $(eval $(call build_native_broker,guest-native-journal-test,1))
@@ -881,6 +884,20 @@ $(eval $(call build_native_broker,guest-native-broker-fs-fence,0,-DEIDOLON_NATIV
 guest-native-broker-fs: $(OUT)/guest-native-broker-fs/BOOTX64.EFI
 check-guest-native-broker-fs: guest-native-broker-fs $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI $(OUT)/guest-native-broker-fs-fence/BOOTX64.EFI
 	$(PYTHON) tools/check_guest_native_broker_fs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+# M98: kernel clocks, entropy and random-ID volumes inside Eidolon.
+$(OUT)/host/check_entropy: tests/check_entropy.c src/entropy.c src/entropy.h src/trial_hash.c src/hash.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_entropy.c src/entropy.c src/trial_hash.c -o "$@"
+$(OUT)/host/check_clock: tests/check_clock.c src/clock.c src/clock.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_clock.c src/clock.c -o "$@"
+.PHONY: check-native-time-host check-guest-native-time
+check-native-time-host: $(OUT)/host/check_entropy $(OUT)/host/check_clock
+	$(OUT)/host/check_entropy
+	$(OUT)/host/check_clock
+check-guest-native-time: guest-native-source check-native-time-host
+	$(PYTHON) tools/check_guest_native_time.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
 .PHONY: check-guest-native-write-protection
 check-guest-native-write-protection: guest-native-source

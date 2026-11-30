@@ -17,6 +17,10 @@ int en_write(const void *,size_t);
 int en_line(char [GU_LINE_BYTES],unsigned prompt);
 int en_health(gu_health *);
 int en_storage(const ei_request *,ei_reply *);
+/* 1 with the time, 0 when that clock is unavailable. */
+int en_clock(unsigned which,gu_time *);
+/* 1 with n conditioned entropy bytes (n <= GU_RANDOM_MAX), 0 otherwise. */
+int en_random(void *,size_t n);
 void *en_map(uint64_t,size_t);
 int en_unmap(void *,size_t);
 EN_NORETURN void en_exit(unsigned);

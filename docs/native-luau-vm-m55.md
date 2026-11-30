@@ -15,6 +15,8 @@ keeps Lua allocations in a 4 MiB arena, and uses native console,
 publication, fault and time-budget services. Numeric locale is fixed;
 the internal VM counters and default non-cryptographic PRNG seed use
 the TSC. They do not implement wall time or expose the Luau OS library.
+(M98 later added both to the native source image: see
+[kernel time and entropy](native-time-entropy-m98.md).)
 
 ## Run it
 
