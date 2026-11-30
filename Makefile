@@ -49,19 +49,22 @@ $(OUT)/host/check_compose: tests/check_compose.c src/compose.c $(HEADERS) Makefi
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -pedantic -O2 -Isrc tests/check_compose.c src/compose.c -o $@
 
+# Images that pass these in their flags also get them on the shared objects
+# below, so the linker can drop unreferenced functions everywhere.
+SECTION_FLAGS = -ffunction-sections -fdata-sections
 define build_efi
 $(OUT)/$(1)/BOOTX64.EFI: $(SOURCES) $(HEADERS) $(TRIAL_HEADERS) $(4) $(6) Makefile
 	mkdir -p $$(@D)
 	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(5) -c src/seed.c -o $$(@D)/seed.obj
 	$(CLANG) $(COMMON) -DEIDOLON_BLOCK_TEST_MODE=$(3) $(5) -c src/kernel.c -o $$(@D)/kernel.obj
-	$(CLANG) $(COMMON) -c src/serial.c -o $$(@D)/serial.obj
-	$(CLANG) $(COMMON) -c src/pci.c -o $$(@D)/pci.obj
-	$(CLANG) $(COMMON) -c src/cells.c -o $$(@D)/cells.obj
-	$(CLANG) $(COMMON) -c src/compose.c -o $$(@D)/compose.obj
+	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/serial.c -o $$(@D)/serial.obj
+	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/pci.c -o $$(@D)/pci.obj
+	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/cells.c -o $$(@D)/cells.obj
+	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/compose.c -o $$(@D)/compose.obj
 	$(CLANG) $(COMMON) $(5) -c src/cpu.c -o $$(@D)/cpu.obj
 	$(if $(6),$(CLANG) $(COMMON) $(5) -c $(6) -o $$(@D)/cpu_avx2.obj)
 	$(CLANG) $(COMMON) $(5) -c src/block.c -o $$(@D)/block.obj
-	$(CLANG) $(COMMON) -c src/txn.c -o $$(@D)/txn.obj
+	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/txn.c -o $$(@D)/txn.obj
 	$(CLANG) --target=x86_64-unknown-windows-msvc -Wall -Werror -c src/entry.S -o $$(@D)/entry.obj
 	$(if $(4),set -e; $(foreach c,$(filter %.c,$(4)),$(CLANG) $(COMMON) $(5) -I"$(OUT)" -c $(c) -o $$(@D)/$(notdir $(c:.c=.obj));))
 	$(PE_LINK) /subsystem:efi_application /entry:efi_main /machine:x64 /nodefaultlib /dynamicbase /timestamp:0 /out:$$@ $$(@D)/seed.obj $$(@D)/kernel.obj $$(@D)/serial.obj $$(@D)/pci.obj $$(@D)/cells.obj $$(@D)/compose.obj $$(@D)/cpu.obj $(if $(6),$$(@D)/cpu_avx2.obj) $$(@D)/block.obj $$(@D)/txn.obj $$(@D)/entry.obj $(foreach c,$(filter %.c,$(4)),$$(@D)/$(notdir $(c:.c=.obj))) $(filter %.obj,$(4))
@@ -396,7 +399,11 @@ check-efs: check-efs-worker
 
 # M36: exact OS/pinned-FS trial pairs, two namespaces on the same Q35 NVMe.
 BOOTFS_KERNEL = $(filter-out src/efs_fixture.c,$(FS_SOURCES)) src/bootfs.h src/bootfs_wire.c src/bootfs_run.c src/trial.c src/trial_wire.c src/watchdog.c $(PORT_COMMON) $(PORT_HEADERS)
-BOOTFS_FLAGS = -Os -DEIDOLON_BOOTFS=1 -DEIDOLON_NATIVE_FS=1 -DEIDOLON_TRIAL_SLOT=0
+# The trial slot holds at most 64 KiB (TW_IMAGE_SECTORS). Per-function and
+# per-object sections let lld-link's default /OPT:REF drop the EidolonFS code
+# this kernel never calls; -Oz then favours size over speed, which costs
+# nothing measurable on a boot path that hashes one 64 KiB image.
+BOOTFS_FLAGS = -Oz -ffunction-sections -fdata-sections -DEIDOLON_BOOTFS=1 -DEIDOLON_NATIVE_FS=1 -DEIDOLON_TRIAL_SLOT=0
 $(eval $(call build_efi,bootfs-old,0,1,$(BOOTFS_KERNEL),$(BOOTFS_FLAGS) -DEIDOLON_OS_BUILD=1))
 $(eval $(call build_efi,bootfs-new,0,1,$(BOOTFS_KERNEL),$(BOOTFS_FLAGS) -DEIDOLON_OS_BUILD=2))
 BOOTFS_SEL = trial_selector trial trial_wire trial_hash serial watchdog efs bootfs_wire
