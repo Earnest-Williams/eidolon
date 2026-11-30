@@ -12,6 +12,10 @@ kernel update without a full reboot, a detachable boot seed, settings that
 inherit, an interface for agents, keyboard input, a clock and timestamps,
 multiprocessor support and an IOMMU, networking, real graphics output,
 per-object encryption, backup and replication, and logging and crash dumps.
+It also adds indexed metadata and live queries (section 14), a shared
+lifecycle model (F3), what six historical operating systems contribute
+([Influences](#influences-and-the-three-fabrics)), and a
+[design backlog](#design-backlog) of ideas kept but not yet accepted.
 
 ## How to read each section
 
@@ -29,10 +33,27 @@ Every section has the same parts:
 Sizes are relative: **S** (one focused milestone), **M** (a few),
 **L** (a sustained series), **XL** (a long programme).
 
-## Two foundations the list implies
+Ideas carry one of three statuses:
 
-Neither is on the requested list, but several items cannot start without
-them.
+- **Decided contract:** a rule implementations must follow. Changing it
+  needs an explicit decision.
+- **Accepted direction:** the architecture commits to supporting it, but
+  the mechanism, wire format and timing are still open.
+- **Backlog:** worth keeping, not yet accepted. See the
+  [design backlog](#design-backlog).
+
+Everything in the numbered sections and foundations is an accepted
+direction unless marked as a decided contract.
+
+Acceptance criteria must exercise failure, not just the happy path. A
+milestone is complete only when its evidence shows what happens with
+hostile or malformed input, when a component restarts mid-operation, and
+when a resource disappears.
+
+## Foundations the list implies
+
+None of these is on the requested list, but several items cannot start
+without them.
 
 ### F1. ACPI and interrupt routing (M)
 
@@ -164,6 +185,40 @@ RimWorld's launcher, from this publisher, and needs these capabilities".
   between your own machines, and is backed up with everything else
   (section 12).
 
+#### Compartments, sealing and portable programs
+
+- **Luau compartments.** Several Luau services belonging to *one
+  principal* may share one hardware sandbox, each isolated by the language
+  runtime and independently scheduled, stopped and restarted. Hardware
+  isolation stays the boundary *between* principals: shared-address-space
+  isolation is not a defence between parties who distrust each other,
+  because speculative-execution attacks leak across it. Native code,
+  foreign-function calls, generated code and DMA bypass language safety,
+  so a compartment holding any of them is not language-isolated.
+- **Sealed by default (decided contract).** A sandbox may not generate or
+  load new code at run time unless granted. Dynamic code is a relaxation
+  under settings (section 4): off by default and enabled per sandbox, as
+  development sandboxes need. Fixed services such as the broker stay
+  sealed.
+- **Manifests and contracts.** A program declares the capabilities it
+  needs; for files, this is its scaffold's capability profile. Services
+  talk through typed, versioned message contracts with explicit states,
+  checked at both ends. Contracts check shape; capabilities check
+  authority. A well-typed request can still be unauthorised.
+- **Portable programs.** A program can be kept in a portable form and
+  translated into native code for whichever CPU runs it, with the native
+  code a derived, cached artifact. WebAssembly is the leading candidate
+  for the portable form: designed for portability and sandboxing, formally
+  specified, and compilable ahead of time to native code, so it stays
+  consistent with principle 1. Luau bytecode serves Luau. LLVM's
+  intermediate representation is unsuitable because it is not stable
+  between versions. The cache key is the canonical input, the translator
+  and its version, the target and the settings: the same key as program
+  records and reproducible builds. **Translation is not verification:**
+  reproducibly translated code is still untrusted and still sandboxed. An
+  arbitrary x86 executable is not portable; native code for another CPU
+  still needs binary translation (a decision below).
+
 #### Milestones
 
 1. **Specification (M):** the native program interface (start-up
@@ -186,6 +241,14 @@ RimWorld's launcher, from this publisher, and needs these capabilities".
    proposes but never grants capability profiles.
 8. **Observed first run (L, optional):** recording an unknown program's
    behaviour in an isolated emulator or restricted sandbox.
+9. **Luau compartments (M):** two compartments in one sandbox; a fault in
+   one revokes only that one; neither can read the other's state; native
+   code is refused inside a compartment.
+10. **Sealing (S):** a sealed sandbox is refused when it tries to map new
+    executable memory; with the relaxation granted, it succeeds.
+11. **Portable programs (L):** a WebAssembly module is translated to native
+    code, cached by key and run in a sandbox; a changed translator
+    invalidates the cache; malformed and contradictory modules are refused.
 
 **Depends on:** capability-based broker file operations (roadmap); CoW
 workspaces as sandboxes; settings (section 4) for store and observation
@@ -204,18 +267,119 @@ scale of Wine, so it is not on this plan.
 - Is an observed first run mandatory for unknown files, optional, or set
   per sandbox?
 - Which hash stores, if any, to trust beyond your personal one?
+- Is WebAssembly the portable form?
+- May Luau compartments be used at all, or should every service get its own
+  hardware sandbox?
+
+### F3. Lifecycle and continuity (M)
+
+**Goal:** One model of what it means for something to become unavailable,
+be replaced or resume, so that the agent interface, devices, networking,
+queries and snapshots do not each invent their own.
+
+**Where it stands:** The pieces exist, each solving this locally: broker
+epochs make handles valid only within one broker incarnation (M90); reader
+leases can go stale (`EFS_STALE`); receipts resolve uncertain commits (M91,
+M93); recovery fences before answering; and the recovery quarantine
+handles a damaged superblock or bank. There is no common vocabulary.
+
+Six kinds of continuity should share it:
+
+| Continuity | What survives |
+| --- | --- |
+| Object | Renames, moves, content changes. |
+| Namespace | Changes to the names a sandbox can see. |
+| Authority | Sessions, delegation, revocation, reissue. |
+| Transaction | Lost replies, broker replacement, recovery. |
+| Execution | Pause, checkpoint, restart, state handoff. |
+| Resource | Device disconnects, replacement, recovery. |
+
+**Approach:** common states, with the exact vocabulary settled in milestone
+1:
+
+| Entity | States |
+| --- | --- |
+| Binding | Bound; dangling (its target is gone or unavailable). |
+| Capability | Valid; revoked; stale (issued under an ended epoch, reissued only from a durable grant). |
+| Service or device | Available; unavailable (may return); restarting; gone. |
+| Operation | Pending; committed; failed; unknown. |
+
+Rules:
+
+- **Unavailability is explicit.** It is reported as an event or an error
+  at a defined point, never as a hang or a failure at an arbitrary
+  instruction.
+- **Unknown is resolved by receipt, never by guessing.** A non-idempotent
+  operation whose outcome is unknown is not retried without its receipt.
+- **Nothing restored assumes continuity.** After a snapshot restore or a
+  recovery, names are re-resolved, capabilities revalidated and devices
+  reconnected.
+- **Lost history starts a new lineage.** When recovery accepts a surviving
+  generation, anything positioned in the old history (query cursors,
+  in-flight positions) must resynchronise rather than treat the history as
+  continuous.
+
+The backlog's *tools and organs* distinction, by permanence and expected
+availability, would become lifecycle classes here once written down.
+
+**Milestones:**
+
+1. **Vocabulary (S):** one document defining the states and transitions,
+   mapped onto the existing epochs, leases, receipts and quarantine.
+2. **Conformance (M):** existing subsystems report through the common
+   states, with tests that drive every transition, including a restart in
+   each state.
+3. **Lineage (S):** accepting a surviving generation records a new lineage
+   identity; positions from an older lineage are refused with a
+   resynchronise error.
+
+**Depends on:** nothing to write the vocabulary; implementation follows
+wave 0.
+
+**Risks:** Growing into a framework. Keep it to vocabulary and rules.
 
 ## Dependency order
 
 | Wave | Items | Why this order |
 | --- | --- | --- |
 | 0 (roadmap, in progress) | Native entropy; capability-based broker file operations; writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
-| 1 | F1 interrupts; **clock and timestamps**; **logging** (in-memory and persisted); **keyboard** (PS/2); **graphics** phase 1 (framebuffer text console). | Small, independent, and they make every later system debuggable and usable without a serial line. |
+| 1 | F1 interrupts; F3 lifecycle vocabulary; **clock and timestamps**; **logging** (in-memory and persisted); **keyboard** (PS/2); **graphics** phase 1 (framebuffer text console). | Small, independent, and they make every later system debuggable and usable without a serial line. |
 | 2 | **Settings that inherit**; **agent interface** v1 (local); **crash dumps**; F2 execution model (loading from storage, spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
-| 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
-| 4 | **Self-hosting**; graphics service; real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff. | The long programmes, built on everything above. |
+| 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
+| 4 | **Self-hosting**; graphics service; real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff; per-sandbox images and branching. | The long programmes, built on everything above. |
 
 The rest of this plan follows the requested order, not wave order.
+
+## Influences and the three fabrics
+
+Three evaluations of six historical operating systems (2026-11-30) reached
+the same verdicts. Eidolon takes their mechanisms, not their assumptions.
+
+| Influence | Taken | Not taken | Where |
+| --- | --- | --- | --- |
+| Plan 9 | Private namespaces per sandbox; 9P as an interoperability adapter. | 9P as the native protocol; a namespace as authority. | [Namespace design](eidolonfs-namespace-design.md); section 5. |
+| BeOS / Haiku | Typed attributes, transactional indexes, live queries. | A database engine inside storage. | Section 14. |
+| Exokernel / Nemesis | Protection separate from policy; personalities as library OSes; accountable budgets. | Decentralised durability (multiplexing the disk among file systems). | F2; section 5. |
+| Singularity / Midori | Manifests; typed contracts; optional same-principal compartments. | Language safety as the only boundary; mandatory sealing of every process. | F2. |
+| Genera / Smalltalk | Per-sandbox images, inspection, branching. | One system-wide mutable image. | Section 2; backlog. |
+| IBM i | Identity independent of location; portable programs translated at install; unforgeable references (in software on x86). | One global address space; dependence on tagged hardware. | F2; namespace design; backlog. |
+
+The three fabrics are a way to see how the sections fit, not new
+subsystems:
+
+- **Object fabric:** namespaces, capabilities, discovery, queries and
+  object identity. The namespace design, sections 4 and 14.
+- **Execution fabric:** programs, personalities, compartments, budgets,
+  translation and hardware. F1, F2, sections 1, 6, 8, 9 and 10.
+- **Continuity fabric:** transactions, checkpoints, state handoff,
+  inspection and recovery. F3, sections 2, 3, 11, 12 and 13.
+
+**Mechanism is central; policy is replaceable (decided contract).** The
+privileged side keeps resource allocation, capability enforcement, durable
+publication, recovery and protection. Memory strategy, caching, scheduling
+within budgets, personalities and application data abstractions are
+replaceable. An agent may devise its own allocator; it may never devise
+its own interpretation of whether a transaction committed.
 
 ---
 
@@ -318,6 +482,26 @@ back after a failed trial. Drivers and EidolonFS live in the kernel.
   feasible early. True suspend-to-RAM needs an ACPI AML interpreter for the
   DSDT `_S3` method; the reference ACPICA implementation or the smaller
   uACPI are candidates. That is a large import; defer it.
+- **Per-sandbox images.** The unit of persistence is a sandbox, never the
+  whole system. An image holds the sandbox's Luau state (code, heap, stack,
+  REPL history), its handle table and subscriptions, plus provenance:
+  source and runtime versions, the object generations it references, and
+  external resources that need reconnecting. Three kinds of state are
+  treated differently:
+
+  | State | Treatment |
+  | --- | --- |
+  | Code, heap values, runtime metadata | Snapshot and restore. |
+  | Persistent objects | Versioned independently; the image references versions. |
+  | Devices, sockets, DMA | Reconnect, revalidate, or report unavailable (F3). |
+
+  An image is a checkpoint of execution, not a replacement for a
+  reproducible build. **Restoring never replays an external action**: an
+  operation whose outcome may already have happened is resolved by its
+  receipt. Modifying a live image taints it, so it cannot publish.
+- **Branching.** Snapshot a sandbox and run an experimental branch
+  alongside the original. Internal changes are free; external effects
+  need explicit permission.
 
 **Milestones:**
 
@@ -330,6 +514,13 @@ back after a failed trial. Drivers and EidolonFS live in the kernel.
    through watchdog and selector to the confirmed pair.
 4. **Software idle (S):** a quiesced idle state with measured wake-up.
 5. **State handoff (L):** named state survives a warm restart.
+6. **Sandbox images (M):** a Luau sandbox is saved and restored across a
+   warm restart; the restored session re-resolves names and reports
+   unavailable resources; a write in flight at save time is resolved by
+   receipt, never replayed.
+7. **Branching (M):** two branches from one image run independently;
+   publishing from a branch needs approval; a tainted branch cannot
+   publish.
 
 **Depends on:** F1 (to quiesce interrupt-driven devices); logging; boot
 trial machinery; later, drivers moved out of the kernel.
@@ -343,6 +534,7 @@ kernel used must be accounted for exactly.
 - Which live state is worth preserving across a restart, beyond durable
   storage?
 - Is suspend-to-RAM a goal, given that it requires an AML interpreter?
+- Should branching be available to agents, or only to you?
 
 ## 3. The detachable boot seed (M, then L)
 
@@ -482,6 +674,32 @@ agent protocol and no way for an agent outside the machine to connect.
   full networking; later, the network (section 9).
 - **Every action is recorded** with the agent's identity, extending
   receipts into an audit log.
+- **9P as an adapter.** The native interface is typed object and service
+  operations, with receipts, cancellation and capability passing. A 9P
+  endpoint maps a subset (files and directories) for existing tools.
+  Exporting Eidolon's files to the host needs Eidolon's own 9P server and
+  a transport: QEMU's virtio-9p shares *host* files into a guest, not the
+  reverse. 9P's authentication messages carry Eidolon's own mechanism,
+  since the protocol prescribes none. The transport and any wire extensions
+  are not decided.
+- **Contracts and manifests,** as in F2.
+- **Resource policy.** The kernel enforces allocations and reservations;
+  each sandbox picks its own policy inside them, such as latency first,
+  throughput first or background only. Agents have accountable budgets for
+  CPU, memory, storage I/O, network traffic and expensive broker
+  operations.
+- **Lending only with reclamation (decided contract).** Idle capacity may
+  be lent beyond a sandbox's guarantee only for resources with a specified
+  reclamation mechanism and deadline. For memory: cooperative release,
+  then eviction, then termination of the borrower if the deadline passes.
+  Resources that cannot be reclaimed predictably, such as DMA-pinned
+  memory, are not lendable. The frame model's recovery reserve is never
+  lent.
+- **No escape through drivers (decided contract).** An agent may generate
+  or choose driver policy, but device access stays bounded by memory
+  protection, the IOMMU where present (section 8), interrupt ownership and
+  revocation. Writing a driver never enlarges an agent's allocation or
+  authority.
 
 **Milestones:**
 
@@ -493,9 +711,16 @@ agent protocol and no way for an agent outside the machine to connect.
 3. **Host channel (M):** an agent outside the VM drives the same protocol
    over virtio-vsock.
 4. **Audit (S):** every agent action is queryable after reboot.
+5. **Lending (M):** lent memory is reclaimed within its deadline when the
+   owner needs it, through each stage up to terminating the borrower; the
+   recovery reserve is never touched; DMA-pinned pages are never lent.
+6. **9P endpoint (M):** a host tool lists and reads files in a granted
+   directory over 9P; its writes become drafts that only the controller
+   publishes; anything outside the grant is refused.
 
 **Depends on:** capability broker operations and CoW workspaces (wave 0);
-settings; logging; a clock; F2 for running non-Luau code.
+settings; logging; a clock; F2 for running non-Luau code; F3 for
+lifecycle; section 8 for the driver boundary on real hardware.
 
 **Risks:** Approval fatigue if every change needs a human. Budgets that are
 too coarse to stop a misbehaving agent.
@@ -503,6 +728,7 @@ too coarse to stop a misbehaving agent.
 **Decisions for Earnest:**
 
 - What may an agent publish without human approval, if anything?
+- Is lending worth its complexity, or should allocations stay fixed?
 - Which agents and models you expect to connect first, and from where.
 
 ## 6. Keyboard input (M)
@@ -801,6 +1027,12 @@ failure. There is no backup format, no incremental copy and no restore.
   media (which needs a USB storage driver on x64), then the network
   (section 9).
 - **Encrypted streams** with section 11.
+- **Remote objects stay explicit (decided contract).** An object's identity
+  is independent of where it lives, but remote access never hides behind
+  ordinary memory access. A remote copy is fetched, synchronised or
+  restored by explicit operations that report failure; once a local version
+  is mapped, the local mapping's rules apply. No plain load or store ever
+  becomes a network operation.
 
 **Milestones:**
 
@@ -860,6 +1092,121 @@ path must be as simple as possible.
 **Decisions for Earnest:** Reserve a raw disk area for crash dumps, or keep
 everything inside EidolonFS and accept losing dumps when it is the failure?
 
+## 14. Indexed metadata and live queries (L)
+
+**Goal:** Find objects by their properties instead of their paths, and be
+told when results change. Agents especially benefit, for example
+"everything tagged `finance` changed since yesterday", or a device catalog
+that reports new devices.
+
+**Where it stands:** Nothing exists. The namespace design defers tag
+queries and keeps derived views out of durable bindings. EidolonFS keeps
+only its two alternating roots plus pinned generations, so **no record of
+individual changes between generations exists**.
+
+**Approach:**
+
+- **Typed attributes** on objects, stored as object metadata.
+- **Authoritative indexes,** chosen per attribute, are updated in the same
+  commit as the change they index, so they can never disagree with it.
+- **Derived indexes** (semantic, vector, full text) may lag. Each states the
+  generation it reflects, and none is authoritative.
+- **Queries respect discovery authority** (namespace design, principle 6).
+  Results are references resolved under the caller's own capabilities;
+  where only discovery is granted, metadata is redacted.
+- **Generations are not a change log.** A generation number says *when*,
+  not *what changed*. Subscriptions need a bounded **change journal**:
+  ordered records, written with each commit, of objects entering or
+  leaving index entries, retained for a configured span.
+- **Subscription contract:**
+  1. A query returns its results as of a snapshot generation *G*, with a
+     cursor.
+  2. The subscriber then receives every change after *G*, in order.
+  3. When the journal no longer covers a cursor, because the subscriber
+     was slow or disconnected or retention was exhausted, the answer is
+     `RESYNC_REQUIRED`, and the subscriber re-runs the query from a fresh
+     snapshot. It is never silently given an incomplete history.
+  4. Revoking discovery authority ends delivery for the affected results,
+     with an explicit event.
+  5. Recovery that starts a new lineage (F3) forces `RESYNC_REQUIRED`.
+  6. Slow subscribers are bounded by retention; they never block commits.
+- **Not a database engine.** Storage provides indexed objects and
+  subscriptions. Relational and analytical engines are user-space
+  services.
+
+**Milestones:**
+
+1. **Attributes and authoritative indexes (M):** an index is updated
+   atomically with its commit; power faults at every point leave index and
+   objects consistent, tested with the same fault injection as commits.
+2. **Queries with discovery checks (M):** results never include objects
+   outside discovery authority, including under adversarial queries.
+3. **Change journal and cursors (M):** replay yields exactly the changes
+   after *G*; retention is bounded; `RESYNC_REQUIRED` is returned when it
+   is exceeded.
+4. **Live subscriptions (M):** a subscriber disconnected across many
+   commits either resumes exactly or is told to resynchronise, never
+   silently missing a change; tests cover disconnection, revocation, and
+   survivor acceptance during a subscription.
+5. **Derived indexes (L, optional):** a lagging semantic index that
+   advertises its generation.
+
+**Depends on:** capability-based namespace operations (wave 0); F3; a
+clock for time attributes.
+
+**Risks:** Index maintenance cost on every commit; journal growth;
+existence leaking through timing, which the namespace design already names
+as an open side channel, or through result counts.
+
+**Decisions for Earnest:**
+
+- Which attributes are indexed by default?
+- How much change history should the journal keep?
+- Is the query interface a Luau API, or a small query language?
+
+## Design backlog
+
+**Status: backlog.** These are kept so they are not lost. None is accepted
+until it is written up as a section above, and nothing may depend on one
+until then.
+
+- **Inspection (pause and inspect).** Designed in the Eidolon seed
+  proposal discussion (2026-11-27); not yet in the repository.
+  - Inspection is its own capability, read-only by default. A separate,
+    stronger modify right taints the session so it cannot publish. Both
+    are off by default, inheritable and lockable (section 4).
+  - By default only a sandbox's owner may inspect it; others need an
+    explicit grant; a hardened machine can lock inspection off, because a
+    sandbox's memory holds everything it has read.
+  - Pausing must stop the time budget running down, keep or revoke leases
+    under the normal rules, let requests already sent complete with their
+    replies held, and wait for DMA in flight to settle.
+  - Two levels: language level, through Luau's host-side debug interface
+    (stack, locals, upvalues, tables, breakpoints, stepping), and raw
+    memory for native code.
+  - Variations: inspect a copy-on-write snapshot instead of pausing the
+    original; post-mortem retention of a revoked sandbox's memory under a
+    retention budget.
+  - Suggested order: post-mortem and language-level inspection first, live
+    pausing next, inspecting a copy once copy-on-write exists. Natural
+    homes: section 2 (images) and section 13 (crash dumps).
+- **Tools and organs.** A lifecycle class for attached resources by
+  permanence and expected availability, not by function: an organ is a
+  persistent resource bound durably; a tool is attached temporarily, with
+  explicit disconnection. Needs a written definition before anything
+  relies on it; natural home F3.
+- **BSD personality.** Mentioned in earlier discussions, not committed.
+  It would follow the F2 personality model.
+- **Hardware capabilities (CHERI-style).** Tagged, bounded pointers could
+  strengthen enforcement on hardware that has them (today experimental
+  Arm and RISC-V hardware, not x86). Memory capabilities and durable object capabilities stay
+  distinct: a pointer can die with its allocation while the object
+  survives.
+- **Selective object mapping.** Map an immutable object version read-only,
+  with writes going to a draft: IBM i's single-level store, narrowed.
+  Needs the roadmap's shared-mapping rules. Remote residency stays
+  explicit (section 12).
+
 ---
 
 ## Decisions for Earnest, collected
@@ -888,3 +1235,12 @@ everything inside EidolonFS and accept losing dumps when it is the failure?
     deduplication for encrypted data?
 13. **Backup:** first destination and frequency.
 14. **Crash dumps:** a reserved raw area, or EidolonFS only?
+15. **Compartments and portability (F2):** WebAssembly as the portable
+    form; whether same-principal Luau compartments are allowed.
+16. **Images (section 2):** branching for agents, or only for you?
+17. **Agent resources (section 5):** lending with reclamation, or fixed
+    allocations?
+18. **Live queries (section 14):** attributes indexed by default; journal
+    retention; a Luau API or a small query language.
+19. **Backlog:** whether to formalise tools and organs, and whether to
+    bring the inspection design into the repository as a section.
