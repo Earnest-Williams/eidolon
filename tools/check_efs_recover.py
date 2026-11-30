@@ -11,7 +11,10 @@ surviving file intact.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
+import os
+import struct
 import shutil
 import subprocess
 import sys
@@ -41,6 +44,20 @@ def need(
         raise SystemExit(f"efs-recover check failed: {what}{detail}")
 
 
+# Linux open-file-description locks, as QEMU takes on images it has open.
+# The constants are stable kernel ABI; Python does not name them everywhere.
+F_OFD_SETLK: int = 37
+F_RDLCK: int = 0
+FLOCK: str = "hhxxxxqqixxxx"  # struct flock on x86_64 Linux
+
+
+def hold_vm_style_lock(path: Path) -> int:
+    """Open the image and take a shared lock on one byte, like QEMU."""
+    fd: int = os.open(path, os.O_RDWR)
+    fcntl.fcntl(fd, F_OFD_SETLK, struct.pack(FLOCK, F_RDLCK, os.SEEK_SET, 100, 1, 0))
+    return fd
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -64,6 +81,24 @@ def main() -> int:
             r,
         )
         need(digest(image) == before, "report mode modified the image")
+
+        holder: int = hold_vm_style_lock(image)
+        try:
+            r = run(a.tool, "--accept-surviving", str(image))
+            need(
+                r.returncode == 1 and "in use" in r.stderr,
+                "acceptance must refuse an image another process has locked",
+                r,
+            )
+            need(digest(image) == before, "refused acceptance modified a locked image")
+            r = run(a.tool, str(image))
+            need(
+                r.returncode == 2 and "in use" in r.stderr,
+                "report should warn about a locked image",
+                r,
+            )
+        finally:
+            os.close(holder)
 
         r = run(a.tool, "--accept-surviving", str(image))
         need(
@@ -107,7 +142,9 @@ def main() -> int:
                 "the interrupted commit's file should be gone",
             )
 
-    print("efs-recover: report is read-only, quarantine lifted, inspector agrees PASS")
+    print(
+        "efs-recover: report is read-only, locked image refused, quarantine lifted, inspector agrees PASS"
+    )
     return 0
 
 

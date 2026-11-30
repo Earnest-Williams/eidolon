@@ -583,8 +583,14 @@ static void namespace_accept_surviving(const char *quarantined_image) {
     assert(efs_namespace_quarantined(&f));
     expect_survivor(kept);
 
-    /* Accepting publishes the survivor as the next generation. */
+    /* Accepting publishes the survivor as the next generation, with the
+       internal locator watermark raised past the readable lost root. */
+    const uint8_t *lost=persist[1+(1-f.active)*EFS_BANK];
+    uint64_t lost_mark=0;
+    for(unsigned i=0;i<8;i++) lost_mark|=(uint64_t)lost[352+i]<<(8*i);
+    assert(lost_mark>f.roots[f.active].next_object);
     assert(!efs_namespace_accept_surviving(&f,0,0) && !efs_namespace_quarantined(&f));
+    assert(f.roots[f.active].next_object==lost_mark);
     expect_survivor(kept+1);
     assert(!efs_identity(&f,0,0,"/keep/file",&now) && oid_eq(now,id));
     restart();
@@ -622,6 +628,43 @@ static void namespace_accept_surviving(const char *quarantined_image) {
     assert(!efs_namespace_quarantined(&f));
     assert(!efs_begin(&f,"/") && !efs_create(&f,"/keep/other",EFS_FILE) && !efs_commit(&f,0,0));
     puts("EFS namespace recovery acceptance: torn superblock and damaged bank quarantined, interrupted acceptance kept, survivor republished writable with identities PASS");
+}
+/* A torn activation commit leaves a legacy survivor in quarantine, because
+   the damaged side's bank holds a namespace root. Accepting keeps the
+   volume legacy and writable, and a later activation still works. */
+static void legacy_tear_edit(void) {
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) && !efs_create(&f,"/created",EFS_FILE));
+}
+static void namespace_accept_legacy_survivor(void) {
+    efs_oid id;
+    efs_info info;
+    size_t n;
+    format();
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/data",EFS_FILE) &&
+           !efs_write(&f,"/data",0,"legacy",6) && !efs_commit(&f,0,0));
+    restart();
+    const uint64_t kept=efs_generation(&f);
+    memcpy(saved,persist,sizeof(saved));
+    legacy_tear_edit();
+    operation=0;
+    assert(!efs_commit(&f,0,0));
+    const unsigned ops=operation;
+    memcpy(persist,saved,sizeof(persist));
+    restart();
+    legacy_tear_edit();
+    operation=0; fail_at=ops-1; style=1;
+    assert(efs_commit(&f,0,0)==EFS_IO);
+    restart();
+    assert(efs_namespace_quarantined(&f) && !f.roots[f.active].namespace_mode);
+    assert(!efs_namespace_accept_surviving(&f,0,0));
+    restart();
+    assert(!efs_namespace_quarantined(&f) && f.dev.write && efs_generation(&f)==kept+1);
+    assert(!f.roots[f.active].namespace_mode && efs_stat(&f,0,0,"/created",&info)==EFS_MISSING);
+    assert(!efs_read(&f,0,"/data",0,scratch,6,&n) && n==6 && !memcmp(scratch,"legacy",6));
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) && !efs_commit(&f,0,0));
+    restart();
+    assert(f.roots[f.active].namespace_mode==EFS_NS_RANDOM128 && !efs_identity(&f,0,0,"/data",&id));
+    puts("EFS namespace recovery acceptance: torn activation keeps a legacy survivor, which accepts and reactivates PASS");
 }
 /* Sequential IDs may have left the volume, so their quarantine stays. */
 static void namespace_accept_refuses_sequential(void) {
@@ -898,6 +941,7 @@ int main(int argc,char **argv) {
     fragmentation(); replacements(); compatibility(); reader_lease();
     namespace_recovery(); namespace_aliased_operands();
     namespace_capacity(); namespace_rename_bounds(); namespace_accept_surviving(argc==3?argv[2]:0);
+    namespace_accept_legacy_survivor();
     namespace_accept_refuses_sequential();
     namespace_random_ids(); namespace_random_read_lease(); namespace_sequential_upgrade();
     namespace_bindings(argc>=2?argv[1]:0);

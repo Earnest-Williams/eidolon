@@ -132,7 +132,16 @@ efs-recover --accept-surviving IMAGE   # accept the survivor, then verify
 The report names the surviving generation and explains the state. Exit
 status is 0 for a writable volume, 2 for a quarantined one, 3 when the
 volume is read-only for another reason or acceptance is refused, and 1 for
-usage or I/O errors. `--accept-surviving` remounts afterwards and succeeds
+usage or I/O errors.
+
+**Stop any VM using the image first.** `--accept-surviving` takes an
+exclusive lock on the whole image, using the same open-file-description
+locks QEMU takes on images it has open, and holds it until it finishes. If
+another process holds any lock on the image, it refuses with exit status 1
+and writes nothing. The lock also stops a VM from opening the image during
+recovery. Report mode never writes, so it only warns that the image is in
+use and its report may be out of date. Images opened without locking
+(QEMU's `locking=off`) cannot be detected. `--accept-surviving` remounts afterwards and succeeds
 only if the volume is then writable. It is safe to repeat: on a volume that
 is not quarantined it reports the state and changes nothing. The image is a
 raw EFS volume of 4096-byte blocks starting at block 0, the same form
@@ -179,9 +188,13 @@ root bank, then check that each quarantines, that a stopped acceptance
 leaves the quarantine, that acceptance restores writes with contents and
 identities intact across remounts, that a volume without the namespace
 feature is never quarantined, and that pin damage and sequential-ID volumes
-are refused. `tools/check_efs_recover.py` runs `efs-recover` end to end on
-a quarantined image: report mode leaves it byte-identical, acceptance makes
-it writable, and the independent inspector decodes the result.
+are refused. Further tests cover a torn activation commit, whose legacy
+survivor accepts and can be activated again, and the locator watermark
+being raised past the lost root, including after an interrupted
+acceptance. `tools/check_efs_recover.py` runs `efs-recover` end to end on
+a quarantined image: report mode leaves it byte-identical, acceptance is
+refused while another process holds a QEMU-style lock and then makes the
+image writable, and the independent inspector decodes the result.
 An independent capacity check verifies 84 bindings across all four metadata
 leaves and rejects a duplicate metadata row for a shared object. Existing
 512-byte and 4096-byte Q35 runs exercise prior disk formats and twice cold

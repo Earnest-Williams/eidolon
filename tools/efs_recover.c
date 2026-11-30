@@ -5,12 +5,15 @@
  *   efs-recover --accept-surviving IMAGE    republish the surviving generation
  *
  * Exit status: 0 writable (or made writable), 2 quarantined (report mode),
- * 3 read-only for another reason or acceptance refused, 1 usage or I/O error.
+ * 3 read-only for another reason or acceptance refused, 1 usage or I/O
+ * error, or the image is in use by another process (acceptance only).
+ * Locking follows QEMU's convention of open-file-description locks, so an
+ * image held open by a running VM is never written behind its back.
  * Built from src/efs.c, so it applies exactly the kernel's mount rules.
  * See docs/eidolonfs-namespace-prototype.md, "Recovery quarantine".
  */
 #define _FILE_OFFSET_BITS 64
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE /* F_OFD_SETLK, F_OFD_GETLK */
 #include "efs.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -41,6 +44,17 @@ static int refuse_write(void *ctx, uint64_t n, const void *p) {
 static int image_flush(void *ctx) {
     (void)ctx;
     return fsync(fd) == 0;
+}
+
+/* Another process (for example QEMU) holding any lock on the image means it
+ * is in use. Acceptance takes and keeps an exclusive lock on the whole file,
+ * which also stops a VM from opening the image mid-recovery. Report mode
+ * only probes, because it never writes. Returns 1 if the image is free. */
+static int image_free(int take) {
+    struct flock l = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = 0, .l_len = 0};
+    if (take) return fcntl(fd, F_OFD_SETLK, &l) == 0;
+    if (fcntl(fd, F_OFD_GETLK, &l)) return 1; /* cannot tell; reading is harmless */
+    return l.l_type == F_UNLCK;
 }
 
 static const char *rc_name(efs_rc rc) {
@@ -113,6 +127,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "efs-recover: %s: expected a regular file of whole %d-byte blocks\n",
                 path, EFS_BLOCK);
         return 1;
+    }
+    if (!image_free(accept)) {
+        if (accept) {
+            fprintf(stderr, "efs-recover: %s is in use by another process (for example a running\n"
+                            "VM); stop it before accepting. Nothing was written.\n", path);
+            return 1;
+        }
+        fprintf(stderr, "efs-recover: warning: %s is in use by another process; this report\n"
+                        "may not reflect its current state.\n", path);
     }
     efs_device dev = {0, (uint64_t)st.st_size / EFS_BLOCK, image_read,
                       accept ? image_write : refuse_write, image_flush};
