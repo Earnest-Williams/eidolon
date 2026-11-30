@@ -141,7 +141,7 @@ efs_rc efs_namespace_enable(efs *);
 int efs_namespace_quarantined(const efs *);
 efs_rc efs_namespace_accept_surviving(efs *,efs_prepublished,void *);
 efs_rc efs_identity(const efs *,unsigned,uint64_t,const char *,efs_oid *);
-/* Trusted resident target for read-only capabilities, never a bearer handle.
+/* Trusted resident target for file capabilities, never a bearer handle.
  * Resolve once at grant time, then use committed objects without names. */
 typedef struct {
     uint8_t volume[16];
@@ -151,6 +151,9 @@ typedef struct {
 efs_rc efs_target_file(const efs *,const char *,efs_target *);
 efs_rc efs_target_stat(const efs *,const efs_target *,efs_info *);
 efs_rc efs_target_read(efs *,const efs_target *,uint64_t,void *,size_t,size_t *);
+/* Mutation under a trusted root draft. Never resolves a name or creates a file. */
+efs_rc efs_target_write(efs *,const efs_target *,uint64_t,const void *,size_t);
+efs_rc efs_target_replace(efs *,const efs_target *,const void *,size_t);
 efs_rc efs_rename(efs *,const char *,const char *);
 efs_rc efs_link(efs *,const char *,const char *);
 /* Hook observes the data+metadata durability fence. Returning 0 stops before

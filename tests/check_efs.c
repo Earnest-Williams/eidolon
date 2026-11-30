@@ -854,30 +854,40 @@ static void namespace_object_target(void) {
     format();
     assert(efs_target_file(&f,"/",&target)==EFS_UNSUPPORTED);
     assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
-           !efs_create(&f,"/alpha",EFS_FILE) && !efs_replace(&f,"/alpha","abcdef",6) &&
+           !efs_create(&f,"/alpha",EFS_FILE) && !efs_create(&f,"/scoped",EFS_DIR) &&
+           !efs_replace(&f,"/alpha","abcdef",6) &&
            !efs_commit(&f,0,0));
     assert(efs_target_file(&f,"/",&target)==EFS_KIND);
     assert(!efs_target_file(&f,"/alpha",&target));
     assert(!efs_target_stat(&f,&target,&info) && info.size==6 && info.kind==EFS_FILE);
+    assert(!efs_begin(&f,"/scoped") && efs_target_write(&f,&target,0,"wrong",5)==EFS_DENIED);
+    efs_discard(&f);
     assert(!efs_begin(&f,"/") && !efs_rename(&f,"/alpha","/beta") &&
            !efs_link(&f,"/beta","/alias") && !efs_create(&f,"/alpha",EFS_FILE) &&
-           !efs_replace(&f,"/alpha","other",5) && !efs_replace(&f,"/beta","draft!",6));
+           !efs_replace(&f,"/alpha","other",5) && !efs_target_replace(&f,&target,"draft!",6));
     assert(!efs_target_read(&f,&target,1,out,4,&got) && got==4 && !memcmp(out,"bcde",4));
     assert(!efs_commit(&f,0,0));
     restart();
     assert(!efs_target_read(&f,&target,1,out,4,&got) && got==4 && !memcmp(out,"raft",4));
     assert(!efs_target_read(&f,&target,6,out,sizeof(out),&got) && !got);
+    assert(!efs_begin(&f,"/") && !efs_target_write(&f,&target,1,"JET",3) && !efs_commit(&f,0,0));
+    assert(!efs_read(&f,0,"/alias",0,out,sizeof(out),&got) && got==6 && !memcmp(out,"dJETt!",6));
+    assert(!efs_read(&f,0,"/alpha",0,out,sizeof(out),&got) && got==5 && !memcmp(out,"other",5));
     assert(!efs_begin(&f,"/") && !efs_unlink(&f,"/beta") && !efs_commit(&f,0,0));
     assert(!efs_target_stat(&f,&target,&info) && info.size==6);
     invalid=target; invalid.volume[0]^=1;
     assert(efs_target_stat(&f,&invalid,&info)==EFS_STALE && !info.size);
+    assert(!efs_begin(&f,"/") && efs_target_replace(&f,&invalid,"wrong",5)==EFS_STALE);
+    efs_discard(&f);
     invalid=target; invalid.root.bytes[0]^=1;
     assert(efs_target_stat(&f,&invalid,&info)==EFS_STALE);
     invalid=target; invalid.minimum_generation=efs_generation(&f)+1;
     assert(efs_target_read(&f,&invalid,0,out,sizeof(out),&got)==EFS_STALE && !got);
     assert(!efs_begin(&f,"/") && !efs_unlink(&f,"/alias") && !efs_commit(&f,0,0));
     assert(efs_target_read(&f,&target,0,out,sizeof(out),&got)==EFS_STALE && !got);
-    puts("EFS target: path-free committed reads survive rename, alias and remount; stale after final unlink PASS");
+    assert(!efs_begin(&f,"/") && efs_target_write(&f,&target,0,"wrong",5)==EFS_STALE);
+    efs_discard(&f);
+    puts("EFS target: path-free reads and writes survive rename, alias and remount; stale after final unlink PASS");
 }
 
 static void namespace_random_read_lease(void) {

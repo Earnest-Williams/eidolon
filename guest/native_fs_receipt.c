@@ -36,6 +36,28 @@ void nf_digest(uint8_t digest[32],const ei_request *q) {
     copy(record+64+len,q->bytes,n);
     tw_hash(record,64+len+n,digest);
 }
+void nf_target_digest(uint8_t digest[32],const efs_target *target,
+                      unsigned op,uint64_t offset,const void *data,size_t n) {
+    /* Independent domain from ordered legacy path mutations. A name, handle
+       and grant generation may all change before an authorized replay. */
+    static uint8_t record[80+EI_DATA];
+    copy(record,"NFSCAP01",8);
+    copy(record+8,target->volume,16);
+    copy(record+24,target->root.bytes,16);
+    copy(record+40,target->object.bytes,16);
+    put(record+56,op==EI_CAP_WRITE?1:2);
+    put(record+64,offset);
+    put(record+72,n);
+    copy(record+80,data,n);
+    tw_hash(record,80+n,digest);
+}
+int nf_target_writable(const efs *fs,const efs_target *target) {
+    /* The resident's receipt ledger must not be writable by a worker,
+       even if a controller has made another binding to the same object. */
+    efs_target ledger;
+    int rc=efs_target_file(fs,RECEIPTS,&ledger);
+    return rc==EFS_MISSING || (rc==EFS_OK && !equal(ledger.object.bytes,target->object.bytes,16));
+}
 unsigned nf_receipt(efs *fs,uint64_t id,const uint8_t *digest,uint64_t *generation,uint64_t *highest) {
     *highest=*generation=0; used=0;
     const uint64_t current=efs_generation(fs);

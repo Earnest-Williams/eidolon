@@ -281,7 +281,7 @@ int fs_op(lua_State* L,unsigned op) {
     ei_request q{};
     ei_reply r{};
     q.op=op;
-    if(op==EI_CAP_READ || op==EI_CAP_STAT || op==EI_CAP_CLOSE) {
+    if(op>=EI_CAP_READ && op<=EI_CAP_SEAL) {
         size_t n=0;
         const char* handle=luaL_checklstring(L,1,&n);
         if(n!=sizeof(q.capability)) luaL_error(L,"fs: invalid file capability");
@@ -289,12 +289,12 @@ int fs_op(lua_State* L,unsigned op) {
     }
     if(op==EI_WRITE || op==EI_WRITE_AT || op==EI_READ || op==EI_STAT || op==EI_MKDIR)
         pathname(L,q);
-    if(op==EI_READ || op==EI_CAP_READ || op==EI_WRITE_AT)
+    if(op==EI_READ || op==EI_CAP_READ || op==EI_WRITE_AT || op==EI_CAP_WRITE_AT)
         q.offset=number(L,2,0,uint64_t(UINT32_MAX)*4096);
     if(op==EI_READ || op==EI_CAP_READ) q.n=unsigned(number(L,3,EI_DATA,EI_DATA));
-    if(op==EI_WRITE || op==EI_WRITE_AT) {
+    if(op==EI_WRITE || op==EI_WRITE_AT || op==EI_CAP_WRITE || op==EI_CAP_WRITE_AT) {
         size_t n=0;
-        const char* data=luaL_checklstring(L,op==EI_WRITE?2:3,&n);
+        const char* data=luaL_checklstring(L,(op==EI_WRITE || op==EI_CAP_WRITE)?2:3,&n);
         if(n>EI_DATA) luaL_error(L,"fs: write limit");
         q.n=unsigned(n);
         std::memcpy(q.bytes,data,n);
@@ -405,7 +405,9 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
         {"discard",fs_call<EI_DISCARD>},{"generation",fs_call<EI_GENERATION>},{"read",fs_call<EI_READ>},
         {"write_at",fs_call<EI_WRITE_AT>},{"stat",fs_call<EI_STAT>},{"mkdir",fs_call<EI_MKDIR>},
         {"granted",fs_call<EI_CAP_GRANTED>},{"read_cap",fs_call<EI_CAP_READ>},
-        {"stat_cap",fs_call<EI_CAP_STAT>},{"close_cap",fs_call<EI_CAP_CLOSE>},{nullptr,nullptr}
+        {"stat_cap",fs_call<EI_CAP_STAT>},{"close_cap",fs_call<EI_CAP_CLOSE>},
+        {"write_cap",fs_call<EI_CAP_WRITE>},{"write_at_cap",fs_call<EI_CAP_WRITE_AT>},
+        {"seal_cap",fs_call<EI_CAP_SEAL>},{nullptr,nullptr}
     };
     if(!health) {
         luaL_register(owner,"fs",ops); lua_pop(owner,1);

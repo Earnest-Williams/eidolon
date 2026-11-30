@@ -829,6 +829,8 @@ static efs_rc read_view(efs *f,unsigned work,uint64_t version,const char *path,u
     if(!a) return EFS_MISSING;
     return read_object(f,work,r,a,pos,out,n,got);
 }
+/* Boot-history images have a fixed slot size and no capability consumer. */
+#ifndef EIDOLON_BOOTFS
 efs_rc efs_target_file(const efs *f,const char *path,efs_target *out) {
     if(!out) return EFS_STATE;
     *out=(efs_target){0};
@@ -883,6 +885,7 @@ efs_rc efs_target_read(efs *f,const efs_target *target,uint64_t pos,
     efs_rc rc=target_object(f,target,&r,&o);
     return rc?rc:read_object(f,0,r,o,pos,out,n,got);
 }
+#endif
 efs_rc efs_read(efs *f,unsigned work,const char *path,uint64_t pos,void *out,size_t n,size_t *got) {
     return read_view(f,work,0,path,pos,out,n,got,0);
 }
@@ -932,13 +935,9 @@ efs_rc efs_lease_close(efs *f,uint64_t serial) {
     f->leased.gen=0;
     return EFS_OK;
 }
-efs_rc efs_write(efs *f,const char *path,uint64_t pos,const void *in,size_t n) {
-    efs_rc rc=path_check(f,1,path);
-    if(rc) return rc;
+static efs_rc write_object(efs *f,efs_object *a,uint64_t pos,const void *in,size_t n) {
     efs_root *r=&f->overlay;
-    unsigned at=object_slot(r,binding_lookup(r,path));
-    if(at==EFS_ENTRIES) return EFS_MISSING;
-    efs_object *a=&r->objects[at];
+    efs_rc rc=EFS_OK;
     if(a->kind!=EFS_FILE) return EFS_KIND;
     if(f->stream.state && a->id==f->stream.object) return EFS_STATE;
     if(!n) return EFS_OK;
@@ -982,6 +981,36 @@ efs_rc efs_write(efs *f,const char *path,uint64_t pos,const void *in,size_t n) {
     }
     f->touched=1; return EFS_OK;
 }
+efs_rc efs_write(efs *f,const char *path,uint64_t pos,const void *in,size_t n) {
+    efs_rc rc=path_check(f,1,path);
+    if(rc) return rc;
+    unsigned at=object_slot(&f->overlay,binding_lookup(&f->overlay,path));
+    return at==EFS_ENTRIES?EFS_MISSING:write_object(f,&f->overlay.objects[at],pos,in,n);
+}
+#ifndef EIDOLON_BOOTFS
+/* Only a trusted resident's root draft may use object targets. A path-scoped
+   draft must never gain an escape hatch merely by obtaining an object ID. */
+static efs_rc editable_target(efs *f,const efs_target *target,efs_object **out) {
+    if(!f->editing || f->scope[0]!='/' || f->scope[1]) return EFS_DENIED;
+    const efs_root *live;
+    const efs_object *original;
+    efs_rc rc=target_object(f,target,&live,&original);
+    if(rc) return rc;
+    unsigned at=object_slot(&f->overlay,original->id);
+    if(at==EFS_ENTRIES) return EFS_STALE;
+    efs_object *a=&f->overlay.objects[at];
+    if(a->kind!=EFS_FILE || !same(a->oid.bytes,target->object.bytes,sizeof(a->oid.bytes)))
+        return EFS_STALE;
+    if(f->stream.state && a->id==f->stream.object) return EFS_STATE;
+    *out=a;
+    return EFS_OK;
+}
+efs_rc efs_target_write(efs *f,const efs_target *target,uint64_t pos,const void *data,size_t n) {
+    efs_object *a;
+    efs_rc rc=editable_target(f,target,&a);
+    return rc?rc:write_object(f,a,pos,data,n);
+}
+#endif
 static efs_rc editable(efs *f,const char *path,efs_object **item) {
     efs_rc rc=path_check(f,1,path);
     if(rc) return rc;
@@ -993,10 +1022,8 @@ static efs_rc editable(efs *f,const char *path,efs_object **item) {
     if(f->stream.state && a->id==f->stream.object) return EFS_STATE;
     *item=a; return EFS_OK;
 }
-efs_rc efs_replace(efs *f,const char *path,const void *data,size_t n) {
-    efs_object *a;
-    efs_rc rc=editable(f,path,&a);
-    if(rc || (!data && n)) return rc?rc:EFS_STATE;
+static efs_rc replace_object(efs *f,efs_object *a,const void *data,size_t n) {
+    if(!data && n) return EFS_STATE;
     if(n>(size_t)EFS_RAM_PAGES*EFS_BLOCK)
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_DRAFT,1+(n-1)/EFS_BLOCK,EFS_RAM_PAGES);
     unsigned available=0;
@@ -1018,6 +1045,18 @@ efs_rc efs_replace(efs *f,const char *path,const void *data,size_t n) {
     }
     f->touched=1; return EFS_OK;
 }
+efs_rc efs_replace(efs *f,const char *path,const void *data,size_t n) {
+    efs_object *a;
+    efs_rc rc=editable(f,path,&a);
+    return rc?rc:replace_object(f,a,data,n);
+}
+#ifndef EIDOLON_BOOTFS
+efs_rc efs_target_replace(efs *f,const efs_target *target,const void *data,size_t n) {
+    efs_object *a;
+    efs_rc rc=editable_target(f,target,&a);
+    return rc?rc:replace_object(f,a,data,n);
+}
+#endif
 efs_rc efs_resize(efs *f,const char *path,uint64_t size) {
     efs_object *a;
     efs_rc rc=editable(f,path,&a);

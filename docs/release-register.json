@@ -284,8 +284,8 @@
     "native-file-capabilities": {
       "target": "check-guest-file-capabilities",
       "expect": {
-        "cap-read-512": "512-byte sectors: explicit grant,.*broker replacement PASS",
-        "cap-read-4096": "4096-byte sectors: explicit grant,.*no publication PASS"
+        "cap-512": "512-byte sectors: explicit grant,.*rename/rebind replay PASS",
+        "cap-4096": "4096-byte sectors: explicit grant,.*atomic controller writes PASS"
       }
     },
     "native-time": {
