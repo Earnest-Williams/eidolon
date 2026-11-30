@@ -113,7 +113,9 @@ static uint64_t tsc(void) {
 }
 
 /* PIT channel 2, mode 0, one 50 ms count. Returns TSC ticks, or 0 when
-   the PIT output never rises within a generous TSC bound. */
+   the PIT output never rises within 5e9 ticks: one to a few seconds at
+   plausible rates, which is long enough for a slow emulator and short
+   enough that a platform with the PIT gated off does not stall boot. */
 static uint64_t pit_interval(unsigned count) {
     const uint8_t saved=x86_in8(0x61)&3;
     x86_out8(0x61,0);           /* gate low, speaker disconnected */
@@ -125,7 +127,7 @@ static uint64_t pit_interval(unsigned count) {
     uint64_t now=start;
     while(!(x86_in8(0x61)&0x20)) {
         now=tsc();
-        if(now-start>UINT64_C(20000000000)) { now=start; break; }
+        if(now-start>UINT64_C(5000000000)) { now=start; break; }
         __asm__ volatile("pause");
     }
     x86_out8(0x61,saved);
@@ -137,12 +139,12 @@ static uint8_t cmos(uint8_t reg) {
     return x86_in8(0x71);
 }
 
-static int rtc_snapshot(clk_rtc_raw *r) {
+static int rtc_snapshot(clk_rtc_raw *r,unsigned century) {
     for(unsigned spin=0;spin<1000000 && (cmos(0x0a)&0x80);spin++) __asm__ volatile("pause");
     if(cmos(0x0a)&0x80) return 0;
     r->second=cmos(0x00); r->minute=cmos(0x02); r->hour=cmos(0x04);
     r->day=cmos(0x07); r->month=cmos(0x08); r->year=cmos(0x09);
-    r->century=cmos(CLK_CENTURY_REGISTER); r->status_b=cmos(0x0b);
+    r->century=century?cmos((uint8_t)century):0xff; r->status_b=cmos(0x0b);
     return 1;
 }
 
@@ -159,27 +161,32 @@ static unsigned invariant_tsc(void) {
     return (d>>8)&1;
 }
 
-void clk_init(clk_state *s) {
+void clk_init(clk_state *s,int century_register) {
     enum { COUNT=59659 }; /* 50 ms at 1.193182 MHz */
     const uint64_t interval=(uint64_t)COUNT*UINT64_C(1000000000)/1193182;
     uint64_t ticks[CLK_SAMPLES];
     *s=(clk_state){0};
-    /* Up to three rounds; a round costs 250 ms. */
-    for(unsigned round=0;round<3 && !s->hz;round++) {
-        for(unsigned i=0;i<CLK_SAMPLES;i++) ticks[i]=pit_interval(COUNT);
-        s->hz=clk_hz_from_samples(ticks,interval);
+    /* Up to three rounds; a round costs 250 ms. A PIT that never fires is
+       not retried: every further attempt would wait out the full bound. */
+    unsigned dead=0;
+    for(unsigned round=0;round<3 && !s->hz && !dead;round++) {
+        for(unsigned i=0;i<CLK_SAMPLES && !dead;i++) dead=!(ticks[i]=pit_interval(COUNT));
+        if(!dead) s->hz=clk_hz_from_samples(ticks,interval);
     }
     s->mult=clk_mult(s->hz);
     s->tsc0=tsc();
     s->calibrated=s->mult!=0;
     s->invariant=invariant_tsc();
+    s->century_register=century_register>=CLK_CENTURY_FIRST && century_register<=CLK_CENTURY_LAST?
+        (unsigned)century_register:0;
     /* Two identical snapshots outside an update cycle are one instant. */
     clk_rtc_raw a,b;
     for(unsigned tries=0;tries<8;tries++) {
-        if(!rtc_snapshot(&a) || !rtc_snapshot(&b)) continue;
+        if(!rtc_snapshot(&a,s->century_register) || !rtc_snapshot(&b,s->century_register)) continue;
         if(!same(&a,&b)) continue;
         clk_civil c;
         if(clk_rtc_decode(&a,&c,&s->century)) {
+            if(!s->century_register) s->century=CLK_CENTURY_ASSUMED;
             s->wall0=clk_unix_from_civil(&c);
             s->wall_tsc=tsc();
             s->wall_valid=s->calibrated;

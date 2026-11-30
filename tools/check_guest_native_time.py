@@ -123,6 +123,7 @@ def check_clock_report(s: Session, base: int) -> dict[str, str]:
     hz: int = int(info["tsc_hz"])
     require(10**8 <= hz <= 10**11, f"implausible TSC frequency {clock}")
     require(info["century"] == "rtc", f"Q35 century register ignored: {clock}")
+    require(info["century_register"] == "0x32", f"FADT century index not used: {clock}")
     require(info["invariant_tsc"] in ("0", "1"), f"no invariant TSC report: {clock}")
     wall: str = clock.split(" wall=")[1].split()[0]
     unix: int = int(info["unix"])

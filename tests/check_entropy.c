@@ -131,6 +131,23 @@ int main(void) {
     CHECK(ent_init(&e,0,0,ENT_TEST,0)==ENT_UNAVAILABLE && e.source==ENT_NONE);
     CHECK(ent_fill(&e,a,1)==ENT_UNAVAILABLE && !ent_efs(&e,id));
 
+    /* Selection: an empty preferred source falls back; an unhealthy one does
+       not; a missing preferred source uses the fallback directly. */
+    source starved={.state=9,.empty_after=0,.empty_for=UINT32_MAX}, backup={.state=11};
+    ent_candidate seed={flaky,&starved,ENT_RDSEED,4}, rand={good,&backup,ENT_RDRAND,1};
+    CHECK(ent_select(&e,&seed,&rand)==ENT_OK && e.source==ENT_RDRAND);
+    CHECK(starved.calls==4 && backup.calls==ENT_STARTUP_SAMPLES);
+    source bad={.stuck=UINT64_C(0x77)}, spare={.state=13};
+    ent_candidate unhealthy={sticks,&bad,ENT_RDSEED,4}, second={good,&spare,ENT_RDRAND,1};
+    CHECK(ent_select(&e,&unhealthy,&second)==ENT_REPETITION && e.source==ENT_RDSEED && !spare.calls);
+    source plain={.state=15};
+    ent_candidate absent={0,0,ENT_RDSEED,4}, only={good,&plain,ENT_RDRAND,1};
+    CHECK(ent_select(&e,&absent,&only)==ENT_OK && e.source==ENT_RDRAND);
+    CHECK(ent_select(&e,&absent,&absent)==ENT_UNAVAILABLE && e.source==ENT_NONE);
+    source dry2={.state=9,.empty_after=0,.empty_for=UINT32_MAX};
+    ent_candidate lone={flaky,&dry2,ENT_RDSEED,4};
+    CHECK(ent_select(&e,&lone,0)==ENT_STARTUP);
+
     /* The host CPU's own instruction, when it has one. */
     rc=ent_detect(&e);
     printf("host entropy source: %s %s\n",ent_source_name(e.source),ent_status_name(rc));

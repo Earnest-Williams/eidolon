@@ -6,7 +6,7 @@ OUT ?= build
 MACHINE ?= pc-q35-7.2
 COMMON = -Isrc --target=x86_64-unknown-windows-msvc -ffreestanding -fno-stack-protector -mno-red-zone -Wall -Wextra -Werror -O2
 SOURCES = src/seed.c src/kernel.c src/serial.c src/pci.c src/cells.c src/compose.c src/cpu.c src/block.c src/txn.c src/entry.S
-HEADERS = src/efi.h src/handoff.h src/serial.h src/x86_io.h src/pci.h src/cells.h src/compose.h src/cpu.h src/driver_lab.h src/block.h src/txn.h
+HEADERS = src/probe_acpi.h src/efi.h src/handoff.h src/serial.h src/x86_io.h src/pci.h src/cells.h src/compose.h src/cpu.h src/driver_lab.h src/block.h src/txn.h
 VARIANTS = boot retry reject io io-reopen txn txn-recover trial-old trial-new trial-selector lab41 lab83 cpu-on cpu-off
 TRIAL_SOURCES = src/trial_wire.c src/trial_hash.c src/trial_kernel.c src/watchdog.c
 TRIAL_HEADERS = src/hash.h src/trial_wire.h src/trial.h src/watchdog.h
@@ -52,7 +52,7 @@ $(OUT)/host/check_compose: tests/check_compose.c src/compose.c $(HEADERS) Makefi
 define build_efi
 $(OUT)/$(1)/BOOTX64.EFI: $(SOURCES) $(HEADERS) $(TRIAL_HEADERS) $(4) $(6) Makefile
 	mkdir -p $$(@D)
-	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(5) -c src/seed.c -o $$(@D)/seed.obj
+	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(if $(filter src/probe_acpi.c,$(4)),-DEIDOLON_SEED_ACPI=1) $(5) -c src/seed.c -o $$(@D)/seed.obj
 	$(CLANG) $(COMMON) -DEIDOLON_BLOCK_TEST_MODE=$(3) $(5) -c src/kernel.c -o $$(@D)/kernel.obj
 	$(CLANG) $(COMMON) -c src/serial.c -o $$(@D)/serial.obj
 	$(CLANG) $(COMMON) -c src/pci.c -o $$(@D)/pci.obj
@@ -355,7 +355,8 @@ $(OUT)/host/check_objects: tests/check_objects.c src/object_store.c src/object_s
 FS_SOURCES = src/efs.c src/efs.h src/efs_fixture.c src/nvme.c src/nvme.h src/trial_hash.c src/hash.h
 # M98: kernel clocks and entropy, only in images that run the guest kernel.
 # Kept out of FS_SOURCES so size-bounded images such as bootfs do not grow.
-TIME_SOURCES = src/clock.c src/clock.h src/entropy.c src/entropy.h
+# probe_acpi.c here also makes the seed read the FADT century index.
+TIME_SOURCES = src/clock.c src/clock.h src/entropy.c src/entropy.h src/probe_acpi.c src/probe_acpi.h
 $(eval $(call build_efi,efs-edit,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=1))
 $(eval $(call build_efi,efs-reopen,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=0))
 $(eval $(call build_efi,efs-cut,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=2))

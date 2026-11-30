@@ -35,6 +35,13 @@ unsigned ent_init(ent_state *,ent_raw,void *,unsigned source,unsigned retries);
 /* Choose RDSEED, then RDRAND, by CPUID, and run the startup test. A CPU
    with neither leaves the state at ENT_NONE and ENT_UNAVAILABLE. */
 unsigned ent_detect(ent_state *);
+/* The selection rule behind ent_detect, with the instructions supplied so
+   it can be tested. Either source may be null. A preferred source that is
+   merely empty throughout startup (RDSEED under contention) falls back to
+   the second; one that fails a health test does not, because on current
+   processors both instructions draw from the same hardware. */
+typedef struct { ent_raw raw; void *ctx; unsigned source, retries; } ent_candidate;
+unsigned ent_select(ent_state *,const ent_candidate *preferred,const ent_candidate *fallback);
 /* Fill n bytes. Returns ENT_OK, or the reason nothing usable was produced.
    On failure the whole buffer is zeroed; partial output is never kept. */
 unsigned ent_fill(ent_state *,void *,size_t);
