@@ -72,21 +72,33 @@ unsigned ent_init(ent_state *s,ent_raw raw,void *ctx,unsigned source,unsigned re
     return s->status;
 }
 
+unsigned ent_select(ent_state *s,const ent_candidate *preferred,const ent_candidate *fallback) {
+    const int has_fallback=fallback && fallback->raw;
+    if(preferred && preferred->raw) {
+        const unsigned rc=ent_init(s,preferred->raw,preferred->ctx,preferred->source,preferred->retries);
+        if(rc!=ENT_STARTUP || !has_fallback) return rc;
+    }
+    if(!has_fallback) return ent_init(s,0,0,ENT_NONE,0);
+    return ent_init(s,fallback->raw,fallback->ctx,fallback->source,fallback->retries);
+}
+
 unsigned ent_detect(ent_state *s) {
+    ent_raw seed=0, rand=0;
 #if defined(__x86_64__)
     unsigned r[4];
     cpuid(0,0,r);
     const unsigned max=r[0];
     if(max>=7) {
         cpuid(7,0,r);
-        /* Retries follow Intel's guidance: RDSEED may be empty for a while
-           under load, RDRAND should succeed within ten attempts. */
-        if(r[1]&(1u<<18)) return ent_init(s,x86_rdseed,0,ENT_RDSEED,1024);
+        if(r[1]&(1u<<18)) seed=x86_rdseed;
     }
     cpuid(1,0,r);
-    if(r[2]&(1u<<30)) return ent_init(s,x86_rdrand,0,ENT_RDRAND,10);
+    if(r[2]&(1u<<30)) rand=x86_rdrand;
 #endif
-    return ent_init(s,0,0,ENT_NONE,0);
+    /* Retries follow Intel's guidance: RDSEED may be empty for a while
+       under load, RDRAND should succeed within ten attempts. */
+    const ent_candidate preferred={seed,0,ENT_RDSEED,1024}, fallback={rand,0,ENT_RDRAND,10};
+    return ent_select(s,&preferred,&fallback);
 }
 
 unsigned ent_fill(ent_state *s,void *out,size_t n) {

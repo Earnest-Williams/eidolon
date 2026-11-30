@@ -113,7 +113,9 @@ static uint64_t tsc(void) {
 }
 
 /* PIT channel 2, mode 0, one 50 ms count. Returns TSC ticks, or 0 when
-   the PIT output never rises within a generous TSC bound. */
+   the PIT output never rises within 5e9 ticks: one to a few seconds at
+   plausible rates, which is long enough for a slow emulator and short
+   enough that a platform with the PIT gated off does not stall boot. */
 static uint64_t pit_interval(unsigned count) {
     const uint8_t saved=x86_in8(0x61)&3;
     x86_out8(0x61,0);           /* gate low, speaker disconnected */
@@ -125,7 +127,7 @@ static uint64_t pit_interval(unsigned count) {
     uint64_t now=start;
     while(!(x86_in8(0x61)&0x20)) {
         now=tsc();
-        if(now-start>UINT64_C(20000000000)) { now=start; break; }
+        if(now-start>UINT64_C(5000000000)) { now=start; break; }
         __asm__ volatile("pause");
     }
     x86_out8(0x61,saved);
@@ -164,10 +166,12 @@ void clk_init(clk_state *s) {
     const uint64_t interval=(uint64_t)COUNT*UINT64_C(1000000000)/1193182;
     uint64_t ticks[CLK_SAMPLES];
     *s=(clk_state){0};
-    /* Up to three rounds; a round costs 250 ms. */
-    for(unsigned round=0;round<3 && !s->hz;round++) {
-        for(unsigned i=0;i<CLK_SAMPLES;i++) ticks[i]=pit_interval(COUNT);
-        s->hz=clk_hz_from_samples(ticks,interval);
+    /* Up to three rounds; a round costs 250 ms. A PIT that never fires is
+       not retried: every further attempt would wait out the full bound. */
+    unsigned dead=0;
+    for(unsigned round=0;round<3 && !s->hz && !dead;round++) {
+        for(unsigned i=0;i<CLK_SAMPLES && !dead;i++) dead=!(ticks[i]=pit_interval(COUNT));
+        if(!dead) s->hz=clk_hz_from_samples(ticks,interval);
     }
     s->mult=clk_mult(s->hz);
     s->tsc0=tsc();

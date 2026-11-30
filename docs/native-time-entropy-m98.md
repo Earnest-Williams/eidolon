@@ -16,8 +16,11 @@ other native images built from the same kernel.
 
 `src/entropy.c` is a small kernel entropy source:
 
-- **Hardware first, nothing else.** CPUID selects RDSEED, then RDRAND. A CPU
-  with neither has no source. There is no fallback to the TSC, a counter or
+- **Hardware first, nothing else.** CPUID selects RDSEED, then RDRAND. If
+  RDSEED is present but stays empty through the startup test (it can under
+  contention), RDRAND is used instead; if RDSEED fails a health test, it is
+  not, because both instructions draw from the same hardware. A CPU with
+  neither has no source. There is no fallback to the TSC, a counter or
   a stored seed: the namespace design requires entropy that does not rewind
   with a disk image or a machine snapshot, and only fresh hardware samples
   give that.
@@ -52,7 +55,8 @@ of drawing from it.
   intervals. Interruptions only ever lengthen a measurement, so the estimate
   is the shortest interval that a second one confirms within 1%. Up to three
   rounds run; if none agree, the clock is reported unavailable rather than
-  guessed. Scaling uses 32-bit fixed-point arithmetic without 128-bit
+  guessed. A PIT that never fires (some platforms gate it off) ends
+  calibration after one bounded wait of 5e9 TSC ticks instead of fifteen. Scaling uses 32-bit fixed-point arithmetic without 128-bit
   division.
 - **Wall:** UTC seconds since 1970. It is read once from the CMOS real-time
   clock, outside an update cycle and confirmed by two identical reads, then
