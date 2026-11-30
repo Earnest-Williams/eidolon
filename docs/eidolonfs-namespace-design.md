@@ -17,6 +17,12 @@ have multiple bindings; directories have at most one live parent binding.
 Historical object states are accessible through retained filesystem
 generations.
 
+The principle every feature is judged against:
+
+> **Names determine how resources are found. Capabilities determine what
+> may be done. Transactions determine what becomes durable. None substitutes
+> for the others.**
+
 ## Where the current prototype stands
 
 The first structural step is delivered as an opt-in prototype; see the
@@ -42,6 +48,8 @@ These are distinct, and none substitutes for another.
 | Version | Which state of the object is this? | Logically `(object ID, generation)`. |
 | Content ID | Which exact immutable bytes are these? | SHA-256 of decoded bytes, as today. |
 | Disk location | Where are the bytes stored? | Visible only to the trusted storage path. |
+| Namespace view | What can this sandbox resolve by name? | The bindings a sandbox's directory capabilities reach. A view controls name resolution only; capabilities already held survive changes to it. |
+| Runtime state | What is this program doing now? | Belongs to the execution architecture, not EidolonFS. A snapshot of it may *reference* object versions, but EidolonFS never needs to serialise a running program to represent its files. |
 
 An object can have several names, no name, several capabilities with
 different rights, and a succession of versions with different content.
@@ -200,6 +208,10 @@ recoverability is part of the design.
   results, agent workspaces and semantic collections. Derived views do not
   become durable bindings, which keeps embeddings and retrieval algorithms
   out of the physical format.
+- A query or other derived view discloses only what the caller's discovery
+  authority covers (see [Authority and lifecycle](#authority-and-lifecycle),
+  principle 6). Its results are references to be resolved under the
+  caller's own capabilities, never grants.
 
 ## Deferred
 
@@ -245,7 +257,14 @@ which objects can be discovered and capabilities obtained.
 6. **A sandbox cannot infer the identity or existence of objects outside its
    authorised view through namespace operations.** Within a deliberately
    shared view, some correlation is inherent: if both sides may see a mutable
-   object, each sees the other's changes.
+   object, each sees the other's changes. Discovering that an object exists
+   is distinct from resolving it and from using it. An authorised view may
+   include a catalog that deliberately publishes entries, such as available
+   devices, so an agent can learn a service exists without being able to
+   operate it. Publishing an entry into a catalog is itself a publication
+   (principle 2): it conveys only discovery and the metadata it names, and
+   requires the publisher to hold those rights with authority to delegate
+   them.
 7. **Existence-hiding is consistent across operations.** A missing name and
    an unauthorised one produce the same externally observable result
    (error, metadata and enumeration behaviour) unless the caller holds the
