@@ -281,6 +281,13 @@
         "forced-baseline": "Native host-defaults: forced glibc fortify and stack protector leave ELF and EFI byte-identical PASS"
       }
     },
+    "native-file-capabilities": {
+      "target": "check-guest-file-capabilities",
+      "expect": {
+        "cap-read-512": "512-byte sectors: explicit grant,.*broker replacement PASS",
+        "cap-read-4096": "4096-byte sectors: explicit grant,.*no publication PASS"
+      }
+    },
     "native-time": {
       "target": "check-guest-native-time",
       "expect": {

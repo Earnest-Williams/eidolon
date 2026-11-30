@@ -829,6 +829,60 @@ static efs_rc read_view(efs *f,unsigned work,uint64_t version,const char *path,u
     if(!a) return EFS_MISSING;
     return read_object(f,work,r,a,pos,out,n,got);
 }
+efs_rc efs_target_file(const efs *f,const char *path,efs_target *out) {
+    if(!out) return EFS_STATE;
+    *out=(efs_target){0};
+    efs_rc rc=path_check(f,0,path);
+    if(rc) return rc;
+    const efs_root *r=view(f,0,0);
+    if(!r || efs_namespace_quarantined(f)) return EFS_STALE;
+    if(r->namespace_mode!=EFS_NS_RANDOM128) return EFS_UNSUPPORTED;
+    if(!path[1]) return EFS_KIND;
+    const efs_object *o=lookup(r,path);
+    if(!o) return EFS_MISSING;
+    if(o->kind!=EFS_FILE) return EFS_KIND;
+    move(out->volume,r->id,sizeof(out->volume));
+    out->root=r->root_oid;
+    out->object=o->oid;
+    out->minimum_generation=r->gen;
+    return EFS_OK;
+}
+static efs_rc target_object(const efs *f,const efs_target *target,
+                             const efs_root **root,const efs_object **item) {
+    const efs_root *r=view(f,0,0);
+    if(!target || !target->minimum_generation) return EFS_STATE;
+    if(!r || efs_namespace_quarantined(f) || r->gen<target->minimum_generation ||
+       r->namespace_mode!=EFS_NS_RANDOM128 ||
+       !same(r->id,target->volume,sizeof(r->id)) ||
+       !same(r->root_oid.bytes,target->root.bytes,sizeof(r->root_oid.bytes))) return EFS_STALE;
+    for(unsigned i=0;i<r->nobj;i++) {
+        const efs_object *o=&r->objects[i];
+        if(same(o->oid.bytes,target->object.bytes,sizeof(o->oid.bytes))) {
+            if(o->kind!=EFS_FILE) return EFS_KIND;
+            *root=r; *item=o;
+            return EFS_OK;
+        }
+    }
+    return EFS_STALE;
+}
+efs_rc efs_target_stat(const efs *f,const efs_target *target,efs_info *info) {
+    if(!info) return EFS_STATE;
+    *info=(efs_info){0};
+    const efs_root *r;
+    const efs_object *o;
+    efs_rc rc=target_object(f,target,&r,&o);
+    if(!rc) *info=(efs_info){o->size,o->kind};
+    return rc;
+}
+efs_rc efs_target_read(efs *f,const efs_target *target,uint64_t pos,
+                        void *out,size_t n,size_t *got) {
+    if(!got || (!out && n)) return EFS_STATE;
+    *got=0;
+    const efs_root *r;
+    const efs_object *o;
+    efs_rc rc=target_object(f,target,&r,&o);
+    return rc?rc:read_object(f,0,r,o,pos,out,n,got);
+}
 efs_rc efs_read(efs *f,unsigned work,const char *path,uint64_t pos,void *out,size_t n,size_t *got) {
     return read_view(f,work,0,path,pos,out,n,got,0);
 }
