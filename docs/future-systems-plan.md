@@ -53,25 +53,157 @@ properly.
 - **Evidence:** Q35 runs with and without MSI-X; malformed-table host
   tests; NVMe parity on both sector sizes.
 
-### F2. A general program format and process interface (L)
+### F2. Running programs: one native execution model (L)
 
-Today Eidolon runs ring-3 Luau and a broker, plus one earlier image with
-a deliberately minimal Linux compatibility layer: console writes, memory
-mapping, `brk`, thread-local storage, futex and exit, and no file calls.
-Self-hosting, agents that run code, and network services all need to load
-and run programs that are not Luau, with files, memory and limits granted
-by capability.
+**Where it stands:** Compiled programs already run. Since M54
+([note](native-executable-abi-m54.md)) the kernel has a native loader: it
+validates an ELF program's whole layout before mapping anything, keeps code
+and writable data apart, gives it a non-executable stack, and enters it in
+ring 3. `guest/native_user.h` supplies its native calls: page mapping,
+serial input and output, scoped storage and exit. Eidolon's Luau
+interpreter is itself such a compiled program. What is missing is
+generality:
 
-- **Approach:** decide the native program interface first (capabilities
-  passed at start, object handles instead of paths, explicit budgets),
-  then provide a POSIX-shaped compatibility personality on top of it for
-  ported tools. Ported tools should not shape the native interface.
-- **Milestones:** a written interface specification; a loader for static
-  ELF programs with capability-granted files; a personality that covers
-  what a ported C compiler needs (open, read, write, close, seek, stat,
-  memory mapping, exit, an environment and arguments); a test program
-  that reads and writes granted files and is refused everything else.
-- **Depends on:** capability-based broker file operations (roadmap).
+- Programs must be built into the boot image; none can be loaded from
+  EidolonFS at run time.
+- A program receives no arguments, environment or capabilities at start.
+- No program can start another, and the only processes are fixed roles
+  (the worker and the broker).
+- The native call surface is too small for tools such as a compiler.
+- No C library targets the native interface; ported code uses musl
+  through the minimal Linux personality.
+
+#### Principles
+
+1. **All code runs natively.** A program's instructions execute directly
+   on the CPU, at full speed, inside its sandbox. Nothing is interpreted
+   or emulated except during an optional observed first run.
+2. **All code is sandboxed,** trusted or not, with only the capabilities
+   it is granted.
+3. **A compatibility layer is part of the sandbox, not the kernel.** A
+   program written for Linux or Windows gets a *personality*: unprivileged
+   code in its own sandbox that provides the system interface it expects.
+   M50 ([note](ring3-luau-personality-m50.md)) already works this way for
+   Linux. Fast system calls are disabled, so a Linux system call raises an
+   exception; the kernel hands that event to the personality in ring 3,
+   which decodes the call, applies its policy and makes native requests
+   for anything protected. The kernel never learns a Linux system-call
+   number. A bug in a personality can harm only its own sandbox.
+4. **The kernel knows one interface:** the native one. Each personality is
+   an ordinary native program, so adding one adds no kernel code.
+5. **A header is a claim, not an instruction.** It is checked against the
+   file's content, and any contradiction means refusal.
+
+Native means native to the CPU. Code built for another architecture, such
+as Arm, cannot run directly on x86-64; it would need translating into
+native code first, which is a separate decision below. Bytecode, such as
+.NET assemblies or Luau, runs on its runtime, and the runtime is native
+code in the same sandbox.
+
+#### Identifying and checking a program
+
+1. **Identify by content.** The format is recognised from the file's
+   structure, never its name or extension: `rimworld.exe` is whatever its
+   bytes say it is.
+2. **Check the header against the bytes.** Pieces must not overlap; the
+   entry point must land in code; imports must be resolvable; relocations
+   must point inside the image; the code at the entry point must decode
+   sensibly. Anything inconsistent is refused. This is stronger than
+   trusting a header, and also stronger than ignoring one: the header
+   carries facts (entry point, placement, relocations, imports) that
+   cannot be recovered reliably from the code, so it is verified rather
+   than discarded.
+3. **Optionally observe a first run.** An unknown program can run first
+   in an isolated emulator or restricted sandbox while Eidolon records
+   what it does: which capabilities and imports it uses, and whether it
+   stays inside the code its header declared. Observation checks the
+   header's honesty and suggests a permission profile. It cannot prove a
+   program safe, because programs can behave differently when they
+   detect observation, and it is slow, so it is a policy choice per file
+   or sandbox.
+
+#### Scaffolds
+
+A *scaffold* is what Eidolon learns about running a kind of program, so it
+is not re-derived each time.
+
+- **Format scaffolds** describe a family, such as "Windows x86-64
+  program" or "static Linux program": how to recognise it, how to check
+  it, how to lay it out in memory, and which personality its sandbox
+  needs.
+- **Program records** are keyed by a file's content hash: its checked
+  layout, the scaffold that matched, the libraries it needs, and the
+  capability profile observed or approved. An identical file skips
+  analysis next time; changing one byte means analysing it again.
+  Similarity only chooses which scaffold to try first; it never decides
+  what is trusted.
+- **New formats become scaffolds through trials,** like drivers: a new
+  recogniser and checker must pass tests before Eidolon relies on it,
+  using the same distinctions as the hardware work (found, matched, ran a
+  checked operation, supported by default).
+
+#### Hash stores
+
+A hash store vouches for files by content hash: "this exact file is
+RimWorld's launcher, from this publisher, and needs these capabilities".
+
+- **A hash proves identity, not safety.** Safety depends on who vouches,
+  so trusting a store is an opt-in setting (section 4): system-wide, per
+  sandbox, or not at all. An agent's sandbox can trust less than yours.
+- **A store proposes a capability profile; it never grants one.** Grants
+  come from the user or a policy the user set. Because everything is
+  sandboxed anyway, a wrong or compromised entry can cost at most
+  skipped analysis and a suggestion the user can refuse.
+- **Entries are signed,** the store's key is pinned, and an append-only
+  public log of entries helps detect tampering. Entries can be revoked,
+  and local copies refresh.
+- **Privacy:** checking files against an online store reveals what you
+  run, so download the whole set and check locally, or query by a short
+  hash prefix.
+- **A personal store** records "I have run this and trust it", is shared
+  between your own machines, and is backed up with everything else
+  (section 12).
+
+#### Milestones
+
+1. **Specification (M):** the native program interface (start-up
+   capabilities, object handles instead of paths, budgets, spawning) and
+   the personality interface it presents to compatibility layers.
+2. **Loading from storage (M):** a static ELF program stored in EidolonFS,
+   checked as above, runs with arguments and granted capabilities, and is
+   refused everything else.
+3. **Spawning (M):** one program starts another in a new sandbox with a
+   subset of its own capabilities, and the parent sees the child's exit.
+4. **Native C library (M):** a small libc over the native interface;
+   test programs build against it.
+5. **POSIX personality (L):** M50's personality grows the file, seek,
+   stat, environment and argument calls a ported compiler needs, mapped
+   onto capabilities.
+6. **Scaffolds and records (M):** format recognition, header
+   cross-checks, and content-hash program records, with a corpus of
+   malformed and contradictory files that must be refused.
+7. **Hash stores (M):** a signed local store, opt-in by setting, that
+   proposes but never grants capability profiles.
+8. **Observed first run (L, optional):** recording an unknown program's
+   behaviour in an isolated emulator or restricted sandbox.
+
+**Depends on:** capability-based broker file operations (roadmap); CoW
+workspaces as sandboxes; settings (section 4) for store and observation
+policy; entropy and signatures for stores.
+
+**Risks:** The native interface drifting into "POSIX by accident" under
+porting pressure; personalities exist so that it does not have to. The
+size of the Windows interface: a Windows personality is a project on the
+scale of Wine, so it is not on this plan.
+
+**Decisions for Earnest:**
+
+- Which personalities after Linux: is a Windows personality a goal?
+- Is code for other CPU architectures in scope, through translation to
+  native code?
+- Is an observed first run mandatory for unknown files, optional, or set
+  per sandbox?
+- Which hash stores, if any, to trust beyond your personal one?
 
 ## Dependency order
 
@@ -79,8 +211,8 @@ by capability.
 | --- | --- | --- |
 | 0 (roadmap, in progress) | Native entropy; capability-based broker file operations; writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
 | 1 | F1 interrupts; **clock and timestamps**; **logging** (in-memory and persisted); **keyboard** (PS/2); **graphics** phase 1 (framebuffer text console). | Small, independent, and they make every later system debuggable and usable without a serial line. |
-| 2 | **Settings that inherit**; **agent interface** v1 (local); **crash dumps**; F2 process interface; **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
-| 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs. | Needs entropy, a clock, interrupts and the process interface. Encryption and the seed share keys. |
+| 2 | **Settings that inherit**; **agent interface** v1 (local); **crash dumps**; F2 execution model (loading from storage, spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
+| 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
 | 4 | **Self-hosting**; graphics service; real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff. | The long programmes, built on everything above. |
 
 The rest of this plan follows the requested order, not wave order.
@@ -92,8 +224,10 @@ The rest of this plan follows the requested order, not wave order.
 **Goal:** Eidolon builds Eidolon. Building on other hosts is not a goal;
 building in Eidolon is.
 
-**Where it stands:** No compiler runs inside Eidolon; the only language
-is Luau, and the docs mention self-hosting only to disclaim it. The build
+**Where it stands:** No compiler runs inside Eidolon, and the only
+language is Luau; the docs mention self-hosting only to disclaim it.
+Compiled programs do already run natively (F2), but only ones built into
+the boot image. The build
 uses clang, `lld-link`/`ld.lld` and Python image tools. Eidolon's own
 code is about 12,700 lines of C and 1,300 of C++, but the pinned Luau
 0.748 source it embeds is about 398,000 lines of C++. Rebuilding the kernel
@@ -101,6 +235,10 @@ needs only a C compiler; rebuilding Luau needs a full C++ compiler.
 
 **Approach:** Self-host in stages, so each stage is useful on its own.
 
+- Under F2's model, a ported compiler is an ordinary native program with
+  a POSIX personality in its sandbox, granted the source and output
+  directories as capabilities. Nothing about compiling needs special
+  kernel support.
 - Stage 1 needs a small C compiler. Candidates are TinyCC, which includes
   its own assembler and linker, or cproc with the QBE back end, which
   needs a separate assembler and linker. Each must be checked against the
@@ -119,8 +257,9 @@ needs only a C compiler; rebuilding Luau needs a full C++ compiler.
 
 1. **Build inventory (S):** every input, tool and step needed to produce
    each release image, with which can already run in Eidolon.
-2. **First compiler (L):** a ported C compiler compiles and runs a test
-   program inside Eidolon, using files granted by capability.
+2. **First compiler (L):** a ported C compiler, loaded from EidolonFS and
+   running under the POSIX personality, compiles a test program inside
+   Eidolon using files granted by capability, and the result runs.
 3. **C stage (L):** Eidolon's C components are rebuilt inside Eidolon and
    linked with the bundled Luau objects. The result boots and passes the
    release gate. Byte-identity with the clang build is not expected;
@@ -335,7 +474,8 @@ agent protocol and no way for an agent outside the machine to connect.
   "seal, then the controller commits" model, applied to agents, and the
   natural place for human approval.
 - **Running code** is a granted right. Code runs as Luau first, then as
-  F2 programs, with CPU, memory, storage and output budgets.
+  native F2 programs in their own sandboxes, with CPU, memory, storage
+  and output budgets.
 - **A versioned request and response protocol,** headless (no console
   lane). The transport starts with the local mailbox; for agents on the
   host, such as a local model stack, a virtio-vsock channel avoids needing
@@ -724,23 +864,27 @@ everything inside EidolonFS and accept losing dumps when it is the failure?
 
 ## Decisions for Earnest, collected
 
-1. **Self-hosting:** must Luau be rebuilt inside Eidolon, or may it stay a
+1. **Running programs (F2):** personalities after Linux (is Windows a
+   goal?); code for other CPU architectures through translation; whether
+   an observed first run is mandatory, optional or per sandbox; which hash
+   stores to trust beyond your personal one.
+2. **Self-hosting:** must Luau be rebuilt inside Eidolon, or may it stay a
    verified bundled binary? TinyCC, or cproc and QBE, first? Is matching
    the clang build's bytes a goal?
-2. **Kernel update:** what live state to keep across a warm restart; is
+3. **Kernel update:** what live state to keep across a warm restart; is
    suspend-to-RAM (needing an AML interpreter) a goal?
-3. **Boot seed:** which phone route; where the signing key lives; in strict
+4. **Boot seed:** which phone route; where the signing key lives; in strict
    mode, refuse boot or boot read-only without the seed?
-4. **Settings:** may higher levels lock settings; which relaxations exist?
-5. **Agents:** what may publish without human approval; which agents
+5. **Settings:** may higher levels lock settings; which relaxations exist?
+6. **Agents:** what may publish without human approval; which agents
    connect first, and from where?
-6. **Keyboard:** layouts beyond UK and US.
-7. **Clock:** full timestamp history, or latest times only?
-8. **Multiprocessor:** how many CPUs first; any services kept
+7. **Keyboard:** layouts beyond UK and US.
+8. **Clock:** full timestamp history, or latest times only?
+9. **Multiprocessor:** how many CPUs first; any services kept
    single-threaded?
-9. **Networking:** your machine's network chip; the first real use.
-10. **Graphics:** is GOP-only enough on real hardware?
-11. **Encryption:** passphrase, seed or both; give up cross-object
+10. **Networking:** your machine's network chip; the first real use.
+11. **Graphics:** is GOP-only enough on real hardware?
+12. **Encryption:** passphrase, seed or both; give up cross-object
     deduplication for encrypted data?
-12. **Backup:** first destination and frequency.
-13. **Crash dumps:** a reserved raw area, or EidolonFS only?
+13. **Backup:** first destination and frequency.
+14. **Crash dumps:** a reserved raw area, or EidolonFS only?
