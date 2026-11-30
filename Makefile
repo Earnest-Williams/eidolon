@@ -6,7 +6,7 @@ OUT ?= build
 MACHINE ?= pc-q35-7.2
 COMMON = -Isrc --target=x86_64-unknown-windows-msvc -ffreestanding -fno-stack-protector -mno-red-zone -Wall -Wextra -Werror -O2
 SOURCES = src/seed.c src/kernel.c src/serial.c src/pci.c src/cells.c src/compose.c src/cpu.c src/block.c src/txn.c src/entry.S
-HEADERS = src/efi.h src/handoff.h src/serial.h src/x86_io.h src/pci.h src/cells.h src/compose.h src/cpu.h src/driver_lab.h src/block.h src/txn.h
+HEADERS = src/probe_acpi.h src/efi.h src/handoff.h src/serial.h src/x86_io.h src/pci.h src/cells.h src/compose.h src/cpu.h src/driver_lab.h src/block.h src/txn.h
 VARIANTS = boot retry reject io io-reopen txn txn-recover trial-old trial-new trial-selector lab41 lab83 cpu-on cpu-off
 TRIAL_SOURCES = src/trial_wire.c src/trial_hash.c src/trial_kernel.c src/watchdog.c
 TRIAL_HEADERS = src/hash.h src/trial_wire.h src/trial.h src/watchdog.h
@@ -49,19 +49,22 @@ $(OUT)/host/check_compose: tests/check_compose.c src/compose.c $(HEADERS) Makefi
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -pedantic -O2 -Isrc tests/check_compose.c src/compose.c -o $@
 
+# Images that pass these in their flags also get them on the shared objects
+# below, so the linker can drop unreferenced functions everywhere.
+SECTION_FLAGS = -ffunction-sections -fdata-sections
 define build_efi
 $(OUT)/$(1)/BOOTX64.EFI: $(SOURCES) $(HEADERS) $(TRIAL_HEADERS) $(4) $(6) Makefile
 	mkdir -p $$(@D)
-	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(5) -c src/seed.c -o $$(@D)/seed.obj
+	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(if $(filter src/probe_acpi.c,$(4)),-DEIDOLON_SEED_ACPI=1) $(5) -c src/seed.c -o $$(@D)/seed.obj
 	$(CLANG) $(COMMON) -DEIDOLON_BLOCK_TEST_MODE=$(3) $(5) -c src/kernel.c -o $$(@D)/kernel.obj
-	$(CLANG) $(COMMON) -c src/serial.c -o $$(@D)/serial.obj
-	$(CLANG) $(COMMON) -c src/pci.c -o $$(@D)/pci.obj
-	$(CLANG) $(COMMON) -c src/cells.c -o $$(@D)/cells.obj
-	$(CLANG) $(COMMON) -c src/compose.c -o $$(@D)/compose.obj
+	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/serial.c -o $$(@D)/serial.obj
+	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/pci.c -o $$(@D)/pci.obj
+	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/cells.c -o $$(@D)/cells.obj
+	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/compose.c -o $$(@D)/compose.obj
 	$(CLANG) $(COMMON) $(5) -c src/cpu.c -o $$(@D)/cpu.obj
 	$(if $(6),$(CLANG) $(COMMON) $(5) -c $(6) -o $$(@D)/cpu_avx2.obj)
 	$(CLANG) $(COMMON) $(5) -c src/block.c -o $$(@D)/block.obj
-	$(CLANG) $(COMMON) -c src/txn.c -o $$(@D)/txn.obj
+	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/txn.c -o $$(@D)/txn.obj
 	$(CLANG) --target=x86_64-unknown-windows-msvc -Wall -Werror -c src/entry.S -o $$(@D)/entry.obj
 	$(if $(4),set -e; $(foreach c,$(filter %.c,$(4)),$(CLANG) $(COMMON) $(5) -I"$(OUT)" -c $(c) -o $$(@D)/$(notdir $(c:.c=.obj));))
 	$(PE_LINK) /subsystem:efi_application /entry:efi_main /machine:x64 /nodefaultlib /dynamicbase /timestamp:0 /out:$$@ $$(@D)/seed.obj $$(@D)/kernel.obj $$(@D)/serial.obj $$(@D)/pci.obj $$(@D)/cells.obj $$(@D)/compose.obj $$(@D)/cpu.obj $(if $(6),$$(@D)/cpu_avx2.obj) $$(@D)/block.obj $$(@D)/txn.obj $$(@D)/entry.obj $(foreach c,$(filter %.c,$(4)),$$(@D)/$(notdir $(c:.c=.obj))) $(filter %.obj,$(4))
@@ -355,7 +358,8 @@ $(OUT)/host/check_objects: tests/check_objects.c src/object_store.c src/object_s
 FS_SOURCES = src/efs.c src/efs.h src/efs_fixture.c src/nvme.c src/nvme.h src/trial_hash.c src/hash.h
 # M98: kernel clocks and entropy, only in images that run the guest kernel.
 # Kept out of FS_SOURCES so size-bounded images such as bootfs do not grow.
-TIME_SOURCES = src/clock.c src/clock.h src/entropy.c src/entropy.h
+# probe_acpi.c here also makes the seed read the FADT century index.
+TIME_SOURCES = src/clock.c src/clock.h src/entropy.c src/entropy.h src/probe_acpi.c src/probe_acpi.h
 $(eval $(call build_efi,efs-edit,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=1))
 $(eval $(call build_efi,efs-reopen,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=0))
 $(eval $(call build_efi,efs-cut,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=2))
@@ -367,8 +371,9 @@ check-efs: efs check-efs-host
 	$(PYTHON) tools/model_efs_commit.py
 	$(PYTHON) tools/check_efs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-efs-host: $(OUT)/host/check_efs $(OUT)/host/efs-recover
-	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_efs "$(OUT)/host/efs-namespace.raw" "$(OUT)/host/efs-quarantined.raw"
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_efs "$(OUT)/host/efs-namespace.raw" "$(OUT)/host/efs-quarantined.raw" "$(OUT)/host/efs-times.raw"
 	$(PYTHON) tools/check_efs_namespace.py "$(OUT)/host/efs-namespace.raw"
+	$(PYTHON) tools/check_efs_times.py "$(OUT)/host/efs-times.raw"
 	$(PYTHON) tools/check_efs_recover.py "$(OUT)/host/efs-recover" "$(OUT)/host/efs-quarantined.raw"
 # Lifts the namespace recovery quarantine on a raw image without hand-editing.
 $(OUT)/host/efs-recover: tools/efs_recover.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
@@ -395,8 +400,12 @@ $(OUT)/host/check_efs_worker: tests/check_efs_worker.c src/efs.c src/efs.h src/t
 check-efs: check-efs-worker
 
 # M36: exact OS/pinned-FS trial pairs, two namespaces on the same Q35 NVMe.
-BOOTFS_KERNEL = $(filter-out src/efs_fixture.c,$(FS_SOURCES)) src/bootfs.h src/bootfs_wire.c src/bootfs_run.c src/trial.c src/trial_wire.c src/watchdog.c $(PORT_COMMON) $(PORT_HEADERS)
-BOOTFS_FLAGS = -Os -DEIDOLON_BOOTFS=1 -DEIDOLON_NATIVE_FS=1 -DEIDOLON_TRIAL_SLOT=0
+BOOTFS_KERNEL = $(filter-out src/efs_fixture.c,$(FS_SOURCES)) src/bootfs.h src/bootfs_wire.c src/bootfs_run.c src/trial.c src/trial_wire.c src/watchdog.c src/clock.c src/clock.h src/probe_acpi.c src/probe_acpi.h $(PORT_COMMON) $(PORT_HEADERS)
+# The trial slot holds at most 64 KiB (TW_IMAGE_SECTORS). Per-function and
+# per-object sections let lld-link's default /OPT:REF drop the EidolonFS code
+# this kernel never calls; -Oz then favours size over speed, which costs
+# nothing measurable on a boot path that hashes one 64 KiB image.
+BOOTFS_FLAGS = -Oz -ffunction-sections -fdata-sections -DEIDOLON_BOOTFS=1 -DEIDOLON_NATIVE_FS=1 -DEIDOLON_TRIAL_SLOT=0
 $(eval $(call build_efi,bootfs-old,0,1,$(BOOTFS_KERNEL),$(BOOTFS_FLAGS) -DEIDOLON_OS_BUILD=1))
 $(eval $(call build_efi,bootfs-new,0,1,$(BOOTFS_KERNEL),$(BOOTFS_FLAGS) -DEIDOLON_OS_BUILD=2))
 BOOTFS_SEL = trial_selector trial trial_wire trial_hash serial watchdog efs bootfs_wire

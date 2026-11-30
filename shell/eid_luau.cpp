@@ -199,12 +199,24 @@ int generation(lua_State* L) {
 int mkdir(lua_State* L) {
     ei_request q{}; q.op=EI_MKDIR; pathname(L,q); call(L,q,"mkdir"); return 0;
 }
+// Stat replies from a timed volume carry created and modified UTC
+// nanoseconds; expose known ones as Unix seconds.
+static void stat_times(lua_State* L,const ei_reply& a) {
+    if(a.n!=16) return;
+    const char* names[2]={"created","modified"};
+    for(unsigned k=0;k<2;k++) {
+        uint64_t ns=0;
+        for(unsigned i=0;i<8;i++) ns|=uint64_t(a.bytes[8*k+i])<<(8*i);
+        if(ns) { lua_pushnumber(L,double(ns)*1e-9); lua_setfield(L,-2,names[k]); }
+    }
+}
 int stat(lua_State* L) {
     ei_request q{}; q.op=EI_STAT; pathname(L,q);
     auto a=call(L,q,"stat");
-    lua_createtable(L,0,2);
+    lua_createtable(L,0,4);
     lua_pushstring(L,a.kind==2?"directory":"file"); lua_setfield(L,-2,"kind");
     lua_pushnumber(L,double(a.value)); lua_setfield(L,-2,"size");
+    stat_times(L,a);
     return 1;
 }
 int read(lua_State* L) {

@@ -54,6 +54,9 @@
         "namespace-identity": "EFS namespace: stable object IDs, same-parent aliases, crash-safe opt-in, scoped access and cold pins PASS",
         "namespace-bounds": "EFS namespace bounds: 84 bindings, shared runs across leaves, duplicate object metadata rejected PASS",
         "namespace-inspector": "EFS namespace inspector: independent aliases, shared extents, old and new pins, cold export PASS",
+        "timestamps": "EFS timestamps: enable needs a clock, created/modified/published per commit, unknown without a clock, feature checked against roots PASS",
+        "timestamps-namespace": "EFS timestamps: renames and links keep object times; object-bound writes stamp; alias rows carry none; no downgrade PASS",
+        "timestamps-inspector": "EFS timestamp inspector: decodes created/modified/published, rejects timed alias rows, downgrades and unknown features PASS",
         "worker-host": "EFS worker:.* PASS",
         "cut-512": "cut\\-512: PASS",
         "commit-512": "commit\\-512: PASS",
@@ -143,7 +146,8 @@
         "cut-archive": "cut-archive:.* PASS",
         "full-catalog": "full-catalog:.* PASS",
         "damaged-root": "damaged-root:.* PASS",
-        "damaged-package": "damaged-package:.* PASS"
+        "damaged-package": "damaged-package:.* PASS",
+        "promote-timed": "promote-timed: exact boot pair and cold reopen with trial-kernel timestamps PASS"
       }
     },
     "frame-host": {
@@ -295,6 +299,7 @@
         "host-clock": "Clock: proleptic calendar years 1-9999, Unix conversion, RTC decoding, TSC scaling PASS",
         "q35-clock": "Q35 clock:.* PASS",
         "q35-entropy": "Q35 entropy:.* PASS",
+        "q35-timestamps": "Q35 timestamps:.* PASS",
         "random-ids-512": "Q35 random-ID volume 512:.* PASS",
         "random-ids-4096": "Q35 random-ID volume 4096:.* PASS"
       }
@@ -580,6 +585,10 @@
     "native-file-capabilities": {
       "claim": "A native worker granted one file by the controller reaches only that object by its ID, never by name; its single sealed write publishes atomically with an ID-bound receipt, and only through controller commit.",
       "checks": ["native-file-capabilities"]
+    },
+    "efs-timestamps": {
+      "claim": "A volume can opt into EidolonFS timestamps: each publication records one clock reading as its time and as the created or modified time of the objects it adds or changes; unknown times stay 0, older builds refuse the volume, and the trial kernels stamp their own publications.",
+      "checks": ["efs", "native-time", "boot-history"]
     }
   }
 }

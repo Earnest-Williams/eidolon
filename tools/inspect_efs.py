@@ -46,23 +46,36 @@ def reader(f, blocks):
     return read, record
 
 
-def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None, namespace_mode=None):
+ROOT_TIMES = 0x100
+PUBLISHED_AT, CREATED_AT, MODIFIED_AT, TIMED_ROW = 376, 124, 132, 140
+
+
+def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None,
+                 namespace_mode=None, timestamps=None):
     def page(i, kind):
         raw = record(i, kind)
         if hashes is not None:
             hashes.append(raw)
         return raw
     b = page(base, f"EFSROOT{v}".encode())
-    g, leaves, names, run_count, marker = unpack("QIIII", b, 8)
+    g, leaves, names, run_count, word = unpack("QIIII", b, 8)
+    # Low byte: namespace mode. ROOT_TIMES: per-object and publication times.
+    marker, timed = word & 0xff, bool(word & ROOT_TIMES) and v == 2
     identity = marker in (1, 2) and v == 2
     random_ids = marker == 2 and v == 2
     root_oid = b[360:376] if random_ids else b""
     next_object = unpack("Q", b, 352)[0] if identity else 0
-    zero_tail = (not any(b[32 + leaves*80:352]) and not any(b[376 if random_ids else 360:4092])
-                 if identity else not any(b[32 + leaves*80:4092]))
+    identity_tail = (376 if random_ids else 360) if identity else 352
+    published = unpack("Q", b, PUBLISHED_AT)[0] if timed else 0
+    zero_tail = (not any(b[32 + leaves*80:352]) and
+                 (identity or not any(b[352:identity_tail])) and
+                 not any(b[identity_tail:PUBLISHED_AT if timed else 4092]) and
+                 (not timed or not any(b[PUBLISHED_AT+8:4092])))
     need(g == generation and 0 <= names <= 84 and leaves == (names + 20) // 21 and
-         marker in ((0, 1, 2) if v == 2 else (0,)) and
+         not word & ~(ROOT_TIMES | 0xff) and
+         marker in ((0, 1, 2) if v == 2 else (0,)) and (v == 2 or not word & ROOT_TIMES) and
          (namespace_mode is None or namespace_mode == marker) and
+         (timestamps is None or timestamps == timed) and
          (not identity or next_object >= 2) and (not random_ids or any(root_oid)) and
          run_count <= (0 if v == 1 else 2048) and zero_tail,
          f"invalid index at block {base}")
@@ -94,22 +107,27 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
             parent = name.rsplit("/", 1)[0]
             need(not parent or items.get(parent, {}).get("kind") == "directory",
                  f"missing directory parent for {name}")
+            identity_used = (124 if random_ids else 108) if identity else 92
+            need(v == 1 or (not any(row[identity_used:CREATED_AT if timed else 192]) and
+                             (not timed or not any(row[TIMED_ROW:]))),
+                 f"nonzero reserved bytes for {name}")
             if identity:
                 obj, parent_id = unpack("QQ", row, 92)
                 expected = items[parent]["object_locator"] if parent else 1
-                need(2 <= obj < next_object and parent_id == expected and not any(row[124 if random_ids else 108:]),
+                need(2 <= obj < next_object and parent_id == expected,
                      f"invalid object or parent for {name}")
                 if obj in objects:
                     first_row = objects[obj]
                     need(first_row["kind"] == "file" and first_row["parent_locator"] == parent_id and
-                         not any(row[72:92]) and (not random_ids or not any(row[108:124])), f"invalid alias for {name}")
+                         not any(row[72:92]) and (not random_ids or not any(row[108:124])) and
+                         (not timed or not any(row[CREATED_AT:TIMED_ROW])), f"invalid alias for {name}")
                     items[name] = dict(first_row)
                     continue
             need(size <= 0xffffffff*BLOCK and (kind == 1 or (kind == 2 and not n and not size)),
                  f"invalid metadata for {name}")
             if v == 2:
                 start = unpack("I", row, 88)[0]
-                need(start == cursor and n <= run_count-cursor and (identity or not any(row[92:])),
+                need(start == cursor and n <= run_count-cursor,
                      f"invalid shared extent range for {name}")
                 runs = shared[cursor:cursor+n]
                 cursor += n
@@ -131,6 +149,10 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
                 hole.append([end, eof-end])
             items[name] = {"size": size, "kind": "file" if kind == 1 else "directory",
                            "extent_count": n, "extents": runs, "sparse_blocks": hole}
+            if timed:
+                # UTC nanoseconds since 1970; 0 means the writer had no time.
+                created, modified = unpack("QQ", row, CREATED_AT)
+                items[name].update(created_ns=created, modified_ns=modified)
             if identity:
                 items[name].update(object_locator=obj, parent_locator=parent_id)
                 if random_ids:
@@ -143,7 +165,9 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
     need(cursor == run_count, "unowned extent records")
     allocated.sort()
     need(all(a[1] <= b[0] for a, b in zip(allocated, allocated[1:])), "overlapping physical extents")
-    report = dict(valid=True, files=items, allocated=allocated)
+    report = dict(valid=True, files=items, allocated=allocated, timestamps=timed)
+    if timed:
+        report["published_ns"] = published
     if identity:
         report.update(namespace=True, namespace_mode=marker, next_object_locator=next_object)
         if random_ids:
@@ -178,7 +202,8 @@ def inspect_bank(f, blocks, slot):
             report.update(uuid=str(uuid.UUID(bytes=idb)), compatible=comp, read_only=bool(ro))
             report["pins_feature"] = bool(inc & 1)
             report["recycle_pins"] = bool(inc & 2)
-            if inc not in (0, 1, 3, 4, 5, 7, 12, 13, 15):
+            report["timestamps_feature"] = bool(inc & 16)
+            if inc & ~16 not in (0, 1, 3, 4, 5, 7, 12, 13, 15):
                 report["unsupported"] = True
                 raise Invalid(f"unsupported incompatible feature mask 0x{inc:x}")
         else:
@@ -186,7 +211,8 @@ def inspect_bank(f, blocks, slot):
         end_data = blocks-1-(PIN_SPAN if report.get("pins_feature") else 0)
         need(end_data > first+1, "pin reservation leaves insufficient data space")
         report.update(inspect_tree(read, record, v, generation, base, first, end_data,
-                                   namespace_mode=(2 if inc & 8 else int(bool(inc & 4))) if v == 2 else 0))
+                                   namespace_mode=(2 if inc & 8 else int(bool(inc & 4))) if v == 2 else 0,
+                                   timestamps=bool(inc & 16) if v == 2 else False))
     except (Invalid, UnicodeError, ValueError) as exc:
         report["reason"] = str(exc)
     return report
@@ -313,6 +339,7 @@ def evaluate(f, expected=None):
                                       newest["format"] != success[0]["format"] or
                                       newest.get("pins_feature") != success[0].get("pins_feature") or
                                       newest.get("recycle_pins") != success[0].get("recycle_pins") or
+                                      (success[0].get("timestamps") and not newest.get("timestamps")) or
                                       not namespace_sequence(success[0], newest) or
                                       newest["generation"] != success[0]["generation"]+1):
             reason = "valid banks disagree on identity or generation sequence"

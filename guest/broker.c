@@ -163,7 +163,7 @@ static int reopen(void) {
 #endif
     if(efs_mount_expected(fs,d,volume)!=EFS_OK) return 0;
 #ifdef EIDOLON_GUEST_NATIVE
-    gk_bind_entropy(fs);
+    gk_bind_storage(fs);
 #endif
     return !nvme_volume_needs_recovery(&disk);
 }

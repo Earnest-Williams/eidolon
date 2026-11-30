@@ -127,7 +127,7 @@ int es_stat(efs_service *s,uint64_t o,es_object ob,es_info *out) {
     if(!h || !out) return ES_STALE;
     efs_info info;
     int rc=efs_stat(s->disk,!h->generation,h->generation,h->path,&info);
-    if(!rc) *out=(es_info){info.size,info.kind};
+    if(!rc) *out=(es_info){info.size,info.kind,info.created,info.modified,info.timed};
     return rc;
 }
 int es_read(efs_service *s,uint64_t o,es_object ob,uint64_t off,void *out,size_t n,size_t *got) {

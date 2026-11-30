@@ -22,7 +22,9 @@ static uint32_t table_len(const uint8_t *p, const char *sig, uint32_t minimum) {
     return n>=minimum && n<=65536 && checksum(p,n) ? n : 0;
 }
 
-int probe_8042_advertised(const efi_system_table *st) {
+/* The one checksummed FADT reachable from the ACPI 2.0 RSDP and XSDT, at
+   least 'minimum' bytes long; null when absent, duplicated or invalid. */
+static const uint8_t *acpi_fadt(const efi_system_table *st, uint32_t minimum) {
     static const efi_guid guid = ACPI_20_GUID;
     if (!st || !st->configuration_table || st->configuration_count>1024) return 0;
     const uint8_t *r=0;
@@ -42,9 +44,21 @@ int probe_8042_advertised(const efi_system_table *st) {
     for (uint32_t i=36; i<length; i+=8) {
         const uint8_t *t=(const uint8_t *)le64(xsdt+i);
         if (!t || !bytes_equal(t,"FACP",4)) continue;
-        if (fadt || !table_len(t,"FACP",111) || t[8]<2) return 0;
+        if (fadt || !table_len(t,"FACP",minimum)) return 0;
         fadt=t;
     }
-    /* IA-PC Boot Architecture Flags, offset 109. Bit 1 means 8042 present. */
-    return fadt && (fadt[109]&2)!=0;
+    return fadt;
+}
+
+int probe_8042_advertised(const efi_system_table *st) {
+    const uint8_t *fadt=acpi_fadt(st,111);
+    /* IA-PC Boot Architecture Flags, offset 109 (FADT revision 2 and
+       later). Bit 1 means 8042 present. */
+    return fadt && fadt[8]>=2 && (fadt[109]&2)!=0;
+}
+
+int acpi_rtc_century(const efi_system_table *st) {
+    /* CENTURY has been at offset 108 since ACPI 1.0. */
+    const uint8_t *fadt=acpi_fadt(st,109);
+    return fadt?fadt[108]:-1;
 }

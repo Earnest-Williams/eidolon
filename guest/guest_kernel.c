@@ -102,10 +102,20 @@ static uint64_t package_verified,package_continued;
 /* Boot-lifetime kernel time and entropy, set up before storage mounts. */
 static clk_state boot_clock;
 static ent_state boot_entropy;
-void gk_bind_entropy(efs *f) {
+/* UTC nanoseconds for EidolonFS timestamps, 0 when wall time is
+   unavailable or before 1970 (recorded on disk as unknown). */
+static uint64_t gk_wall_ns(void *ctx) {
+    int64_t s;
+    uint32_t ns;
+    if(!clk_wall((const clk_state *)ctx,&s,&ns) || s<0 ||
+       (uint64_t)s>(UINT64_MAX-ns)/UINT64_C(1000000000)) return 0;
+    return (uint64_t)s*UINT64_C(1000000000)+ns;
+}
+void gk_bind_storage(efs *f) {
     /* An unhealthy or absent source is never bound: random-ID creation
        then reports EFS_UNSUPPORTED instead of drawing from it. */
     efs_set_entropy(f,boot_entropy.status==ENT_OK?ent_efs:0,&boot_entropy);
+    efs_set_clock(f,gk_wall_ns,&boot_clock);
 }
 #endif
 static volatile uint32_t *apic;
@@ -904,7 +914,17 @@ static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
     } else if(q->op==EI_CAP_STAT) {
         efs_info info;
         a->rc=efs_target_stat(&fs,&file_grant.target,&info);
-        if(!a->rc) { a->kind=info.kind; a->value=info.size; }
+        if(!a->rc) {
+            a->kind=info.kind; a->value=info.size;
+            /* Same encoding as the path stat reply on a timed volume. */
+            if(info.timed) {
+                for(unsigned i=0;i<8;i++) {
+                    a->bytes[i]=(uint8_t)(info.created>>(8*i));
+                    a->bytes[8+i]=(uint8_t)(info.modified>>(8*i));
+                }
+                a->n=16;
+            }
+        }
     } else if(q->op==EI_CAP_READ) {
         size_t got=0;
         a->rc=efs_target_read(&fs,&file_grant.target,q->offset,a->bytes,q->n,&got);
@@ -1666,7 +1686,7 @@ static void native_fs_query(uint64_t id) {
 #else
 #define NATIVE_CAP_HELP ""
 #endif
-#define NATIVE_HELP " | time | entropy | namespace enable | identity PATH" NATIVE_CAP_HELP
+#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH" NATIVE_CAP_HELP
 static void serial_dec(uint64_t v,unsigned width) {
     char b[21];
     unsigned n=0;
@@ -1705,13 +1725,16 @@ static void entropy_report(const char *prefix) {
     serial_write(" samples="); serial_dec(boot_entropy.samples,1);
 }
 static void native_time_boot(void) {
-    clk_init(&boot_clock);
+    clk_init(&boot_clock,eidolon_rtc_century);
     serial_write("EIDOLON_CLOCK tsc_hz=");
     if(boot_clock.calibrated) serial_dec(boot_clock.hz,1);
     else serial_write("unavailable");
     serial_write(" invariant_tsc="); serial_write(boot_clock.invariant?"1":"0");
     serial_write(" century=");
     serial_write(boot_clock.century==CLK_CENTURY_RTC?"rtc":"assumed");
+    serial_write(" century_register=");
+    if(boot_clock.century_register) { serial_write("0x"); serial_hex_width(boot_clock.century_register,2); }
+    else serial_write(eidolon_rtc_century<0?"no-fadt":"none");
     time_report(" wall=");
     (void)ent_detect(&boot_entropy);
     entropy_report("EIDOLON_ENTROPY ");
@@ -1763,6 +1786,62 @@ static void namespace_enable(void) {
     serial_write("EIDOLON_NAMESPACE_ENABLED mode=random128 root="); oid_write(&root);
     serial_write(" generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n");
 }
+/* Trusted controller maintenance, fenced like namespace enable. Older
+   builds refuse the volume afterwards. */
+static void timestamps_enable(void) {
+    const char *why=0;
+    efs_rc rc=EFS_OK;
+    uint64_t published=0;
+    if(worker_draft_pending()) why="worker-draft-pending";
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    else if(!b_service_fs_ready()) why="storage-unavailable";
+#endif
+    else if(efs_published(&fs,0,&published)==EFS_OK) {
+        serial_write("EIDOLON_TIMESTAMPS_ENABLED already generation=");
+        serial_hex_width(efs_generation(&fs),4); serial_write("\n");
+        return;
+    }
+    else if((rc=efs_begin(&fs,"/"))!=EFS_OK) why="draft-unavailable";
+    else if((rc=efs_times_enable(&fs))!=EFS_OK) {
+        efs_discard(&fs);
+        why=rc==EFS_UNSUPPORTED?"no-wall-clock":"refused";
+    } else if((rc=efs_commit(&fs,0,0))!=EFS_OK) {
+        if(fs.editing) efs_discard(&fs);
+        why="not-published";
+    }
+    if(why) {
+        serial_write("EIDOLON_TIMESTAMPS_REFUSED "); serial_write(why);
+        serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
+        return;
+    }
+    (void)efs_published(&fs,0,&published);
+    serial_write("EIDOLON_TIMESTAMPS_ENABLED generation="); serial_hex_width(efs_generation(&fs),4);
+    serial_write(" published="); serial_utc((int64_t)(published/UINT64_C(1000000000)));
+    serial_write("\n");
+}
+static void stamp_write(const char *label,uint64_t ns) {
+    serial_write(label);
+    if(ns) serial_utc((int64_t)(ns/UINT64_C(1000000000)));
+    else serial_write("unknown");
+}
+static void stat_command(const char *path) {
+    efs_info info;
+    const efs_rc rc=efs_stat(&fs,0,0,path,&info);
+    serial_write("stat "); serial_write(path);
+    if(rc) { serial_write(" refused rc="); serial_hex_width((unsigned)rc,2); serial_write("\n"); return; }
+    serial_write(info.kind==EFS_DIR?" kind=directory":" kind=file");
+    serial_write(" size="); serial_dec(info.size,1);
+    if(!info.timed) { serial_write(" times=off\n"); return; }
+    if(path[0]=='/' && !path[1]) {
+        uint64_t published=0;
+        (void)efs_published(&fs,0,&published);
+        stamp_write(" published=",published);
+    } else {
+        stamp_write(" created=",info.created);
+        stamp_write(" modified=",info.modified);
+    }
+    serial_write("\n");
+}
 static void identity_command(const char *path) {
     efs_oid id;
     const efs_rc rc=efs_identity(&fs,0,0,path,&id);
@@ -1786,7 +1865,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         serial_write("EIDOLON_GUEST_SETUP_FAIL\n"); eidolon_park();
     }
 #if defined(EIDOLON_GUEST_NATIVE) && !defined(EIDOLON_NATIVE_BROKER)
-    gk_bind_entropy(&fs);
+    gk_bind_storage(&fs);
 #endif
     es_bind(&svc,&fs);
 #ifdef EIDOLON_NATIVE_BROKER_FS
@@ -1914,6 +1993,8 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"time")) time_report("time ");
         else if(equals(cmd,"entropy")) entropy_command();
         else if(equals(cmd,"namespace enable")) namespace_enable();
+        else if(equals(cmd,"timestamps enable")) timestamps_enable();
+        else if(prefix(cmd,"stat ")) stat_command(cmd+5);
         else if(prefix(cmd,"identity ")) identity_command(cmd+9);
 #endif
         else if(equals(cmd,"discard")) { revoke(); serial_write("draft discarded\n"); }

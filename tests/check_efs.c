@@ -19,6 +19,11 @@ static void put(uint8_t *d,unsigned n,uint64_t x) {
     for(unsigned i=0;i<n;i++) d[i]=(uint8_t)(x>>(8*i));
 }
 static void seal(uint8_t *d) { put(d+4092,4,efs_crc(d,4092)); }
+static uint64_t get64(const uint8_t *d) {
+    uint64_t x=0;
+    for(unsigned i=0;i<8;i++) x|=(uint64_t)d[i]<<(8*i);
+    return x;
+}
 static int rd(void *ctx,uint64_t n,void *p) {
     (void)ctx; assert(n<N); ++reads; memcpy(p,volatile_disk[n],EFS_BLOCK); return 1;
 }
@@ -942,8 +947,149 @@ static void namespace_sequential_upgrade(void) {
     puts("EFS random IDs: former sequential namespace upgrades explicitly, retaining old aliases and bytes PASS");
 }
 
+typedef struct { uint64_t now; unsigned calls; } test_clock;
+static uint64_t scripted_clock(void *ctx) {
+    test_clock *c=ctx;
+    ++c->calls;
+    return c->now;
+}
+static efs_info stat_of(const char *path) {
+    efs_info info;
+    assert(!efs_stat(&f,0,0,path,&info));
+    return info;
+}
+/* Slot holding a generation: gen 1 is in bank 0 after format, then alternate. */
+static unsigned bank_of(uint64_t gen) { return (unsigned)((gen+1)%2); }
+static void timestamps(void) {
+    test_clock c={0,0};
+    uint64_t t=0;
+    seeded(); restart();
+    assert(efs_generation(&f)==2 && efs_published(&f,0,&t)==EFS_UNSUPPORTED);
+    efs_info info=stat_of("/work/model");
+    assert(!info.timed && !info.created && !info.modified);
+    /* Enabling needs a root draft and a clock that reports a time. */
+    assert(efs_times_enable(&f)==EFS_STATE);
+    assert(!efs_begin(&f,"/work") && efs_times_enable(&f)==EFS_DENIED);
+    efs_discard(&f);
+    assert(!efs_begin(&f,"/") && efs_times_enable(&f)==EFS_UNSUPPORTED);
+    efs_set_clock(&f,scripted_clock,&c);
+    assert(efs_times_enable(&f)==EFS_UNSUPPORTED);
+    c.now=1000;
+    assert(!efs_times_enable(&f) && !efs_times_enable(&f));
+    assert(!efs_create(&f,"/work/new",EFS_FILE));
+    c.calls=0;
+    assert(!efs_commit(&f,0,0) && c.calls==1 && efs_generation(&f)==3);
+    assert(get64(persist[bank_of(3)?N-1:0]+56)&EFS_FEATURE_TIMES);
+    assert(!efs_published(&f,0,&t) && t==1000);
+    assert(efs_published(&f,2,&t)==EFS_UNSUPPORTED);
+    info=stat_of("/work/model");
+    assert(info.timed && !info.created && !info.modified); /* existing: unknown */
+    info=stat_of("/work/new");
+    assert(info.timed && info.created==1000 && info.modified==1000);
+    info=stat_of("/");
+    assert(info.timed && !info.created);
+
+    /* A content change moves only that object's modification time. Mount
+       clears the clock, like the entropy source. */
+    restart();
+    assert(!efs_begin(&f,"/work") && !efs_write(&f,"/work/model",1,"x",1));
+    c.now=2000;
+    assert(!efs_commit(&f,0,0) && !efs_published(&f,0,&t) && t==0); /* no clock bound */
+    info=stat_of("/work/model");
+    assert(!info.created && !info.modified);
+    efs_set_clock(&f,scripted_clock,&c);
+    assert(!efs_begin(&f,"/work") && !efs_write(&f,"/work/new",0,"hello",5));
+    assert(!efs_commit(&f,0,0) && efs_generation(&f)==5);
+    info=stat_of("/work/new");
+    assert(info.created==1000 && info.modified==2000);
+    c.now=3000;  /* truncation is a content change */
+    assert(!efs_begin(&f,"/work") && !efs_resize(&f,"/work/new",2) && !efs_commit(&f,0,0));
+    assert(stat_of("/work/new").modified==3000);
+    c.now=3500;  /* replace, even with the same bytes, is a write */
+    assert(!efs_begin(&f,"/work") && !efs_replace(&f,"/work/new","he",2) && !efs_commit(&f,0,0));
+    assert(stat_of("/work/new").modified==3500);
+    c.now=4000;  /* a checkpoint publishes without touching objects */
+    assert(!efs_checkpoint(&f) && !efs_published(&f,0,&t) && t==4000);
+    assert(stat_of("/work/new").modified==3500 && stat_of("/work/new").created==1000);
+    const uint64_t gen=efs_generation(&f);
+    assert(!efs_published(&f,gen-1,&t) && t==3500);
+    /* Times survive remount and are read back from disk. */
+    restart();
+    assert(efs_generation(&f)==gen && !efs_published(&f,0,&t) && t==4000);
+    info=stat_of("/work/new");
+    assert(info.created==1000 && info.modified==3500 && info.size==2);
+
+    /* A superblock that disagrees with its root's timestamp flag is
+       invalid; mount falls back to the other bank. */
+    uint8_t *super=persist[bank_of(gen)?N-1:0];
+    put(super+56,8,get64(super+56)&~(uint64_t)EFS_FEATURE_TIMES); seal(super);
+    restart();
+    assert(efs_generation(&f)==gen-1);
+    /* So is a timestamp flag set without the feature. */
+    memcpy(persist,golden,sizeof(golden));
+    uint8_t *root=persist[1+EFS_BANK];
+    put(root+28,4,get64(root+28)|0x100); seal(root);
+    restart();
+    assert(efs_generation(&f)==1);
+    puts("EFS timestamps: enable needs a clock, created/modified/published per commit, unknown without a clock, feature checked against roots PASS");
+}
+static void timestamps_namespace(const char *witness) {
+    test_clock c={10,0};
+    format();
+    efs_set_clock(&f,scripted_clock,&c);
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) && !efs_times_enable(&f) &&
+           !efs_create(&f,"/d",EFS_DIR) && !efs_create(&f,"/d/x",EFS_FILE) &&
+           !efs_write(&f,"/d/x",0,"data",4) && !efs_commit(&f,0,0));
+    c.now=20;  /* rename changes no object time */
+    assert(!efs_begin(&f,"/") && !efs_rename(&f,"/d/x","/d/y") && !efs_commit(&f,0,0));
+    efs_info info=stat_of("/d/y");
+    assert(info.created==10 && info.modified==10);
+    c.now=30;  /* nor does a link; the alias shares the object's times */
+    assert(!efs_begin(&f,"/") && !efs_link(&f,"/d/y","/d/z") && !efs_commit(&f,0,0));
+    info=stat_of("/d/z");
+    assert(info.created==10 && info.modified==10);
+    uint64_t t;
+    assert(!efs_published(&f,0,&t) && t==30);
+    restart();
+    const uint64_t gen=efs_generation(&f);
+    assert(gen==4 && stat_of("/d/z").modified==10 && stat_of("/d/y").created==10);
+    if(witness) {
+        FILE *out=fopen(witness,"wb");
+        assert(out && fwrite(persist,EFS_BLOCK,N,out)==N && !fclose(out));
+    }
+    /* A newer bank that consistently drops timestamps while the older one
+       has them is a downgrade: the volume refuses to mount. */
+    memcpy(golden,persist,sizeof(golden));
+    uint8_t *super=persist[N-1], *index=persist[1+EFS_BANK], *rows=persist[2+EFS_BANK];
+    assert(bank_of(gen)==1);
+    put(super+56,8,get64(super+56)&~(uint64_t)EFS_FEATURE_TIMES);
+    put(index+28,4,get64(index+28)&0xff); memset(index+376,0,8);
+    for(unsigned i=0;i<3;i++) memset(rows+32+i*192+124,0,16);
+    seal(super); seal(index); seal(rows);
+    memcpy(volatile_disk,persist,sizeof(persist));
+    assert(efs_mount(&f,dev)==EFS_FORMAT);
+    memcpy(persist,golden,sizeof(golden));
+    /* An alias row must not carry times: rows are /d, /d/y, /d/z. */
+    uint8_t *leaf=persist[2+bank_of(gen)*EFS_BANK];
+    assert(!memcmp(leaf+32+2*192,"/d/z",4));
+    leaf[32+2*192+124]=1; seal(leaf);
+    restart();
+    assert(efs_generation(&f)==gen-1);
+    memcpy(persist,golden,sizeof(golden)); restart();
+    efs_set_clock(&f,scripted_clock,&c);
+    /* Object-bound writes (file capabilities) are stamped like path writes. */
+    efs_target target;
+    assert(!efs_target_file(&f,"/d/y",&target));
+    c.now=40;
+    assert(!efs_begin(&f,"/") && !efs_target_write(&f,&target,4,"!",1) && !efs_commit(&f,0,0));
+    assert(!efs_target_stat(&f,&target,&info) && info.timed && info.created==10 && info.modified==40);
+    assert(stat_of("/d/z").modified==40);
+    restart();
+    assert(efs_generation(&f)==5 && stat_of("/d/y").modified==40 && stat_of("/d/y").created==10);
+    puts("EFS timestamps: renames and links keep object times; object-bound writes stamp; alias rows carry none; no downgrade PASS");
+}
 int main(int argc,char **argv) {
-    assert(argc<=3);
+    assert(argc<=4);
     assert(efs_crc("123456789",9)==0xe3069283u);
     seeded(); restart(); check(0);
     edit();
@@ -984,12 +1130,13 @@ int main(int argc,char **argv) {
     malformed();
     fragmentation(); replacements(); compatibility(); reader_lease();
     namespace_recovery(); namespace_aliased_operands();
-    namespace_capacity(); namespace_rename_bounds(); namespace_accept_surviving(argc==3?argv[2]:0);
+    namespace_capacity(); namespace_rename_bounds(); namespace_accept_surviving(argc>=3?argv[2]:0);
     namespace_accept_legacy_survivor();
     namespace_accept_refuses_sequential();
     namespace_random_ids(); namespace_random_read_lease(); namespace_sequential_upgrade();
     namespace_object_target();
     namespace_bindings(argc>=2?argv[1]:0);
+    timestamps(); timestamps_namespace(argc>=4?argv[3]:0);
     printf("EFS resources: mount=%zu bytes; dirty descriptors=%zu, page arena=%zu bytes\n",
            sizeof(f),sizeof(f.dirty),sizeof(f.pages));
     printf("EFS host: %u power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS\n",failures);

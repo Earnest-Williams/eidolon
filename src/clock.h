@@ -16,7 +16,9 @@
 
 typedef struct { int64_t year; unsigned month, day, hour, minute, second; } clk_civil;
 typedef struct { uint8_t second, minute, hour, day, month, year, century, status_b; } clk_rtc_raw;
-enum { CLK_CENTURY_REGISTER=0x32 };
+/* Valid CMOS century indexes: after the clock registers (0x00-0x0d), in
+   the first bank that ports 0x70 and 0x71 reach. */
+enum { CLK_CENTURY_FIRST=0x0e, CLK_CENTURY_LAST=0x7f };
 enum clk_century { CLK_CENTURY_RTC, CLK_CENTURY_ASSUMED };
 
 int64_t clk_days_from_civil(int64_t year,unsigned month,unsigned day);
@@ -34,6 +36,8 @@ typedef struct {
     uint64_t tsc0, hz, mult, wall_tsc;
     int64_t wall0;
     unsigned calibrated, wall_valid, century;
+    /* The CMOS index read for the century, or 0 when none was usable. */
+    unsigned century_register;
     /* CPUID says the TSC rate is constant across power states. Without it
        the monotonic clock may drift when the processor changes frequency. */
     unsigned invariant;
@@ -50,8 +54,17 @@ enum { CLK_SAMPLES=5 };
 uint64_t clk_hz_from_samples(uint64_t ticks[CLK_SAMPLES],uint64_t interval_ns);
 
 #ifndef EIDOLON_CLOCK_HOST
-/* Single CPU, early boot, before the line editor uses PIT channel 2. */
-void clk_init(clk_state *);
+/* Single CPU, early boot, before the line editor uses PIT channel 2.
+   century_register is the FADT's CMOS index (0 or -1 for none). Without a
+   usable one no CMOS byte is guessed at: the century is assumed to be 20
+   and reported as assumed. */
+void clk_init(clk_state *,int century_register);
+/* The usable CMOS century index for a FADT value, or 0 for none. */
+unsigned clk_century_index(int century_register);
+/* One validated real-time clock reading in Unix seconds, without TSC
+   calibration: for short-lived kernels that need a date, not a timer.
+   Second resolution. Returns 0 when the RTC holds no valid date. */
+int clk_rtc_unix(unsigned century_register,int64_t *seconds,unsigned *century);
 uint64_t clk_monotonic_ns(const clk_state *);
 /* 1 with UTC seconds and nanoseconds, 0 when wall time is unavailable. */
 int clk_wall(const clk_state *,int64_t *seconds,uint32_t *nanoseconds);

@@ -36,8 +36,9 @@
 
 Systems not yet on this roadmap (self-hosting, kernel update without a
 reboot, the detachable boot seed, inheriting settings, an agent interface,
-keyboard, timestamps (kernel clocks arrived in
-[M98](native-time-entropy-m98.md)), multiprocessor and IOMMU, networking, graphics, per-object
+keyboard, timestamps in receipts and logs (kernel clocks arrived in
+[M98](native-time-entropy-m98.md) and on-disk timestamps in
+[M99](eidolonfs-timestamps-m99.md)), multiprocessor and IOMMU, networking, graphics, per-object
 encryption, backup, and logging and crash dumps) are planned, in
 dependency order, in the [future systems plan](future-systems-plan.md).
 

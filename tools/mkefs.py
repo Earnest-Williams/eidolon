@@ -51,7 +51,10 @@ def key(name):
     return raw
 
 
-def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pins=False):
+def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pins=False, times=None):
+    """times: UTC nanoseconds for a volume with timestamps (feature 16),
+    used as every object's created/modified and generation 1's publication
+    time; None for a volume without timestamps."""
     if recycle_pins:
         pins = True
     if volume_id is None:
@@ -91,15 +94,24 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
     entries.sort()
     runs, items = [], []
     for name, size, kind, count, cursor in entries:
-        items.append(struct.pack("<72sQIII", name, size, kind, bool(count), len(runs)).ljust(192, b"\0"))
+        row = struct.pack("<72sQIII", name, size, kind, bool(count), len(runs)).ljust(124, b"\0")
+        if times is not None:
+            row += struct.pack("<QQ", times, times)
+        items.append(row.ljust(192, b"\0"))
         if count:
             runs.append(struct.pack("<IIQ", 0, count, cursor))
     leaves = [items[i:i+PER_LEAF] for i in range(0, len(items), PER_LEAF)]
     chunks = {0: block(struct.pack("<8sIIQQQQQQ16s", b"EIDFS002", 2, BLOCK, blocks, 1, 1,
-                                   0, 0, int(pins) | (2 if recycle_pins else 0), volume_id))}
-    chunks[1] = block(struct.pack("<8sQIIII", b"EFSROOT2", 1, len(leaves), len(items), len(runs), 0)
-                      + b"".join(row[0][:72] + struct.pack("<Q", i + 2)
-                                 for i, row in enumerate(leaves)))
+                                   0, 0, int(pins) | (2 if recycle_pins else 0) | (16 if times is not None else 0),
+                                   volume_id))}
+    root = bytearray(struct.pack("<8sQIIII", b"EFSROOT2", 1, len(leaves), len(items), len(runs),
+                                 0x100 if times is not None else 0)
+                     + b"".join(row[0][:72] + struct.pack("<Q", i + 2)
+                                for i, row in enumerate(leaves)))
+    if times is not None:
+        root = root.ljust(384, b"\0")
+        struct.pack_into("<Q", root, 376, times)
+    chunks[1] = block(bytes(root))
     for i, row in enumerate(leaves):
         chunks[i+2] = block(struct.pack("<8sQIIQ", b"EFSLEAF2", 1, i, len(row), 0) + b"".join(row))
     for i in range(0, len(runs), EXT_PER):
@@ -109,8 +121,8 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
     return chunks, extents
 
 
-def build_image(blocks, files, dirs=(), *, pins=False, recycle_pins=False):
-    chunks, extents = plan(blocks, {name: len(data) for name, data in files.items()}, dirs, volume_id=bytes(range(16)), pins=pins, recycle_pins=recycle_pins)
+def build_image(blocks, files, dirs=(), *, pins=False, recycle_pins=False, times=None):
+    chunks, extents = plan(blocks, {name: len(data) for name, data in files.items()}, dirs, volume_id=bytes(range(16)), pins=pins, recycle_pins=recycle_pins, times=times)
     image = bytearray(blocks * BLOCK)
     for i, data in chunks.items():
         image[i * BLOCK:(i + 1) * BLOCK] = data

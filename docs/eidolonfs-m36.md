@@ -99,3 +99,12 @@ previous VM's firmware variables. The independent host inspector checks
 live generation, pin hashes, fallback/quarantine, and exports the actual
 selected capsule. This is emulation and fault modeling, not a claim about
 physical devices or power-loss protection.
+
+## Image size
+
+Each trial kernel must fit one 64 KiB slot ([boot trial](boot-trial.md)).
+The kernels are built with per-function and per-object sections, so the
+linker drops the EidolonFS and shared code they never call, and with
+`-Oz`. That took them from about 58–60 KB to 28–37 KB without changing any
+code path, leaving room for later boot-path features such as timestamps.
+The flags apply only to these kernels; every other image is byte-identical.
