@@ -117,7 +117,7 @@ def run(args, code, variables, sector):
             require(qmp_modes(root/"cold"/"qmp") == (True, True), "misconfigured cold media")
             read(s, b"committed")
             receipt(s, "receipt", 71, "RECEIPT", 2)
-            receipt(s, "receipt", 73, "ABSENT", 0)
+            assert b"state=unknown" in receipt(s, "receipt", 73, "UNRESOLVED", 0)
             s.command("generation", TOP, b"generation 0002")
         require(hashlib.sha256(disk.read_bytes()).digest() == baseline, "protected cold boot changed raw disk")
         print(f"M95 {sector}: protected disk unchanged, SHA-256 {baseline.hex()}", flush=True)
@@ -125,7 +125,7 @@ def run(args, code, variables, sector):
         print(f"M95 {sector}: restoring writability on the same namespace", flush=True)
         with boot(prod, code, variables, root/"writable", disk, sector, f"m95-{sector}-ro-writable") as s:
             require(qmp_modes(root/"writable"/"qmp") == (True, False), "misconfigured writable media")
-            receipt(s, "receipt", 73, "ABSENT", 0)
+            assert b"state=unknown" in receipt(s, "receipt", 73, "UNRESOLVED", 0)
             stage(s, "would-be-write")
             s.command("commit 73", TOP, b"PUBLISHED generation=0003")
         after = root/"write-audit"
