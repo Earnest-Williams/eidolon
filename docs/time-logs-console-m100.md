@@ -23,10 +23,16 @@ trial kernels and the separate probe images are unchanged.
 ## Receipt times
 
 The receipt ledger (`/system/native-fs-receipts`) is now version 2: tag
-`EIDNFS2`, 56-byte records, each with the wall-clock time at which the
-receipt was staged (UTC nanoseconds, 0 for unknown) after the request ID,
-generation and digest. Version 1 ledgers are still read; their records get
-time 0, and the next commit rewrites the ledger as version 2.
+`EIDNFS2`, an 8-byte floor, then 56-byte records, each with the wall-clock
+time at which the receipt was staged (UTC nanoseconds, 0 for unknown) after
+the request ID, generation and digest. Version 1 ledgers are still read;
+their records get time 0, and the next commit rewrites the ledger as
+version 2.
+
+The floor and the newest key together are the ledger's bound: every ID at
+or below it is spent (retired unless its record is retained). A new ID must
+lie within `NF_RECEIPT_WINDOW` (2^32) above the bound; automatic numbering
+uses bound + 1.
 
 `commit ID` and `receipt ID` replies gain two fields:
 
@@ -35,10 +41,22 @@ EIDOLON_NATIVE_FS_RECEIPT id=0000000000000009 generation=0002 state=committed ti
 EIDOLON_NATIVE_FS_ABSENT id=0000000000000007 generation=0000 state=failed
 ```
 
-`state` is the operation's lifecycle state. An absent receipt reads
-`failed` (safe to retry) only when the mounted view cannot have rolled
-back; after mount fell back past a damaged, possibly newer bank, it reads
-`unknown` until a new publication overwrites that bank. `time` is shown only for a
+`state` is the operation's lifecycle state. An absent receipt above the
+bound reads `failed` (safe to retry); a retired one reads `unknown`.
+
+Rollback keeps lost receipts unknown. When mount falls back past a damaged
+bank that may have held a newer publication, at most one publication was
+lost, and it staged at most one receipt, inside the window above the
+surviving bound. That window is reported as spent, so those IDs read
+`unknown` (never `failed`) and cannot be committed again. Every publication
+that overwrites the damaged bank first raises the ledger's floor over the
+window in the same draft: a receipted commit does so while staging, and
+any other commit, including accept-surviving, does so through the
+EidolonFS rollback-fence hook (`efs_set_rollback_fence`). The uncertainty
+therefore survives the reboot that clears the mount flag. A version 1
+ledger predates the window, so rolling one back spends every ID; a ledger
+that cannot be read at that point is replaced by an empty one whose floor
+spends every ID. `time` is shown only for a
 receipt that exists, and says `unknown` for records from a version 1
 ledger or a boot without a valid wall clock. As with EidolonFS timestamps,
 a receipt's time is a record. The generation still decides order.

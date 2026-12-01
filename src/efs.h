@@ -76,6 +76,13 @@ typedef struct {
     void *entropy_ctx;
     efs_clock clock;
     void *clock_ctx;
+    /* Called by efs_commit, inside the open draft, before a publication
+       that would overwrite a bank that may have held a newer publication
+       (newer_lost): a layer that keeps evidence of past publications on
+       this volume records there that it can no longer prove what that
+       bank held. A nonzero efs_rc refuses the commit. Reset by mount. */
+    int (*fence)(void *);
+    void *fence_ctx;
     unsigned active, ready, editing, touched;
     efs_diag diag;
     struct { unsigned state; uint64_t base,size,written,object; } stream;
@@ -96,7 +103,8 @@ typedef struct {
     /* Set by mount when a bank or superblock failed to load and might have
        held a newer publication than the one mounted, on any volume; cleared
        by the next publication, which overwrites that bank. While set, the
-       absence of something (a receipt) does not prove it never committed. */
+       absence of something (a receipt) does not prove it never committed;
+       the fence hook lets a layer record that before the flag clears. */
     unsigned newer_lost;
     efs_device held;
     uint8_t chain[32+EFS_BLOCK];
@@ -162,6 +170,7 @@ int efs_namespace_quarantined(const efs *);
 /* The mounted view may be older than the newest publication (see
    newer_lost): absence in it is not evidence. */
 int efs_view_may_be_rolled_back(const efs *);
+void efs_set_rollback_fence(efs *,int (*)(void *),void *);
 efs_rc efs_namespace_accept_surviving(efs *,efs_prepublished,void *);
 efs_rc efs_identity(const efs *,unsigned,uint64_t,const char *,efs_oid *);
 /* Trusted resident target for file capabilities, never a bearer handle.
