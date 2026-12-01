@@ -69,3 +69,7 @@ both live namespaces does not write to disk, and independent exports
 verify both files, the registry and the exact receipts. A separate
 seeded full ledger proves the oldest receipt still replays at capacity
 and only the other lane can publish a new append.
+
+After storage rollback, a lane's absent reply can mean a previously committed
+receipt was lost. Do not use absence alone as permission to resend. Storage
+lineage is needed to distinguish the histories.

@@ -14,8 +14,12 @@ its own image. The existing default `guest-native-source` is unchanged.
 The worker can save a draft and seal it. It cannot publish. On the controller,
 `commit ID` publishes the sealed draft with a caller-chosen increasing
 decimal ID. Bare `commit` uses the next ID. After a lost acknowledgment,
-`receipt ID` queries the durable outcome, and retrying `commit ID` does not
-publish again. If recovery cannot fence the volume, no receipt is returned.
+`receipt ID` queries the durable outcome. A matching surviving receipt
+settles it without another publication. In M100 an absent receipt reports
+`EIDOLON_NATIVE_FS_UNRESOLVED` (unknown); do not resend under that ID.
+Until storage lineage lands, a lost ID can be reused after rollback, and
+its receipt then describes the new operation. If recovery cannot fence
+the volume, no receipt is returned.
 A different mutation transcript under an existing ID is refused; the
 mismatched draft can be discarded or explicitly published under a fresh ID.
 

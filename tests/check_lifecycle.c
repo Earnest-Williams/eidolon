@@ -60,17 +60,18 @@ static void restart(void) {
     assert(efs_mount(&f,dev)==EFS_OK);
     efs_set_entropy(&f,entropy,0);
 }
-static void format_random_ids(void) {
+static void format_volume(int namespace) {
     memset(persist,0,sizeof(persist));
     memcpy(persist[0],"EIDFS002",8);
     put(persist[0]+8,4,2); persist[0][64]=0x46; put(persist[0]+12,4,EFS_BLOCK); put(persist[0]+16,8,N);
     put(persist[0]+24,8,1); put(persist[0]+32,8,1); seal(persist[0]);
     memcpy(persist[1],"EFSROOT2",8); put(persist[1]+8,8,1); seal(persist[1]);
     restart();
-    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) && !efs_create(&f,"/work",EFS_DIR) &&
+    assert(!efs_begin(&f,"/") && (!namespace || !efs_namespace_enable(&f)) && !efs_create(&f,"/work",EFS_DIR) &&
            !efs_create(&f,"/work/a",EFS_FILE) && !efs_write(&f,"/work/a",0,"alpha",5) &&
            !efs_commit(&f,0,0));
 }
+static void format_random_ids(void) { format_volume(1); }
 static enum lc_binding binding(const char *path) {
     efs_info info;
     enum lc_binding state;
@@ -172,7 +173,7 @@ static void volume_service(void) {
 /* Unknown is resolved by receipt: cut a receipted commit at every write
    and flush, restart, and check that the receipt alone decides. */
 static void operations(void) {
-    unsigned cuts=0, committed=0, failed=0;
+    unsigned cuts=0, committed=0, unknown=0;
     uint8_t digest[32];
     memset(digest,0x5a,sizeof(digest));
     for(unsigned mode=0;mode<2;mode++) for(unsigned cut=1;;cut++) {
@@ -180,7 +181,7 @@ static void operations(void) {
         durable_failure=mode;
         const uint64_t before=efs_generation(&f);
         uint64_t gen,highest,time;
-        assert(nf_receipt_state(nf_receipt(&f,42,digest,&gen,&highest,&time),efs_view_may_be_rolled_back(&f))==LC_FAILED);
+        assert(nf_receipt_state(nf_receipt(&f,42,digest,&gen,&highest,&time))==LC_UNKNOWN);
         assert(!efs_begin(&f,"/") && !efs_write(&f,"/work/a",0,"gamma",5) &&
                nf_receipt_stage(&f,42,digest,UINT64_C(1700000000000000000))==NF_RECEIPT_OK);
         fail_at=operation+cut;
@@ -193,61 +194,72 @@ static void operations(void) {
         assert(seen==LC_UNKNOWN);
         ++cuts;
         restart();
-        const enum lc_operation resolved=nf_receipt_state(nf_receipt(&f,42,digest,&gen,&highest,&time),efs_view_may_be_rolled_back(&f));
-        assert(resolved==LC_COMMITTED || resolved==LC_FAILED);
+        const enum lc_operation resolved=nf_receipt_state(nf_receipt(&f,42,digest,&gen,&highest,&time));
+        assert(resolved==LC_COMMITTED || resolved==LC_UNKNOWN);
         assert((resolved==LC_COMMITTED)==(efs_generation(&f)==before+1));
         if(resolved==LC_COMMITTED) {
             ++committed;
             assert(gen==before+1 && time==UINT64_C(1700000000000000000));
-        } else ++failed;
+        } else ++unknown;
         /* A different request under the same ID is never mistaken for it. */
         uint8_t other[32];
         memset(other,0x33,sizeof(other));
         if(resolved==LC_COMMITTED)
-            assert(nf_receipt_state(nf_receipt(&f,42,other,&gen,&highest,&time),efs_view_may_be_rolled_back(&f))==LC_FAILED);
+            assert(nf_receipt_state(nf_receipt(&f,42,other,&gen,&highest,&time))==LC_FAILED);
     }
     /* A commit refused before any write fails without uncertainty. */
     format_random_ids();
     assert(!efs_begin(&f,"/work") && efs_commit(&f,0,0)==EFS_OK); /* untouched: no-op */
     assert(lc_commit(EFS_LIMIT,&f.diag)==LC_FAILED);
-    assert(nf_receipt_state(NF_RECEIPT_RETIRED,0)==LC_UNKNOWN && nf_receipt_state(NF_RECEIPT_STORAGE,0)==LC_UNKNOWN);
+    assert(nf_receipt_state(NF_RECEIPT_RETIRED)==LC_UNKNOWN && nf_receipt_state(NF_RECEIPT_STORAGE)==LC_UNKNOWN);
     assert(!strcmp(lc_operation_name(LC_UNKNOWN),"unknown") && !strcmp(lc_service_name(LC_RESTARTING),"restarting") &&
            !strcmp(lc_capability_name(LC_STALE),"stale") && !strcmp(lc_binding_name(LC_DANGLING),"dangling"));
-    printf("Lifecycle operations: %u cut commits unknown, each resolved by receipt (%u committed, %u failed) PASS\n",
-           cuts,committed,failed);
-    assert(cuts && committed && failed);
+    printf("Lifecycle operations: %u cut commits unknown, checked by receipt (%u committed, %u unknown) PASS\n",
+           cuts,committed,unknown);
+    assert(cuts && committed && unknown);
 }
 
-/* A rolled-back view cannot prove absence: commit with a receipt, damage
-   the newest tree so mount falls back, and the missing receipt must read
-   as unknown (not failed, which would invite a duplicate retry). Once a
-   new publication overwrites the damaged bank, absence is evidence again. */
-static void rolled_back(void) {
-    uint8_t digest[32];
-    memset(digest,0x5a,sizeof(digest));
+/* Absence does not prove failure, even after republish and reboot. */
+static void lose_newest(uint64_t id,const uint8_t digest[32]) {
     uint64_t gen,highest,time;
-    format_random_ids();
     assert(!efs_begin(&f,"/") && !efs_write(&f,"/work/a",0,"delta",5) &&
-           nf_receipt_stage(&f,42,digest,0)==NF_RECEIPT_OK && !efs_commit(&f,0,0));
+           nf_receipt_stage(&f,id,digest,0)==NF_RECEIPT_OK && !efs_commit(&f,0,0));
     const uint64_t committed=efs_generation(&f);
-    assert(nf_receipt_state(nf_receipt(&f,42,digest,&gen,&highest,&time),
-                            efs_view_may_be_rolled_back(&f))==LC_COMMITTED && gen==committed);
+    assert(nf_receipt_state(nf_receipt(&f,id,digest,&gen,&highest,&time))==LC_COMMITTED &&
+           gen==committed);
     persist[1+f.active*EFS_BANK][200]^=1; /* the newest root fails its checksum */
     restart();
     assert(efs_generation(&f)==committed-1 && efs_view_may_be_rolled_back(&f));
-    assert(nf_receipt(&f,42,digest,&gen,&highest,&time)==NF_RECEIPT_ABSENT);
-    assert(nf_receipt_state(NF_RECEIPT_ABSENT,efs_view_may_be_rolled_back(&f))==LC_UNKNOWN);
-    assert(nf_receipt_state(NF_RECEIPT_CONFLICT,efs_view_may_be_rolled_back(&f))==LC_UNKNOWN);
-    restart(); /* a restart does not make absence evidence */
-    assert(efs_view_may_be_rolled_back(&f));
-    /* Republishing over the damaged bank does. */
-    if(efs_namespace_quarantined(&f)) assert(!efs_namespace_accept_surviving(&f,0,0));
-    else assert(!efs_begin(&f,"/") && !efs_write(&f,"/work/b",0,"e",1) && !efs_commit(&f,0,0));
-    assert(!efs_view_may_be_rolled_back(&f));
-    restart();
-    assert(!efs_view_may_be_rolled_back(&f) &&
-           nf_receipt_state(nf_receipt(&f,42,digest,&gen,&highest,&time),0)==LC_FAILED);
-    puts("Lifecycle receipts: a rolled-back view reports a missing receipt as unknown, not failed PASS");
+}
+static enum lc_operation state_of(uint64_t id,const uint8_t digest[32],uint64_t *highest) {
+    uint64_t gen,time;
+    return nf_receipt_state(nf_receipt(&f,id,digest,&gen,highest,&time));
+}
+static void rolled_back(void) {
+    uint8_t digest[32];
+    memset(digest,0x5a,sizeof(digest));
+    uint64_t highest;
+    for(unsigned path=0;path<3;path++) {
+        format_volume(path==2);
+        lose_newest(42,digest);
+        assert(state_of(42,digest,&highest)==LC_UNKNOWN);
+        restart();
+        assert(efs_view_may_be_rolled_back(&f) && state_of(42,digest,&highest)==LC_UNKNOWN);
+        assert(efs_namespace_quarantined(&f)==(path==2));
+        if(path==2) assert(!efs_namespace_accept_surviving(&f,0,0));
+        else {
+            assert(!efs_begin(&f,path==0?"/":"/work") && !efs_write(&f,"/work/a",0,"e",1));
+            if(path==0) assert(nf_receipt_stage(&f,7,digest,0)==NF_RECEIPT_OK);
+            assert(!efs_commit(&f,0,0));
+        }
+        assert(!efs_view_may_be_rolled_back(&f) && state_of(42,digest,&highest)==LC_UNKNOWN);
+        for(unsigned boot=0;boot<2;boot++) {
+            restart();
+            assert(!efs_view_may_be_rolled_back(&f) && state_of(42,digest,&highest)==LC_UNKNOWN);
+            if(path==0) assert(state_of(7,digest,&highest)==LC_COMMITTED);
+        }
+    }
+    puts("Lifecycle receipts: a missing receipt is unknown before and after republish and reboot PASS");
 }
 
 int main(void) {

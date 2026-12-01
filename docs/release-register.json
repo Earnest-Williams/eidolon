@@ -307,7 +307,7 @@
         "host-lifecycle-capabilities": "Lifecycle capabilities:.* PASS",
         "host-lifecycle-service": "Lifecycle service:.* PASS",
         "host-lifecycle-operations": "Lifecycle operations:.* PASS",
-        "host-lifecycle-rollback": "Lifecycle receipts: a rolled-back view reports a missing receipt as unknown, not failed PASS",
+        "host-lifecycle-rollback": "Lifecycle receipts: a missing receipt is unknown before and after republish and reboot PASS",
         "host-log": "Log ring: capture, nesting, truncation, wrap gaps, line format, bounded persistence PASS",
         "host-console": "check_fb_console: terminal model PASS",
         "host-keyboard": "check_keyboard: set 1 decoding, US and UK layouts PASS"

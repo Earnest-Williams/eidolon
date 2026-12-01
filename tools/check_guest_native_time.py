@@ -497,8 +497,8 @@ def receipts_profile(args: argparse.Namespace, root: Path) -> str:
         )
         absent: str = line_starting(s.command("receipt 7", TOP), "EIDOLON_NATIVE_FS")
         require(
-            absent.startswith("EIDOLON_NATIVE_FS_ABSENT")
-            and fields(absent)["state"] == "failed",
+            absent.startswith("EIDOLON_NATIVE_FS_UNRESOLVED")
+            and fields(absent)["state"] == "unknown",
             absent,
         )
         retired: str = line_starting(s.command("receipt 3", TOP), "EIDOLON_NATIVE_FS")
