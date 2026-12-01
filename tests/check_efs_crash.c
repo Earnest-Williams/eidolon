@@ -114,7 +114,9 @@ int main(void) {
     disk[1+enabled_bank*EFS_BANK][300]^=1;      /* that root fails its checksum */
     assert(efs_mount(&f,dev)==EFS_OK && f.active!=enabled_bank);
     assert(!(f.roots[f.active].incompat&EFS_FEATURE_CRASH) && f.crash_reserved);
-    assert(!efs_crash_area(&f,&base,&count) && base==N-1-EFS_CRASH_BLOCKS && f.data_end==base);
+    assert(efs_crash_area(&f,&base,&count)==EFS_UNSUPPORTED);
+    base=N-1-EFS_CRASH_BLOCKS; count=EFS_CRASH_BLOCKS;
+    assert(f.data_end==base);
     for(uint64_t b=base;b<base+count;b++) memset(disk[b],0xd7,EFS_BLOCK);
     for(unsigned i=0;;i++) {
         char path[16];

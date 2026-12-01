@@ -388,9 +388,11 @@ static efs_rc load(efs *f,unsigned slot,efs_super *super) {
 }
 /* The allocation boundary of the committed state: below the pins of the
    mounted root and below a reserved crash area. */
+static uint64_t ordinary_boundary(const efs *f) {
+    return f->dev.blocks-1-((f->roots[f->active].incompat&EFS_FEATURE_PINS)?EFS_PIN_SPAN:0);
+}
 static uint64_t boundary(const efs *f) {
-    return f->dev.blocks-1-((f->roots[f->active].incompat&EFS_FEATURE_PINS)?EFS_PIN_SPAN:0)-
-           (f->crash_reserved?EFS_CRASH_BLOCKS:0);
+    return ordinary_boundary(f)-(f->crash_reserved?EFS_CRASH_BLOCKS:0);
 }
 static int owns_from(const efs_root *r,uint64_t from);
 /* Pins sit just below the last superblock, whether or not a crash area
@@ -541,6 +543,8 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
        must not hand those blocks to ordinary files. */
     f->crash_reserved=!!(f->roots[f->active].incompat&EFS_FEATURE_CRASH) ||
                       supers[0].crash_hint || supers[1].crash_hint;
+    /* A damaged superblock may claim an area that cannot fit at all. */
+    if(ordinary_boundary(f)<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) f->crash_reserved=0;
     f->data_end=boundary(f);
     if(f->roots[f->active].incompat&EFS_FEATURE_PINS) load_pins(f);
     const int policy_readonly=(!a && f->roots[0].readonly) || (!b && f->roots[1].readonly);
@@ -731,8 +735,8 @@ efs_rc efs_crash_enable(efs *f) {
        boundary at commit. */
     if(f->touched) return EFS_STATE;
     for(unsigned i=0;i<EFS_RAM_PAGES;i++) if(f->dirty[i].used) return EFS_STATE;
-    if(boundary(f)<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) return EFS_LIMIT;
-    const uint64_t end=boundary(f)-EFS_CRASH_BLOCKS;
+    if(ordinary_boundary(f)<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) return EFS_LIMIT;
+    const uint64_t end=ordinary_boundary(f)-EFS_CRASH_BLOCKS;
     int owned=owns_from(&f->roots[0],end) || owns_from(&f->roots[1],end) ||
               owns_from(r,end) || owns_from(&f->leased,end);
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) owned|=owns_from(&f->archived[i],end);
@@ -746,9 +750,11 @@ efs_rc efs_crash_enable(efs *f) {
     return EFS_OK;
 }
 efs_rc efs_crash_area(const efs *f,uint64_t *base,uint64_t *blocks) {
-    if(!f->ready || !f->crash_reserved) return EFS_UNSUPPORTED;
-    *base=f->dev.blocks-1-EFS_CRASH_BLOCKS-
-          ((f->roots[f->active].incompat&EFS_FEATURE_PINS)?EFS_PIN_SPAN:0);
+    /* A hint can restrict allocation, never authorize raw writes. Even
+       a checksum-valid surviving tree can still own the hinted blocks.
+       Only a mounted publication which reserves the area exposes it. */
+    if(!f->ready || !(f->roots[f->active].incompat&EFS_FEATURE_CRASH)) return EFS_UNSUPPORTED;
+    *base=ordinary_boundary(f)-EFS_CRASH_BLOCKS;
     *blocks=EFS_CRASH_BLOCKS;
     return EFS_OK;
 }

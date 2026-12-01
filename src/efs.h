@@ -203,7 +203,8 @@ efs_rc efs_published(const efs *,uint64_t,uint64_t *);
    retained root, pin or lease still owns a block in the area. Older
    readers refuse the volume. */
 efs_rc efs_crash_enable(efs *);
-/* The area's first block and block count, or EFS_UNSUPPORTED. */
+/* The published area's first block and count. A recovery-only reservation
+   is not usable and returns EFS_UNSUPPORTED. */
 efs_rc efs_crash_area(const efs *,uint64_t *base,uint64_t *blocks);
 efs_rc efs_rename(efs *,const char *,const char *);
 efs_rc efs_link(efs *,const char *,const char *);

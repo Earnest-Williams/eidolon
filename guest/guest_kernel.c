@@ -2031,8 +2031,14 @@ static uint64_t crash_get(const uint8_t *p,unsigned n) {
 }
 _Noreturn void gu_crash(const struct frame *t) {
     static unsigned entered;
-    serial_capture=0; /* write directly from here on */
-    if(entered++) { serial_write("\nEIDOLON_CRASH nested fault\n"); for(;;) __asm__ volatile("cli; hlt"); }
+    /* The fault may have happened inside the framebuffer mapping or
+       log sink. Never reenter either one on the fatal path. */
+    serial_capture=0;
+    serial_mirror=0;
+    if(entered++) {
+        x86_out8(0xcf9,6);
+        for(;;) __asm__ volatile("cli; hlt");
+    }
     uint64_t cr2,cr3;
     __asm__ volatile("mov %%cr2,%0; mov %%cr3,%1":"=r"(cr2),"=r"(cr3));
     crash_used=0;
@@ -2046,24 +2052,18 @@ _Noreturn void gu_crash(const struct frame *t) {
     static const char *const names[15]={" rax="," rbx="," rcx="," rdx="," rbp="," rsi="," rdi=",
         " r8="," r9="," r10="," r11="," r12="," r13="," r14="," r15="};
     for(unsigned i=0;i<15;i++) crash_hex(names[i],r[i]);
-    crash_str("\nstack");
-    /* Only an aligned stack inside the kernel's identity map is read. */
-    if(!(t->rsp&7) && t->rsp>=PAGE && t->rsp<=IDENTITY_LIMIT-16*8) {
-        const uint64_t *sp=(const uint64_t *)(uintptr_t)t->rsp;
-        for(unsigned i=0;i<16;i++) crash_hex(" ",sp[i]);
-    } else crash_str(" unreadable");
+    /* The saved RSP is evidence, not proof that its memory is mapped. */
+    crash_hex("\nstack rsp=",t->rsp);
     crash_str("\nlog\n");
     char line[LOG_TEXT+256];
     uint64_t seq=klog.next>32?klog.next-32:1;
     if(seq<log_first(&klog)) seq=log_first(&klog);
     for(;seq<klog.next;seq++) {
         const log_entry *e=log_get(&klog,seq);
-        const size_t n=e?log_format(e,klog_boot,line,sizeof(line)):0;
+        const size_t n=e && e->len<=LOG_TEXT?log_format(e,klog_boot,line,sizeof(line)):0;
         crash_put(line,n);
     }
     crash_str("end\n");
-    serial_write("\n");
-    serial_emit((const char *)crash_text,crash_used);
     const char *why=crash_holding?"holding-previous-dump":!crash_ready?"no-crash-area":!crash_dev.write || !crash_dev.flush?"read-only":0;
     if(!why) {
         clear(crash_head,sizeof(crash_head));
@@ -2079,6 +2079,9 @@ _Noreturn void gu_crash(const struct frame *t) {
         if(!why && !crash_dev.write(crash_dev.ctx,crash_base,crash_head)) why="write";
         if(!why && !crash_dev.flush(crash_dev.ctx)) why="flush";
     }
+    /* Publish before touching slow or unavailable output devices. */
+    serial_write("\n");
+    serial_emit((const char *)crash_text,crash_used);
     if(why) { serial_write("EIDOLON_CRASH_NOT_SAVED reason="); serial_write(why); }
     else { serial_write("EIDOLON_CRASH_SAVED bytes="); serial_dec(crash_used,1); }
     serial_write(" rebooting\n");

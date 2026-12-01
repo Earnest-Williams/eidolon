@@ -220,22 +220,17 @@ stack, so a kernel stack overflow is caught too. The trap entry saves the
 full register frame, moves to a dedicated 16 KiB stack and calls
 `gu_crash`, which:
 
-1. stops diverting serial output into the log;
-2. writes a text dump:
-   - the vector, error code, RIP, CS, RFLAGS, RSP, SS, CR2, CR3 and boot
-     identifier;
-   - all general registers;
-   - 16 stack words, read only if RSP is aligned and inside the identity
-     map;
-   - the last 32 log entries;
-3. prints the dump on the serial line;
-4. writes it to the crash area through the storage device's own write and
-   flush, not through EidolonFS. The text goes first, and the header last,
-   with a CRC of each, so a torn dump has no valid header;
-5. reports `EIDOLON_CRASH_SAVED bytes=N` (or `EIDOLON_CRASH_NOT_SAVED
-   reason=...`) and resets the machine.
+1. disables logging and framebuffer mirroring on the serial path;
+2. collects the boot identifier, trap registers (including the saved stack
+   pointer, without dereferencing it), and up to 32 recent log entries;
+3. writes the dump to the published crash area through the device's own
+   write and flush, not through EidolonFS. The text goes first and the
+   checksummed header last;
+4. prints the dump on serial, reports whether it was saved, and resets
+   the machine. A nested fault requests a reset without using the console.
 
-A second fault inside the handler halts.
+A recovery hint may keep blocks out of the allocator, but it does not
+expose them for raw crash I/O until a mounted root publishes the area.
 
 **The next boot** reads the header after mount. A valid dump is published
 as `/system/crash/BOOT` (the crashed boot's identifier), and then the
@@ -279,7 +274,7 @@ the kernel, to prove the path.
 | `check_efs_crash` (host) | Enabling is refused while either bank still owns blocks in the area, refused with other changes or outside the root scope, then allowed. Raw bytes in the area survive filling the volume and remounting. With pins, the area sits below them and the pin survives. Losing the feature is refused. |
 | Q35 keys | Routing reported. QEMU's CPU use at an idle prompt is under half a CPU (0.01 measured). Keys typed through QMP wake the `HLT` and run a command. A Luau program receives Shift, A, B, Up and Enter as named down and up events with text and modifiers. A key pressed while a program computes reaches it through a ring-3 IRQ1 exit. A wait times out, and after the session the keyboard types into the editor again. |
 | Q35 settings | A seeded store loads (an unknown key ignored and kept). A bad value and an unknown key are refused, and a change is fenced while a draft is pending. A change is published and logged with who made it. The host reads the store. The settings apply after reboot. `unset` returns the default. At `log.console=warn` an info line is logged but not shown, and at `debug` the command lines are shown. |
-| Q35 crash dump 512 and 4096 | `crash test` faults in the kernel, and the dump (vector 6) is printed and saved. The machine resets, and the next boot imports it to `/system/crash/BOOT` and re-arms. The host's copy holds the registers, stack and log, including `command crash test`, and the inspector sees an empty area. |
+| Q35 crash dump 512 and 4096 | `crash test` faults in the kernel, and the dump (vector 6) is saved and then printed. The machine resets, and the next boot imports it to `/system/crash/BOOT` and re-arms. The host's copy holds the registers, stack pointer and log, including `command crash test`, and the inspector sees an empty area. |
 | Q35 crash area | `crash enable` is refused while a file owns the area. On a free volume it is enabled in place, survives reboot, and the host agrees. |
 | Q35 crash retained | On a full volume the import is refused: the dump is kept (the host inspector still finds it, valid), nothing is imported, and the area holds it. |
 | `check_crash_policy` (host) | A dump is erased only after it is imported or proven corrupt, never on a read error or a refused import, over all 64 combinations. |

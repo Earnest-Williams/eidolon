@@ -620,7 +620,7 @@ def crash_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
     )
     for part in (
         "\nregisters rax=",
-        "\nstack ",
+        "\nstack rsp=",
         "\nlog\n",
         "command crash test",
         "\nend\n",
