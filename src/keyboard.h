@@ -20,7 +20,7 @@
 enum kbd_layout { KBD_US, KBD_UK };
 enum { KBD_OUT=8 };
 typedef struct {
-    unsigned layout, shift_l, shift_r, ctrl_l, ctrl_r, alt, altgr, caps;
+    unsigned layout, shift_l, shift_r, ctrl_l, ctrl_r, alt_l, alt_r, altgr, caps;
     unsigned prefix;   /* 0, 0xe0, or 0xe1 */
     unsigned skip;     /* bytes left in a Pause sequence */
 } kbd;

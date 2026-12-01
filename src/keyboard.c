@@ -54,7 +54,7 @@ static unsigned extended(kbd *k,unsigned code,unsigned release,uint8_t *out) {
     case 0x1d: k->ctrl_r=!release; return 0;
     case 0x38:
         if(k->layout==KBD_UK) k->altgr=!release;
-        else k->alt=!release;
+        else k->alt_r=!release; /* US: right Alt is Alt, tracked separately */
         return 0;
     case 0x2a: case 0x36: return 0; /* fake shifts around navigation keys */
     }
@@ -86,7 +86,7 @@ unsigned kbd_feed(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]) {
     case 0x2a: k->shift_l=!release; return 0;
     case 0x36: k->shift_r=!release; return 0;
     case 0x1d: k->ctrl_l=!release; return 0;
-    case 0x38: k->alt=!release; return 0;
+    case 0x38: k->alt_l=!release; return 0;
     case 0x3a: if(!release) k->caps^=1; return 0;
     }
     if(release || code>=0x59) return 0;
@@ -105,7 +105,7 @@ unsigned kbd_feed(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]) {
     }
     if(!cp) return 0;
     unsigned n=0;
-    if(k->alt) out[n++]=27;
+    if(k->alt_l || k->alt_r) out[n++]=27;
     if((k->ctrl_l||k->ctrl_r)) {
         if(letter) cp=base_us[code]&0x1fu;
         else if(cp=='[') cp=27;
