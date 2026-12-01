@@ -15,10 +15,11 @@ void serial_init(void) {
 }
 
 void (*serial_mirror)(uint8_t);
+int (*serial_capture)(uint8_t);
 
-static int put(uint8_t c) {
-    /* Other consumers (the log ring, a screen) see every byte, even when
-       no serial line is connected. */
+static int emit(uint8_t c) {
+    /* Other consumers (a screen) see every byte sent, even when no serial
+       line is connected. */
     if (serial_mirror) serial_mirror(c);
     for (unsigned poll = 0; poll < 1000000; ++poll) {
         if (x86_in8(COM1 + LINE_STATUS) & 0x20) {
@@ -28,6 +29,19 @@ static int put(uint8_t c) {
         __asm__ volatile ("pause");
     }
     return 0;
+}
+
+static int put(uint8_t c) {
+    /* A byte the kernel log takes is sent later, by the log's sink. */
+    if (serial_capture && serial_capture(c)) return 1;
+    return emit(c);
+}
+
+void serial_emit(const char *text, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        if (text[i] == '\n') emit('\r');
+        emit((uint8_t)text[i]);
+    }
 }
 
 int serial_put_checked(uint8_t c) {

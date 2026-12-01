@@ -10,8 +10,11 @@ static console_status status;
 static eidolon_display screen;
 static fbc term;
 static kbd keys;
-static uint8_t pending[KBD_OUT];
-static unsigned pending_at, pending_n;
+enum { TEXT_QUEUE=64, EVENT_QUEUE=64 };
+static uint8_t text[TEXT_QUEUE];
+static unsigned text_head, text_n;
+static kbd_event events[EVENT_QUEUE];
+static unsigned event_head, event_n, capture;
 static unsigned cursor_col, cursor_row, painted;
 static uint32_t fg, bg;
 
@@ -19,7 +22,8 @@ void console_init(const eidolon_handoff *h) {
     status=(console_status){0};
     kbd_init(&keys,KBD_US);
     status.keyboard=h->ps2_8042<0?CK_NOT_PROBED:!h->ps2_8042?CK_NOT_ADVERTISED:
-                    i8042_ready()?CK_READY:CK_REFUSED;
+                    i8042_ready_config(&status.keyboard_config)?CK_READY:CK_REFUSED;
+    status.keyboard_irq=status.keyboard==CK_READY && (status.keyboard_config&1);
     const eidolon_display *d=&h->display;
     status.display=CD_NONE;
     if(!d->bytes) return;
@@ -109,18 +113,54 @@ void console_flush(void) {
     if(flags&0x200) __asm__ volatile("sti":::"memory");
 }
 
-int console_key(void) {
-    for(unsigned reads=0;!pending_n;reads++) {
-        if(status.keyboard!=CK_READY || reads==32) return -1;
+void console_service(void) {
+    if(status.keyboard!=CK_READY) return;
+    for(unsigned reads=0;reads<32;reads++) {
         const uint8_t v=x86_in8(0x64);
-        if(v==0xff || !(v&1)) return -1;
+        if(v==0xff || !(v&1)) return;
         const uint8_t code=x86_in8(0x60);
         if(v&0xe0) continue; /* AUX (mouse), timeout or parity */
-        pending_n=kbd_feed(&keys,code,pending);
-        pending_at=0;
+        uint8_t out[KBD_OUT];
+        const unsigned n=kbd_feed(&keys,code,out);
+        if(capture) {
+            /* A full queue drops the newest event; a program that does not
+               read keys loses keys, never the kernel's memory. */
+            if(keys.has_event && event_n<EVENT_QUEUE)
+                events[(event_head+event_n++)%EVENT_QUEUE]=keys.event;
+            continue;
+        }
+        /* Keep whole key sequences: drop one that does not fit. */
+        if(text_n+n>TEXT_QUEUE) continue;
+        for(unsigned i=0;i<n;i++) text[(text_head+text_n++)%TEXT_QUEUE]=out[i];
     }
-    --pending_n;
-    return pending[pending_at++];
+}
+
+int console_key(void) {
+    if(!text_n) console_service();
+    if(!text_n) return -1;
+    const uint8_t b=text[text_head];
+    text_head=(text_head+1)%TEXT_QUEUE; --text_n;
+    return b;
+}
+
+int console_input_pending(void) {
+    if(text_n) return 1;
+    if(status.keyboard!=CK_READY) return 0;
+    const uint8_t v=x86_in8(0x64);
+    return v!=0xff && (v&1);
+}
+
+void console_capture(int on) {
+    capture=!!on;
+    event_n=event_head=0;
+}
+int console_captured(void) { return (int)capture; }
+int console_event(kbd_event *out) {
+    if(!event_n) console_service();
+    if(!event_n) return 0;
+    *out=events[event_head];
+    event_head=(event_head+1)%EVENT_QUEUE; --event_n;
+    return 1;
 }
 
 void console_set_layout(unsigned layout) { keys.layout=layout==KBD_UK?KBD_UK:KBD_US; }

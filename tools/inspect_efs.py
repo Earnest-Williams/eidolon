@@ -8,7 +8,7 @@ import stat
 import struct
 import uuid
 
-from mkefs import BLOCK, PIN_COUNT, PIN_SPAN, PIN_STRIDE, crc, key
+from mkefs import BLOCK, CRASH_BLOCKS, PIN_COUNT, PIN_SPAN, PIN_STRIDE, crc, key
 
 
 class Invalid(Exception):
@@ -203,13 +203,15 @@ def inspect_bank(f, blocks, slot):
             report["pins_feature"] = bool(inc & 1)
             report["recycle_pins"] = bool(inc & 2)
             report["timestamps_feature"] = bool(inc & 16)
-            if inc & ~16 not in (0, 1, 3, 4, 5, 7, 12, 13, 15):
+            report["crash_feature"] = bool(inc & 32)
+            if inc & ~48 not in (0, 1, 3, 4, 5, 7, 12, 13, 15):
                 report["unsupported"] = True
                 raise Invalid(f"unsupported incompatible feature mask 0x{inc:x}")
         else:
             need(not any(b[40:4092]), "reserved superblock bytes are nonzero")
-        end_data = blocks-1-(PIN_SPAN if report.get("pins_feature") else 0)
-        need(end_data > first+1, "pin reservation leaves insufficient data space")
+        end_data = (blocks-1-(PIN_SPAN if report.get("pins_feature") else 0)
+                    -(CRASH_BLOCKS if report.get("crash_feature") else 0))
+        need(end_data > first+1, "pin or crash reservation leaves insufficient data space")
         report.update(inspect_tree(read, record, v, generation, base, first, end_data,
                                    namespace_mode=(2 if inc & 8 else int(bool(inc & 4))) if v == 2 else 0,
                                    timestamps=bool(inc & 16) if v == 2 else False))
@@ -340,6 +342,7 @@ def evaluate(f, expected=None):
                                       newest.get("pins_feature") != success[0].get("pins_feature") or
                                       newest.get("recycle_pins") != success[0].get("recycle_pins") or
                                       (success[0].get("timestamps") and not newest.get("timestamps")) or
+                                      (success[0].get("crash_feature") and not newest.get("crash_feature")) or
                                       not namespace_sequence(success[0], newest) or
                                       newest["generation"] != success[0]["generation"]+1):
             reason = "valid banks disagree on identity or generation sequence"
@@ -356,10 +359,34 @@ def evaluate(f, expected=None):
                 current = newest["allocated"]
                 retired = sum(b-a for a,b in previous)-sum(
                     max(0,min(b,d)-max(a,c)) for a,b in previous for c,d in current)
+    crash = None
+    if chosen is not None and success[-1].get("crash_feature"):
+        crash = inspect_crash(f, blocks, bool(success[-1].get("pins_feature")))
     return dict(blocks=blocks, selected=chosen, selection_reason=reason,
-                previous_only_blocks=retired, banks=banks, pins=pins,
+                previous_only_blocks=retired, banks=banks, pins=pins, crash_area=crash,
                 pin_quarantine=any(("reason" in row) or row.get("generation",0)>chosen or
                                     row.get("retired_generation",0)>=chosen for row in pins))
+
+
+def inspect_crash(f, blocks, pins):
+    """The raw crash area: where it is and whether it holds a dump."""
+    base = blocks-1-(PIN_SPAN if pins else 0)-CRASH_BLOCKS
+    f.seek(base*BLOCK)
+    head = f.read(BLOCK)
+    row = dict(base=base, blocks=CRASH_BLOCKS, dump=None)
+    if not any(head):
+        return row
+    magic, boot, size, when, digest = struct.unpack_from("<8sQQQI", head, 0)
+    valid = (magic == b"EIDCRSH1" and struct.unpack_from("<I", head, 4092)[0] == crc(head[:4092])
+             and size <= (CRASH_BLOCKS-1)*BLOCK)
+    dump = dict(valid=valid, boot=f"{boot:016x}", bytes=size, time_ns=when)
+    if valid:
+        f.seek((base+1)*BLOCK)
+        text = f.read(size)
+        dump["valid"] = len(text) == size and crc(text) == digest
+        dump["text"] = text.decode("ascii", "replace")
+    row["dump"] = dump
+    return row
 
 
 def export(f, file, output):

@@ -104,13 +104,13 @@ save, so retention rotates atomically, like receipts. A save:
 default and lasts for the boot. The saved file is plain text that the host
 inspector can export, and the Q35 test checks that the host's copy agrees.
 
-**Not done yet:**
+**Not done yet** (as of M100; [M101](interrupts-settings-crash-m101.md)
+made the log the source of status output, added the `log.console` level
+and the `log.*` settings, and added crash dumps that carry the last log
+entries):
 
-- The log is captured, not structured at the call site: the text is the
-  serial line, and levels come from the call site's wrapper.
-- Verbosity is not configurable; it waits for settings (section 4).
-- Logs are saved on request, not continuously. A crash loses entries since
-  the last save; crash dumps (section 13, milestone 3) are separate work.
+- Levels come from the call site's wrapper, not from a structured call.
+- Logs are saved on request or before reboot, not continuously.
 - Luau cannot read the log yet.
 
 ## The local console

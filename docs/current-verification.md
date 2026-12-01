@@ -66,7 +66,7 @@ make MACHINE=pc-q35-7.2 check-guest-native-broker-parity check-guest-native-prom
 make MACHINE=pc-q35-7.2 check-guest-native-write-protection
 make MACHINE=pc-q35-7.2 check-release-native-host-defaults
 make MACHINE=pc-q35-7.2 check-guest-native-time  # M98/M99 time, M100 receipts, host log/console/keyboard
-make MACHINE=pc-q35-7.2 check-guest-local-console  # M100 log save, VGA console, PS/2 keys
+make MACHINE=pc-q35-7.2 check-guest-local-console  # M100/M101 log, console, keys, IRQs, settings, crash dumps
 ```
 
 `make check` checks the base seed rather than the complete project. The

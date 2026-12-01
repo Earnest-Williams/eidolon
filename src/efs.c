@@ -364,13 +364,17 @@ static efs_rc load(efs *f,unsigned slot,efs_super *super) {
     if(!checked(b,"EIDFS002") || !allzero(b+80,CRC_AT-80)) return EFS_FORMAT;
     super->gen=get(b+24,8);
     move(r->id,b+64,16);
-    if((r->incompat & ~(uint64_t)(EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES)) ||
+    if((r->incompat & ~(uint64_t)(EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES|EFS_FEATURE_CRASH)) ||
        ((r->incompat&EFS_FEATURE_RANDOM_IDS) && !(r->incompat&EFS_FEATURE_NAMESPACE)) ||
        ((r->incompat&EFS_FEATURE_RECYCLE) && !(r->incompat&EFS_FEATURE_PINS)))
         return EFS_UNSUPPORTED;
     if(r->incompat&EFS_FEATURE_PINS) {
         if(last<=EFS_FIRST_DATA+EFS_PIN_SPAN+1) return EFS_FORMAT;
         last-=EFS_PIN_SPAN;
+    }
+    if(r->incompat&EFS_FEATURE_CRASH) {
+        if(last<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) return EFS_FORMAT;
+        last-=EFS_CRASH_BLOCKS;
     }
     r->compat=get(b+40,8); r->rocompat=get(b+48,8); r->readonly=r->rocompat!=0;
     efs_rc rc=load_tree(f,r,super->gen,base,last,0);
@@ -381,7 +385,11 @@ static efs_rc load(efs *f,unsigned slot,efs_super *super) {
     }
     return rc;
 }
-static uint64_t pin_base(const efs *f,unsigned i) { return f->data_end+i*EFS_PIN_STRIDE; }
+/* Pins sit just below the last superblock, whether or not a crash area
+   sits below them. */
+static uint64_t pin_base(const efs *f,unsigned i) {
+    return f->dev.blocks-1-EFS_PIN_SPAN+i*EFS_PIN_STRIDE;
+}
 static int same_pin(const efs_pin *a,const efs_pin *b) {
     return a->gen==b->gen && same(a->uuid,b->uuid,16) && same(a->digest,b->digest,32);
 }
@@ -473,9 +481,12 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
         const efs_root *old=&f->roots[f->roots[0].gen>f->roots[1].gen];
         const efs_root *newer=&f->roots[old==&f->roots[0]];
         /* Namespace and timestamp features may be gained, never lost. */
-        const uint64_t grows=EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES;
+        const uint64_t grows=EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES|
+                             EFS_FEATURE_CRASH;
         if(!same(old->id,newer->id,16) || ((old->incompat^newer->incompat)&~grows) ||
-           (old->times && !newer->times) || !namespace_sequence(old,newer)) return EFS_FORMAT;
+           (old->times && !newer->times) ||
+           ((old->incompat&~newer->incompat)&EFS_FEATURE_CRASH) ||
+           !namespace_sequence(old,newer)) return EFS_FORMAT;
     }
     if(!a && !b && (f->roots[0].gen==f->roots[1].gen ||
        (f->roots[0].gen>f->roots[1].gen? f->roots[0].gen-f->roots[1].gen :
@@ -517,6 +528,7 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
 
     f->pin_damaged=0; f->data_end=d.blocks-1;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) f->retired[i].gen=f->pins[i].gen=f->archived[i].gen=0;
+    if(f->roots[f->active].incompat&EFS_FEATURE_CRASH) f->data_end-=EFS_CRASH_BLOCKS;
     if(f->roots[f->active].incompat&EFS_FEATURE_PINS) {
         f->data_end-=EFS_PIN_SPAN;
         load_pins(f);
@@ -674,6 +686,41 @@ efs_rc efs_times_enable(efs *f) {
     r->incompat|=EFS_FEATURE_TIMES;
     r->times=1;
     f->touched=1;
+    return EFS_OK;
+}
+static int owns_from(const efs_root *r,uint64_t from) {
+    if(!r->gen) return 0;
+    for(unsigned i=0;i<r->nrun;i++)
+        if(r->runs[i].physical+r->runs[i].count>from) return 1;
+    return 0;
+}
+efs_rc efs_crash_enable(efs *f) {
+    if(!f->ready || !f->editing || f->stream.state) return EFS_STATE;
+    if(f->scope[1]) return EFS_DENIED;
+    efs_root *r=&f->overlay;
+    if(r->incompat&EFS_FEATURE_CRASH) return EFS_OK;
+    /* Nothing else in the draft: its pages would be placed by the old
+       boundary at commit. */
+    if(f->touched) return EFS_STATE;
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++) if(f->dirty[i].used) return EFS_STATE;
+    if(f->data_end<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) return EFS_LIMIT;
+    const uint64_t end=f->data_end-EFS_CRASH_BLOCKS;
+    int owned=owns_from(&f->roots[0],end) || owns_from(&f->roots[1],end) ||
+              owns_from(r,end) || owns_from(&f->leased,end);
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) owned|=owns_from(&f->archived[i],end);
+    if(owned) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,EFS_CRASH_BLOCKS,0);
+    r->incompat|=EFS_FEATURE_CRASH;
+    /* Lower the boundary now: a discarded draft only leaves the area
+       unused until the next mount. */
+    f->data_end=end;
+    f->touched=1;
+    return EFS_OK;
+}
+efs_rc efs_crash_area(const efs *f,uint64_t *base,uint64_t *blocks) {
+    if(!f->ready || !(f->roots[f->active].incompat&EFS_FEATURE_CRASH)) return EFS_UNSUPPORTED;
+    *base=f->dev.blocks-1-EFS_CRASH_BLOCKS-
+          ((f->roots[f->active].incompat&EFS_FEATURE_PINS)?EFS_PIN_SPAN:0);
+    *blocks=EFS_CRASH_BLOCKS;
     return EFS_OK;
 }
 int efs_namespace_quarantined(const efs *f) { return f->ready && f->quarantine; }

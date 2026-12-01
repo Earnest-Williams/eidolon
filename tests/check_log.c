@@ -10,12 +10,20 @@ static uint64_t wall(void *ctx) { (void)ctx; return wall_now; }
 static log_state l;
 static char a[8192], b[8192];
 
+static char sunk[1024];
+static size_t sunk_n;
+static void sink(const log_entry *e,void *ctx) {
+    assert(ctx==&sunk_n);
+    for(unsigned i=0;i<e->len;i++) sunk[sunk_n++]=e->text[i];
+    sunk[sunk_n++]='|';
+}
 static void say(const char *s) {
     for(;*s;s++) log_byte(&l,(uint8_t)*s);
 }
 
 int main(void) {
     log_init(&l,mono,wall,0);
+    log_set_sink(&l,sink,&sunk_n);
     assert(log_first(&l)==1 && !log_get(&l,1) && !log_get(&l,0));
     /* Bytes outside an open entry are not logged. */
     say("ignored\n");
@@ -39,6 +47,10 @@ int main(void) {
     log_end(&l);
     e=log_get(&l,3);
     assert(e && e->subsystem==LOG_STORAGE && e->level==LOG_WARN && e->len==11);
+    /* The sink saw each entry once, in order, as it was committed. */
+    assert(sunk_n==strlen("EIDOLON_CLOCK tsc_hz=1|EIDOLON_ENTROPY?ok|outer inner|") &&
+           !memcmp(sunk,"EIDOLON_CLOCK tsc_hz=1|EIDOLON_ENTROPY?ok|outer inner|",sunk_n));
+    log_set_sink(&l,0,0);
     /* Truncation at LOG_TEXT, marked. */
     log_begin(&l,LOG_KERNEL,LOG_DEBUG);
     for(unsigned i=0;i<300;i++) log_byte(&l,'x');
@@ -79,6 +91,6 @@ int main(void) {
     /* An unterminated old tail is not kept as a line. */
     size_t tail=log_persist("boot=x seq=1 partial",20,&l,l.next-1,7,a,sizeof(a),&last);
     assert(tail==0);
-    printf("Log ring: capture, nesting, truncation, wrap gaps, line format, bounded persistence PASS\n");
+    printf("Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS\n");
     return 0;
 }

@@ -2,6 +2,7 @@
 #define EIDOLON_CONSOLE_H
 #include <stdint.h>
 #include "handoff.h"
+#include "keyboard.h"
 
 /* The local console: the firmware framebuffer as a text terminal, and a
  * PS/2 keyboard as an input source alongside the serial line.
@@ -21,6 +22,8 @@ enum console_display_state { CD_NONE, CD_REFUSED, CD_READY };
 enum console_keyboard_state { CK_NOT_ADVERTISED, CK_NOT_PROBED, CK_REFUSED, CK_READY };
 typedef struct {
     unsigned display, keyboard, cols, rows, width, height, cache;
+    unsigned keyboard_irq; /* the controller raises IRQ1 (config bit 0) */
+    uint8_t keyboard_config;
 } console_status;
 
 void console_init(const eidolon_handoff *);
@@ -28,6 +31,17 @@ const console_status *console_state(void);
 void console_feed(uint8_t);
 void console_flush(void);
 int console_key(void);
+/* Read whatever the controller holds (from the IRQ1 handler or a poll)
+   into the text queue, or into the event queue while captured. */
+void console_service(void);
+/* Text or a controller byte is waiting. */
+int console_input_pending(void);
+/* Capture: keys become events for a program instead of text for the line
+   editor. Turning capture off drops queued events. */
+void console_capture(int on);
+int console_captured(void);
+/* The next queued event: 1 and *out, or 0. */
+int console_event(kbd_event *out);
 void console_set_layout(unsigned layout);
 unsigned console_layout(void);
 #endif

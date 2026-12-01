@@ -1,4 +1,4 @@
-# EidolonOS: M100 receipt times, kernel log and local console
+# EidolonOS: M101 interrupt-driven input, settings and crash dumps
 
 **Reference:** 1 December 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
@@ -68,6 +68,23 @@ hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire 
 Grants are boot-local and resolve the name once; renames and aliases do not
 retarget them.
 
+**M101:** [Interrupt-driven input, key events, settings, log-first output and crash dumps](docs/interrupts-settings-crash-m101.md):
+- the MADT is parsed and validated, and the keyboard and COM1 are routed
+  through the I/O APIC; an idle prompt sleeps in `HLT`, and polling remains
+  the fallback;
+- Luau programs can capture the keyboard and receive key events;
+- typed system settings in `/system/settings` (`settings`, `set`, `unset`),
+  fenced, published and audited in the log; the keyboard layout and log
+  behaviour are settings;
+- status lines are log entries first, rendered to serial and screen by the
+  `log.console` level;
+- a volume can reserve a raw crash area (feature `0x20`, in place when
+  free); a kernel fault writes a dump there and the next boot imports it to
+  `/system/crash`.
+
+Settings exist at the system level only, NVMe is still polled, and there is
+no HPET or MSI-X yet.
+
 **M100:** [Receipt times, the kernel log and the local console](docs/time-logs-console-m100.md):
 - commit receipts record when they were staged and report a lifecycle
   `state`; ledgers move to version 2 and version 1 is still read;
@@ -80,9 +97,6 @@ retarget them.
 - a framebuffer text console that mirrors serial output, and a PS/2
   keyboard (US or UK layout) that drives the same line editor, so a Q35
   machine with a display is usable without the serial line.
-
-Input is polled, Luau gets no key events, and the log is captured from the
-serial stream rather than being its source.
 
 **M99:** [Timestamps in EidolonFS](docs/eidolonfs-timestamps-m99.md):
 - per-object created and modified times and per-generation publication

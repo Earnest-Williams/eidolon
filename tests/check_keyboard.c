@@ -57,6 +57,37 @@ int main(void) {
     KEYS(0xe0,0x38,0x05,0x29,0x1e,0xe0,0xb8,0x1e); expect("\xe2\x82\xac\xc2\xa6" "a","uk altgr");
     if(strcmp(kbd_layout_name(KBD_UK),"uk") || strcmp(kbd_layout_name(7),"us")) return 1;
 
+    /* Key events: make and break, extended keys, modifiers, text. */
+    kbd_init(&k,KBD_UK);
+    uint8_t out[KBD_OUT];
+    kbd_feed(&k,0x2a,out);
+    if(!k.has_event || k.event.key!=0x2a || !k.event.down || strcmp(kbd_key_name(0x2a),"shift")) return 1;
+    kbd_feed(&k,0x04,out);
+    if(k.event.key!=0x04 || !(k.event.mods&KBD_SHIFT) || k.event.text_len!=2 ||
+       memcmp(k.event.text,"\xc2\xa3",2) || strcmp(kbd_key_name(0x04),"3")) return 1;
+    kbd_feed(&k,0x84,out);
+    if(k.event.down || k.event.text_len) return 1;
+    kbd_feed(&k,0xaa,out);
+    kbd_feed(&k,0xe0,out);
+    if(k.has_event) return 1;
+    kbd_feed(&k,0x48,out);
+    if(k.event.key!=0x148 || !k.event.down || k.event.text_len || strcmp(kbd_key_name(0x148),"up")) return 1;
+    kbd_feed(&k,0xe0,out); kbd_feed(&k,0xaa,out);
+    if(k.has_event) return 1; /* fake shift */
+    kbd_feed(&k,0x1d,out); kbd_feed(&k,0x2e,out);
+    if(!(k.event.mods&KBD_CTRL) || k.event.text_len) return 1; /* control byte is not text */
+    kbd_feed(&k,0x9d,out);
+    kbd_feed(&k,0x38,out); kbd_feed(&k,0x30,out);
+    if(k.event.text_len!=1 || k.event.text[0]!='b' || !(k.event.mods&KBD_ALT)) return 1;
+    kbd_feed(&k,0xb8,out);
+    kbd_feed(&k,0x3b,out);
+    if(k.event.key!=0x3b || k.event.text_len || strcmp(kbd_key_name(0x3b),"f1")) return 1;
+    if(strcmp(kbd_key_name(0x1e),"a") || strcmp(kbd_key_name(0x1ff),"unknown") ||
+       strcmp(kbd_key_name(0x5a),"unknown") || strcmp(kbd_key_name(0x0e),"backspace")) return 1;
+    kbd_feed(&k,0xe1,out);
+    for(unsigned i=0;i<5;i++) { kbd_feed(&k,(uint8_t)(0x1d+i),out); if(k.has_event) return 1; }
+    puts("check_keyboard: key events with modifiers, text and names PASS");
+
     /* Every byte sequence is safe and bounded. */
     kbd_init(&k,KBD_UK);
     for(unsigned i=0;i<200000;i++) {

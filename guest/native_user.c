@@ -66,6 +66,15 @@ int en_random(void *out,size_t n) {
     for(size_t i=0;i<n;i++) { p[i]=m[i]; m[i]=0; }
     return 1;
 }
+int en_key_capture(int on) { return !!en_call(GU_KEY,GU_KEY_CAPTURE,on?1:0,0); }
+int en_key_next(unsigned wait_ms,gu_key *out) {
+    if(!out || wait_ms>GU_KEY_WAIT_MAX || !en_call(GU_KEY,GU_KEY_NEXT,wait_ms,0)) return 0;
+    const volatile unsigned char *m=mailbox->q.bytes;
+    unsigned char *p=(unsigned char *)out;
+    for(size_t i=0;i<sizeof(*out);i++) p[i]=m[i];
+    return 1;
+}
+int en_key_layout(void) { return (int)en_call(GU_KEY,GU_KEY_LAYOUT,0,0); }
 void *en_map(uint64_t at,size_t n) {
     return en_call(GU_VM_MAP,at,n,0)?(void *)(uintptr_t)at:0;
 }

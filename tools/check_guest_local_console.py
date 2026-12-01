@@ -55,6 +55,7 @@ current = cast(
     check_guest_packages.current,
 )
 export = cast(Callable[[BinaryIO, dict[str, Any], Path], None], inspect_efs.export)
+evaluate = cast(Callable[[BinaryIO], dict[str, Any]], inspect_efs.evaluate)
 TOP: bytes = check_guest_worker.TOP
 LUAU: bytes = b"luau> "
 LOG_PATH: str = "/system/log"
@@ -91,11 +92,12 @@ def vm(
     disk: Path,
     name: str,
     extra: Sequence[str] = (),
+    sector: int = 512,
 ) -> Iterator[Session]:
     run: argparse.Namespace = argparse.Namespace(**vars(args))
     run.qemu_extra = list(extra)
     code, variables = firmware()
-    with boot(run, code, variables, root / name, disk, 512, f"m100-{name}") as s:
+    with boot(run, code, variables, root / name, disk, sector, f"m100-{name}") as s:
         yield s
 
 
@@ -354,7 +356,7 @@ def console_profile(args: argparse.Namespace, root: Path) -> str:
         q.keys(["ret"])
         s.wait(TOP)
         s.command("keyboard layout us", TOP, b"keyboard layout=us")
-        s.command("log 3", TOP, b"log end")
+        s.command("log 4", TOP, b"log end")
         time.sleep(1.0)
         shot: Path = root / "screen.ppm"
         q.run("screendump", filename=str(shot))
@@ -380,12 +382,288 @@ def console_profile(args: argparse.Namespace, root: Path) -> str:
     )
 
 
+def cpu_seconds(pid: int) -> float:
+    """User plus system CPU time of a process, from /proc."""
+    stat: list[str] = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")
+
+
+def keys_profile(args: argparse.Namespace, root: Path) -> str:
+    """IRQ1 and IRQ4 through the I/O APIC, an idle HLT, and key events
+    delivered to a Luau program, including while it is running."""
+    disk: Path = root / "keys.raw"
+    disk.write_bytes(build_image(224, {"/work/seed": b"seed"}))
+    sock: Path = root / "keys.sock"
+    extra: tuple[str, ...] = ("-qmp", f"unix:{sock},server=on,wait=off")
+    with vm(args, root, disk, "keys", extra) as s:
+        routes: dict[str, str] = fields(
+            line_starting(boot_text(s), "EIDOLON_INTERRUPTS")
+        )
+        require(
+            routes.get("keyboard") == "irq" and routes.get("idle") == "hlt",
+            f"routing {routes}",
+        )
+        q: Qmp = Qmp(sock)
+        # An idle prompt sleeps: QEMU should use well under a CPU.
+        time.sleep(1.0)
+        pid: int = cast(Any, s).vm.pid
+        before: float = cpu_seconds(pid)
+        time.sleep(3.0)
+        idle: float = (cpu_seconds(pid) - before) / 3.0
+        require(idle < 0.5, f"idle prompt used {idle:.2f} CPU")
+        # Keys typed at the prompt wake the HLT through IRQ1.
+        q.type("time\r")
+        s.wait(b"time ")
+        s.wait(TOP)
+        counts: dict[str, str] = fields(
+            line_starting(s.command("interrupts", TOP), "interrupts ")
+        )
+        require(
+            counts["keyboard"] == "irq"
+            and int(counts["wake_keyboard"]) >= 5
+            and int(counts["wake_serial"]) > 0,
+            f"interrupts {counts}",
+        )
+        s.command("eid", LUAU)
+        # A program waits for keys: events, not text, with modifiers.
+        script: str = (
+            "keyboard.capture(true); local t={}; "
+            "repeat local e=keyboard.next(20000); if not e then break end; "
+            't[#t+1]=e.key..(e.down and "+" or "-")..(e.text or "")..'
+            '(e.shift and "S" or "") until e.key=="enter" and not e.down; '
+            'print("KEYS "..table.concat(t," "))'
+        )
+        s.vm.stdin.write(script.encode() + b"\r")  # type: ignore[attr-defined]
+        s.vm.stdin.flush()  # type: ignore[attr-defined]
+        time.sleep(0.5)
+        q.keys(["shift", "a"], ["b"], ["up"], ["ret"])
+        got: str = line_starting(s.wait(LUAU), "KEYS ")
+        events: list[str] = got.split()[1:]
+        for want in ("shift+S", "a+AS", "a-S", "b+b", "up+", "up-", "enter+", "enter-"):
+            require(want in events, f"{want!r} missing from {events}")
+        require("shift-" in events, f"no shift release in {events}")
+        # Keys pressed while the program computes are read by the IRQ1
+        # exit and wait for it.
+        busy: str = (
+            "keyboard.capture(true); local x=0; for i=1,2500000 do x+=i%7 end; "
+            "local e=keyboard.next(0); "
+            'print("BUSY", e and e.key or "none", e and e.down)'
+        )
+        s.vm.stdin.write(busy.encode() + b"\r")  # type: ignore[attr-defined]
+        s.vm.stdin.flush()  # type: ignore[attr-defined]
+        time.sleep(0.1)
+        q.keys(["z"])
+        out: bytes = s.wait(LUAU)
+        require(b"BUSY\tz\ttrue" in out, f"busy program: {out!r}")
+        timeout: bytes = s.command(
+            "print(keyboard.capture(true), keyboard.next(50))", LUAU
+        )
+        require(b"true\tnil" in timeout, f"timeout: {timeout!r}")
+        require(b"us" in s.command("print(keyboard.layout())", LUAU), "layout")
+        s.command(":quit", TOP)
+        # The session ended: keys are text for the line editor again.
+        q.type("time\r")
+        s.wait(b"time ")
+        s.wait(TOP)
+        after: dict[str, str] = fields(
+            line_starting(s.command("interrupts", TOP), "interrupts ")
+        )
+    require(int(after["exit_keyboard"]) > 0, f"no IRQ1 exit from ring 3: {after}")
+    return (
+        f"IRQ1 and IRQ4 routed, idle prompt at {idle:.2f} CPU; "
+        f"{after['wake_keyboard']} keyboard wakes, {after['exit_keyboard']} "
+        "ring-3 exits; key events reach Luau, including while it computes"
+    )
+
+
+def settings_profile(args: argparse.Namespace, root: Path) -> str:
+    """System settings: typed, validated, fenced, published, audited in the
+    log, applied at boot, and readable by the host."""
+    disk: Path = root / "settings.raw"
+    seeded: bytes = b"future.key=7\nlog.console=warn\n"
+    disk.write_bytes(
+        build_image(224, {"/work/seed": b"seed", "/system/settings": seeded})
+    )
+    with vm(args, root, disk, "settings") as s:
+        start: str = line_starting(boot_text(s), "EIDOLON_SETTINGS")
+        require(start == "EIDOLON_SETTINGS system=1 ignored=1", start)
+        # The log is the source: at log.console=warn, an info line logged
+        # after the settings load is in the log but not on the serial line.
+        require(b"EIDOLON_INTERRUPTS" not in boot_text(s), "info line shown at warn")
+        hidden: bytes = s.command("log 40", TOP, b"log end")
+        require(
+            any(
+                h["source"] == "kernel.info" and t.startswith("EIDOLON_INTERRUPTS")
+                for h, t in entries(hidden)
+            ),
+            f"routing report not logged: {hidden!r}",
+        )
+        listing: list[str] = lines_of(s.command("settings", TOP))
+        shown: dict[str, str] = {
+            x.split()[1].split("=")[0]: x.split()[1].split("=")[1] + " " + x.split()[2]
+            for x in listing
+            if x.startswith("setting ")
+        }
+        require(
+            shown
+            == {
+                "keyboard.layout": "us level=default",
+                "log.autosave": "off level=default",
+                "log.console": "warn level=system",
+                "log.save_bytes": "65536 level=default",
+            },
+            f"settings {shown}",
+        )
+        bad: bytes = s.command("set log.save_bytes 100", TOP)
+        require(b"setting refused: log.save_bytes cannot be 100" in bad, f"{bad!r}")
+        require(b"unknown setting nope" in s.command("set nope 1", TOP), "unknown key")
+        s.command("eid", LUAU)
+        s.command(
+            'print(pcall(function() fs.begin(); fs.write("x","y"); fs.seal() end))',
+            LUAU,
+        )
+        s.command(":quit", TOP)
+        fenced: bytes = s.command("set keyboard.layout uk", TOP)
+        require(
+            b"EIDOLON_SETTING_REFUSED keyboard.layout worker-draft-pending" in fenced,
+            f"fence {fenced!r}",
+        )
+        s.command("discard", TOP, b"draft discarded")
+        changed: str = line_starting(
+            s.command("set keyboard.layout uk", TOP), "EIDOLON_SETTING "
+        )
+        require(
+            fields(changed)["was"] == "us" and fields(changed)["by"] == "controller",
+            changed,
+        )
+        audit: bytes = s.command("log 3", TOP, b"log end")
+        require(
+            any(t == changed for _, t in entries(audit)),
+            f"change not in the log: {audit!r}",
+        )
+        s.command("keyboard layout", TOP, b"keyboard layout=uk")
+        s.command("log autosave on", TOP, b"log autosave on")
+        # At debug, the log's command entries reach the serial line too.
+        s.command("set log.console debug", TOP, b"log.console=debug")
+        require(b"command time" in s.command("time", TOP), "debug entry not shown")
+    _, files = current(disk)
+    stored: Path = root / "settings.txt"
+    with disk.open("rb") as stream:
+        export(stream, files["/system/settings"], stored)
+    text: bytes = stored.read_bytes()
+    require(
+        text
+        == b"keyboard.layout=uk\nlog.autosave=on\nlog.console=debug\nfuture.key=7\n",
+        f"store {text!r}",
+    )
+    with vm(args, root, disk, "settings-again") as s:
+        again: str = line_starting(boot_text(s), "EIDOLON_SETTINGS")
+        require(again == "EIDOLON_SETTINGS system=3 ignored=1", again)
+        require(b"EIDOLON_INTERRUPTS" in boot_text(s), "info line hidden at debug")
+        s.command("keyboard layout", TOP, b"keyboard layout=uk")
+        s.command(
+            "unset keyboard.layout", TOP, b"keyboard.layout=us level=default was=uk"
+        )
+        s.command("keyboard layout", TOP, b"keyboard layout=us")
+    return (
+        "typed keys validated and fenced; changes published, audited in the log, "
+        "applied after reboot and read back by the host; unknown keys kept"
+    )
+
+
+def crash_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
+    """A kernel fault writes a dump to the reserved area with the device
+    directly; the next boot imports it into /system/crash and clears it."""
+    disk: Path = root / f"crash-{sector}.raw"
+    disk.write_bytes(build_image(224, {"/work/seed": b"seed"}, crash=True))
+    with vm(args, root, disk, f"crash-{sector}", sector=sector) as s:
+        area: dict[str, str] = fields(
+            line_starting(boot_text(s), "EIDOLON_CRASH area=")
+        )
+        require(area["blocks"] == "16" and area["state"] == "ready", f"area {area}")
+        boot_id: str = fields(line_starting(boot_text(s), "EIDOLON_LOG ring"))["boot"]
+        s.command("time", TOP)
+        s.vm.stdin.write(b"crash test\r")  # type: ignore[attr-defined]
+        s.vm.stdin.flush()  # type: ignore[attr-defined]
+        dump: bytes = s.wait(b"rebooting")
+        require(
+            f"EIDOLON_CRASH boot={boot_id} vector=0000000000000006".encode() in dump
+            and b"EIDOLON_CRASH_SAVED bytes=" in dump,
+            f"dump {dump[-600:]!r}",
+        )
+        start: int = s.offset
+        s.wait(b"EIDOLON_GUEST_READY")
+        s.wait(TOP)
+        again: bytes = bytes(s.log[start : s.offset])
+        found: dict[str, str] = fields(line_starting(again, "EIDOLON_CRASH_FOUND"))
+        require(
+            found["state"] == "imported"
+            and found["boot"] == boot_id
+            and found["path"] == f"/system/crash/{boot_id}",
+            f"import {found}",
+        )
+        require(b"EIDOLON_CRASH area=" in again and b"state=ready" in again, "re-armed")
+        s.command("echo off", TOP)
+        s.command("crash", TOP, b"state=ready")
+    generation, files = current(disk)
+    out: Path = root / f"crash-{sector}.txt"
+    with disk.open("rb") as stream:
+        export(stream, files[f"/system/crash/{boot_id}"], out)
+        report: dict[str, Any] = evaluate(stream)
+    text: str = out.read_text()
+    require(
+        text.startswith(f"EIDOLON_CRASH boot={boot_id} vector=0000000000000006"),
+        text[:200],
+    )
+    for part in (
+        "\nregisters rax=",
+        "\nstack ",
+        "\nlog\n",
+        "command crash test",
+        "\nend\n",
+    ):
+        require(part in text, f"{part!r} missing from the dump")
+    require(
+        report["crash_area"] is not None and report["crash_area"]["dump"] is None,
+        f"area not cleared: {report['crash_area']}",
+    )
+    return f"{len(text)} bytes saved by the fault path, imported and cleared (generation {generation})"
+
+
+def crash_enable_profile(args: argparse.Namespace, root: Path) -> str:
+    """An existing volume gains the area in place only when it is free."""
+    busy: Path = root / "crash-busy.raw"
+    busy.write_bytes(
+        build_image(
+            224, {"/work/seed": b"seed", "/work/big": bytes((223 - 29 - 4) * 4096)}
+        )
+    )
+    with vm(args, root, busy, "crash-busy") as s:
+        require(b"EIDOLON_CRASH area=none" in boot_text(s), "area on a plain volume")
+        refused: bytes = s.command("crash enable", TOP)
+        require(b"EIDOLON_CRASH_AREA_REFUSED area-in-use" in refused, f"{refused!r}")
+    free: Path = root / "crash-free.raw"
+    free.write_bytes(build_image(224, {"/work/seed": b"seed"}))
+    with vm(args, root, free, "crash-free") as s:
+        s.command("crash", TOP, b"crash area=none")
+        s.command("crash enable", TOP, b"EIDOLON_CRASH_AREA_ENABLED")
+        s.command("crash", TOP, b"blocks=16 state=ready")
+    with vm(args, root, free, "crash-free-again") as s:
+        require(b"state=ready" in boot_text(s), "area lost after reboot")
+    with free.open("rb") as stream:
+        report: dict[str, Any] = evaluate(stream)
+    require(
+        report["selected"] is not None and report["crash_area"]["dump"] is None, "host"
+    )
+    return "refused while data owns the area; enabled in place on a free volume"
+
+
 def main() -> None:
     p: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--build-dir", type=Path, required=True)
     p.add_argument("--machine", required=True)
     p.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
-    p.add_argument("--only", choices=("log", "console"))
+    p.add_argument("--only", choices=("log", "console", "keys", "settings", "crash"))
     args: argparse.Namespace = p.parse_args()
     args.build_dir = args.build_dir.resolve()
     args.selector = "guest-native-source"
@@ -393,10 +671,21 @@ def main() -> None:
     args.cpu = "Haswell"
     with TemporaryDirectory(prefix="eid100-") as tmp:
         root: Path = Path(tmp)
-        if args.only != "console":
+        if args.only in (None, "log"):
             print(f"Q35 log: {log_profile(args, root)} PASS", flush=True)
-        if args.only != "log":
+        if args.only in (None, "console"):
             print(f"Q35 console: {console_profile(args, root)} PASS", flush=True)
+        if args.only in (None, "keys"):
+            print(f"Q35 keys: {keys_profile(args, root)} PASS", flush=True)
+        if args.only in (None, "settings"):
+            print(f"Q35 settings: {settings_profile(args, root)} PASS", flush=True)
+        if args.only in (None, "crash"):
+            for sector in (512, 4096):
+                result: str = crash_profile(args, root, sector)
+                print(f"Q35 crash dump {sector}: {result} PASS", flush=True)
+            print(
+                f"Q35 crash area: {crash_enable_profile(args, root)} PASS", flush=True
+            )
 
 
 if __name__ == "__main__":

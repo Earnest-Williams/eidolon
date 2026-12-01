@@ -35,15 +35,17 @@
    throughput is not a basis for real-device codec policy.
 
 Systems not yet on this roadmap (self-hosting, kernel update without a
-reboot, the detachable boot seed, inheriting settings, an agent interface,
-USB keyboards and key events, multiprocessor and IOMMU, networking, a
-graphics service, per-object encryption, backup, and crash dumps) are
+reboot, the detachable boot seed, sandbox and document settings, an agent
+interface, USB keyboards, multiprocessor and IOMMU, networking, a
+graphics service, per-object encryption and backup) are
 planned, in dependency order, in the [future systems plan](future-systems-plan.md).
 Its first small items have landed: kernel clocks in
 [M98](native-time-entropy-m98.md), on-disk timestamps in
 [M99](eidolonfs-timestamps-m99.md), and receipt times, the
 [lifecycle vocabulary](lifecycle-states.md), the kernel log, a PS/2 keyboard
-and a framebuffer text console in [M100](time-logs-console-m100.md).
+and a framebuffer text console in [M100](time-logs-console-m100.md), and
+interrupt-driven input, key events for Luau, system settings, log-first
+output and crash dumps in [M101](interrupts-settings-crash-m101.md).
 
 The purpose and proposed interfaces in the historical notes explain where
 these systems may go. They are not functionality delivered by M94.

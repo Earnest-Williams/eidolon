@@ -7,7 +7,7 @@
 /* Firmware advertises the controller, but may not have left the first
  * port enabled and translated. Inspect its config, never reconfigure it.
  * All controller waits are bounded; no controller access on absent ACPI bit. */
-static inline int i8042_ready(void) {
+static inline int i8042_ready_config(uint8_t *config) {
     unsigned drained=0;
     unsigned idle=0;
     for (unsigned i=0; i<10000; ++i) {
@@ -29,10 +29,12 @@ static inline int i8042_ready(void) {
         if (v&1) {
             const uint8_t c=x86_in8(0x60);
             if (v&0xe0) continue; /* AUX, timeout or parity */
+            if (config) *config=c;
             return (c&0xd8)==0x40;
         }
         __asm__ volatile("pause");
     }
     return 0;
 }
+static inline int i8042_ready(void) { return i8042_ready_config(0); }
 #endif
