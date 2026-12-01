@@ -78,7 +78,7 @@ static unsigned extended(kbd *k,unsigned code,unsigned release,uint8_t *out) {
 
 static unsigned mods(const kbd *k) {
     return ((k->shift_l||k->shift_r)?KBD_SHIFT:0u)|((k->ctrl_l||k->ctrl_r)?KBD_CTRL:0u)|
-           (k->alt?KBD_ALT:0u)|(k->altgr?KBD_ALTGR:0u)|(k->caps?KBD_CAPS:0u);
+           ((k->alt_l||k->alt_r)?KBD_ALT:0u)|(k->altgr?KBD_ALTGR:0u)|(k->caps?KBD_CAPS:0u);
 }
 static unsigned decode(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]);
 unsigned kbd_feed(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]) {
@@ -93,7 +93,7 @@ unsigned kbd_feed(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]) {
         k->event.mods=(uint8_t)mods(k);
         k->event.text_len=0;
         /* Text is the typed character, without an Alt prefix or controls. */
-        const unsigned alt_prefix=n>1 && out[0]==27 && k->alt && !extended_key;
+        const unsigned alt_prefix=n>1 && out[0]==27 && (k->alt_l||k->alt_r) && !extended_key;
         const unsigned at=alt_prefix?1:0;
         if(k->event.down && n>at && n-at<=4 && out[at]>=0x20 && out[at]!=0x7f &&
            (alt_prefix || out[0]!=27)) {

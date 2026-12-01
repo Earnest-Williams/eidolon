@@ -14,6 +14,7 @@
 #include "../src/keyboard.h"
 #include "../src/log.h"
 #include "../src/ioapic.h"
+#include "../src/crash_policy.h"
 #include "../src/settings.h"
 #endif
 #endif
@@ -1955,12 +1956,18 @@ static void irq_boot(void) {
         entries=ioapic_entries(io);
         if(entries<16 || ioapic_read(io,0)==UINT32_MAX) why="ioapic-unreadable";
     }
-    const char *keyboard="none";
+    const char *keyboard="none", *serial_reason="";
     if(!why) {
         /* Mask every pin first: this kernel polls everything else. */
         for(unsigned i=0;i<entries;i++) ioapic_write(io,(uint8_t)(0x10+2*i),IOAPIC_MASKED);
         const uint8_t self=(uint8_t)(apic[0x20/4]>>24);
-        const uint64_t serial=ioapic_entry(IRQ_SERIAL,r->isa_flags[4],self);
+        /* Only edge-triggered ISA routes: the kernel-mode wake only sends
+           EOI, so a level-triggered line that stayed asserted until its
+           device was drained would interrupt again at once, forever.
+           Such a source stays polled. */
+        const unsigned serial_level=!ioapic_isa_routable(r->isa_flags[4]);
+        const uint64_t serial=serial_level?0:ioapic_entry(IRQ_SERIAL,r->isa_flags[4],self);
+        if(serial_level) serial_reason=" (level-triggered)";
         if(serial && ioapic_route(io,r->ioapic_gsi_base,r->isa_gsi[4],serial)) {
             x86_out8(0x3f8+1,0x01);  /* IER: received data available */
             x86_out8(0x3f8+4,0x0b);  /* MCR: DTR, RTS and OUT2 (the IRQ gate) */
@@ -1968,7 +1975,9 @@ static void irq_boot(void) {
         }
         if(c->keyboard==CK_READY) {
             keyboard="polled"; /* firmware left IRQ1 off; we do not reconfigure */
-            const uint64_t key=ioapic_entry(IRQ_KEYBOARD,r->isa_flags[1],self);
+            const unsigned key_level=!ioapic_isa_routable(r->isa_flags[1]);
+            if(key_level) keyboard="polled (level-triggered)";
+            const uint64_t key=key_level?0:ioapic_entry(IRQ_KEYBOARD,r->isa_flags[1],self);
             if(c->keyboard_irq && key && ioapic_route(io,r->ioapic_gsi_base,r->isa_gsi[1],key)) {
                 irq_keyboard_routed=1;
                 keyboard="irq";
@@ -1985,6 +1994,7 @@ static void irq_boot(void) {
         if(irq_keyboard_routed) { serial_write(" gsi="); serial_dec(r->isa_gsi[1],1); }
         serial_write(irq_serial_routed?" serial=irq gsi=":" serial=polled");
         if(irq_serial_routed) serial_dec(r->isa_gsi[4],1);
+        else serial_write(serial_reason);
         serial_write(irq_idle?" idle=hlt":" idle=poll");
     }
     serial_write("\n");
@@ -1999,7 +2009,7 @@ static _Alignas(EFS_BLOCK) uint8_t crash_head[EFS_BLOCK], crash_text[CRASH_TEXT]
 static size_t crash_used;
 static uint64_t crash_base;
 static efs_device crash_dev;
-static unsigned crash_ready;
+static unsigned crash_ready, crash_holding;
 static const char *maintenance_fenced(void);
 static void crash_put(const char *t,size_t n) {
     for(size_t i=0;i<n && crash_used<CRASH_TEXT;i++) crash_text[crash_used++]=(uint8_t)t[i];
@@ -2054,7 +2064,7 @@ _Noreturn void gu_crash(const struct frame *t) {
     crash_str("end\n");
     serial_write("\n");
     serial_emit((const char *)crash_text,crash_used);
-    const char *why=!crash_ready?"no-crash-area":!crash_dev.write || !crash_dev.flush?"read-only":0;
+    const char *why=crash_holding?"holding-previous-dump":!crash_ready?"no-crash-area":!crash_dev.write || !crash_dev.flush?"read-only":0;
     if(!why) {
         clear(crash_head,sizeof(crash_head));
         bytes(crash_head,"EIDCRSH1",8);
@@ -2078,7 +2088,6 @@ _Noreturn void gu_crash(const struct frame *t) {
 /* At boot: find the area, import a saved dump, then clear it. */
 static void crash_boot(void) {
     uint64_t base=0,blocks=0;
-    const char *state="none";
     char path[32]="/system/crash/";
     if(efs_crash_area(&fs,&base,&blocks)) {
         KLOG_BEGIN(LOG_KERNEL,LOG_INFO);
@@ -2088,54 +2097,79 @@ static void crash_boot(void) {
     }
     crash_base=base; crash_dev=fs.dev;
     crash_ready=crash_dev.write && crash_dev.flush;
-    if(!crash_dev.read(crash_dev.ctx,base,crash_head)) state="unreadable";
-    else if(!crash_get(crash_head,8) && !crash_get(crash_head+16,8)) state="empty";
-    else {
-        const uint64_t boot=crash_get(crash_head+8,8), size=crash_get(crash_head+16,8);
-        int valid=crash_get(crash_head,8)==crash_get((const uint8_t *)"EIDCRSH1",8) &&
-                  crash_get(crash_head+4092,4)==efs_crc(crash_head,4092) && size<=CRASH_TEXT;
-        for(uint64_t b=0;valid && b*EFS_BLOCK<size;b++)
-            if(!crash_dev.read(crash_dev.ctx,base+1+b,crash_text+b*EFS_BLOCK)) valid=0;
-        if(valid && crash_get(crash_head+32,4)!=efs_crc(crash_text,(size_t)size)) valid=0;
-        efs_rc rc=EFS_OK;
-        if(valid) {
-            static const char digits[]="0123456789abcdef";
-            for(unsigned i=0;i<16;i++) path[14+i]=digits[(boot>>(60-4*i))&15];
-            path[30]=0;
-            if(maintenance_fenced() || (rc=efs_begin(&fs,"/"))) state="import-refused";
-            else {
-                rc=efs_create(&fs,"/system",EFS_DIR);
-                if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,"/system/crash",EFS_DIR);
-                if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,path,EFS_FILE);
-                if(!rc || rc==EFS_EXISTS) rc=efs_replace(&fs,path,crash_text,(size_t)size);
-                if(!rc) rc=efs_commit(&fs,0,0);
-                if(fs.editing) efs_discard(&fs);
-                state=rc?"import-refused":"imported";
-            }
-        } else state="discarded"; /* a torn or foreign header */
-        /* Clear only what was imported or cannot be: a refused import is
-           retried on the next boot. */
-        if(crash_ready && (valid?!rc:1)) {
-            clear(crash_head,sizeof(crash_head));
-            if(!crash_dev.write(crash_dev.ctx,base,crash_head) || !crash_dev.flush(crash_dev.ctx))
-                state="clear-failed";
+    /* Gather the facts, then let the tested policy decide; only an
+       imported or provably corrupt dump is ever erased. */
+    crash_facts facts={0};
+    uint64_t boot=0,size=0;
+    facts.header_read=crash_dev.read(crash_dev.ctx,base,crash_head);
+    if(facts.header_read) {
+        facts.header_blank=!crash_get(crash_head,8) && !crash_get(crash_head+16,8);
+        boot=crash_get(crash_head+8,8); size=crash_get(crash_head+16,8);
+        facts.header_valid=crash_get(crash_head,8)==crash_get((const uint8_t *)"EIDCRSH1",8) &&
+                           crash_get(crash_head+4092,4)==efs_crc(crash_head,4092) &&
+                           size<=CRASH_TEXT;
+    }
+    if(facts.header_read && !facts.header_blank && facts.header_valid) {
+        facts.payload_read=1;
+        for(uint64_t b=0;facts.payload_read && b*EFS_BLOCK<size;b++)
+            facts.payload_read=crash_dev.read(crash_dev.ctx,base+1+b,crash_text+b*EFS_BLOCK);
+        facts.payload_valid=facts.payload_read &&
+                            crash_get(crash_head+32,4)==efs_crc(crash_text,(size_t)size);
+    }
+    efs_rc rc=EFS_STATE;
+    const char *why=0;
+    if(facts.payload_valid) {
+        static const char digits[]="0123456789abcdef";
+        for(unsigned i=0;i<16;i++) path[14+i]=digits[(boot>>(60-4*i))&15];
+        path[30]=0;
+        if((why=maintenance_fenced())) {}
+        else if((rc=efs_begin(&fs,"/"))) why="draft-unavailable";
+        else {
+            rc=efs_create(&fs,"/system",EFS_DIR);
+            if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,"/system/crash",EFS_DIR);
+            if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,path,EFS_FILE);
+            if(!rc || rc==EFS_EXISTS) rc=efs_replace(&fs,path,crash_text,(size_t)size);
+            if(!rc) rc=efs_commit(&fs,0,0);
+            if(fs.editing) efs_discard(&fs);
+            if(rc) why="not-published";
         }
+        facts.imported=!why;
+    }
+    const enum crash_state state=crash_assess(&facts);
+    const char *cleared="";
+    if(crash_clear(state)) {
+        if(!crash_ready) cleared=" clear=read-only";
+        else {
+            clear(crash_head,sizeof(crash_head));
+            cleared=crash_dev.write(crash_dev.ctx,base,crash_head) && crash_dev.flush(crash_dev.ctx)?
+                    "":" clear=failed";
+        }
+    }
+    if(state!=CRASH_EMPTY) {
         KLOG_BEGIN(LOG_KERNEL,LOG_WARN);
-        serial_write("EIDOLON_CRASH_FOUND state="); serial_write(state);
-        if(valid) {
+        serial_write("EIDOLON_CRASH_FOUND state="); serial_write(crash_state_name(state));
+        if(facts.payload_valid) {
             serial_write(" boot="); serial_hex_width(boot,16);
             serial_write(" bytes="); serial_dec(size,1);
-            if(!rc) { serial_write(" path="); serial_write(path); }
         }
+        if(state==CRASH_IMPORTED) { serial_write(" path="); serial_write(path); }
+        if(why) {
+            serial_write(" reason="); serial_write(why);
+            serial_write(" rc="); serial_hex_width((unsigned)rc,2);
+            serial_write(" kept=yes");
+        }
+        serial_write(cleared);
         serial_write("\n");
         KLOG_END();
-        state=crash_ready?"ready":"read-only";
     }
     KLOG_BEGIN(LOG_KERNEL,LOG_INFO);
     serial_write("EIDOLON_CRASH area="); serial_dec(base,1);
     serial_write(" blocks="); serial_dec(blocks,1);
-    serial_write(" state="); serial_write(state[0]=='e'?(crash_ready?"ready":"read-only"):state);
-    serial_write("\n");
+    /* A dump kept for the next boot is not overwritten by a new fault. */
+    if(state==CRASH_IMPORT_REFUSED || state==CRASH_UNREADABLE) {
+        crash_ready=0; crash_holding=1;
+        serial_write(" state=holding-dump\n");
+    } else serial_write(crash_ready?" state=ready\n":" state=read-only\n");
     KLOG_END();
 }
 static void crash_command(const char *cmd) {

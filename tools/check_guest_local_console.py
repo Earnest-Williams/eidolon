@@ -658,6 +658,41 @@ def crash_enable_profile(args: argparse.Namespace, root: Path) -> str:
     return "refused while data owns the area; enabled in place on a free volume"
 
 
+def crash_full_profile(args: argparse.Namespace, root: Path) -> str:
+    """A dump that cannot be imported (the volume is full) is kept, not
+    erased, and the area holds it rather than taking a new one."""
+    disk: Path = root / "crash-full.raw"
+    disk.write_bytes(build_image(224, {"/work/big": bytes(178 * 4096)}, crash=True))
+    with vm(args, root, disk, "crash-full") as s:
+        boot_id: str = fields(line_starting(boot_text(s), "EIDOLON_LOG ring"))["boot"]
+        s.vm.stdin.write(b"crash test\r")  # type: ignore[attr-defined]
+        s.vm.stdin.flush()  # type: ignore[attr-defined]
+        s.wait(b"EIDOLON_CRASH_SAVED")
+        start: int = s.offset
+        s.wait(b"EIDOLON_GUEST_READY")
+        s.wait(TOP)
+        again: bytes = bytes(s.log[start : s.offset])
+        found: str = line_starting(again, "EIDOLON_CRASH_FOUND")
+        require(
+            fields(found)["state"] == "import-refused"
+            and fields(found)["boot"] == boot_id
+            and fields(found)["kept"] == "yes"
+            and "path" not in fields(found),
+            found,
+        )
+        require(b"state=holding-dump" in again, f"area {again[-300:]!r}")
+    with disk.open("rb") as stream:
+        report: dict[str, Any] = evaluate(stream)
+    dump: dict[str, Any] = report["crash_area"]["dump"]
+    require(
+        dump is not None and dump["valid"] and dump["boot"] == boot_id,
+        f"dump erased: {report['crash_area']}",
+    )
+    _, files = current(disk)
+    require(not any(p.startswith("/system/crash") for p in files), "imported anyway")
+    return "a refused import keeps the dump intact and the area holds it"
+
+
 def main() -> None:
     p: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--build-dir", type=Path, required=True)
@@ -685,6 +720,9 @@ def main() -> None:
                 print(f"Q35 crash dump {sector}: {result} PASS", flush=True)
             print(
                 f"Q35 crash area: {crash_enable_profile(args, root)} PASS", flush=True
+            )
+            print(
+                f"Q35 crash retained: {crash_full_profile(args, root)} PASS", flush=True
             )
 
 

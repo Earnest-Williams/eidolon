@@ -364,7 +364,7 @@ TIME_SOURCES = src/clock.c src/clock.h src/entropy.c src/entropy.h src/probe_acp
 # PS/2 keyboard). display.c here also makes the seed record the GOP mode.
 CONSOLE_SOURCES = src/log.c src/log.h src/console.c src/console.h src/display.c src/display.h \
 	src/fb_console.c src/fb_console.h src/console_font.h src/keyboard.c src/keyboard.h src/i8042.h \
-	src/ioapic.c src/ioapic.h src/settings.c src/settings.h
+	src/ioapic.c src/ioapic.h src/settings.c src/settings.h src/crash_policy.h
 TIME_SOURCES += $(CONSOLE_SOURCES)
 $(eval $(call build_efi,efs-edit,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=1))
 $(eval $(call build_efi,efs-reopen,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=0))
@@ -929,6 +929,9 @@ $(OUT)/host/check_fb_console: tests/check_fb_console.c src/fb_console.c src/fb_c
 $(OUT)/host/check_settings: tests/check_settings.c src/settings.c src/settings.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_settings.c src/settings.c -o "$@"
+$(OUT)/host/check_crash_policy: tests/check_crash_policy.c src/crash_policy.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_crash_policy.c -o "$@"
 $(OUT)/host/check_ioapic: tests/check_ioapic.c src/ioapic.c src/ioapic.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_ioapic.c src/ioapic.c -o "$@"
@@ -936,7 +939,7 @@ $(OUT)/host/check_keyboard: tests/check_keyboard.c src/keyboard.c src/keyboard.h
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_keyboard.c src/keyboard.c -o "$@"
 .PHONY: check-native-time-host check-guest-native-time
-check-native-time-host: $(OUT)/host/check_entropy $(OUT)/host/check_clock $(OUT)/host/check_lifecycle $(OUT)/host/check_log $(OUT)/host/check_fb_console $(OUT)/host/check_keyboard $(OUT)/host/check_ioapic $(OUT)/host/check_settings
+check-native-time-host: $(OUT)/host/check_entropy $(OUT)/host/check_clock $(OUT)/host/check_lifecycle $(OUT)/host/check_log $(OUT)/host/check_fb_console $(OUT)/host/check_keyboard $(OUT)/host/check_ioapic $(OUT)/host/check_settings $(OUT)/host/check_crash_policy
 	$(OUT)/host/check_entropy
 	$(OUT)/host/check_clock
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_lifecycle
@@ -945,6 +948,7 @@ check-native-time-host: $(OUT)/host/check_entropy $(OUT)/host/check_clock $(OUT)
 	$(OUT)/host/check_keyboard
 	$(OUT)/host/check_ioapic
 	$(OUT)/host/check_settings
+	$(OUT)/host/check_crash_policy
 check-guest-native-time: guest-native-source check-native-time-host
 	$(PYTHON) tools/check_guest_native_time.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 .PHONY: check-guest-local-console

@@ -313,6 +313,7 @@
         "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
         "host-ioapic": "check_ioapic: redirection entries and flag decoding PASS",
         "host-key-events": "check_keyboard: key events with modifiers, text and names PASS",
+        "host-crash-policy": "Crash policy: dumps are erased only after import or proven corruption PASS",
         "host-console": "check_fb_console: terminal model PASS",
         "host-keyboard": "check_keyboard: set 1 decoding, US and UK layouts PASS"
       }
@@ -326,7 +327,8 @@
         "q35-settings": "Q35 settings:.* unknown keys kept PASS",
         "q35-crash-512": "Q35 crash dump 512:.* imported and cleared .* PASS",
         "q35-crash-4096": "Q35 crash dump 4096:.* imported and cleared .* PASS",
-        "q35-crash-area": "Q35 crash area: refused while data owns the area; enabled in place on a free volume PASS"
+        "q35-crash-area": "Q35 crash area: refused while data owns the area; enabled in place on a free volume PASS",
+        "q35-crash-retained": "Q35 crash retained: a refused import keeps the dump intact and the area holds it PASS"
       }
     }
   },
@@ -644,7 +646,7 @@
       "checks": ["native-time", "local-console"]
     },
     "crash-dumps": {
-      "claim": "A volume can reserve a raw EidolonFS crash area, in place when no retained data owns it; a kernel fault writes a dump there through the storage device directly, and the next boot imports it into /system/crash and clears the area, on both NVMe sector sizes.",
+      "claim": "A volume can reserve a raw EidolonFS crash area, in place when no retained data owns it; a kernel fault writes a dump there through the storage device directly, and the next boot imports it into /system/crash and clears the area, on both NVMe sector sizes; a dump that cannot be imported is kept, never erased.",
       "checks": ["efs", "local-console"]
     }
   }

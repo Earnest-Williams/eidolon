@@ -9,6 +9,9 @@ enum { IOAPIC_MASKED=UINT32_C(1)<<16 };
 /* The 64-bit redirection entry, or 0 for flags the ISA bus cannot mean
    (the reserved polarity or trigger value 2). */
 uint64_t ioapic_entry(uint8_t vector,uint16_t flags,uint8_t apic_id);
+/* Whether the kernel may route this ISA input: only edge-triggered ones,
+   because its idle wake acknowledges without draining the device. */
+static inline int ioapic_isa_routable(uint16_t flags) { return ((flags>>2)&3)!=3 && ((flags>>2)&3)!=2; }
 /* Register access through a mapped window (IOREGSEL at 0, IOWIN at 0x10). */
 uint32_t ioapic_read(volatile uint32_t *base,uint8_t reg);
 void ioapic_write(volatile uint32_t *base,uint8_t reg,uint32_t value);

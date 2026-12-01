@@ -13,6 +13,9 @@ int main(void) {
     assert(ioapic_entry(0x41,0x7,0)==(0x41|(1u<<13)));
     assert(ioapic_entry(0x41,0x2,0)==0 && ioapic_entry(0x41,0x8,0)==0);
     assert(ioapic_entry(0x10,0,0)==0);
+    /* Bus default and explicit edge route; level (and reserved) stay polled. */
+    assert(ioapic_isa_routable(0) && ioapic_isa_routable(0x5) && ioapic_isa_routable(0x7));
+    assert(!ioapic_isa_routable(0xd) && !ioapic_isa_routable(0xf) && !ioapic_isa_routable(0x8));
     puts("check_ioapic: redirection entries and flag decoding PASS");
     return 0;
 }

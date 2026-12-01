@@ -48,6 +48,13 @@ OUT2, which gates it).
 
 The keyboard is routed only if the firmware left the 8042's IRQ1 enabled
 (configuration bit 0). The kernel still never reconfigures the controller.
+
+Only **edge-triggered** ISA routes are used. In kernel mode the idle wake
+only sends the end-of-interrupt, without draining the device, so a
+level-triggered line would fire again at once. An override that makes IRQ1
+or IRQ4 level-triggered therefore leaves that source polled (`serial=polled
+(level-triggered)`). Q35 reports both as edge, so this path is covered by a
+host test of the rule, not on hardware.
 The report is one of:
 
 ```text
@@ -229,8 +236,18 @@ header is cleared:
 EIDOLON_CRASH_FOUND state=imported boot=9c1e... bytes=2289 path=/system/crash/9c1e...
 ```
 
-A refused import (storage fenced or full) leaves the dump for the next
-boot. A torn or foreign header is discarded and cleared. `crash` shows the
+The dump is erased only after it is imported, or when it is proven not to
+be a dump: a header without the magic or failing its CRC, a size out of
+range, or a payload failing its CRC. Everything else keeps it for the next
+boot:
+
+- a read error on the header or the payload;
+- a refused import (storage fenced, full or failing), reported as
+  `state=import-refused reason=... kept=yes`.
+
+While a dump is held, the area reports `state=holding-dump`, and a new
+fault does not overwrite it. The decision is a small pure function
+(`src/crash_policy.h`); a host test checks every combination of facts. `crash` shows the
 area's state. `crash test` deliberately executes an invalid instruction in
 the kernel, to prove the path.
 
@@ -255,3 +272,5 @@ the kernel, to prove the path.
 | Q35 settings | A seeded store loads (an unknown key ignored and kept). A bad value and an unknown key are refused, and a change is fenced while a draft is pending. A change is published and logged with who made it. The host reads the store. The settings apply after reboot. `unset` returns the default. At `log.console=warn` an info line is logged but not shown, and at `debug` the command lines are shown. |
 | Q35 crash dump 512 and 4096 | `crash test` faults in the kernel, and the dump (vector 6) is printed and saved. The machine resets, and the next boot imports it to `/system/crash/BOOT` and re-arms. The host's copy holds the registers, stack and log, including `command crash test`, and the inspector sees an empty area. |
 | Q35 crash area | `crash enable` is refused while a file owns the area. On a free volume it is enabled in place, survives reboot, and the host agrees. |
+| Q35 crash retained | On a full volume the import is refused: the dump is kept (the host inspector still finds it, valid), nothing is imported, and the area holds it. |
+| `check_crash_policy` (host) | A dump is erased only after it is imported or proven corrupt, never on a read error or a refused import, over all 64 combinations. |
