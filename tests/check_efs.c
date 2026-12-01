@@ -1008,6 +1008,32 @@ static void timestamps(void) {
     c.now=3500;  /* replace, even with the same bytes, is a write */
     assert(!efs_begin(&f,"/work") && !efs_replace(&f,"/work/new","he",2) && !efs_commit(&f,0,0));
     assert(stat_of("/work/new").modified==3500);
+    /* An empty file replaced by empty content is still a replacement,
+       through the path and the file-ID APIs alike. */
+    c.now=3600;
+    assert(!efs_begin(&f,"/work") && !efs_create(&f,"/work/empty",EFS_FILE) && !efs_commit(&f,0,0));
+    assert(stat_of("/work/empty").modified==3600 && !stat_of("/work/empty").size);
+    c.now=3700;
+    assert(!efs_begin(&f,"/work") && !efs_replace(&f,"/work/empty","",0) && !efs_commit(&f,0,0));
+    assert(stat_of("/work/empty").modified==3700 && stat_of("/work/empty").created==3600);
+    /* The replacement record survives a draft that first replaced and
+       deleted more temporary files than a tree can hold. */
+    c.now=3750;
+    assert(!efs_begin(&f,"/work"));
+    for(unsigned i=0;i<EFS_ENTRIES;i++) {
+        char path[32];
+        snprintf(path,sizeof(path),"/work/t%u",i);
+        assert(!efs_create(&f,path,EFS_FILE) && !efs_replace(&f,path,"",0) && !efs_unlink(&f,path));
+    }
+    assert(!efs_replace(&f,"/work/empty","",0) && !efs_commit(&f,0,0));
+    assert(stat_of("/work/empty").modified==3750);
+    /* A draft that does not replace it leaves its time alone. */
+    c.now=3900;
+    assert(!efs_begin(&f,"/work") && !efs_write(&f,"/work/new",0,"he",2) && !efs_commit(&f,0,0));
+    assert(stat_of("/work/empty").modified==3750);
+    assert(!efs_begin(&f,"/work") && !efs_unlink(&f,"/work/empty") && !efs_commit(&f,0,0));
+    c.now=3500;
+    assert(!efs_begin(&f,"/work") && !efs_replace(&f,"/work/new","he",2) && !efs_commit(&f,0,0));
     c.now=4000;  /* a checkpoint publishes without touching objects */
     assert(!efs_checkpoint(&f) && !efs_published(&f,0,&t) && t==4000);
     assert(stat_of("/work/new").modified==3500 && stat_of("/work/new").created==1000);
@@ -1086,6 +1112,15 @@ static void timestamps_namespace(const char *witness) {
     assert(stat_of("/d/z").modified==40);
     restart();
     assert(efs_generation(&f)==5 && stat_of("/d/y").modified==40 && stat_of("/d/y").created==10);
+    /* Empty replaced by empty through the file-ID API is a write too. */
+    efs_set_clock(&f,scripted_clock,&c);
+    efs_target empty_target;
+    c.now=50;
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/d/e",EFS_FILE) && !efs_commit(&f,0,0));
+    assert(!efs_target_file(&f,"/d/e",&empty_target));
+    c.now=60;
+    assert(!efs_begin(&f,"/") && !efs_target_replace(&f,&empty_target,"",0) && !efs_commit(&f,0,0));
+    assert(stat_of("/d/e").created==50 && stat_of("/d/e").modified==60 && !stat_of("/d/e").size);
     puts("EFS timestamps: renames and links keep object times; object-bound writes stamp; alias rows carry none; no downgrade PASS");
 }
 int main(int argc,char **argv) {

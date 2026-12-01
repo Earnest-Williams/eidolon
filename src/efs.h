@@ -96,6 +96,11 @@ typedef struct {
     efs_device held;
     uint8_t chain[32+EFS_BLOCK];
     efs_dirty dirty[EFS_RAM_PAGES];
+    /* Objects replaced in this draft. A replacement is a content change
+       even when it leaves no page (an empty file replaced by an empty
+       one), so the timestamp code cannot infer it from dirty pages. */
+    uint64_t replaced[EFS_ENTRIES];
+    unsigned nreplaced;
     _Alignas(EFS_BLOCK) uint8_t pages[EFS_RAM_PAGES][EFS_BLOCK];
     _Alignas(EFS_BLOCK) uint8_t buf[EFS_BLOCK];
     _Alignas(EFS_BLOCK) uint8_t leaf[EFS_BLOCK];
