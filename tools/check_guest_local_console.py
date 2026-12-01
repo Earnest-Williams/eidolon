@@ -444,9 +444,12 @@ def keys_profile(args: argparse.Namespace, root: Path) -> str:
         require("shift-" in events, f"no shift release in {events}")
         # Keys pressed while the program computes are read by the IRQ1
         # exit and wait for it.
+        # Compute in chunks until the key is in the queue (read there by the
+        # IRQ1 exit) or 0.8 s pass, well inside the per-input deadline.
         busy: str = (
-            "keyboard.capture(true); local x=0; for i=1,2500000 do x+=i%7 end; "
-            "local e=keyboard.next(0); "
+            "keyboard.capture(true); local t=os.clock(); local e; repeat "
+            "local x=0; for i=1,150000 do x+=i%7 end; e=keyboard.next(0) "
+            "until e or os.clock()-t>0.8; "
             'print("BUSY", e and e.key or "none", e and e.down)'
         )
         s.vm.stdin.write(busy.encode() + b"\r")  # type: ignore[attr-defined]
