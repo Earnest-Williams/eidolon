@@ -30,8 +30,8 @@ int nvme_crash_device(const efs_device *volume,efs_device *out);
    past saving (the fatal path). Before it, a failed crash command just
    fails. */
 void nvme_crash_fatal(void);
-/* Test only: fault in the next filesystem command with it in flight;
-   mode 2 also disables the controller first. */
-void nvme_fault_arm(unsigned mode);
+/* Test only: arm a fault for an in-flight command on the live writable
+   NVMe volume; mode 2 also disables the controller first. Mode 0 disarms. */
+int nvme_fault_arm(const efs_device *volume,unsigned mode);
 #endif
 #endif

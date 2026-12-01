@@ -70,24 +70,19 @@ space, 1 KiB aligned, else nothing). The kernel then:
    (`timer0=unused counter=stalled`) and never routed, so boot cannot hang
    on it;
 2. starts the main counter, with legacy routing off;
-3. routes timer 0 through the I/O APIC on vector 68. It uses the highest
-   input the timer allows at 16 or above that no ISA route uses (GSI 23 on
-   Q35), and falls back to the highest allowed input below 16.
-
-It reports:
-
-```text
-EIDOLON_HPET base=fed00000 period_fs=10000000 timers=3 counter=64 timer0=gsi23 tsc_ppm=-668
-```
+3. routes timer 0 through the I/O APIC on vector 68 only when the timer
+   advertises an unclaimed input served by that I/O APIC. It excludes
+   Q35 PCI INTx GSIs 16–23 and the active legacy inputs. On a stock Q35
+   whose HPET advertises only those inputs plus the cascade and RTC, the
+   counter still works but timer 0 is reported as `unrouted`.
 
 `tsc_ppm` cross-checks the PIT-calibrated TSC over 20 ms of HPET time.
 Under TCG this is timing noise, not a hardware measurement.
 
-Timer 0, as a one-shot, is now the wake-up for every timed sleep:
-`keyboard.next` with a timeout, and NVMe interrupt waits. The local APIC
-one-shot remains the fallback without an HPET. In either case, a tick that
-expires as the timer is stopped is taken in kernel mode, so it cannot end
-a program's next slice.
+Timed sleeps use HPET timer 0 where safely routed; otherwise they use a
+local APIC one-shot. This covers `keyboard.next` timeouts and NVMe
+interrupt waits. In either case, a tick that expires as the timer is
+stopped is taken in kernel mode, so it cannot end a program's next slice.
 
 ## Crash dumps that survive the disk driver
 
@@ -120,10 +115,10 @@ own device, so clearing an imported dump can never strand ordinary I/O.
 
 **Tests.** `crash test nvme` faults inside the driver after ringing a
 filesystem flush's doorbell. `crash test nvme-reset` also disables the
-controller first. On both sector sizes, the dump is saved (with 0 and 1
+controller first. Both refuse a read-only or non-NVMe volume before arming. On both sector sizes, the dump is saved (with 0 and 1
 resets respectively), imported on the next boot, and read back by the host.
 
-## Frame owners in dumps
+## Frame owners
 
 `fp_summarize` walks the frame pool's run table read-only and bounded,
 and reports:
@@ -132,10 +127,12 @@ and reports:
   loans;
 - each owner's frames in each state, largest holders first.
 
-A table whose runs do not tile the frames exactly is refused rather than
-walked, so a corrupt pool cannot make the crash handler fault again.
+The frame seed checks that the table uses its fixed descriptor storage,
+and the summary checks that its runs tile the frames exactly. It reports
+the largest 16 owners even if smaller owners precede them in the table.
 
-Dumps now include it after the stack:
+The console command `memory` prints the summary. On a fatal fault it is
+optional serial output only, after the durable dump has been saved:
 
 ```text
 frames total=6433 runs=8 free=6422 owned=11 quarantined=0 dirty=0 dma=5 loaned=0 owners=2
@@ -143,17 +140,15 @@ owner 8000000000000003 broker owned=6 quarantined=0 dirty=0 dma=0 loaned=0
 owner fffffffffffffffe nvme owned=5 quarantined=0 dirty=0 dma=5 loaned=0
 ```
 
-The console command `memory` prints the same summary at any time.
-
 ## Checks
 
 | Check | What it proves |
 | --- | --- |
-| `check_hpet` (host) | Route choice (above 16, avoiding used inputs, falling back below 16, or none) and tick arithmetic without overflow. |
+| `check_hpet` (host) | Route choice within the active I/O APIC and excluding claimed inputs, or none and tick arithmetic without overflow. |
 | `check_probe` (host) | The HPET base is taken only from a memory-space, aligned table. |
 | `check_frame_pool` (host) | The summary groups by owner and state, orders by size, counts the owners past the table, and refuses an inconsistent run table. |
 | Q35 storage interrupts 512 and 4096 | An interrupt run and a polled run of the same workload. The interrupt run waits and is woken by MSI-X, the polled one never waits, and both reach the same generation with identical file bytes. |
-| Q35 crash nvme 512 and 4096 | A fault inside the NVMe driver, with a command in flight, saves a dump through pair 2 without a reset. The dump is imported, and holds the frame owners and the log. |
+| Q35 crash nvme 512 and 4096 | A fault inside the NVMe driver, with a command in flight, saves a dump through pair 2 without a reset. The dump is imported with the log; the frame summary follows on serial after the save. |
 | Q35 crash nvme-reset 512 and 4096 | The same with the controller disabled: one controller reset, then the dump is saved and imported. |
 
 **Limits:**

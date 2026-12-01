@@ -213,7 +213,9 @@ static int transfer(struct ctrl *c,struct queue *q,unsigned op,uint32_t ns,uint6
     if(c->fault_armed && q->qid==1) {
         /* Test only (crash test nvme): fault with this command in flight,
            optionally after disabling the controller. */
-        if(c->fault_armed==2) wr(c,CC,rd(c,CC)&~1u);
+        const unsigned mode=c->fault_armed;
+        c->fault_armed=0;
+        if(mode==2) wr(c,CC,rd(c,CC)&~1u);
         __asm__ volatile("ud2");
     }
     unsigned waited=0;
@@ -738,5 +740,14 @@ int nvme_status(nvme_stats *out) {
     out->crash_resets=native_ctrl->crash_resets;
     return 1;
 }
-void nvme_fault_arm(unsigned mode) { if(native_ctrl) native_ctrl->fault_armed=mode; }
+int nvme_fault_arm(const efs_device *volume,unsigned mode) {
+    if(!native_ctrl) return 0;
+    native_ctrl->fault_armed=0;
+    if(!mode) return 1;
+    if(volume->flush!=fs_flush || !volume->write || !volume->ctx ||
+       ((const struct volume *)volume->ctx)->c!=native_ctrl ||
+       native_ctrl->readonly || native_ctrl->state!=CTRL_USABLE) return 0;
+    native_ctrl->fault_armed=mode;
+    return 1;
+}
 #endif

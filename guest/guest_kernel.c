@@ -2041,10 +2041,18 @@ static void irq_boot(void) {
                                                  (int64_t)boot_clock.hz:0;
                 }
             }
-            /* Timer 0 on an input no ISA route uses. */
-            const uint32_t avoid=(UINT32_C(1)<<(r->isa_gsi[1]&31))|(UINT32_C(1)<<(r->isa_gsi[4]&31))|
-                                 (UINT32_C(1)<<(r->isa_gsi[0]&31));
-            const unsigned route=hpet_stalled?32:hpet_pick_route(hpet.route_caps,avoid);
+            /* Q35 routes PCI INTx to GSIs 16–23; do not program one of
+               those as an edge-triggered timer. Also keep the legacy
+               timer, keyboard, cascade, serial and RTC inputs free. */
+            uint32_t avoid=UINT32_C(0x00ff0000);
+            static const unsigned legacy[]={0,1,2,4,8};
+            for(unsigned i=0;i<sizeof(legacy)/sizeof(*legacy);i++) {
+                const uint32_t gsi=r->isa_gsi[legacy[i]];
+                avoid|=UINT32_C(1)<<legacy[i];
+                if(gsi<32) avoid|=UINT32_C(1)<<gsi;
+            }
+            const unsigned route=hpet_stalled?32:hpet_pick_route(hpet.route_caps,avoid,
+                                        r->ioapic_gsi_base,ioapic_entries(io));
             const uint64_t entry=ioapic_entry(IRQ_HPET,0,self);
             if(route<32 && route>=r->ioapic_gsi_base &&
                ioapic_route(io,r->ioapic_gsi_base,route,entry)) {
@@ -2120,8 +2128,7 @@ static uint64_t crash_get(const uint8_t *p,unsigned n) {
     for(unsigned i=0;i<n;i++) v|=(uint64_t)p[i]<<(8*i);
     return v;
 }
-/* Who owns which frames, for `memory` and for crash dumps. Writes through
-   out() so the dump can collect it; read-only on a pool it cannot trust. */
+/* Who owns which frames, for `memory` and optional post-save output. */
 #ifdef EIDOLON_FRAME_SEED
 static const char *owner_label(uint64_t owner) {
     if(owner==FRAME_SEED_RECOVERY_OWNER) return "recovery";
@@ -2136,7 +2143,7 @@ static void memory_summary(void (*out)(const char *),void (*hex)(const char *,ui
 #ifdef EIDOLON_FRAME_SEED
     static fp_owner_row rows[16];
     fp_summary sum;
-    if(!fp_summarize(frame_seed_pool(),&sum,rows,16)) { out("frames inconsistent\n"); return; }
+    if(!frame_seed_summary(&sum,rows,16)) { out("frames inconsistent\n"); return; }
     dec("frames total=",sum.frames); dec(" runs=",sum.runs); dec(" free=",sum.fresh+sum.zero);
     dec(" owned=",sum.owned); dec(" quarantined=",sum.quarantined); dec(" dirty=",sum.dirty);
     dec(" dma=",sum.dma); dec(" loaned=",sum.loaned); dec(" owners=",sum.owners);
@@ -2217,6 +2224,10 @@ _Noreturn void gu_crash(const struct frame *t) {
         serial_write("EIDOLON_CRASH_SAVED bytes="); serial_dec(crash_used,1);
         nvme_stats n;
         if(crash_queue && nvme_status(&n)) { serial_write(" controller_resets="); serial_dec(n.crash_resets,1); }
+        /* The dump is already durable. Frame ownership is supplementary
+           serial output, never a dependency of the on-disk report. */
+        serial_write("\n");
+        memory_command();
     }
     serial_write(" rebooting\n");
     x86_out8(0xcf9,6);
@@ -2323,9 +2334,13 @@ static void crash_command(const char *cmd) {
     if(equals(cmd,"crash test nvme") || equals(cmd,"crash test nvme-reset")) {
         /* Fault inside the NVMe driver with a filesystem command in
            flight; nvme-reset also disables the controller first. */
+        if(!nvme_fault_arm(&fs.dev,equals(cmd,"crash test nvme")?1:2)) {
+            serial_write("crash test refused: writable NVMe required\n");
+            return;
+        }
         serial_write("crash test: faulting inside the NVMe driver\n");
-        nvme_fault_arm(equals(cmd,"crash test nvme")?1:2);
         (void)fs.dev.flush(fs.dev.ctx);
+        (void)nvme_fault_arm(&fs.dev,0);
         serial_write("crash test: the armed fault did not fire\n");
         return;
     }

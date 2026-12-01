@@ -9,10 +9,10 @@ uint64_t hpet_ticks(uint32_t period_fs,uint64_t ns) {
     return ticks?ticks:1;
 }
 
-unsigned hpet_pick_route(uint32_t caps,uint32_t avoid) {
+unsigned hpet_pick_route(uint32_t caps,uint32_t avoid,uint32_t first,uint32_t count) {
     const uint32_t allowed=caps&~avoid;
-    for(unsigned i=32;i-->16;) if(allowed&(UINT32_C(1)<<i)) return i;
-    for(unsigned i=16;i-->0;) if(allowed&(UINT32_C(1)<<i)) return i;
+    for(unsigned i=32;i-->0;)
+        if(i>=first && i-first<count && (allowed&(UINT32_C(1)<<i))) return i;
     return 32;
 }
 

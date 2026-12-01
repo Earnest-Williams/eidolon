@@ -15,10 +15,9 @@ typedef struct {
    a nonzero revision) and start the main counter. 0 when unusable. */
 int hpet_init(hpet_state *,uintptr_t base);
 uint64_t hpet_counter(const hpet_state *);
-/* The I/O APIC input for timer 0: the highest allowed input at or above
-   16 that is not in avoid, else the highest allowed below 16 not in avoid,
-   else 32. Pure. */
-unsigned hpet_pick_route(uint32_t caps,uint32_t avoid);
+/* Highest supported, unclaimed input in the active I/O APIC's range.
+   Return 32 when none can be routed. Pure. */
+unsigned hpet_pick_route(uint32_t caps,uint32_t avoid,uint32_t first,uint32_t count);
 /* Timer 0: one interrupt after ns nanoseconds (edge, on the chosen route),
    or stop it. */
 void hpet_arm(hpet_state *,uint64_t ns);

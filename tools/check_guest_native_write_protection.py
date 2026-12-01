@@ -115,6 +115,8 @@ def run(args, code, variables, sector):
         require(hashlib.sha256(disk.read_bytes()).digest() == baseline, "protected commit changed raw disk")
         with boot(prod, code, variables, root/"cold", disk, sector, f"m95-{sector}-ro-cold") as s:
             require(qmp_modes(root/"cold"/"qmp") == (True, True), "misconfigured cold media")
+            for mode in ("nvme", "nvme-reset"):
+                s.command(f"crash test {mode}", TOP, b"crash test refused: writable NVMe required")
             read(s, b"committed")
             receipt(s, "receipt", 71, "RECEIPT", 2)
             out = receipt(s, "receipt", 73, "UNRESOLVED", 0)

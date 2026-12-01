@@ -8,5 +8,6 @@ enum { FRAME_SEED_RECOVERY_FRAMES=16, FRAME_SEED_NVME_FRAMES=5 };
 #define FRAME_SEED_NVME_OWNER (UINT64_MAX-1)
 int frame_seed_init(const eidolon_handoff *);
 fp_pool *frame_seed_pool(void);
+int frame_seed_summary(fp_summary *,fp_owner_row *,unsigned max);
 unsigned frame_seed_span(unsigned index);
 #endif

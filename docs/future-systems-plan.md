@@ -1101,7 +1101,7 @@ native kernel keeps a 256-entry ring of status lines, each with subsystem,
 level, sequence number, monotonic and wall time; the ring is the source, and
 the serial line and screen are sinks filtered by the `log.console` setting.
 `log save`, or autosave before reboot, appends to a bounded `/system/log`.
-A kernel fault writes a crash dump (registers, stack, the last log entries)
+A kernel fault writes a crash dump (registers, saved stack pointer, recent log entries)
 to a reserved raw EidolonFS area through the storage device directly, and
 the next boot imports it to `/system/crash`. Since
 [M102](nvme-irq-hpet-crash-m102.md) the dump is written through a dedicated

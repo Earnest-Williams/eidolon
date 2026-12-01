@@ -785,6 +785,11 @@ def nvme_crash_profile(
             b"controller_resets=1" if mode == "nvme-reset" else b"controller_resets=0"
         )
         require(resets in dump, f"expected {resets!r}: {dump[-200:]!r}")
+        require(
+            dump.find(b"EIDOLON_CRASH_SAVED bytes=") < dump.find(b"\nframes total=")
+            and b" nvme owned=5" in dump,
+            "frame summary must be printed only after the dump is saved",
+        )
         start: int = s.offset
         s.wait(b"EIDOLON_GUEST_READY")
         s.wait(TOP)
@@ -800,14 +805,12 @@ def nvme_crash_profile(
     text: str = out.read_text()
     for part in (
         "vector=0000000000000006",
-        "\nframes total=",
-        " nvme owned=5",
         "command crash test",
     ):
         require(part in text, f"{part!r} missing from the {mode} dump")
     return (
         f"dump saved through queue pair 2 and imported ({len(text)} bytes, "
-        "with frame owners)"
+        "with a post-save frame summary on serial)"
     )
 
 

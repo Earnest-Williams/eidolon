@@ -414,6 +414,16 @@ static void summary(void) {
     fp_owner_row all[8];
     assert(fp_summarize(&pool,&s,all,8) && s.owners==4 && !s.more);
     assert(all[3].owned+all[2].owned==1 && all[2].dirty+all[3].dirty==1);
+    /* The largest holder enters late and has two nonadjacent runs. */
+    fp_init(&pool,pool_bytes);
+    fp_lease extra[2], interleaved;
+    assert(fp_take(&pool,7,&b) && fp_take(&pool,9,&c) && fp_take(&pool,13,&d) &&
+           fp_take(&pool,9,&interleaved) && fp_take_many(&pool,13,2,extra));
+    assert(fp_summarize(&pool,&s,rows,2) && s.owners==3 && s.more==1);
+    assert(rows[0].owner==13 && rows[0].owned==3);
+    assert(rows[1].owner==9 && rows[1].owned==2);
+    assert(fp_summarize(&pool,&s,0,0) && s.owners==3 && s.more==3);
+    assert(!fp_summarize(0,&s,rows,2));
     /* An inconsistent table is refused, not walked. */
     const unsigned saved=pool.runs[0].count;
     pool.runs[0].count=saved+1;
