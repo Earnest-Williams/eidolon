@@ -3,6 +3,9 @@
 [Project status](../PROJECT-STATUS.md) · [Runtime and broker](current-runtime.md)
 · [Next steps](current-roadmap.md)
 
+Nothing on this page is a stable format or interface yet: see
+[no compatibility commitments yet](current-verification.md#no-compatibility-commitments-yet).
+
 ## Device versus filesystem
 
 Modern VirtIO block and native NVMe are distinct device paths. The
