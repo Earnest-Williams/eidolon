@@ -1016,10 +1016,21 @@ static void timestamps(void) {
     c.now=3700;
     assert(!efs_begin(&f,"/work") && !efs_replace(&f,"/work/empty","",0) && !efs_commit(&f,0,0));
     assert(stat_of("/work/empty").modified==3700 && stat_of("/work/empty").created==3600);
+    /* The replacement record survives a draft that first replaced and
+       deleted more temporary files than a tree can hold. */
+    c.now=3750;
+    assert(!efs_begin(&f,"/work"));
+    for(unsigned i=0;i<EFS_ENTRIES;i++) {
+        char path[32];
+        snprintf(path,sizeof(path),"/work/t%u",i);
+        assert(!efs_create(&f,path,EFS_FILE) && !efs_replace(&f,path,"",0) && !efs_unlink(&f,path));
+    }
+    assert(!efs_replace(&f,"/work/empty","",0) && !efs_commit(&f,0,0));
+    assert(stat_of("/work/empty").modified==3750);
     /* A draft that does not replace it leaves its time alone. */
     c.now=3900;
     assert(!efs_begin(&f,"/work") && !efs_write(&f,"/work/new",0,"he",2) && !efs_commit(&f,0,0));
-    assert(stat_of("/work/empty").modified==3700);
+    assert(stat_of("/work/empty").modified==3750);
     assert(!efs_begin(&f,"/work") && !efs_unlink(&f,"/work/empty") && !efs_commit(&f,0,0));
     c.now=3500;
     assert(!efs_begin(&f,"/work") && !efs_replace(&f,"/work/new","he",2) && !efs_commit(&f,0,0));

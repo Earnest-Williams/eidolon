@@ -1080,7 +1080,18 @@ static efs_rc replace_object(efs *f,efs_object *a,const void *data,size_t n) {
     a->nr=0; a->size=n;
     unsigned seen=0;
     while(seen<f->nreplaced && f->replaced[seen]!=a->id) ++seen;
-    if(seen==f->nreplaced && f->nreplaced<EFS_ENTRIES) f->replaced[f->nreplaced++]=a->id;
+    if(seen==f->nreplaced) {
+        /* Forget objects the draft has since deleted. What is left names
+           live objects only, and there are never more than EFS_ENTRIES of
+           those, so the list cannot overflow. */
+        if(f->nreplaced==EFS_ENTRIES) {
+            unsigned kept=0;
+            for(unsigned i=0;i<f->nreplaced;i++)
+                if(object_slot(&f->overlay,f->replaced[i])<EFS_ENTRIES) f->replaced[kept++]=f->replaced[i];
+            f->nreplaced=kept;
+        }
+        f->replaced[f->nreplaced++]=a->id;
+    }
     const uint8_t *p=data;
     for(unsigned i=0,j=0;n;i++) if(!f->dirty[i].used) {
         size_t take=n<EFS_BLOCK?n:EFS_BLOCK;
