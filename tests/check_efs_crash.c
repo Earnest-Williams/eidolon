@@ -91,6 +91,44 @@ int main(void) {
         for(unsigned i=0;i<EFS_BLOCK;i++) assert(disk[b][i]==(uint8_t)(0xc0+b-base));
     assert(efs_mount(&f,dev)==EFS_OK);
 
+    /* An abandoned enable reserves nothing, however often it is retried. */
+    format(0,N);
+    const uint64_t plain=f.data_end;
+    for(unsigned i=0;i<3;i++) {
+        assert(!efs_begin(&f,"/") && !efs_crash_enable(&f) && f.data_end==plain-EFS_CRASH_BLOCKS);
+        efs_discard(&f);
+        assert(f.data_end==plain && efs_crash_area(&f,&base,&count)==EFS_UNSUPPORTED);
+    }
+    assert(enable()==EFS_OK && f.data_end==plain-EFS_CRASH_BLOCKS);
+    assert(!efs_begin(&f,"/") && f.data_end==plain-EFS_CRASH_BLOCKS);
+    efs_discard(&f);
+    assert(efs_mount(&f,dev)==EFS_OK && f.data_end==plain-EFS_CRASH_BLOCKS);
+
+    /* Recovery keeps a reservation it cannot rule out: damage the first
+       tree with the area, and the older tree that mounts in its place
+       still reserves it, then publishes it again with its next commit. */
+    format(0,N);
+    commit_file("/a",EFS_BLOCK);
+    assert(enable()==EFS_OK);
+    const unsigned enabled_bank=f.active;
+    disk[1+enabled_bank*EFS_BANK][300]^=1;      /* that root fails its checksum */
+    assert(efs_mount(&f,dev)==EFS_OK && f.active!=enabled_bank);
+    assert(!(f.roots[f.active].incompat&EFS_FEATURE_CRASH) && f.crash_reserved);
+    assert(!efs_crash_area(&f,&base,&count) && base==N-1-EFS_CRASH_BLOCKS && f.data_end==base);
+    for(uint64_t b=base;b<base+count;b++) memset(disk[b],0xd7,EFS_BLOCK);
+    for(unsigned i=0;;i++) {
+        char path[16];
+        snprintf(path,sizeof(path),"/r%u",i);
+        static uint8_t page[EFS_BLOCK*8];
+        assert(!efs_begin(&f,"/"));
+        if(efs_create(&f,path,EFS_FILE) || efs_replace(&f,path,page,sizeof(page)) ||
+           efs_commit(&f,0,0)) { efs_discard(&f); break; }
+    }
+    for(uint64_t b=base;b<base+count;b++)
+        for(unsigned i=0;i<EFS_BLOCK;i++) assert(disk[b][i]==0xd7);
+    assert(efs_mount(&f,dev)==EFS_OK && (f.roots[f.active].incompat&EFS_FEATURE_CRASH));
+    assert(!efs_crash_area(&f,&base,&count) && base==N-1-EFS_CRASH_BLOCKS);
+
     /* With pins: the area sits below them, and pins stay where they were. */
     format(EFS_FEATURE_PINS,PINNED);
     commit_file("/kept",EFS_BLOCK*2);
@@ -107,5 +145,6 @@ int main(void) {
     put(disk[newer]+56,8,EFS_FEATURE_PINS); seal(disk[newer]);
     assert(efs_mount(&f,dev)==EFS_FORMAT);
     puts("EidolonFS crash area: reserved, enabled only when free, survives allocation, pins kept PASS");
+    puts("EidolonFS crash area: follows committed state; kept through recovery of a damaged first root PASS");
     return 0;
 }

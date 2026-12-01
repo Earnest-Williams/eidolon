@@ -99,6 +99,10 @@ typedef struct {
        by the next publication, which overwrites that bank. While set, the
        absence of something (a receipt) does not prove it never committed. */
     unsigned newer_lost;
+    /* The crash area is reserved: the mounted root has the feature, or a
+       superblock that may be newer declares it (its tree damaged). The
+       allocation boundary follows this, never an uncommitted draft. */
+    unsigned crash_reserved;
     efs_device held;
     uint8_t chain[32+EFS_BLOCK];
     efs_dirty dirty[EFS_RAM_PAGES];

@@ -2450,8 +2450,13 @@ static int setting_store(unsigned key,const char *value) {
     size_t n=settings_save(&next,SETTINGS_SYSTEM,settings_text,sizeof(settings_text));
     efs_rc rc=EFS_OK;
     const char *why=maintenance_fenced();
-    if(!why && n+settings_kept_n>sizeof(settings_text)) why="too-large";
-    else for(size_t i=0;i<settings_kept_n;i++) settings_text[n++]=settings_kept[i];
+    /* Append the kept lines only when proceeding and they fit; a refusal
+       (fenced storage) must not copy anything. */
+    if(!why) {
+        if(!n && setting_def_of(key) && value) why="too-large"; /* known keys did not fit */
+        else if(n+settings_kept_n>sizeof(settings_text)) why="too-large";
+        else for(size_t i=0;i<settings_kept_n;i++) settings_text[n++]=settings_kept[i];
+    }
     if(!why) why=system_publish(SETTINGS_PATH,settings_text,n,&rc);
     char was[SETTINGS_VALUE], now[SETTINGS_VALUE];
     unsigned from;

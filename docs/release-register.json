@@ -66,7 +66,8 @@
         "worker-cut": "worker-cut:.* PASS",
         "formatter": "formatter:.* PASS",
         "inspector": "inspector:.* PASS",
-        "crash-area": "EidolonFS crash area: reserved, enabled only when free, survives allocation, pins kept PASS"
+        "crash-area": "EidolonFS crash area: reserved, enabled only when free, survives allocation, pins kept PASS",
+        "crash-area-recovery": "EidolonFS crash area: follows committed state; kept through recovery of a damaged first root PASS"
       }
     },
     "broker": {

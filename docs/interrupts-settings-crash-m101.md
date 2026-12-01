@@ -204,6 +204,15 @@ with no other change. It is refused (`area-in-use`) while any retained
 root, pin or lease owns a block in the area. Moving data out of the way is
 not attempted.
 
+The allocation boundary follows committed state. An enable draft
+allocates below the area, but discarding it restores the committed
+boundary, so retries reserve nothing extra. Recovery keeps a reservation
+it cannot rule out. If the first root with the area is damaged and the
+older root mounts in its place, any superblock that declares the feature
+keeps the area reserved. The next publication writes the feature back,
+unless a retained tree already reaches into the area; then the area stays
+reserved in memory only.
+
 **The fault path.** Any trap in kernel mode that is not a device wake is a
 fault. Examples are an invalid opcode, a page fault, a general protection
 fault, or an unexpected vector. A double fault arrives on its own IST
