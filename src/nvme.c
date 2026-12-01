@@ -64,6 +64,7 @@ struct ctrl {
 #ifdef NVME_EXTRAS
     struct queue crash;          /* qid 2, polled, for crash dumps only */
     unsigned crash_ok, msix, irq, fault_armed;
+    volatile uint32_t *msix_entry; /* table entry 0; masked unless irq */
     uint32_t value;              /* the last completion's dword 0 */
     uint64_t irq_waits, irq_completions, polled_completions;
     unsigned crash_resets;
@@ -329,11 +330,11 @@ static unsigned msix_up(struct ctrl *c) {
     if(!bar || bar>UINT64_C(0x00007fffffffe000)) return 0;
     volatile uint32_t *entry=(volatile uint32_t *)(uintptr_t)(bar+(table&~7u));
     const uint32_t apic_id=*(volatile const uint32_t *)(uintptr_t)UINT64_C(0xfee00020)>>24;
-    entry[3]=1; /* masked while written */
+    entry[3]=1; /* masked: unmasked only while storage.interrupts is on */
     entry[0]=UINT32_C(0xfee00000)|(apic_id<<12);
     entry[1]=0;
     entry[2]=NVME_MSIX_VECTOR;
-    entry[3]=0;
+    c->msix_entry=entry;
     const uint16_t control=(uint16_t)(q35_pci_read32(a,(uint8_t)at)>>16);
     q35_pci_write16(a,(uint8_t)(at+2),(uint16_t)((control|0x8000u)&~0x4000u));
     return 1;
@@ -390,11 +391,16 @@ static int crash_reset(struct ctrl *c) {
     return transfer(c,&c->admin,9,0,0,7,1u|(1u<<16),0) &&
            (c->value&0xffffu)>=1 && (c->value>>16)>=1 && crash_queue_up(c);
 }
+/* Only the fatal path may reset the controller: elsewhere (a boot-time
+   clear, say) a reset would strand the filesystem's queues. */
+static unsigned crash_fatal;
+void nvme_crash_fatal(void) { crash_fatal=1; }
 static int crash_io(struct ctrl *c,unsigned op,uint64_t block) {
     const uint64_t lba=block*native_scale;
     const uint64_t prp=op?(uintptr_t)crash_page:0;
     const uint32_t d10=op?(uint32_t)lba:0, d11=op?(uint32_t)(lba>>32):0, d12=op?native_scale-1:0;
     if(c->crash_ok && crash_command(c,op,prp,d10,d11,d12)) return 1;
+    if(!crash_fatal) return 0;
     c->crash_ok=crash_reset(c);
     if(c->crash_ok) ++c->crash_resets;
     return c->crash_ok && crash_command(c,op,prp,d10,d11,d12);
@@ -719,6 +725,9 @@ int nvme_crash_device(const efs_device *volume,efs_device *out) {
 int nvme_irq_set(int on) {
     if(!native_ctrl) return 0;
     native_ctrl->irq=on && native_ctrl->msix && native_ctrl->state==CTRL_USABLE;
+    /* Off means the controller sends nothing: mask the entry, not just
+       stop sleeping. A message held while masked is sent on unmask. */
+    if(native_ctrl->msix_entry) native_ctrl->msix_entry[3]=native_ctrl->irq?0u:1u;
     return (int)native_ctrl->irq;
 }
 int nvme_status(nvme_stats *out) {

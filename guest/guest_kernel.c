@@ -190,7 +190,19 @@ enum { IRQ_KEYBOARD=65, IRQ_SERIAL=66, IRQ_NVME=67, IRQ_HPET=68 };
 static unsigned irq_keyboard_routed, irq_serial_routed, irq_idle, irq_ready;
 static uint64_t irq_exits[5];
 static hpet_state hpet;
-static unsigned hpet_ready;
+static unsigned hpet_ready, hpet_stalled;
+static uint64_t gk_tsc(void);
+/* The main counter moves within about 1 ms (TSC time, or a bounded spin
+   before calibration). */
+static int hpet_advances(void) {
+    const uint64_t h0=hpet_counter(&hpet), t0=gk_tsc();
+    const uint64_t budget=boot_clock.calibrated?boot_clock.hz/1000:UINT64_C(50000000);
+    while(gk_tsc()-t0<budget) {
+        if(hpet_counter(&hpet)!=h0) return 1;
+        __asm__ volatile("pause");
+    }
+    return 0;
+}
 static int64_t hpet_ppm;
 static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply);
 #endif
@@ -2008,27 +2020,36 @@ static void irq_boot(void) {
             }
         }
         irq_idle=irq_serial_routed && (c->keyboard!=CK_READY || irq_keyboard_routed);
-        /* HPET timer 0 on an input no ISA route uses. */
+        /* HPET: the counter must move, and keep moving through a 20 ms
+           cross-check of the PIT-calibrated TSC bounded by 200 ms of TSC
+           time, before timer 0 is routed; a stalled counter is reported
+           and never used (timed sleeps keep the local APIC one-shot). */
         if(r->hpet_base && outside_ram(r->hpet_base,0x400) && hpet_init(&hpet,(uintptr_t)r->hpet_base)) {
+            hpet_stalled=!hpet_advances();
+            if(!hpet_stalled && boot_clock.calibrated) {
+                const uint64_t ticks=hpet_ticks(hpet.period_fs,20000000);
+                const uint64_t h0=hpet_counter(&hpet), t0=gk_tsc();
+                while(!hpet_stalled && hpet_counter(&hpet)-h0<ticks) {
+                    if(gk_tsc()-t0>boot_clock.hz/5) hpet_stalled=1;
+                    __asm__ volatile("pause");
+                }
+                if(!hpet_stalled) {
+                    const uint64_t dt=gk_tsc()-t0, dh=hpet_counter(&hpet)-h0;
+                    const uint64_t ns=dh*hpet.period_fs/UINT64_C(1000000); /* about 2e7 */
+                    const uint64_t hz=ns?dt*UINT64_C(1000000000)/ns:0;
+                    hpet_ppm=hz && boot_clock.hz?((int64_t)hz-(int64_t)boot_clock.hz)*1000000/
+                                                 (int64_t)boot_clock.hz:0;
+                }
+            }
+            /* Timer 0 on an input no ISA route uses. */
             const uint32_t avoid=(UINT32_C(1)<<(r->isa_gsi[1]&31))|(UINT32_C(1)<<(r->isa_gsi[4]&31))|
                                  (UINT32_C(1)<<(r->isa_gsi[0]&31));
-            const unsigned route=hpet_pick_route(hpet.route_caps,avoid);
+            const unsigned route=hpet_stalled?32:hpet_pick_route(hpet.route_caps,avoid);
             const uint64_t entry=ioapic_entry(IRQ_HPET,0,self);
             if(route<32 && route>=r->ioapic_gsi_base &&
                ioapic_route(io,r->ioapic_gsi_base,route,entry)) {
                 hpet.route=route;
                 hpet_ready=1;
-            }
-            /* Cross-check the PIT-calibrated TSC over 20 ms of HPET time. */
-            if(boot_clock.calibrated) {
-                const uint64_t ticks=hpet_ticks(hpet.period_fs,20000000);
-                const uint64_t h0=hpet_counter(&hpet), t0=gk_tsc();
-                while(hpet_counter(&hpet)-h0<ticks) __asm__ volatile("pause");
-                const uint64_t dt=gk_tsc()-t0, dh=hpet_counter(&hpet)-h0;
-                const uint64_t ns=dh*hpet.period_fs/UINT64_C(1000000); /* about 2e7 */
-                const uint64_t hz=ns?dt*UINT64_C(1000000000)/ns:0;
-                hpet_ppm=hz && boot_clock.hz?((int64_t)hz-(int64_t)boot_clock.hz)*1000000/
-                                             (int64_t)boot_clock.hz:0;
             }
         }
         irq_ready=1;
@@ -2055,7 +2076,7 @@ static void irq_boot(void) {
         serial_write(" timers="); serial_dec(hpet.timers,1);
         serial_write(hpet.wide?" counter=64":" counter=32");
         if(hpet_ready) { serial_write(" timer0=gsi"); serial_dec(hpet.route,1); }
-        else serial_write(" timer0=unrouted");
+        else serial_write(hpet_stalled?" timer0=unused counter=stalled":" timer0=unrouted");
         serial_write(" tsc_ppm="); serial_signed(hpet_ppm);
         serial_write("\n");
     }
@@ -2174,6 +2195,7 @@ _Noreturn void gu_crash(const struct frame *t) {
     crash_str("end\n");
     const char *why=crash_holding?"holding-previous-dump":!crash_ready?"no-crash-area":!crash_dev.write || !crash_dev.flush?"read-only":0;
     if(!why) {
+        nvme_crash_fatal();
         clear(crash_head,sizeof(crash_head));
         bytes(crash_head,"EIDCRSH1",8);
         crash_le(crash_head+8,klog_boot,8); crash_le(crash_head+16,crash_used,8);
@@ -2219,7 +2241,7 @@ static void crash_boot(void) {
        imported or provably corrupt dump is ever erased. */
     crash_facts facts={0};
     uint64_t boot=0,size=0;
-    facts.header_read=crash_dev.read(crash_dev.ctx,base,crash_head);
+    facts.header_read=fs.dev.read(fs.dev.ctx,base,crash_head);
     if(facts.header_read) {
         facts.header_blank=!crash_get(crash_head,8) && !crash_get(crash_head+16,8);
         boot=crash_get(crash_head+8,8); size=crash_get(crash_head+16,8);
@@ -2230,7 +2252,7 @@ static void crash_boot(void) {
     if(facts.header_read && !facts.header_blank && facts.header_valid) {
         facts.payload_read=1;
         for(uint64_t b=0;facts.payload_read && b*EFS_BLOCK<size;b++)
-            facts.payload_read=crash_dev.read(crash_dev.ctx,base+1+b,crash_text+b*EFS_BLOCK);
+            facts.payload_read=fs.dev.read(fs.dev.ctx,base+1+b,crash_text+b*EFS_BLOCK);
         facts.payload_valid=facts.payload_read &&
                             crash_get(crash_head+32,4)==efs_crc(crash_text,(size_t)size);
     }
@@ -2256,10 +2278,12 @@ static void crash_boot(void) {
     const enum crash_state state=crash_assess(&facts);
     const char *cleared="";
     if(crash_clear(state)) {
-        if(!crash_ready) cleared=" clear=read-only";
+        /* Through the filesystem's own device: the crash device may reset
+           the controller, which only the fatal path may do. */
+        if(!fs.dev.write || !fs.dev.flush) cleared=" clear=read-only";
         else {
             clear(crash_head,sizeof(crash_head));
-            cleared=crash_dev.write(crash_dev.ctx,base,crash_head) && crash_dev.flush(crash_dev.ctx)?
+            cleared=fs.dev.write(fs.dev.ctx,base,crash_head) && fs.dev.flush(fs.dev.ctx)?
                     "":" clear=failed";
         }
     }
@@ -2342,6 +2366,7 @@ static void storage_command(void) {
     serial_write(" polled_completions="); serial_dec(n.polled_completions,1);
     serial_write(" irq_waits="); serial_dec(n.irq_waits,1);
     serial_write(" nvme_wakes="); serial_dec(gu_irq_counts[3],1);
+    serial_write(" nvme_interrupts="); serial_dec(gu_irq_counts[3]+irq_exits[3],1);
     serial_write(n.crash_queue?" crash_queue=2\n":" crash_queue=none\n");
 }
 static void interrupts_command(void) {

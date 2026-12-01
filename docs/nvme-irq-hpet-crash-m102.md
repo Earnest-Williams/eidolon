@@ -38,7 +38,10 @@ and the program resumed. One that arrives in the kernel only wakes the
 `HLT`.
 
 **Setting.** `storage.interrupts` (on by default) switches between
-interrupt and polled waiting. Polling is also used when the function has no
+interrupt and polled waiting. Off means the controller sends nothing: the
+MSI-X entry stays masked from start-up until interrupts are turned on, and
+is masked again when they are turned off. Merely not sleeping is not
+enough. Polling is also used when the function has no
 MSI-X, and during boot, before the IDT and the routes exist. `storage`
 reports:
 
@@ -51,7 +54,8 @@ reports:
 **Parity.** The Q35 test runs the same six writes and commits twice on
 fresh volumes, once with interrupts and once polled, on both sector sizes.
 The interrupt run sleeps 58 times, and each sleep is woken by MSI-X. The
-polled run never waits. Both end at the same generation, and the host reads
+polled run never waits and receives no NVMe interrupt at all; before the
+mask, it received 11. Both end at the same generation, and the host reads
 byte-identical files from both.
 
 ## HPET (F1)
@@ -60,7 +64,11 @@ Console seeds record the HPET table's timer block address (system memory
 space, 1 KiB aligned, else nothing). The kernel then:
 
 1. validates the capabilities: a tick of 1 to 100 ns, at least one timer,
-   and a nonzero revision;
+   and a nonzero revision. It also checks that the counter moves within
+   about 1 ms, and keeps moving through the 20 ms TSC cross-check, bounded
+   by 200 ms of TSC time. A stalled counter is reported
+   (`timer0=unused counter=stalled`) and never routed, so boot cannot hang
+   on it;
 2. starts the main counter, with legacy routing off;
 3. routes timer 0 through the I/O APIC on vector 68. It uses the highest
    input the timer allows at 16 or above that no ISA route uses (GSI 23 on
@@ -104,6 +112,11 @@ example because the controller is not ready, the crash path:
 
 The filesystem's queues are abandoned, and the machine resets after the
 dump anyway. The save line reports `controller_resets=N`.
+
+Only the fatal path may reset the controller. `gu_crash` enables it
+(`nvme_crash_fatal`) just before writing. Everywhere else, a failed crash
+command just fails. The boot-time import and clear use the filesystem's
+own device, so clearing an imported dump can never strand ordinary I/O.
 
 **Tests.** `crash test nvme` faults inside the driver after ringing a
 filesystem flush's doorbell. `crash test nvme-reset` also disables the

@@ -724,7 +724,13 @@ def storage_run(
             line_starting(s.command("storage", TOP), "storage ")
         )
         # The workload's own counts: the setting's own publication is not.
-        for key in ("irq_waits", "irq_completions", "polled_completions", "nvme_wakes"):
+        for key in (
+            "irq_waits",
+            "irq_completions",
+            "polled_completions",
+            "nvme_wakes",
+            "nvme_interrupts",
+        ):
             stats[key] = str(int(stats[key]) - int(before[key]))
     generation, files = current(disk)
     contents: dict[str, bytes] = {}
@@ -745,6 +751,9 @@ def storage_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
         int(on["irq_waits"]) > 0 and int(on["nvme_wakes"]) > 0, f"no interrupts: {on}"
     )
     require(off["completions"] == "polled" and off["irq_waits"] == "0", f"off {off}")
+    # Off means the controller sends nothing, not just that nobody sleeps.
+    require(off["nvme_interrupts"] == "0", f"MSI-X still signalled when off: {off}")
+    require(int(on["nvme_interrupts"]) > 0, f"no MSI-X signals when on: {on}")
     require(gen_on == gen_off and len(files_on) == 6, f"generations {gen_on} {gen_off}")
     require(files_on == files_off, "interrupt and polled runs wrote different bytes")
     return (

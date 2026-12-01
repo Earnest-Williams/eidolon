@@ -26,6 +26,10 @@ int nvme_status(nvme_stats *);
    which nothing else uses, resetting the controller onto private queues if
    it is not ready. */
 int nvme_crash_device(const efs_device *volume,efs_device *out);
+/* Allow the crash device's controller reset: call once the kernel is
+   past saving (the fatal path). Before it, a failed crash command just
+   fails. */
+void nvme_crash_fatal(void);
 /* Test only: fault in the next filesystem command with it in flight;
    mode 2 also disables the controller first. */
 void nvme_fault_arm(unsigned mode);
