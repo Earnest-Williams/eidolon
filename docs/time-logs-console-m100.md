@@ -35,7 +35,10 @@ EIDOLON_NATIVE_FS_RECEIPT id=0000000000000009 generation=0002 state=committed ti
 EIDOLON_NATIVE_FS_ABSENT id=0000000000000007 generation=0000 state=failed
 ```
 
-`state` is the operation's lifecycle state. `time` is shown only for a
+`state` is the operation's lifecycle state. An absent receipt reads
+`failed` (safe to retry) only when the mounted view cannot have rolled
+back; after mount fell back past a damaged, possibly newer bank, it reads
+`unknown` until a new publication overwrites that bank. `time` is shown only for a
 receipt that exists, and says `unknown` for records from a version 1
 ledger or a boot without a valid wall clock. As with EidolonFS timestamps,
 a receipt's time is a record. The generation still decides order.

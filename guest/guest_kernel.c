@@ -1671,7 +1671,8 @@ static void native_fs_status(const char *s,uint64_t id,uint64_t generation) {
 static void native_receipt_status(const char *s,uint64_t id,uint64_t generation,unsigned rc,uint64_t time) {
     serial_write(s); serial_write(" id="); serial_hex(id);
     serial_write(" generation="); serial_hex_width(generation,4);
-    serial_write(" state="); serial_write(lc_operation_name(nf_receipt_state(rc)));
+    serial_write(" state=");
+    serial_write(lc_operation_name(nf_receipt_state(rc,efs_view_may_be_rolled_back(&fs))));
     if(rc==NF_RECEIPT_OK) {
         serial_write(" time=");
         if(time) serial_utc((int64_t)(time/UINT64_C(1000000000)));

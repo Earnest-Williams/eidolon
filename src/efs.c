@@ -489,8 +489,17 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     unsigned alternate=1-f->active;
     const efs_super *other=&supers[alternate];
     int namespace_recovery=0;
-    if((a || b) && (!other->gen || other->gen>=active->gen ||
-                    !same(active->id,f->roots[alternate].id,16))) {
+    const int suspect=(a || b) && (!other->gen || other->gen>=active->gen ||
+                                   !same(active->id,f->roots[alternate].id,16));
+    /* A newer publication may have been lost only if the other superblock
+       was ever written: a blank one (a fresh volume's unused slot, or a
+       commit cut before its publication point) published nothing. */
+    f->newer_lost=0;
+    if(suspect) {
+        if(!d.read(d.ctx,super_block(f,alternate),f->buf)) return EFS_IO;
+        for(unsigned i=0;i<EFS_BLOCK && !f->newer_lost;i++) f->newer_lost=f->buf[i]!=0;
+    }
+    if(suspect) {
         namespace_recovery=active->namespace_mode || other->namespace_hint;
         if(!namespace_recovery && !other->gen) {
             if(!d.read(d.ctx,root_block(alternate),f->buf)) return EFS_IO;
@@ -668,6 +677,7 @@ efs_rc efs_times_enable(efs *f) {
     return EFS_OK;
 }
 int efs_namespace_quarantined(const efs *f) { return f->ready && f->quarantine; }
+int efs_view_may_be_rolled_back(const efs *f) { return f->ready && f->newer_lost; }
 /* Republish the surviving root as the next generation. The commit writes
    the other bank and superblock, replacing the damaged copies, so the next
    mount sees two valid adjacent generations and is writable again.
@@ -705,7 +715,7 @@ efs_rc efs_namespace_accept_surviving(efs *f,efs_prepublished hook,void *arg) {
         f->dev.write=0; f->dev.flush=0;
         return rc;
     }
-    f->quarantine=0;
+    f->quarantine=0; f->newer_lost=0;
     return EFS_OK;
 }
 static efs_rc namespace_edit(const efs *f,const char *from,const char *to) {
@@ -1498,7 +1508,7 @@ efs_rc efs_commit(efs *f,efs_prepublished hook,void *arg) {
     if(!f->dev.write(f->dev.ctx,super_block(f,slot),b) || !f->dev.flush(f->dev.ctx))
         return unknown(f,EFS_IO,EFS_DIAG_PUBLICATION);
     move(&f->roots[slot],&f->pending,sizeof(f->pending));
-    f->active=slot; efs_discard(f);
+    f->active=slot; f->newer_lost=0; efs_discard(f);
     return EFS_OK;
 }
 

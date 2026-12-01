@@ -93,6 +93,11 @@ typedef struct {
        publication. held is the device as mounted, before write and flush
        were withdrawn; efs_namespace_accept_surviving restores them. */
     unsigned quarantine;
+    /* Set by mount when a bank or superblock failed to load and might have
+       held a newer publication than the one mounted, on any volume; cleared
+       by the next publication, which overwrites that bank. While set, the
+       absence of something (a receipt) does not prove it never committed. */
+    unsigned newer_lost;
     efs_device held;
     uint8_t chain[32+EFS_BLOCK];
     efs_dirty dirty[EFS_RAM_PAGES];
@@ -154,6 +159,9 @@ efs_rc efs_namespace_enable(efs *);
    and requires a mounted, writable device with no open draft or stream.
    The hook behaves as in efs_commit. On failure the quarantine remains. */
 int efs_namespace_quarantined(const efs *);
+/* The mounted view may be older than the newest publication (see
+   newer_lost): absence in it is not evidence. */
+int efs_view_may_be_rolled_back(const efs *);
 efs_rc efs_namespace_accept_surviving(efs *,efs_prepublished,void *);
 efs_rc efs_identity(const efs *,unsigned,uint64_t,const char *,efs_oid *);
 /* Trusted resident target for file capabilities, never a bearer handle.

@@ -75,7 +75,7 @@ with the receipt mapping in `guest/native_fs_receipt.h`.
 | Service handles and broker epochs (M90) | Capability | Rebinding the service (a broker replacement) or disconnecting a session makes every handle `ES_STALE`; the codes match EidolonFS's. |
 | Mount state | Service | Ready is available; not ready (a failed commit or no mount) is unavailable; recovery quarantine is restarting. |
 | `efs_commit` | Operation | `EFS_OK` is committed. A failure that leaves `must_remount` is unknown. Any other failure is failed. |
-| Native receipts (M91, M93) | Operation | Present is committed. Absent, or present with a different request digest, is failed (not this operation). Retired or unreadable is unknown. |
+| Native receipts (M91, M93) | Operation | Present is committed. Absent, or present with a different request digest, is failed (not this operation), but only in a view that cannot have rolled back. If mount fell back past a damaged bank that might have held a newer publication (`efs_view_may_be_rolled_back`), absence proves nothing and the state is unknown, until a new publication overwrites that bank. Retired or unreadable is unknown. |
 
 ## Rules
 
@@ -106,7 +106,10 @@ These are carried over from the plan:
   - a receipted commit cut at every write and flush, under both a lost and
     a durable-but-failed flush. Every cut reports unknown, and after a
     restart the receipt alone decides committed or failed, always in
-    agreement with the published generation.
+    agreement with the published generation;
+  - a receipted commit whose newest tree is then damaged: mount falls
+    back, and the missing receipt reads unknown, not failed, until a new
+    publication overwrites the damaged bank.
 
 ## Not done
 
