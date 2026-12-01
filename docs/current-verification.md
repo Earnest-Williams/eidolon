@@ -75,6 +75,31 @@ bytes, and generation counts. Its companion journal test checks the
 append-only API, not the ordinary draft path. Broader hardware port and host
 experiments are documented with their own commands.
 
+## No compatibility commitments yet
+
+Eidolon has no released or milestone builds that anything depends on. The
+M-numbers are development checkpoints. Until Earnest explicitly declares a
+stable point, **no version constrains a later version**. That applies to:
+
+- EidolonFS on-disk layouts and feature bits;
+- receipt, log, settings and crash-area formats;
+- broker and IPC wire and status codes;
+- console commands and their replies;
+- Luau libraries and C interfaces.
+
+A later version may change or remove any of them without compatibility
+code, migration, version negotiation or feature gating.
+
+Where code today reads an older format, or a feature bit makes older
+builds refuse a volume, that is current behaviour and a convenience for
+development volumes. It is not a promise, and it can be dropped. Docs that
+say "older builds refuse …" or "version 1 is still read" describe
+behaviour, not commitments.
+
+"Release gate", "release register" and "release ZIP" name the verification
+process for an exact source archive. They do not mean a release has been
+published.
+
 ## Verify a release rather than an old build directory
 
 ```sh

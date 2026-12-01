@@ -6,6 +6,20 @@ selects supported bindings from discovered hardware, runs a native Luau shell
 in ring 3, and persists explicitly approved changes on EidolonFS over NVMe.
 This is not yet a general-purpose OS or a real-hardware compatibility claim.
 
+**No version is stable yet.** Milestones are development checkpoints, not
+released builds. There are no milestone builds anyone depends on. Until
+Earnest explicitly declares a stable point, nothing in any version
+constrains a later version. That includes:
+
+- on-disk formats;
+- receipt and log ledgers;
+- wire and status codes;
+- console commands, and Luau and C APIs.
+
+A later version may change or drop any of them without compatibility code,
+migration or a feature bit. See
+[no compatibility commitments yet](docs/current-verification.md#no-compatibility-commitments-yet).
+
 ## Read this first
 
 - [Architecture and failure boundaries](docs/current-architecture.md)

@@ -9,3 +9,14 @@ Use `sdc -v VERSION` to select a Python version; the default is 3.11.
 Avoid `sdc -f` unless intentionally recreating the environment.
 
 See [SETUP.md](SETUP.md) for build prerequisites, commands and archive provenance.
+
+# Compatibility
+
+No version is stable until Earnest explicitly says so. There are no
+milestone builds to stay compatible with. When changing a format, protocol,
+command or API:
+
+- don't add compatibility code, migration, version negotiation or feature
+  gating for earlier versions unless he asks for it;
+- don't treat an earlier milestone's behaviour as a constraint;
+- see [no compatibility commitments yet](docs/current-verification.md#no-compatibility-commitments-yet).
