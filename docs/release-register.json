@@ -301,7 +301,22 @@
         "q35-entropy": "Q35 entropy:.* PASS",
         "q35-timestamps": "Q35 timestamps:.* PASS",
         "random-ids-512": "Q35 random-ID volume 512:.* PASS",
-        "random-ids-4096": "Q35 random-ID volume 4096:.* PASS"
+        "random-ids-4096": "Q35 random-ID volume 4096:.* PASS",
+        "q35-receipts": "Q35 receipts:.* PASS",
+        "host-lifecycle-bindings": "Lifecycle bindings:.* PASS",
+        "host-lifecycle-capabilities": "Lifecycle capabilities:.* PASS",
+        "host-lifecycle-service": "Lifecycle service:.* PASS",
+        "host-lifecycle-operations": "Lifecycle operations:.* PASS",
+        "host-log": "Log ring: capture, nesting, truncation, wrap gaps, line format, bounded persistence PASS",
+        "host-console": "check_fb_console: terminal model PASS",
+        "host-keyboard": "check_keyboard: set 1 decoding, US and UK layouts PASS"
+      }
+    },
+    "local-console": {
+      "target": "check-guest-local-console",
+      "expect": {
+        "q35-log": "Q35 log:.* read back by the host PASS",
+        "q35-console": "Q35 console:.* screen matches serial PASS"
       }
     }
   },
@@ -589,6 +604,22 @@
     "efs-timestamps": {
       "claim": "A volume can opt into EidolonFS timestamps: each publication records one clock reading as its time and as the created or modified time of the objects it adds or changes; unknown times stay 0, older builds refuse the volume, and the trial kernels stamp their own publications.",
       "checks": ["efs", "native-time", "boot-history"]
+    },
+    "receipt-times": {
+      "claim": "Native commit receipts record when they were staged (UTC, or unknown), and version 1 ledgers are still read and upgraded.",
+      "checks": ["native-time"]
+    },
+    "lifecycle-states": {
+      "claim": "Bindings, capabilities, services and operations share one set of lifecycle states; conformance tests map the existing broker epochs, leases and receipts onto them, including every cut point of a receipted commit.",
+      "checks": ["native-time"]
+    },
+    "kernel-log": {
+      "claim": "The native kernel keeps an in-memory log of timed, sequenced status lines with a boot identifier, and saves it on request (or before reboot) to a bounded /system/log that the host reader agrees with.",
+      "checks": ["native-time", "local-console"]
+    },
+    "local-console": {
+      "claim": "With a firmware framebuffer and an advertised 8042, the native kernel is usable without the serial line: a text console mirrors the serial output and a PS/2 keyboard (US or UK layout) drives the same line editor.",
+      "checks": ["native-time", "local-console"]
     }
   }
 }

@@ -1,0 +1,65 @@
+/* Host checks for the PS/2 set 1 keyboard decoder. */
+#include "../src/keyboard.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static kbd k;
+static char got[256];
+static unsigned used;
+
+static void keys(const uint8_t *codes,unsigned n) {
+    used=0;
+    for(unsigned i=0;i<n;i++) {
+        uint8_t out[KBD_OUT];
+        unsigned m=kbd_feed(&k,codes[i],out);
+        if(m>KBD_OUT || used+m>=sizeof(got)) { fputs("overflow\n",stderr); exit(1); }
+        memcpy(got+used,out,m); used+=m;
+    }
+    got[used]=0;
+}
+#define KEYS(...) do { static const uint8_t c_[]={__VA_ARGS__}; keys(c_,sizeof(c_)); } while(0)
+static void expect(const char *want,const char *what) {
+    if(used!=strlen(want) || memcmp(got,want,used)) {
+        fprintf(stderr,"check_keyboard: %s: got",what);
+        for(unsigned i=0;i<used;i++) fprintf(stderr," %02x",(uint8_t)got[i]);
+        fputc('\n',stderr);
+        exit(1);
+    }
+}
+
+int main(void) {
+    kbd_init(&k,KBD_US);
+    KEYS(0x23,0xa3,0x17,0x97,0x39,0xb9,0x1c,0x9c); expect("hi \r","plain");
+    KEYS(0x2a,0x23,0xa3,0xaa,0x17,0x97); expect("Hi","left shift");
+    KEYS(0x36,0x03,0x83,0xb6,0x03,0x83); expect("@2","right shift digit");
+    KEYS(0x3a,0xba,0x1e,0x9e,0x2a,0x1e,0x9e,0x02,0x82,0xaa,0x3a,0xba); expect("Aa!","caps lock");
+    if(k.caps) { fputs("caps stuck\n",stderr); return 1; }
+    KEYS(0x1d,0x2e,0xae,0x9d,0x2e); expect("\003c","ctrl-c");
+    KEYS(0xe0,0x1d,0x16,0x96,0xe0,0x9d); expect("\025","right ctrl-u");
+    KEYS(0x38,0x30,0xb0,0xb8); expect("\033b","alt-b");
+    KEYS(0x0e,0x8e,0x0f,0x01); expect("\177\t\033","bs tab esc");
+    KEYS(0xe0,0x48,0xe0,0xc8,0xe0,0x50,0xe0,0x4d,0xe0,0x4b,0xe0,0x53,0xe0,0x49);
+    expect("\033[A\033[B\033[C\033[D\033[3~\033[5~","navigation");
+    KEYS(0xe0,0x2a,0xe0,0x47,0xe0,0xc7,0xe0,0xaa); expect("\033[H","fake shift");
+    KEYS(0xe0,0x1c,0xe0,0x35,0x4f,0x37,0x4e); expect("\r/1*+","keypad");
+    KEYS(0xe1,0x1d,0x45,0xe1,0x9d,0xc5,0x1e); expect("a","pause skipped");
+    KEYS(0x3b,0x57,0x45,0x46,0x56); expect("\\","function keys silent, ISO key");
+    KEYS(0x2a,0x28,0x29,0x2b,0xaa); expect("\"~|","us punctuation");
+    KEYS(0xe0,0x38,0x05,0xe0,0xb8); expect("\0334","us right alt is alt");
+
+    kbd_init(&k,KBD_UK);
+    KEYS(0x2a,0x04,0x03,0x28,0x2b,0x56,0x29,0xaa); expect("\xc2\xa3\"@~|\xc2\xac","uk shifted");
+    KEYS(0x28,0x2b,0x56,0x29,0x03); expect("'#\\`2","uk plain");
+    KEYS(0xe0,0x38,0x05,0x29,0x1e,0xe0,0xb8,0x1e); expect("\xe2\x82\xac\xc2\xa6" "a","uk altgr");
+    if(strcmp(kbd_layout_name(KBD_UK),"uk") || strcmp(kbd_layout_name(7),"us")) return 1;
+
+    /* Every byte sequence is safe and bounded. */
+    kbd_init(&k,KBD_UK);
+    for(unsigned i=0;i<200000;i++) {
+        uint8_t out[KBD_OUT];
+        if(kbd_feed(&k,(uint8_t)(i*2654435761u>>11),out)>KBD_OUT) return 1;
+    }
+    puts("check_keyboard: set 1 decoding, US and UK layouts PASS");
+    return 0;
+}

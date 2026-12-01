@@ -281,7 +281,12 @@ queries and snapshots do not each invent their own.
 epochs make handles valid only within one broker incarnation (M90); reader
 leases can go stale (`EFS_STALE`); receipts resolve uncertain commits (M91,
 M93); recovery fences before answering; and the recovery quarantine
-handles a damaged superblock or bank. There is no common vocabulary.
+handles a damaged superblock or bank. Milestone 1 is delivered: the
+[lifecycle states note](lifecycle-states.md) fixes the vocabulary and maps
+these mechanisms onto it, host conformance tests drive the mappings
+(including every cut point of a receipted commit), and commit receipts
+report their operation state on the console (M100). Lineage and
+restart-in-every-state tests remain.
 
 Six kinds of continuity should share it:
 
@@ -343,7 +348,7 @@ wave 0.
 | Wave | Items | Why this order |
 | --- | --- | --- |
 | 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations ([single-file grants](native-file-capabilities.md) landed); writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
-| 1 | F1 interrupts; F3 lifecycle vocabulary; **timestamps in receipts and logs** (clocks in M98, on-disk timestamps in M99); **logging** (in-memory and persisted); **keyboard** (PS/2); **graphics** phase 1 (framebuffer text console). | Small, independent, and they make every later system debuggable and usable without a serial line. |
+| 1 | F1 interrupts; ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
 | 2 | **Settings that inherit**; **agent interface** v1 (local); **crash dumps**; F2 execution model (loading from storage, spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
 | 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
 | 4 | **Self-hosting**; graphics service; real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff; per-sandbox images and branching. | The long programmes, built on everything above. |
@@ -735,8 +740,13 @@ too coarse to stop a misbehaving agent.
 
 **Goal:** Type into Eidolon without a serial line.
 
-**Where it stands:** The native Luau images take input from serial only
-(COM1). The separate M26 removable probe image ([note](native-shell-m26.md))
+**Where it stands:** Milestones 1 and 2 are delivered by
+[M100](time-logs-console-m100.md) on Q35: the native images poll a PS/2
+keyboard (full Set 1, Shift, Ctrl, Alt, extended keys) alongside the serial
+line and feed the same line editor, with US and UK layouts chosen by the
+`keyboard layout` command until settings exist. Input is still polled, and
+Luau gets no key events. Before M100 the native Luau images took input from
+serial only (COM1). The separate M26 removable probe image ([note](native-shell-m26.md))
 already has a minimal polled PS/2 driver. It checks the ACPI FADT for an
 8042 controller, accepts only a controller firmware left enabled in
 translated Set 1 mode, never reconfigures it, and reads an unshifted
@@ -764,10 +774,11 @@ editor (PR #2) handles UTF-8, highlighting and editing for serial input.
 
 **Milestones:**
 
-1. **PS/2 in the native image (S):** typed lines reach the line editor on
-   Q35, matching serial behaviour, including symbols and shifted keys.
-2. **Layouts (S):** US and UK layouts selected by setting, with `£` typed
-   correctly.
+1. **PS/2 in the native image (S), delivered in M100:** typed lines reach
+   the line editor on Q35, matching serial behaviour, including symbols and
+   shifted keys.
+2. **Layouts (S), delivered in M100:** US and UK layouts, with `£` typed
+   correctly; selected by a console command until settings exist.
 3. **Key events for Luau (S):** a test program receives key events.
 4. **USB HID on x64 (M):** xHCI and a boot-protocol keyboard on Q35, then
    on your machine.
@@ -793,8 +804,10 @@ Luau has `os.time`, `os.date` and `os.clock`. Package health checks get no
 clock. Milestone 2 is delivered by [M99](eidolonfs-timestamps-m99.md):
 EidolonFS records per-object created and modified times and per-generation
 publication times behind feature bit `0x10`, including in the trial
-kernels. The wall clock cannot be corrected yet, and UEFI time, the HPET
-and CPUID frequency leaves are unused.
+kernels. Milestone 3 is delivered by [M100](time-logs-console-m100.md):
+commit receipts record their staging time, and kernel log entries carry
+monotonic and wall time. The wall clock cannot be corrected yet, and UEFI
+time, the HPET and CPUID frequency leaves are unused.
 
 **Approach:**
 
@@ -820,7 +833,7 @@ and CPUID frequency leaves are unused.
 2. **Timestamps on disk (M), delivered in M99:** per-object and
    per-generation times behind a feature bit; older readers refuse such
    volumes; the inspector decodes them.
-3. **Timestamps in receipts and logs (S).**
+3. **Timestamps in receipts and logs (S), delivered in M100.**
 
 **Depends on:** F1 for the HPET table; settings for time zone.
 
@@ -926,12 +939,13 @@ the first real use is (agents, packages or backup).
 
 **Goal:** A usable display, beyond the static test pattern.
 
-**Where it stands:** The opt-in display probe finds the UEFI GOP
-framebuffer, maps it with write-combining or uncached memory types and
-draws a static board. The M26 probe image draws text on the framebuffer
-with a built-in 5×7 bitmap font covering only the capital letters and `>`.
-The native Luau images have no on-screen console, and there is no graphics
-service and no GPU driver.
+**Where it stands:** Milestone 1 is delivered by
+[M100](time-logs-console-m100.md) in Q35: the native images draw the serial
+console on the GOP framebuffer in an 8×13 public-domain font covering ASCII
+and Latin-1, with a placeholder box for anything else, and a screenshot test
+reads the screen back cell by cell. The mapping code is shared with the
+opt-in display probe, which still draws its static board. There is no
+graphics service and no GPU driver.
 
 **Approach:**
 
@@ -951,8 +965,8 @@ service and no GPU driver.
 
 **Milestones:**
 
-1. **Text console (M):** the console and line editor on screen in Q35,
-   with a screenshot test.
+1. **Text console (M), delivered in M100:** the console and line editor on
+   screen in Q35, with a screenshot test.
 2. **virtio-gpu (M):** a resolution change and partial updates.
 3. **Graphics service (L):** two clients drawing at once, isolated from
    each other.
@@ -1066,10 +1080,14 @@ often as backup.
 
 **Goal:** Know what happened, including after a crash.
 
-**Where it stands:** Output goes to COM1. Receipts are durable records of
-storage outcomes, and the watchdog recovers hangs, but there is no
-structured log, nothing persisted for diagnosis, and no record of why the
-kernel stopped.
+**Where it stands:** [M100](time-logs-console-m100.md) delivers a first
+version of milestones 1 and 2. The native kernel keeps a 256-entry ring of
+status lines, each with subsystem, level, sequence number, monotonic and wall
+time, captured from the serial stream (so serial is still the primary
+output). `log save`, or autosave before reboot, appends to a bounded 64 KiB
+`/system/log`. The console commands `log` and `log saved` and the host
+inspector's export cover part of milestone 4. There is still no record of
+why the kernel stopped.
 
 **Approach:**
 
@@ -1087,9 +1105,10 @@ kernel stopped.
 
 **Milestones:**
 
-1. **Log ring (S):** structured entries replace ad-hoc serial output, which
-   becomes one consumer of the ring.
-2. **Persisted logs (M):** entries survive reboot with bounded retention.
+1. **Log ring (S), first version in M100:** status lines are entries in a
+   ring. Making the ring the source and serial one consumer of it remains.
+2. **Persisted logs (M), delivered in M100 on request and before reboot:**
+   entries survive reboot with bounded retention.
 3. **Crash dump (M):** a deliberate kernel fault produces a dump that the
    next boot imports, on both NVMe sector sizes.
 4. **Inspection (S):** a host tool and a Luau command read logs and dumps.

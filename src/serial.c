@@ -14,7 +14,12 @@ void serial_init(void) {
     x86_out8(COM1 + 4, 0x03);
 }
 
+void (*serial_mirror)(uint8_t);
+
 static int put(uint8_t c) {
+    /* Other consumers (the log ring, a screen) see every byte, even when
+       no serial line is connected. */
+    if (serial_mirror) serial_mirror(c);
     for (unsigned poll = 0; poll < 1000000; ++poll) {
         if (x86_in8(COM1 + LINE_STATUS) & 0x20) {
             x86_out8(COM1, c);

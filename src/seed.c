@@ -4,8 +4,8 @@
 #ifdef EIDOLON_SEED_ACPI
 #include "probe_acpi.h"
 #endif
-#ifdef EIDOLON_DISPLAY_PROBE
-#include "display_probe.h"
+#if defined(EIDOLON_DISPLAY_PROBE) || defined(EIDOLON_SEED_DISPLAY)
+#include "display.h"
 #endif
 #ifdef EIDOLON_TRIAL_SLOT
 #include "trial_wire.h"
@@ -22,7 +22,7 @@ enum { MAX_ATTEMPTS = 4 };
  * ExitBootServices can retry without using any other firmware service. */
 _Alignas(16) static unsigned char map[128 * 1024];
 /* The initialized pointer also gives the PE linker a base relocation. */
-static eidolon_handoff handoff = { .memory_map = map, .rtc_century = -1 };
+static eidolon_handoff handoff = { .memory_map = map, .rtc_century = -1, .ps2_8042 = -1 };
 
 static _Noreturn void fail(efi_status status) {
     serial_init();
@@ -58,13 +58,15 @@ efi_status efi_main(efi_handle image, efi_system_table *st) {
     handoff.trial = &trial;
 #endif
 
-#ifdef EIDOLON_DISPLAY_PROBE
+#if defined(EIDOLON_DISPLAY_PROBE) || defined(EIDOLON_SEED_DISPLAY)
+    /* Images that link the framebuffer console record the GOP mode. */
     eidolon_capture_display(&handoff.display, st);
 #endif
 #ifdef EIDOLON_SEED_ACPI
     /* Only images that run the kernel clock link the ACPI walk; others,
        such as the size-bounded bootfs kernels, report no FADT. */
     handoff.rtc_century = acpi_rtc_century(st);
+    handoff.ps2_8042 = probe_8042_advertised(st);
 #endif
     for (uint32_t attempt = 1; attempt <= MAX_ATTEMPTS; ++attempt) {
         size_t key;

@@ -1,5 +1,9 @@
 # Native console and display checkpoint
 
+> **Update (M100):** the same console now also runs on the GOP framebuffer,
+> and a PS/2 keyboard feeds the same line editor. See
+> [M100](time-logs-console-m100.md). The editing rules below apply to both.
+
 ## What is implemented
 
 The x64 controller (`eidolon>`) and native ring-3 Luau (`luau>`) echo

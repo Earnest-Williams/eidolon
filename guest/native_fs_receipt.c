@@ -1,11 +1,17 @@
 #include "native_fs_receipt.h"
 #include "../src/hash.h"
 
-enum { HEADER=8, RECORD=48, CAPACITY=64 };
+/* Version 2 records add the wall time the receipt was staged, as UTC
+   nanoseconds (0 unknown): id, generation, digest, time. Version 1 ledgers
+   (48-byte records, no time) are still read; the next staged receipt
+   rewrites the whole ledger as version 2 with unknown times for them. */
+enum { HEADER=8, RECORD_V1=48, RECORD=56, CAPACITY=64 };
 #define RECEIPTS "/system/native-fs-receipts"
-static const uint8_t tag[HEADER]={'E','I','D','N','F','S','1',0};
-/* Resident-only, one sequential controller. Not exposed as a worker path. */
-static uint8_t table[HEADER+CAPACITY*RECORD];
+static const uint8_t tag_v1[HEADER]={'E','I','D','N','F','S','1',0};
+static const uint8_t tag[HEADER]={'E','I','D','N','F','S','2',0};
+/* Resident-only, one sequential controller. Not exposed as a worker path.
+   Held in version 2 form; raw holds the file as read. */
+static uint8_t table[HEADER+CAPACITY*RECORD], raw[HEADER+CAPACITY*RECORD];
 static size_t used;
 
 static void copy(void *dst,const void *src,size_t n) {
@@ -58,17 +64,29 @@ int nf_target_writable(const efs *fs,const efs_target *target) {
     int rc=efs_target_file(fs,RECEIPTS,&ledger);
     return rc==EFS_MISSING || (rc==EFS_OK && !equal(ledger.object.bytes,target->object.bytes,16));
 }
-unsigned nf_receipt(efs *fs,uint64_t id,const uint8_t *digest,uint64_t *generation,uint64_t *highest) {
+unsigned nf_receipt(efs *fs,uint64_t id,const uint8_t *digest,uint64_t *generation,uint64_t *highest,
+                    uint64_t *time) {
     *highest=*generation=0; used=0;
+    if(time) *time=0;
     const uint64_t current=efs_generation(fs);
     if(!current) return NF_RECEIPT_STORAGE;
     efs_info info;
     int rc=efs_stat(fs,0,0,RECEIPTS,&info);
     if(rc==EFS_MISSING) { copy(table,tag,HEADER); used=HEADER; return NF_RECEIPT_ABSENT; }
-    if(rc || info.kind!=EFS_FILE || info.size<HEADER || info.size>sizeof(table) ||
-       (info.size-HEADER)%RECORD ||
-       efs_read(fs,0,RECEIPTS,0,table,(size_t)info.size,&used) ||
-       used!=info.size || !equal(table,tag,HEADER)) return NF_RECEIPT_STORAGE;
+    size_t got=0;
+    if(rc || info.kind!=EFS_FILE || info.size<HEADER || info.size>sizeof(raw) ||
+       efs_read(fs,0,RECEIPTS,0,raw,(size_t)info.size,&got) || got!=info.size)
+        return NF_RECEIPT_STORAGE;
+    const int v1=equal(raw,tag_v1,HEADER);
+    const size_t width=v1?RECORD_V1:RECORD;
+    if((!v1 && !equal(raw,tag,HEADER)) || (got-HEADER)%width ||
+       (got-HEADER)/width>CAPACITY) return NF_RECEIPT_STORAGE;
+    copy(table,tag,HEADER); used=HEADER;
+    for(size_t at=HEADER;at<got;at+=width,used+=RECORD) {
+        copy(table+used,raw+at,RECORD_V1);
+        if(v1) put(table+used+RECORD_V1,0);
+        else copy(table+used+RECORD_V1,raw+at+RECORD_V1,8);
+    }
     size_t found=0;
     uint64_t prev=0;
     for(size_t i=HEADER;i<used;i+=RECORD) {
@@ -82,11 +100,12 @@ unsigned nf_receipt(efs *fs,uint64_t id,const uint8_t *digest,uint64_t *generati
     if(!found) return id && id<=*highest?NF_RECEIPT_RETIRED:NF_RECEIPT_ABSENT;
     if(digest && !equal(digest,table+found+16,32)) return NF_RECEIPT_CONFLICT;
     *generation=get(table+found+8);
+    if(time) *time=get(table+found+RECORD_V1);
     return NF_RECEIPT_OK;
 }
-unsigned nf_receipt_stage(efs *fs,uint64_t id,const uint8_t digest[32]) {
+unsigned nf_receipt_stage(efs *fs,uint64_t id,const uint8_t digest[32],uint64_t time) {
     uint64_t gen=0,highest=0;
-    unsigned rc=nf_receipt(fs,id,digest,&gen,&highest);
+    unsigned rc=nf_receipt(fs,id,digest,&gen,&highest,0);
     if(rc!=NF_RECEIPT_ABSENT) return rc;
     if(!id || id<=highest || efs_generation(fs)==UINT64_MAX) return NF_RECEIPT_LIMIT;
     if(used==sizeof(table)) {
@@ -98,6 +117,7 @@ unsigned nf_receipt_stage(efs *fs,uint64_t id,const uint8_t digest[32]) {
     }
     if(used>sizeof(table)-RECORD) return NF_RECEIPT_STORAGE;
     put(table+used,id); put(table+used+8,efs_generation(fs)+1); copy(table+used+16,digest,32);
+    put(table+used+RECORD_V1,time);
     /* This fixed resident-owned path joins the sealed draft atomically.
        No broader scope is ever passed to the worker or retained on return. */
     char scope[EFS_PATH];

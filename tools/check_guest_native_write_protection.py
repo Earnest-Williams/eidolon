@@ -75,8 +75,8 @@ def inspect(disk, root, generation, expected, ids):
             export(stream, files[key], root / name)
     require((root / "data").read_bytes() == expected, "unexpected durable payload")
     ledger = (root / "ledger").read_bytes()
-    require(ledger[:8] == b"EIDNFS1\0" and len(ledger) == 8 + 48 * len(ids), "unexpected receipt count")
-    require([int.from_bytes(ledger[i:i+8], "little") for i in range(8, len(ledger), 48)] == ids,
+    require(ledger[:8] == b"EIDNFS2\0" and len(ledger) == 8 + 56 * len(ids), "unexpected receipt count")
+    require([int.from_bytes(ledger[i:i+8], "little") for i in range(8, len(ledger), 56)] == ids,
             "unexpected receipt IDs")
 
 

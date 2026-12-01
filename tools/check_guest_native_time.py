@@ -20,13 +20,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Protocol, cast
+from typing import Any, BinaryIO, Protocol, cast
 
 import check_boot
 import check_guest_native_source
 import check_guest_packages
 import check_guest_worker
 import check_trial
+import inspect_efs
 import mkefs
 
 
@@ -53,6 +54,10 @@ inbox = cast(Callable[..., dict[str, bytes]], check_guest_packages.inbox)
 current = cast(
     Callable[[Path], tuple[int, dict[str, dict[str, Any]]]],
     check_guest_packages.current,
+)
+export = cast(
+    Callable[[BinaryIO, dict[str, Any], Path], None],
+    inspect_efs.export,
 )
 TOP: bytes = check_guest_worker.TOP
 LUAU: bytes = check_guest_native_source.PROMPT
@@ -464,6 +469,72 @@ def timestamps_profile(args: argparse.Namespace, root: Path) -> str:
     )
 
 
+LEDGER: str = "/system/native-fs-receipts"
+
+
+def receipts_profile(args: argparse.Namespace, root: Path) -> str:
+    """Receipts carry their staging time; a version 1 ledger is read and
+    rewritten as version 2 with unknown times for its old records."""
+    v1: bytes = b"EIDNFS1\0" + (5).to_bytes(8, "little") + (1).to_bytes(8, "little")
+    v1 += bytes(range(32))
+    disk: Path = root / "receipts.raw"
+    disk.write_bytes(build_image(224, {"/work/seed": b"seed", LEDGER: v1}))
+    base: int = calendar.timegm((2033, 3, 4, 5, 6, 7))
+    with vm(
+        args, root, disk, 512, "receipts", extra=("-rtc", "base=2033-03-04T05:06:07")
+    ) as s:
+        old: str = line_starting(s.command("receipt 5", TOP), "EIDOLON_NATIVE_FS")
+        require(
+            old.startswith("EIDOLON_NATIVE_FS_RECEIPT")
+            and fields(old)
+            == {
+                "id": "0000000000000005",
+                "generation": "0001",
+                "state": "committed",
+                "time": "unknown",
+            },
+            old,
+        )
+        absent: str = line_starting(s.command("receipt 7", TOP), "EIDOLON_NATIVE_FS")
+        require(
+            absent.startswith("EIDOLON_NATIVE_FS_ABSENT")
+            and fields(absent)["state"] == "failed",
+            absent,
+        )
+        retired: str = line_starting(s.command("receipt 3", TOP), "EIDOLON_NATIVE_FS")
+        require(fields(retired)["state"] == "unknown", retired)
+        out: bytes = write_file(s, "fresh", "abc")
+        require(b"true" in out, f"draft for a receipt: {out!r}")
+        s.command("commit 9", TOP, b"PUBLISHED generation=0002")
+        new: str = line_starting(s.command("receipt 9", TOP), "EIDOLON_NATIVE_FS")
+        stamped: dict[str, str] = fields(new)
+        require(stamped["state"] == "committed", new)
+        require(base <= utc_seconds(stamped["time"]) <= base + 90, new)
+    generation, files = current(disk)
+    require(generation == 2, f"host selected generation {generation}")
+    out_path: Path = root / "ledger"
+    with disk.open("rb") as stream:
+        export(stream, files[LEDGER], out_path)
+    ledger: bytes = out_path.read_bytes()
+    require(ledger[:8] == b"EIDNFS2\0" and len(ledger) == 8 + 2 * 56, "ledger not v2")
+    records: list[tuple[int, int, int]] = [
+        (
+            int.from_bytes(ledger[at : at + 8], "little"),
+            int.from_bytes(ledger[at + 8 : at + 16], "little"),
+            int.from_bytes(ledger[at + 48 : at + 56], "little"),
+        )
+        for at in range(8, len(ledger), 56)
+    ]
+    require(records[0] == (5, 1, 0), f"old record {records[0]}")
+    require(ledger[24:56] == bytes(range(32)), "old digest not carried over")
+    require(
+        records[1][:2] == (9, 2)
+        and records[1][2] // 10**9 == utc_seconds(stamped["time"]),
+        f"new record {records[1]}",
+    )
+    return "receipts record staging time; version 1 ledger read and upgraded"
+
+
 def main() -> None:
     p: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--build-dir", type=Path, required=True)
@@ -480,9 +551,11 @@ def main() -> None:
             clock = pool.submit(clock_profile, args, root)
             entropy = pool.submit(entropy_profile, args, root)
             stamps = pool.submit(timestamps_profile, args, root)
+            receipts = pool.submit(receipts_profile, args, root)
             print(f"Q35 clock: {clock.result()} PASS", flush=True)
             print(f"Q35 entropy: {entropy.result()} PASS", flush=True)
             print(f"Q35 timestamps: {stamps.result()} PASS", flush=True)
+            print(f"Q35 receipts: {receipts.result()} PASS", flush=True)
             roots: list[str] = list(
                 pool.map(
                     lambda sector: namespace_profile(args, root, sector), (512, 4096)

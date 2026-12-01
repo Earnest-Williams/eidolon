@@ -99,10 +99,12 @@ static void inspect_function(const pci_function *function, void *context) {
 }
 
 int32_t eidolon_rtc_century = -1;
+const eidolon_handoff *eidolon_boot_handoff;
 
 _Noreturn void eidolon_kernel_main(const eidolon_handoff *handoff) {
     serial_init();
     eidolon_rtc_century = handoff->rtc_century;
+    eidolon_boot_handoff = handoff;
     if (!handoff->memory_map || handoff->descriptor_version != 1) {
         serial_write("\nEIDOLON_HANDOFF_FAIL memory-map ABI\n");
         eidolon_park();
