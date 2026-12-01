@@ -41,6 +41,12 @@ commands otherwise work as in M45.
   it a fresh task. Old receipts are retained but no longer visible to
   that task; its peer does not change. `:restart` after a cold boot
   continues the latest namespace, not an arbitrary previous one.
+  A returning client restarted after `:new` also attaches to that new
+  namespace, not its original one. With only an old request number it
+  can see no receipt or a receipt for a different operation. This is
+  why the storage-lineage plan requires an explicit scope handshake:
+  resume must identify the original scope, or the client must explicitly
+  start fresh.
 - `:good` and `:bad` test broker replacement from the supervisor.
   Guest commands cannot authorize a swap. `:quit` ends the fixture.
 
