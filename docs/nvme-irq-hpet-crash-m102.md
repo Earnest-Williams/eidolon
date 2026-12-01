@@ -1,0 +1,152 @@
+# M102: NVMe and HPET interrupts, crash dumps that survive the disk driver, frame owners
+
+[Project status](../PROJECT-STATUS.md) · [M101](interrupts-settings-crash-m101.md) · [Future systems plan, F1 and section 13](future-systems-plan.md)
+
+M102 closes the three limits M101 left:
+
+- disk I/O was still polled, and the HPET and MSI-X were not used;
+- a fault inside the disk driver could leave no dump;
+- dumps had no summary of who owns which memory.
+
+Everything here is in the native images. The bootfs trial kernels build
+the NVMe driver without any of it.
+
+## NVMe completions by MSI-X (F1)
+
+At start-up the driver walks the NVMe function's PCI capability list for
+MSI-X. When it finds it, the driver:
+
+1. programs table entry 0 to deliver vector 67 to the boot CPU's local
+   APIC (fixed delivery, edge);
+2. enables MSI-X;
+3. stops writing the interrupt mask register, which is undefined under
+   MSI-X;
+4. creates the filesystem's I/O completion queue with interrupts enabled.
+
+The admin queue uses the same entry.
+
+**Waiting.** With interrupts on, a filesystem command that has not
+completed waits in `nvme_idle`, which the kernel supplies. That sleeps in
+`HLT` until any interrupt, or until a 30 ms timer (see HPET below). The
+completion queue's phase bit stays the only evidence that a command
+finished. The wake is just a hint to look again. A command that takes more
+than 1,000 waits is treated as lost ownership, like the polled path's
+timeout.
+
+An NVMe interrupt that arrives while a ring-3 program runs is acknowledged
+and the program resumed. One that arrives in the kernel only wakes the
+`HLT`.
+
+**Setting.** `storage.interrupts` (on by default) switches between
+interrupt and polled waiting. Polling is also used when the function has no
+MSI-X, and during boot, before the IDT and the routes exist. `storage`
+reports:
+
+- the mode;
+- how many commands completed after an interrupt wait and how many
+  completed while still being polled;
+- the waits and the MSI-X wakes;
+- whether the crash queue exists.
+
+**Parity.** The Q35 test runs the same six writes and commits twice on
+fresh volumes, once with interrupts and once polled, on both sector sizes.
+The interrupt run sleeps 58 times, and each sleep is woken by MSI-X. The
+polled run never waits. Both end at the same generation, and the host reads
+byte-identical files from both.
+
+## HPET (F1)
+
+Console seeds record the HPET table's timer block address (system memory
+space, 1 KiB aligned, else nothing). The kernel then:
+
+1. validates the capabilities: a tick of 1 to 100 ns, at least one timer,
+   and a nonzero revision;
+2. starts the main counter, with legacy routing off;
+3. routes timer 0 through the I/O APIC on vector 68. It uses the highest
+   input the timer allows at 16 or above that no ISA route uses (GSI 23 on
+   Q35), and falls back to the highest allowed input below 16.
+
+It reports:
+
+```text
+EIDOLON_HPET base=fed00000 period_fs=10000000 timers=3 counter=64 timer0=gsi23 tsc_ppm=-668
+```
+
+`tsc_ppm` cross-checks the PIT-calibrated TSC over 20 ms of HPET time.
+Under TCG this is timing noise, not a hardware measurement.
+
+Timer 0, as a one-shot, is now the wake-up for every timed sleep:
+`keyboard.next` with a timeout, and NVMe interrupt waits. The local APIC
+one-shot remains the fallback without an HPET. In either case, a tick that
+expires as the timer is stopped is taken in kernel mode, so it cannot end
+a program's next slice.
+
+## Crash dumps that survive the disk driver
+
+**Problem.** In M101 the dump went through the filesystem's own NVMe queue.
+A fault in the middle of an NVMe command left that queue with a command in
+flight, so the dump's write could never complete.
+
+**A dedicated queue pair.** The driver now asks for two I/O queue pairs.
+Pair 2 is created polled, and nothing but the crash path uses it. Its
+queues, its private admin queue and its bounce page live in the kernel
+image, not in pool frames, so nothing the driver did before the fault can
+have released or reused them. The crash device writes the volume's blocks
+through pair 2 (`path=nvme-queue2` in the area report).
+
+**Reset as the last resort.** If pair 2 does not complete a command, for
+example because the controller is not ready, the crash path:
+
+1. disables the controller;
+2. brings it back on its private admin queue;
+3. recreates pair 2 alone;
+4. retries.
+
+The filesystem's queues are abandoned, and the machine resets after the
+dump anyway. The save line reports `controller_resets=N`.
+
+**Tests.** `crash test nvme` faults inside the driver after ringing a
+filesystem flush's doorbell. `crash test nvme-reset` also disables the
+controller first. On both sector sizes, the dump is saved (with 0 and 1
+resets respectively), imported on the next boot, and read back by the host.
+
+## Frame owners in dumps
+
+`fp_summarize` walks the frame pool's run table read-only and bounded,
+and reports:
+
+- totals by state (free, owned, quarantined, dirty), with DMA grants and
+  loans;
+- each owner's frames in each state, largest holders first.
+
+A table whose runs do not tile the frames exactly is refused rather than
+walked, so a corrupt pool cannot make the crash handler fault again.
+
+Dumps now include it after the stack:
+
+```text
+frames total=6433 runs=8 free=6422 owned=11 quarantined=0 dirty=0 dma=5 loaned=0 owners=2
+owner 8000000000000003 broker owned=6 quarantined=0 dirty=0 dma=0 loaned=0
+owner fffffffffffffffe nvme owned=5 quarantined=0 dirty=0 dma=5 loaned=0
+```
+
+The console command `memory` prints the same summary at any time.
+
+## Checks
+
+| Check | What it proves |
+| --- | --- |
+| `check_hpet` (host) | Route choice (above 16, avoiding used inputs, falling back below 16, or none) and tick arithmetic without overflow. |
+| `check_probe` (host) | The HPET base is taken only from a memory-space, aligned table. |
+| `check_frame_pool` (host) | The summary groups by owner and state, orders by size, counts the owners past the table, and refuses an inconsistent run table. |
+| Q35 storage interrupts 512 and 4096 | An interrupt run and a polled run of the same workload. The interrupt run waits and is woken by MSI-X, the polled one never waits, and both reach the same generation with identical file bytes. |
+| Q35 crash nvme 512 and 4096 | A fault inside the NVMe driver, with a command in flight, saves a dump through pair 2 without a reset. The dump is imported, and holds the frame owners and the log. |
+| Q35 crash nvme-reset 512 and 4096 | The same with the controller disabled: one controller reset, then the dump is saved and imported. |
+
+**Limits:**
+- MCFG and PCIe extended configuration space are still unused.
+- Only one MSI-X vector exists, shared by the admin queue and queue 1.
+- A wedged controller that a disable and enable cannot recover still loses
+  the dump.
+- The frame summary covers the frame pool only, not the kernel image or
+  firmware-owned memory.

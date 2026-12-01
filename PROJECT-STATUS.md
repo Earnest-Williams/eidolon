@@ -1,4 +1,4 @@
-# EidolonOS: M101 interrupt-driven input, settings and crash dumps
+# EidolonOS: M102 NVMe and HPET interrupts, robust crash dumps
 
 **Reference:** 1 December 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
@@ -68,6 +68,18 @@ hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire 
 Grants are boot-local and resolve the name once; renames and aliases do not
 retarget them.
 
+**M102:** [NVMe and HPET interrupts, crash dumps that survive the disk driver, frame owners](docs/nvme-irq-hpet-crash-m102.md):
+- NVMe completions by MSI-X, with the filesystem waiting in `HLT`; the
+  `storage.interrupts` setting returns to polling, and the same workload
+  writes identical bytes both ways on both sector sizes;
+- the HPET: its counter cross-checks the TSC, and timer 0, routed through
+  the I/O APIC, wakes timed sleeps;
+- crash dumps go through a dedicated NVMe queue pair, resetting the
+  controller onto private queues if it is not ready, so a fault inside the
+  disk driver still leaves a dump;
+- dumps, and the `memory` command, summarize frame ownership by owner and
+  state.
+
 **M101:** [Interrupt-driven input, key events, settings, log-first output and crash dumps](docs/interrupts-settings-crash-m101.md):
 - the MADT is parsed and validated, and the keyboard and COM1 are routed
   through the I/O APIC; an idle prompt sleeps in `HLT`, and polling remains
@@ -82,8 +94,7 @@ retarget them.
   free); a kernel fault writes a dump there and the next boot imports it to
   `/system/crash`.
 
-Settings exist at the system level only, NVMe is still polled, and there is
-no HPET or MSI-X yet.
+Settings exist at the system level only.
 
 **M100:** [Receipt times, the kernel log and the local console](docs/time-logs-console-m100.md):
 - commit receipts record when they were staged and report a lifecycle

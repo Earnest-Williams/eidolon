@@ -14,6 +14,9 @@ typedef struct {
     uint8_t ioapic_id;
     uint32_t isa_gsi[16];
     uint16_t isa_flags[16];
+    /* From the HPET table: the event timer block's MMIO base, 0 when the
+       table is absent or malformed. */
+    uint64_t hpet_base;
 } eidolon_irq_routing;
 /* The console GOP framebuffer; bytes is 0 when none was captured. */
 typedef struct {

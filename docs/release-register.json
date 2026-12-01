@@ -156,6 +156,7 @@
       "target": "check-frame-pool-host",
       "expect": {
         "reuse": "Frame pool host: 4096 reuse cycles;.* PASS",
+        "ownership-summary": "Frame pool host: ownership summary by owner and state, bounded, refuses an inconsistent table PASS",
         "reservation": "Frame pool host: 360 reservation.* PASS",
         "tree": "Frame pool host: delegated ancestry.* PASS",
         "loan": "Frame pool host: 4096 read-only loan.* PASS",
@@ -315,6 +316,8 @@
         "host-ioapic": "check_ioapic: redirection entries and flag decoding PASS",
         "host-key-events": "check_keyboard: key events with modifiers, text and names PASS",
         "host-crash-policy": "Crash policy: dumps are erased only after import or proven corruption PASS",
+        "host-hpet": "check_hpet: route choice and tick arithmetic PASS",
+        "host-madt": "MADT: interrupt routing with overrides, malformed tables refused, HPET base PASS",
         "host-console": "check_fb_console: terminal model PASS",
         "host-keyboard": "check_keyboard: set 1 decoding, US and UK layouts PASS"
       }
@@ -329,7 +332,13 @@
         "q35-crash-512": "Q35 crash dump 512:.* imported and cleared .* PASS",
         "q35-crash-4096": "Q35 crash dump 4096:.* imported and cleared .* PASS",
         "q35-crash-area": "Q35 crash area: refused while data owns the area; enabled in place on a free volume PASS",
-        "q35-crash-retained": "Q35 crash retained: a refused import keeps the dump intact and the area holds it PASS"
+        "q35-crash-retained": "Q35 crash retained: a refused import keeps the dump intact and the area holds it PASS",
+        "q35-crash-nvme-512": "Q35 crash nvme 512: dump saved through queue pair 2 and imported .* PASS",
+        "q35-crash-nvme-4096": "Q35 crash nvme 4096: dump saved through queue pair 2 and imported .* PASS",
+        "q35-crash-nvme-reset-512": "Q35 crash nvme-reset 512: dump saved through queue pair 2 and imported .* PASS",
+        "q35-crash-nvme-reset-4096": "Q35 crash nvme-reset 4096: dump saved through queue pair 2 and imported .* PASS",
+        "q35-storage-512": "Q35 storage interrupts 512: .* same 6 files and generation .* PASS",
+        "q35-storage-4096": "Q35 storage interrupts 4096: .* same 6 files and generation .* PASS"
       }
     }
   },
@@ -649,6 +658,22 @@
     "crash-dumps": {
       "claim": "A volume can reserve a raw EidolonFS crash area, in place when no retained data owns it; a kernel fault writes a dump there through the storage device directly, and the next boot imports it into /system/crash and clears the area, on both NVMe sector sizes; a dump that cannot be imported is kept, never erased.",
       "checks": ["efs", "local-console"]
+    },
+    "nvme-interrupts": {
+      "claim": "Native NVMe completions arrive by MSI-X and the filesystem waits for them in HLT; with storage.interrupts off they are polled, and the same workload writes the same bytes and generations either way, on both sector sizes.",
+      "checks": ["local-console"]
+    },
+    "hpet": {
+      "claim": "The native kernel finds the HPET through ACPI, runs its counter to cross-check the TSC calibration, and routes timer 0 through the I/O APIC as the wake-up for timed waits, falling back to the local APIC timer.",
+      "checks": ["native-time", "local-console"]
+    },
+    "crash-dump-nvme-fault": {
+      "claim": "A kernel fault inside the NVMe driver, with a filesystem command in flight and even with the controller disabled, still leaves a crash dump, written through a dedicated queue pair (resetting the controller onto private queues when needed).",
+      "checks": ["local-console"]
+    },
+    "frame-ownership": {
+      "claim": "Crash dumps and the memory command summarize frame ownership by owner and state from a read-only, bounded walk that refuses an inconsistent pool.",
+      "checks": ["frame-host", "local-console"]
     }
   }
 }

@@ -401,3 +401,58 @@ unsigned fp_scrub(fp_pool *p,unsigned budget) {
     }
     return n;
 }
+
+int fp_summarize(const fp_pool *p,fp_summary *sum,fp_owner_row *rows,unsigned max) {
+    fp_summary s={0};
+    if(!p->runs || p->frames>FP_INTEGRATED_FRAMES || p->used>p->frames || !p->used) return 0;
+    unsigned next=0, n=0;
+    for(unsigned i=0;i<p->used;i++) {
+        const fp_run *r=&p->runs[i];
+        /* Runs tile the frames exactly, in order. */
+        if(r->first!=next || !r->count || r->count>p->frames-next) return 0;
+        next+=r->count;
+        const fp_record *x=&r->record;
+        switch(x->state) {
+        case FP_FRESH: s.fresh+=r->count; continue;
+        case FP_ZERO: s.zero+=r->count; continue;
+        case FP_OWNED: s.owned+=r->count; break;
+        case FP_QUARANTINE: s.quarantined+=r->count; break;
+        case FP_DIRTY: s.dirty+=r->count; break;
+        default: return 0;
+        }
+        if(x->dma) s.dma+=r->count;
+        if(x->borrower) s.loaned+=r->count;
+        unsigned k=0;
+        while(k<n && rows[k].owner!=x->owner) ++k;
+        if(k==n) {
+            if(n==max) {
+                /* Count each owner beyond the table once. */
+                unsigned seen=0;
+                for(unsigned j=0;j<i && !seen;j++)
+                    seen=p->runs[j].record.owner==x->owner &&
+                         !(p->runs[j].record.state==FP_FRESH || p->runs[j].record.state==FP_ZERO);
+                if(!seen) ++s.more;
+                continue;
+            }
+            rows[n++]=(fp_owner_row){x->owner,0,0,0,0,0};
+        }
+        fp_owner_row *row=&rows[k];
+        if(x->state==FP_OWNED) row->owned+=r->count;
+        else if(x->state==FP_QUARANTINE) row->quarantined+=r->count;
+        else row->dirty+=r->count;
+        if(x->dma) row->dma+=r->count;
+        if(x->borrower) row->loaned+=r->count;
+    }
+    if(next!=p->frames) return 0;
+    /* Largest holders first. */
+    for(unsigned i=1;i<n;i++)
+        for(unsigned j=i;j>0;j--) {
+            const unsigned a=rows[j-1].owned+rows[j-1].quarantined+rows[j-1].dirty;
+            const unsigned b=rows[j].owned+rows[j].quarantined+rows[j].dirty;
+            if(a>=b) break;
+            const fp_owner_row tmp=rows[j-1]; rows[j-1]=rows[j]; rows[j]=tmp;
+        }
+    s.frames=p->frames; s.runs=p->used; s.owners=n+s.more;
+    *sum=s;
+    return 1;
+}

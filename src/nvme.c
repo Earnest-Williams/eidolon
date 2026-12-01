@@ -15,6 +15,13 @@ void efs_fixture(efs_device,const uint8_t [16]);
 #endif
 #endif
 
+/* Native console images add MSI-X completion interrupts and a dedicated
+   queue pair for crash dumps (M102). The size-bounded kernels do not. */
+#if defined(EIDOLON_GUEST_NATIVE) && defined(EIDOLON_NATIVE_FS) && !defined(EIDOLON_BOOTFS)
+#define NVME_EXTRAS 1
+void (*nvme_idle)(void);
+enum { NVME_WAIT_LIMIT=1000, NVME_MSIX_VECTOR=67 };
+#endif
 /* Q35 fixture: coherent PCI DMA, identity map, one command in flight. */
 enum { DEPTH=16, PAGE=4096, CAP=0, CC=0x14, CSTS=0x1c, AQA=0x24,
        ASQ=0x28, ACQ=0x30, DBS=0x1000 };
@@ -54,6 +61,13 @@ struct ctrl {
     uint64_t sectors;
     uint32_t reads, writes, flushes;
     struct queue admin, io;
+#ifdef NVME_EXTRAS
+    struct queue crash;          /* qid 2, polled, for crash dumps only */
+    unsigned crash_ok, msix, irq, fault_armed;
+    uint32_t value;              /* the last completion's dword 0 */
+    uint64_t irq_waits, irq_completions, polled_completions;
+    unsigned crash_resets;
+#endif
 #ifdef EIDOLON_NVME_FRAME_LEASES
     fp_lease leases[FRAME_SEED_NVME_FRAMES];
     uint64_t tokens[FRAME_SEED_NVME_FRAMES];
@@ -194,11 +208,32 @@ static int transfer(struct ctrl *c,struct queue *q,unsigned op,uint32_t ns,uint6
         return ownership_lost(c);
     }
 #endif
+#ifdef NVME_EXTRAS
+    if(c->fault_armed && q->qid==1) {
+        /* Test only (crash test nvme): fault with this command in flight,
+           optionally after disabling the controller. */
+        if(c->fault_armed==2) wr(c,CC,rd(c,CC)&~1u);
+        __asm__ volatile("ud2");
+    }
+    unsigned waited=0;
+#endif
     volatile const struct completion *comp=&q->cq[q->head];
     for (unsigned i=0;i<10000000;++i) {
         if ((rd(c,CSTS)&3)!=1) return ownership_lost(c);
         unsigned sts=comp->status;
-        if ((sts&1)!=q->phase) { pause(); continue; }
+        if ((sts&1)!=q->phase) {
+#ifdef NVME_EXTRAS
+            /* With interrupts on, sleep until the completion's MSI-X (or a
+               short timer) wakes the CPU; the phase bit stays the truth. */
+            if(c->irq && q->qid==1 && nvme_idle) {
+                if(++waited>NVME_WAIT_LIMIT) return ownership_lost(c);
+                ++c->irq_waits;
+                nvme_idle();
+                continue;
+            }
+#endif
+            pause(); continue;
+        }
         fence();
         if (comp->sqid!=q->qid || comp->head!=q->tail || comp->cid!=cid) return ownership_lost(c);
 #ifdef EIDOLON_NVME_RESET_FIXTURE
@@ -210,6 +245,10 @@ static int transfer(struct ctrl *c,struct queue *q,unsigned op,uint32_t ns,uint6
         if (++q->head==c->depth) { q->head=0; q->phase^=1; }
         wr(c,DBS+c->stride*(2*q->qid+1),q->head);
         fence();
+#ifdef NVME_EXTRAS
+        c->value=comp->value;
+        if(q->qid==1) { if(waited) ++c->irq_completions; else ++c->polled_completions; }
+#endif
         if (sts&0x0ffe) {
             serial_write("EIDOLON_NVME_COMMAND_ERROR opcode="); serial_hex_width(op,2);
             serial_write(" status="); serial_hex_width(sts,4); serial_write("\n");
@@ -246,6 +285,134 @@ static int disk_io(void *arg,uint32_t op,uint64_t sector) {
     }
 }
 #endif
+#ifdef NVME_EXTRAS
+/* Crash path memory: its own admin and I/O queues and bounce page, in the
+   kernel image rather than pool frames, so nothing the normal driver did
+   (or was doing when it faulted) can have released or reused them. */
+static _Alignas(PAGE) volatile struct submission crash_asq[DEPTH], crash_sq[DEPTH];
+static _Alignas(PAGE) volatile struct completion crash_acq[DEPTH], crash_cq[DEPTH];
+static _Alignas(PAGE) uint8_t crash_page[PAGE];
+static struct ctrl *native_ctrl;
+static uint64_t native_blocks;
+static unsigned native_scale;
+static int crash_queue_up(struct ctrl *c) {
+    for(unsigned i=0;i<DEPTH;i++) {
+        for(unsigned j=0;j<16;j++) crash_sq[i].d[j]=0;
+        crash_cq[i]=(struct completion){0};
+    }
+    c->crash=(struct queue){crash_sq,crash_cq,2,0,0,1};
+    const uint32_t cmd=((c->depth-1)<<16)|2u;
+    return transfer(c,&c->admin,5,0,(uintptr_t)crash_cq,cmd,1,0) &&
+           transfer(c,&c->admin,1,0,(uintptr_t)crash_sq,cmd,(2u<<16)|1u,0);
+}
+/* MSI-X entry 0 to the boot CPU's local APIC, fixed delivery, edge. */
+static unsigned msix_up(struct ctrl *c) {
+    const pci_address a=c->address;
+    if(!(q35_pci_read32(a,4)&(1u<<20))) return 0; /* no capability list */
+    unsigned at=q35_pci_read32(a,0x34)&0xfcu;
+    for(unsigned hops=0;at && hops<48;hops++) {
+        const uint32_t head=q35_pci_read32(a,(uint8_t)at);
+        if((head&0xffu)==0x11u) break;
+        at=(head>>8)&0xfcu;
+    }
+    if(!at || (q35_pci_read32(a,(uint8_t)at)&0xffu)!=0x11u) return 0;
+    const uint32_t table=q35_pci_read32(a,(uint8_t)(at+4));
+    const unsigned bir=table&7u;
+    uint64_t bar;
+    if(bir==0) bar=c->bar;
+    else if(bir<6) {
+        const uint32_t low=q35_pci_read32(a,(uint8_t)(0x10+4*bir));
+        if(low&1u) return 0;
+        bar=low&~15u;
+        if((low&6u)==4u && bir<5) bar|=(uint64_t)q35_pci_read32(a,(uint8_t)(0x14+4*bir))<<32;
+    } else return 0;
+    if(!bar || bar>UINT64_C(0x00007fffffffe000)) return 0;
+    volatile uint32_t *entry=(volatile uint32_t *)(uintptr_t)(bar+(table&~7u));
+    const uint32_t apic_id=*(volatile const uint32_t *)(uintptr_t)UINT64_C(0xfee00020)>>24;
+    entry[3]=1; /* masked while written */
+    entry[0]=UINT32_C(0xfee00000)|(apic_id<<12);
+    entry[1]=0;
+    entry[2]=NVME_MSIX_VECTOR;
+    entry[3]=0;
+    const uint16_t control=(uint16_t)(q35_pci_read32(a,(uint8_t)at)>>16);
+    q35_pci_write16(a,(uint8_t)(at+2),(uint16_t)((control|0x8000u)&~0x4000u));
+    return 1;
+}
+/* The crash path's command: no state checks beyond the controller being
+   ready, its own queue and a bounded wait. */
+static int crash_command(struct ctrl *c,unsigned op,uint64_t prp,uint32_t d10,uint32_t d11,uint32_t d12) {
+    struct queue *q=&c->crash;
+    if((rd(c,CSTS)&3)!=1) return 0;
+    volatile struct submission *s=&q->sq[q->tail];
+    const uint16_t cid=(uint16_t)(0x8000u|(++c->cid&0x7fffu));
+    for(unsigned i=0;i<16;i++) s->d[i]=0;
+    s->d[0]=op|((uint32_t)cid<<16); s->d[1]=c->nsid;
+    s->d[6]=(uint32_t)prp; s->d[7]=(uint32_t)(prp>>32);
+    s->d[10]=d10; s->d[11]=d11; s->d[12]=d12;
+    fence();
+    if(++q->tail==c->depth) q->tail=0;
+    wr(c,DBS+c->stride*2*q->qid,q->tail);
+    volatile const struct completion *comp=&q->cq[q->head];
+    for(unsigned i=0;i<20000000;i++) {
+        if((comp->status&1)!=q->phase) { pause(); continue; }
+        fence();
+        const unsigned sts=comp->status;
+        if(comp->cid!=cid || comp->sqid!=q->qid) return 0;
+        if(++q->head==c->depth) { q->head=0; q->phase^=1; }
+        wr(c,DBS+c->stride*(2*q->qid+1),q->head);
+        return !(sts&0x0ffe);
+    }
+    return 0;
+}
+/* Last resort when the controller is not ready: disable it and bring up a
+   private admin queue and the crash queue alone. The filesystem's queues
+   are abandoned; the machine resets after the dump. */
+static int crash_reset(struct ctrl *c) {
+    wr(c,CC,rd(c,CC)&~1u);
+    if(!ready(c,0)) return 0;
+    const uint64_t cap=rd(c,CAP)|((uint64_t)rd(c,CAP+4)<<32);
+    const unsigned max=(unsigned)(cap&0xffffu)+1u;
+    c->depth=max<DEPTH?max:DEPTH;
+    for(unsigned i=0;i<DEPTH;i++) {
+        for(unsigned j=0;j<16;j++) crash_asq[i].d[j]=0;
+        crash_acq[i]=(struct completion){0};
+    }
+    c->admin=(struct queue){crash_asq,crash_acq,0,0,0,1};
+    const unsigned qsize=c->depth-1;
+    if(!c->msix) wr(c,0x0c,UINT32_MAX);
+    wr(c,AQA,qsize|(qsize<<16));
+    wr64(c,ASQ,(uintptr_t)crash_asq); wr64(c,ACQ,(uintptr_t)crash_acq);
+    fence();
+    wr(c,CC,1u|(6u<<16)|(4u<<20));
+    if(!ready(c,1)) return 0;
+    c->state=CTRL_RECOVERING;
+    c->irq=0;
+    return transfer(c,&c->admin,9,0,0,7,1u|(1u<<16),0) &&
+           (c->value&0xffffu)>=1 && (c->value>>16)>=1 && crash_queue_up(c);
+}
+static int crash_io(struct ctrl *c,unsigned op,uint64_t block) {
+    const uint64_t lba=block*native_scale;
+    const uint64_t prp=op?(uintptr_t)crash_page:0;
+    const uint32_t d10=op?(uint32_t)lba:0, d11=op?(uint32_t)(lba>>32):0, d12=op?native_scale-1:0;
+    if(c->crash_ok && crash_command(c,op,prp,d10,d11,d12)) return 1;
+    c->crash_ok=crash_reset(c);
+    if(c->crash_ok) ++c->crash_resets;
+    return c->crash_ok && crash_command(c,op,prp,d10,d11,d12);
+}
+static int crash_write(void *ctx,uint64_t block,const void *in) {
+    (void)ctx;
+    struct ctrl *c=native_ctrl;
+    if(!c || c->readonly || block>=native_blocks) return 0;
+    const uint8_t *p=in;
+    for(unsigned i=0;i<PAGE;i++) crash_page[i]=p[i];
+    return crash_io(c,1,block);
+}
+static int crash_flush(void *ctx) {
+    (void)ctx;
+    struct ctrl *c=native_ctrl;
+    return c && !c->readonly && crash_io(c,0,0);
+}
+#endif
 /* Caller has proved controller disable/ready-clear before touching DMA. */
 static int queue_up(struct ctrl *c) {
     const uint64_t cap=rd(c,CAP)|((uint64_t)rd(c,CAP+4)<<32);
@@ -264,6 +431,10 @@ static int queue_up(struct ctrl *c) {
     }
     c->cid=0;
     unsigned qsize=c->depth-1;
+#ifdef NVME_EXTRAS
+    /* INTMS is undefined with MSI-X; then completions raise MSI-X entry 0. */
+    if(!c->msix)
+#endif
     wr(c,0x0c,UINT32_MAX); /* mask interrupts: use polled completions */
     wr(c,AQA,qsize|(qsize<<16));
     wr64(c,ASQ,(uintptr_t)asq); wr64(c,ACQ,(uintptr_t)acq);
@@ -271,10 +442,26 @@ static int queue_up(struct ctrl *c) {
     wr(c,CC,1u|(6u<<16)|(4u<<20));
     if (!ready(c,1) || !identify(c,0,1) || (page[512]&15u)!=6 || (page[513]&15u)!=4)
         return 0;
+#ifdef NVME_EXTRAS
+    /* Two I/O queue pairs: 1 for the filesystem (MSI-X entry 0 when the
+       function has it), 2 for crash dumps (always polled). */
+    if (!transfer(c,&c->admin,9,0,0,7,1u|(1u<<16),0)) return 0;
+    const unsigned pairs=(c->value&0xffffu)>=1 && (c->value>>16)>=1;
+#else
     if (!transfer(c,&c->admin,9,0,0,7,0,0)) return 0; /* request one I/O queue pair */
+#endif
     const uint32_t cmd=(qsize<<16)|1u;
-    return transfer(c,&c->admin,5,0,(uintptr_t)iocq,cmd,1,0) &&
-           transfer(c,&c->admin,1,0,(uintptr_t)iosq,cmd,(1u<<16)|1u,0);
+#ifdef NVME_EXTRAS
+    const uint32_t ien=c->msix?2u:0u; /* interrupts enabled, vector 0 */
+#else
+    const uint32_t ien=0;
+#endif
+    if(!transfer(c,&c->admin,5,0,(uintptr_t)iocq,cmd,1u|ien,0) ||
+       !transfer(c,&c->admin,1,0,(uintptr_t)iosq,cmd,(1u<<16)|1u,0)) return 0;
+#ifdef NVME_EXTRAS
+    c->crash_ok=pairs && crash_queue_up(c);
+#endif
+    return 1;
 }
 
 #ifdef EIDOLON_NATIVE_FS
@@ -464,6 +651,9 @@ void nvme_fixture(const pci_function *f,const struct trial_options *o) {
     q35_pci_write_command(a,command|0x406u);
 #ifdef EIDOLON_NATIVE_FS
     struct volume v;
+#ifdef NVME_EXTRAS
+    c.msix=msix_up(&c);
+#endif
     if(!quiesce(&c) || !queue_up(&c) || !find_fs(&c,&v))
         serial_write("EIDOLON_NVME_FAIL filesystem volume\n");
     else {
@@ -471,6 +661,11 @@ void nvme_fixture(const pci_function *f,const struct trial_options *o) {
         serial_write("EIDOLON_FS_NVME ns="); serial_hex_width(c.nsid,8);
         serial_write(" sector="); serial_hex_width(PAGE/v.scale,4); serial_write("\n");
         const efs_device dev={&v,v.blocks,fs_read,c.readonly?0:fs_write,c.readonly?0:fs_flush};
+#ifdef NVME_EXTRAS
+        native_ctrl=&c; native_blocks=v.blocks; native_scale=v.scale;
+        serial_write("EIDOLON_NVME_QUEUES io=1 crash="); serial_write(c.crash_ok?"2":"none");
+        serial_write(c.msix?" msix=on\n":" msix=none\n");
+#endif
 #ifdef EIDOLON_BOOTFS
         if(!find_media(&c) || v.nsid==c.nsid || !o || o->magic!=TW_OPTIONS_MAGIC)
             serial_write("EIDOLON_NVME_FAIL boot filesystem pairing\n");
@@ -513,3 +708,26 @@ void nvme_fixture(const pci_function *f,const struct trial_options *o) {
     }
     serial_write("EIDOLON_BLOCK_DONE operation=nvme-trial\n");
 }
+
+#ifdef NVME_EXTRAS
+int nvme_crash_device(const efs_device *volume,efs_device *out) {
+    if(!native_ctrl || volume->read!=fs_read || native_ctrl->readonly) return 0;
+    *out=(efs_device){0,native_blocks,volume->read,crash_write,crash_flush};
+    out->ctx=volume->ctx;
+    return 1;
+}
+int nvme_irq_set(int on) {
+    if(!native_ctrl) return 0;
+    native_ctrl->irq=on && native_ctrl->msix && native_ctrl->state==CTRL_USABLE;
+    return (int)native_ctrl->irq;
+}
+int nvme_status(nvme_stats *out) {
+    if(!native_ctrl) return 0;
+    out->msix=native_ctrl->msix; out->irq=native_ctrl->irq; out->crash_queue=native_ctrl->crash_ok;
+    out->irq_waits=native_ctrl->irq_waits; out->irq_completions=native_ctrl->irq_completions;
+    out->polled_completions=native_ctrl->polled_completions;
+    out->crash_resets=native_ctrl->crash_resets;
+    return 1;
+}
+void nvme_fault_arm(unsigned mode) { if(native_ctrl) native_ctrl->fault_armed=mode; }
+#endif

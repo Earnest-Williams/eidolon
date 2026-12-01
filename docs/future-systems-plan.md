@@ -62,8 +62,12 @@ default address (`0xfee00000`). Since [M101](interrupts-settings-crash-m101.md)
 the native images parse and validate the MADT (refusing malformed tables,
 with host tests) and route ISA IRQ1 and IRQ4 through the I/O APIC, so the
 keyboard and COM1 wake an idle `HLT`; they check that the MADT's local APIC
-address matches the one in use. There is still no HPET, MCFG, MSI or MSI-X
-support, and NVMe runs with interrupts masked and polls for completions. Multiprocessor start-up,
+address matches the one in use. [M102](nvme-irq-hpet-crash-m102.md) adds the
+HPET (counter cross-checking the TSC, timer 0 routed through the I/O APIC
+for timed sleeps) and NVMe MSI-X: completions wake the CPU, polling stays a
+setting and a fallback, and the same workload writes identical bytes either
+way on both sector sizes. MCFG and PCIe extended configuration space remain
+unused. Multiprocessor start-up,
 networking, USB input and efficient storage all need interrupts routed
 properly.
 
@@ -349,7 +353,7 @@ wave 0.
 | Wave | Items | Why this order |
 | --- | --- | --- |
 | 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations ([single-file grants](native-file-capabilities.md) landed); writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
-| 1 | F1 interrupts (MADT, I/O APIC and legacy routing in [M101](interrupts-settings-crash-m101.md); HPET, MCFG and MSI-X open); ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
+| 1 | F1 interrupts (MADT, I/O APIC and legacy routing in [M101](interrupts-settings-crash-m101.md); HPET and NVMe MSI-X in [M102](nvme-irq-hpet-crash-m102.md); MCFG open); ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
 | 2 | **Settings that inherit** (model and system store in M101); **agent interface** v1 (local); ~~**crash dumps**~~ (M101); F2 execution model (loading from storage, spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
 | 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
 | 4 | **Self-hosting**; graphics service; real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff; per-sandbox images and branching. | The long programmes, built on everything above. |
@@ -1099,7 +1103,11 @@ the serial line and screen are sinks filtered by the `log.console` setting.
 `log save`, or autosave before reboot, appends to a bounded `/system/log`.
 A kernel fault writes a crash dump (registers, stack, the last log entries)
 to a reserved raw EidolonFS area through the storage device directly, and
-the next boot imports it to `/system/crash`. The console commands `log`,
+the next boot imports it to `/system/crash`. Since
+[M102](nvme-irq-hpet-crash-m102.md) the dump is written through a dedicated
+NVMe queue pair (resetting the controller onto private queues if needed),
+so a fault inside the disk driver still leaves one, and it includes a
+frame-ownership summary. The console commands `log`, `memory`,
 `log saved` and `crash` and the host inspector cover part of milestone 4.
 
 **Approach:**
