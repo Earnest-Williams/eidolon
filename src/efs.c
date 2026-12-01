@@ -460,7 +460,7 @@ static void load_pins(efs *f) {
 efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     f->ready=f->editing=f->touched=f->stream.state=0; f->dev=d; zero(&f->diag,sizeof(f->diag));
     f->leased.gen=0; f->entropy=0; f->entropy_ctx=0; f->clock=0; f->clock_ctx=0;
-    f->fence=0; f->fence_ctx=0; f->quarantine=0; f->held=d;
+    f->quarantine=0; f->held=d;
     if(!d.read || d.blocks<=EFS_FIRST_DATA+1) return EFS_FORMAT;
     /* Only a read-only device can assert durable reads by omitting flush. */
     if(d.write && !d.flush) return EFS_UNSUPPORTED;
@@ -678,9 +678,6 @@ efs_rc efs_times_enable(efs *f) {
 }
 int efs_namespace_quarantined(const efs *f) { return f->ready && f->quarantine; }
 int efs_view_may_be_rolled_back(const efs *f) { return f->ready && f->newer_lost; }
-void efs_set_rollback_fence(efs *f,int (*fence)(void *),void *ctx) {
-    f->fence=fence; f->fence_ctx=ctx;
-}
 /* Republish the surviving root as the next generation. The commit writes
    the other bank and superblock, replacing the damaged copies, so the next
    mount sees two valid adjacent generations and is writable again.
@@ -1453,14 +1450,6 @@ efs_rc efs_commit(efs *f,efs_prepublished hook,void *arg) {
     if(!f->touched) { efs_discard(f); return EFS_OK; }
     if(f->overlay.gen==UINT64_MAX)
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_GENERATION,1,0);
-    /* This publication overwrites the bank that may have held a newer one,
-       and with it the evidence that clears newer_lost. Let the fence join
-       the draft first, so the uncertainty outlives the flag. */
-    if(f->newer_lost && f->fence) {
-        const int rc=f->fence(f->fence_ctx);
-        if(rc) return (efs_rc)rc;
-        if(!f->editing || f->stream.state) return EFS_STATE;
-    }
     move(&f->pending,&f->overlay,sizeof(f->pending));
     ++f->pending.gen;
     if(f->pending.times) stamp(f,&f->pending);

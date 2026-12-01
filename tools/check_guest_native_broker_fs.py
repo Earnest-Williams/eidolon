@@ -56,8 +56,8 @@ def exercise(args, code, variables, sector):
                 if expected is not None:
                     require(data==expected,"file publication mismatch")
                 else:
-                    require(len(data)==72 and data[:8]==b"EIDNFS2\0" and data[8:16]==bytes(8) and
-                        int.from_bytes(data[16:24],"little")==73 and int.from_bytes(data[24:32],"little")==2,
+                    require(len(data)==64 and data[:8]==b"EIDNFS2\0" and
+                        int.from_bytes(data[8:16],"little")==73 and int.from_bytes(data[16:24],"little")==2,
                         "receipt not persisted in the same generation")
         before=disk.read_bytes()
         with boot(prod,code,variables,root/"cold",disk,sector,f"m91-{sector}-cold") as s:
@@ -194,9 +194,8 @@ def rollover(args, code, variables, sector):
             dest=root/"ledger"
             export(f,files["/system/native-fs-receipts"],dest)
             data=dest.read_bytes()
-            require(len(data)==16+64*56 and data[:8]==b"EIDNFS2\0" and
-                    int.from_bytes(data[8:16],"little")==130,"ledger grew or format changed")
-            keys=[int.from_bytes(data[i:i+8],"little") for i in range(16,len(data),56)]
+            require(len(data)==8+64*56 and data[:8]==b"EIDNFS2\0","ledger grew or format changed")
+            keys=[int.from_bytes(data[i:i+8],"little") for i in range(8,len(data),56)]
             require(keys==list(range(6,131,2))+[131],"incorrect retained window")
         with boot(prod,code,variables,root/"cold",disk,sector,f"m93-{sector}-rollover-cold") as s:
             status(s,"receipt",131,"RECEIPT",67)

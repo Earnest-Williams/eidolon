@@ -122,10 +122,6 @@ void gk_bind_storage(efs *f) {
        then reports EFS_UNSUPPORTED instead of drawing from it. */
     efs_set_entropy(f,boot_entropy.status==ENT_OK?ent_efs:0,&boot_entropy);
     efs_set_clock(f,gk_wall_ns,&boot_clock);
-#ifdef EIDOLON_NATIVE_BROKER_FS
-    /* Receipts lost with a rolled-back bank stay unknown once it is reused. */
-    efs_set_rollback_fence(f,nf_receipt_fence,f);
-#endif
 }
 /* The kernel log: every status line wrapped in KLOG_BEGIN/KLOG_END is
    captured from the serial byte stream into the ring, so the serial text
@@ -1676,7 +1672,7 @@ static void native_receipt_status(const char *s,uint64_t id,uint64_t generation,
     serial_write(s); serial_write(" id="); serial_hex(id);
     serial_write(" generation="); serial_hex_width(generation,4);
     serial_write(" state=");
-    serial_write(lc_operation_name(nf_receipt_state(rc)));
+    serial_write(lc_operation_name(nf_receipt_state(rc,efs_view_may_be_rolled_back(&fs))));
     if(rc==NF_RECEIPT_OK) {
         serial_write(" time=");
         if(time) serial_utc((int64_t)(time/UINT64_C(1000000000)));
