@@ -536,6 +536,7 @@ efs_rc efs_begin(efs *f,const char *scope) {
     move(f->scope,scope,n+1);
     move(&f->overlay,r,sizeof(*r));
     for(unsigned i=0;i<EFS_RAM_PAGES;i++) f->dirty[i].used=0;
+    f->nreplaced=0;
     f->editing=1; f->touched=0; f->stream.state=0; return EFS_OK;
 }
 void efs_discard(efs *f) { f->editing=f->stream.state=0; }
@@ -1077,6 +1078,9 @@ static efs_rc replace_object(efs *f,efs_object *a,const void *data,size_t n) {
     for(unsigned i=0;i<EFS_RAM_PAGES;i++)
         if(f->dirty[i].used && f->dirty[i].object==a->id) f->dirty[i].used=0;
     a->nr=0; a->size=n;
+    unsigned seen=0;
+    while(seen<f->nreplaced && f->replaced[seen]!=a->id) ++seen;
+    if(seen==f->nreplaced && f->nreplaced<EFS_ENTRIES) f->replaced[f->nreplaced++]=a->id;
     const uint8_t *p=data;
     for(unsigned i=0,j=0;n;i++) if(!f->dirty[i].used) {
         size_t take=n<EFS_BLOCK?n:EFS_BLOCK;
@@ -1391,9 +1395,11 @@ efs_rc efs_pin_current(efs *f,efs_pin *out,efs_prepublished hook,void *arg) {
     return EFS_OK;
 }
 /* Did this draft change the object's contents relative to the committed
-   root? New pages, a stream, a size change or a truncated extent list. */
+   root? A replacement, new pages, a stream, a size change or a truncated
+   extent list. */
 static int content_changed(const efs *f,const efs_object *a,const efs_root *old,const efs_object *o) {
     if(f->stream.state==2 && f->stream.object==a->id) return 1;
+    for(unsigned i=0;i<f->nreplaced;i++) if(f->replaced[i]==a->id) return 1;
     for(unsigned i=0;i<EFS_RAM_PAGES;i++)
         if(f->dirty[i].used && f->dirty[i].object==a->id) return 1;
     if(a->size!=o->size || a->nr!=o->nr) return 1;
