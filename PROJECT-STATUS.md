@@ -1,6 +1,6 @@
-# EidolonOS: M99 timestamps in EidolonFS
+# EidolonOS: M100 receipt times, kernel log and local console
 
-**Reference:** 30 November 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
+**Reference:** 1 December 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
 selects supported bindings from discovered hardware, runs a native Luau shell
 in ring 3, and persists explicitly approved changes on EidolonFS over NVMe.
@@ -68,6 +68,22 @@ hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire 
 Grants are boot-local and resolve the name once; renames and aliases do not
 retarget them.
 
+**M100:** [Receipt times, the kernel log and the local console](docs/time-logs-console-m100.md):
+- commit receipts record when they were staged and report a lifecycle
+  `state`; ledgers move to version 2 and version 1 is still read;
+- one [lifecycle vocabulary](docs/lifecycle-states.md) for bindings,
+  capabilities, services and operations, with host conformance tests over
+  the existing epochs, leases, quarantine and receipts;
+- a 256-entry kernel log of timed status lines with a boot identifier;
+  `log`, `log save`, `log saved` and `log autosave` keep a bounded
+  `/system/log`;
+- a framebuffer text console that mirrors serial output, and a PS/2
+  keyboard (US or UK layout) that drives the same line editor, so a Q35
+  machine with a display is usable without the serial line.
+
+Input is polled, Luau gets no key events, and the log is captured from the
+serial stream rather than being its source.
+
 **M99:** [Timestamps in EidolonFS](docs/eidolonfs-timestamps-m99.md):
 - per-object created and modified times and per-generation publication
   times, behind an incompatible feature bit that older builds refuse;
@@ -90,7 +106,7 @@ weakened.
 
 **Console and display checkpoint:** [Serial echo, staged paste and Q35 display proof](docs/native-console-display-checkpoint.md)
 adds visible command entry, bounded source staging, and an opt-in static framebuffer board.
-A native graphics service, keyboard events for Luau, and source beyond 64 KiB are still open.
+M100 puts the console on the framebuffer and adds a PS/2 keyboard. A native graphics service, keyboard events for Luau, and source beyond 64 KiB are still open.
 
 **Namespace prototype:** [Object identity and name bindings](docs/eidolonfs-namespace-prototype.md) are available in an explicitly activated trusted draft. The ordinary format stays unchanged until activation; the worker and broker APIs do not change. A separate
 incompatible root mode provides random 128-bit identities. Since M98 they

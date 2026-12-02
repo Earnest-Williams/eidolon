@@ -1,0 +1,33 @@
+#ifndef EIDOLON_CONSOLE_H
+#define EIDOLON_CONSOLE_H
+#include <stdint.h>
+#include "handoff.h"
+
+/* The local console: the firmware framebuffer as a text terminal, and a
+ * PS/2 keyboard as an input source alongside the serial line.
+ *
+ * Output: console_feed takes every byte the serial line sends (through
+ * serial_mirror) and updates the terminal model only; console_flush draws
+ * the changed rows. The kernel flushes while it waits for input, so a
+ * burst of output costs one redraw and drawing never runs from inside a
+ * trap. Without a usable framebuffer both are no-ops.
+ *
+ * Input: console_key returns the next byte decoded from the keyboard, in
+ * the same form a serial terminal would send, or -1. The keyboard is used
+ * only when the firmware's FADT advertised an 8042 and the controller is
+ * idle with the first port enabled and translating; it is never
+ * reconfigured. */
+enum console_display_state { CD_NONE, CD_REFUSED, CD_READY };
+enum console_keyboard_state { CK_NOT_ADVERTISED, CK_NOT_PROBED, CK_REFUSED, CK_READY };
+typedef struct {
+    unsigned display, keyboard, cols, rows, width, height, cache;
+} console_status;
+
+void console_init(const eidolon_handoff *);
+const console_status *console_state(void);
+void console_feed(uint8_t);
+void console_flush(void);
+int console_key(void);
+void console_set_layout(unsigned layout);
+unsigned console_layout(void);
+#endif

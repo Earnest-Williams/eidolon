@@ -49,7 +49,8 @@ def check_write(s, testing):
         stage(s)
         out = s.command("commit 1", TOP, b"QUERY_REQUIRED")
         require(b"cut before superblock publication" in out, "pre-publication cut not observed")
-        s.command("receipt 1", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
+        out = s.command("receipt 1", TOP, b"EIDOLON_NATIVE_FS_UNRESOLVED")
+        require(b"state=unknown" in out, "unresolved receipt did not report state=unknown")
         s.command("generation", TOP, b"generation 0002")
         check_files(s, b"alpha")
         s.command("fs-commit-cut-after", TOP, b"armed after commit")
@@ -130,7 +131,8 @@ def exercise(args, code, variables, sector, testing):
             s.command('assert(not pcall(fs.granted)); print(fs.read("start"),fs.generation())',
                       PROMPT, b"alpha\t2\r\n")
             s.command(":quit", TOP, b"no sealed draft")
-            s.command("receipt 1", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
+            out = s.command("receipt 1", TOP, b"EIDOLON_NATIVE_FS_UNRESOLVED")
+            require(b"state=unknown" in out, "unresolved receipt did not report state=unknown")
             check_write(s, testing)
         print(f"{sector}-byte sectors: explicit grant, read/stat/close, no ambient path access, "
               f"stale handle refusal and atomic controller writes"

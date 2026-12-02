@@ -31,7 +31,10 @@ query returns the original receipt's size; close releases the handle. IDs
 are scoped to the pinned lane namespace and survive reboot; do not reuse
 them for different operations. A stale handle must be reopened. If a query
 reports storage unavailable, do not treat that as absence. If it reports
-absence after recovery, reopen the file and resend the same ID and bytes.
+absence after broker recovery, reopen the file and resend the same ID and
+bytes only if storage history is known intact. After storage rollback, absence
+can be a lost receipt; do not resend on that basis until storage lineage
+provides a way to resolve it.
 
 Luau and the broker do not share writable mailbox or stack mappings. Before
 broker entry, the supervisor disables the Luau image and arena user mappings,

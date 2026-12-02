@@ -55,7 +55,7 @@ SECTION_FLAGS = -ffunction-sections -fdata-sections
 define build_efi
 $(OUT)/$(1)/BOOTX64.EFI: $(SOURCES) $(HEADERS) $(TRIAL_HEADERS) $(4) $(6) Makefile
 	mkdir -p $$(@D)
-	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(if $(filter src/probe_acpi.c,$(4)),-DEIDOLON_SEED_ACPI=1) $(5) -c src/seed.c -o $$(@D)/seed.obj
+	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(if $(filter src/probe_acpi.c,$(4)),-DEIDOLON_SEED_ACPI=1) $(if $(filter src/display.c,$(4)),-DEIDOLON_SEED_DISPLAY=1) $(5) -c src/seed.c -o $$(@D)/seed.obj
 	$(CLANG) $(COMMON) -DEIDOLON_BLOCK_TEST_MODE=$(3) $(5) -c src/kernel.c -o $$(@D)/kernel.obj
 	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/serial.c -o $$(@D)/serial.obj
 	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/pci.c -o $$(@D)/pci.obj
@@ -78,7 +78,7 @@ $(eval $(call build_efi,cpu-on,0,0,,-DEIDOLON_CPU_FIXTURE=1,src/cpu_avx2.S))
 $(eval $(call build_efi,cpu-off,0,0,,-DEIDOLON_CPU_FIXTURE=2,src/cpu_avx2.S))
 
 $(eval $(call build_efi,boot,0,0))
-$(eval $(call build_efi,display-probe,0,0,src/display_probe.c src/display_probe.h src/uefi_probe.h,-DEIDOLON_DISPLAY_PROBE=1))
+$(eval $(call build_efi,display-probe,0,0,src/display_probe.c src/display_probe.h src/display.c src/display.h src/uefi_probe.h,-DEIDOLON_DISPLAY_PROBE=1))
 .PHONY: check-display-probe
 check-display-probe: $(OUT)/display-probe/BOOTX64.EFI
 	$(PYTHON) tools/check_display_probe.py --machine "$(MACHINE)" --build-dir "$(OUT)"
@@ -311,7 +311,7 @@ $(OUT)/host/check_probe: tests/check_probe.c src/probe_shell.c src/probe_shell.h
 	mkdir -p "$(@D)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -pedantic -O2 -Isrc tests/check_probe.c src/probe_shell.c src/probe_acpi.c -o "$@"
 
-$(OUT)/host/check_probe_native: tests/check_probe_native.c src/uefi_native.c src/uefi_probe.h src/probe_shell.c src/probe_shell.h Makefile
+$(OUT)/host/check_probe_native: tests/check_probe_native.c src/uefi_native.c src/i8042.h src/uefi_probe.h src/probe_shell.c src/probe_shell.h Makefile
 	mkdir -p "$(@D)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -pedantic -O2 -Isrc tests/check_probe_native.c src/probe_shell.c -o "$@"
 
@@ -360,6 +360,11 @@ FS_SOURCES = src/efs.c src/efs.h src/efs_fixture.c src/nvme.c src/nvme.h src/tri
 # Kept out of FS_SOURCES so size-bounded images such as bootfs do not grow.
 # probe_acpi.c here also makes the seed read the FADT century index.
 TIME_SOURCES = src/clock.c src/clock.h src/entropy.c src/entropy.h src/probe_acpi.c src/probe_acpi.h
+# Wave 1: the kernel log ring and the local console (framebuffer text and
+# PS/2 keyboard). display.c here also makes the seed record the GOP mode.
+CONSOLE_SOURCES = src/log.c src/log.h src/console.c src/console.h src/display.c src/display.h \
+	src/fb_console.c src/fb_console.h src/console_font.h src/keyboard.c src/keyboard.h src/i8042.h
+TIME_SOURCES += $(CONSOLE_SOURCES)
 $(eval $(call build_efi,efs-edit,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=1))
 $(eval $(call build_efi,efs-reopen,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=0))
 $(eval $(call build_efi,efs-cut,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=2))
@@ -905,12 +910,33 @@ $(OUT)/host/check_entropy: tests/check_entropy.c src/entropy.c src/entropy.h src
 $(OUT)/host/check_clock: tests/check_clock.c src/clock.c src/clock.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_clock.c src/clock.c -o "$@"
+# F3: lifecycle vocabulary conformance over EidolonFS, the service and receipts.
+$(OUT)/host/check_lifecycle: tests/check_lifecycle.c src/lifecycle.h src/efs.c src/efs.h src/efs_service.c src/efs_service.h src/efs_service_internal.h src/trial_hash.c src/hash.h guest/native_fs_receipt.c guest/native_fs_receipt.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_lifecycle.c src/efs.c src/efs_service.c src/trial_hash.c guest/native_fs_receipt.c -o "$@"
+# Wave 1: log ring and persistence, console terminal model, keyboard decoding.
+$(OUT)/host/check_log: tests/check_log.c src/log.c src/log.h src/clock.c src/clock.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -DEIDOLON_CLOCK_HOST=1 -Isrc tests/check_log.c src/log.c src/clock.c -o "$@"
+$(OUT)/host/check_fb_console: tests/check_fb_console.c src/fb_console.c src/fb_console.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_fb_console.c src/fb_console.c -o "$@"
+$(OUT)/host/check_keyboard: tests/check_keyboard.c src/keyboard.c src/keyboard.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_keyboard.c src/keyboard.c -o "$@"
 .PHONY: check-native-time-host check-guest-native-time
-check-native-time-host: $(OUT)/host/check_entropy $(OUT)/host/check_clock
+check-native-time-host: $(OUT)/host/check_entropy $(OUT)/host/check_clock $(OUT)/host/check_lifecycle $(OUT)/host/check_log $(OUT)/host/check_fb_console $(OUT)/host/check_keyboard
 	$(OUT)/host/check_entropy
 	$(OUT)/host/check_clock
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_lifecycle
+	$(OUT)/host/check_log
+	$(OUT)/host/check_fb_console
+	$(OUT)/host/check_keyboard
 check-guest-native-time: guest-native-source check-native-time-host
 	$(PYTHON) tools/check_guest_native_time.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+.PHONY: check-guest-local-console
+check-guest-local-console: guest-native-source
+	$(PYTHON) tools/check_guest_local_console.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
 .PHONY: check-guest-native-write-protection
 check-guest-native-write-protection: guest-native-source

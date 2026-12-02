@@ -4,12 +4,11 @@
 #include <stdint.h>
 
 struct trial_options;
-#ifdef EIDOLON_DISPLAY_PROBE
+/* The console GOP framebuffer; bytes is 0 when none was captured. */
 typedef struct {
     uint64_t base, bytes;
     uint32_t width, height, stride, format;
 } eidolon_display;
-#endif
 typedef struct {
     const void *memory_map;
     size_t map_bytes;
@@ -20,13 +19,17 @@ typedef struct {
     /* From the FADT before ExitBootServices: the CMOS index of the RTC
        century register, 0 for none, -1 when no valid FADT was found. */
     int32_t rtc_century;
-#ifdef EIDOLON_DISPLAY_PROBE
+    /* From the same FADT: 1 if it advertises an 8042 controller, 0 if it
+       does not, -1 if this image did not look. */
+    int32_t ps2_8042;
     eidolon_display display;
-#endif
 } eidolon_handoff;
 
 /* The handoff's rtc_century, kept by the kernel for later drivers. */
 extern int32_t eidolon_rtc_century;
+/* The whole handoff, for drivers that start after the kernel entry. The
+   memory map it points to is loader data and stays valid. */
+extern const eidolon_handoff *eidolon_boot_handoff;
 _Noreturn void eidolon_enter_kernel(const eidolon_handoff *handoff);
 _Noreturn void eidolon_park(void);
 #endif

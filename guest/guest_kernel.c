@@ -8,6 +8,12 @@
 #include "byte_ops.h"
 #include "../src/clock.h"
 #include "../src/entropy.h"
+#ifdef EIDOLON_GUEST_NATIVE
+#include "../src/console.h"
+#include "../src/display.h"
+#include "../src/keyboard.h"
+#include "../src/log.h"
+#endif
 #endif
 #ifdef EIDOLON_PKG_CODECS
 #include "object_codec.h"
@@ -117,6 +123,35 @@ void gk_bind_storage(efs *f) {
     efs_set_entropy(f,boot_entropy.status==ENT_OK?ent_efs:0,&boot_entropy);
     efs_set_clock(f,gk_wall_ns,&boot_clock);
 }
+/* The kernel log: every status line wrapped in KLOG_BEGIN/KLOG_END is
+   captured from the serial byte stream into the ring, so the serial text
+   and the log text are the same. The local console sees every byte. */
+static log_state klog;
+static uint64_t klog_boot, klog_flushed;
+static uint64_t gk_mono(void *ctx) {
+    const clk_state *c=ctx;
+    return c->calibrated?clk_monotonic_ns(c):0;
+}
+static uint64_t gk_tsc(void) {
+    uint32_t lo,hi;
+    __asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));
+    return ((uint64_t)hi<<32)|lo;
+}
+static void gk_mirror(uint8_t b) {
+    log_byte(&klog,b);
+    console_feed(b);
+    /* Output that is not followed by an input wait (a long-running
+       program) still reaches the screen, at most about 20 times a second. */
+    if(b=='\n' && boot_clock.calibrated) {
+        const uint64_t now=gk_tsc();
+        if(now-klog_flushed>boot_clock.hz/20) { console_flush(); klog_flushed=gk_tsc(); }
+    }
+}
+#define KLOG_BEGIN(subsystem,level) log_begin(&klog,subsystem,level)
+#define KLOG_END() log_end(&klog)
+#else
+#define KLOG_BEGIN(subsystem,level) ((void)0)
+#define KLOG_END() ((void)0)
 #endif
 static volatile uint32_t *apic;
 struct frame gu_process;
@@ -339,9 +374,25 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
 #ifndef EIDOLON_BROKER
 static int console_echo=1;
 #endif
+/* One input byte from the keyboard (including the rest of a decoded key
+   sequence) or the serial line, or -1. */
+static int input_byte(void) {
+#ifdef EIDOLON_GUEST_NATIVE
+    const int key=console_key();
+    if(key>=0) return key;
+#endif
+    if(x86_in8(0x3fd)&1) return x86_in8(0x3f8);
+    return -1;
+}
 static unsigned serial_input(void) {
-    while(!(x86_in8(0x3fd)&1)) __asm__ volatile("pause");
-    return x86_in8(0x3f8);
+    for(;;) {
+        const int c=input_byte();
+        if(c>=0) return (unsigned)c;
+#ifdef EIDOLON_GUEST_NATIVE
+        console_flush(); /* draw what was printed while we wait */
+#endif
+        __asm__ volatile("pause");
+    }
 }
 
 static uint64_t serial_clock(void) {
@@ -354,7 +405,8 @@ static uint64_t serial_clock(void) {
    clock. Leave the scheduler's APIC timer and PIT IRQ0 alone. The TSC
    guard is only for a missing/stalled PIT, not the normal time source. */
 static int escape_byte(void) {
-    if(x86_in8(0x3fd)&1) return x86_in8(0x3f8);
+    int ready=input_byte();
+    if(ready>=0) return ready;
     const unsigned port=0x61, count=59659;
     const uint8_t saved=x86_in8(port)&3;
     const uint64_t start=serial_clock();
@@ -366,7 +418,7 @@ static int escape_byte(void) {
         x86_out8(0x42,(uint8_t)(count>>8));
         x86_out8(port,1);
         while(!(x86_in8(port)&0x20)) {
-            if(x86_in8(0x3fd)&1) { result=x86_in8(0x3f8); goto done; }
+            if((ready=input_byte())>=0) { result=ready; goto done; }
             if(serial_clock()-start>=UINT64_C(2000000000)) goto done;
             __asm__ volatile("pause");
         }
@@ -812,7 +864,9 @@ static void revoke(void) {
 }
 static void fault(const char *reason) {
     revoke();
+    KLOG_BEGIN(LOG_KERNEL,LOG_WARN);
     serial_write("EIDOLON_GUEST_REVOKED "); serial_write(reason); serial_write("\n");
+    KLOG_END();
 }
 static void done(void) {
     if((tx.value && sealed)
@@ -1094,11 +1148,15 @@ static int worker_inner(const gu_health *health) {
                     fault("stack-overflow"); return 0;
                 }
             }
-            revoke(); serial_write("EIDOLON_GUEST_REVOKED fault=");
+            revoke();
+            KLOG_BEGIN(LOG_KERNEL,LOG_ERROR);
+            serial_write("EIDOLON_GUEST_REVOKED fault=");
             serial_hex_width(gu_process.vec,2); serial_write(" error=");
             serial_hex_width(gu_process.error,4); serial_write(" rip="); serial_hex(gu_process.rip);
             if(gu_process.vec==14) { serial_write(" cr2="); serial_hex(address); }
-            serial_write("\n"); return 0;
+            serial_write("\n");
+            KLOG_END();
+            return 0;
         }
         uint64_t op=gu_process.rax;
         gu_process.rax=0;
@@ -1603,9 +1661,24 @@ static void native_cap_worker(const char *path,unsigned writable) {
     worker(0);
     clear(&file_grant,sizeof(file_grant));
 }
+static void serial_utc(int64_t);
 static void native_fs_status(const char *s,uint64_t id,uint64_t generation) {
     serial_write(s); serial_write(" id="); serial_hex(id);
     serial_write(" generation="); serial_hex_width(generation,4); serial_write("\n");
+}
+/* Receipt query results also name the F3 operation state, and the time
+   the receipt was staged when the ledger records one. */
+static void native_receipt_status(const char *s,uint64_t id,uint64_t generation,unsigned rc,uint64_t time) {
+    serial_write(s); serial_write(" id="); serial_hex(id);
+    serial_write(" generation="); serial_hex_width(generation,4);
+    serial_write(" state=");
+    serial_write(lc_operation_name(nf_receipt_state(rc)));
+    if(rc==NF_RECEIPT_OK) {
+        serial_write(" time=");
+        if(time) serial_utc((int64_t)(time/UINT64_C(1000000000)));
+        else serial_write("unknown");
+    }
+    serial_write("\n");
 }
 #if EIDOLON_NATIVE_BROKER_TEST
 static int native_fs_prepared_cut(void *unused) {
@@ -1620,7 +1693,7 @@ static int native_cap_publish(uint64_t id,efs_prepublished hook) {
     int rc=file_draft.op==EI_CAP_WRITE
         ?efs_target_replace(&fs,&file_draft.target,file_draft.data,file_draft.n)
         :efs_target_write(&fs,&file_draft.target,file_draft.offset,file_draft.data,file_draft.n);
-    if(!rc && nf_receipt_stage(&fs,id,file_draft.digest)==NF_RECEIPT_OK)
+    if(!rc && nf_receipt_stage(&fs,id,file_draft.digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK)
         rc=efs_commit(&fs,hook,0);
     else rc=EFS_STATE;
     efs_discard(&fs);
@@ -1633,10 +1706,10 @@ static void native_fs_commit(uint64_t id,int automatic) {
     const int capable=file_draft.sealed;
     const int has_draft=capable || (tx.value && sealed);
     const uint8_t *digest=capable?file_draft.digest:has_draft?draft_digest:0;
-    uint64_t generation,highest;
-    unsigned rc=nf_receipt(&fs,id,digest,&generation,&highest);
+    uint64_t generation,highest,time;
+    unsigned rc=nf_receipt(&fs,id,digest,&generation,&highest,&time);
     if(rc==NF_RECEIPT_OK) {
-        native_fs_status("EIDOLON_NATIVE_FS_RECEIPT",id,generation);
+        native_receipt_status("EIDOLON_NATIVE_FS_RECEIPT",id,generation,rc,time);
         if(has_draft) revoke();
         return;
     }
@@ -1656,7 +1729,8 @@ static void native_fs_commit(uint64_t id,int automatic) {
         native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED broker unavailable",id,0); return;
     }
     int published=capable?native_cap_publish(id,hook):
-        nf_receipt_stage(&fs,id,digest)==NF_RECEIPT_OK && !es_publish(&svc,owner,tx,hook,0);
+        nf_receipt_stage(&fs,id,digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK &&
+        !es_publish(&svc,owner,tx,hook,0);
     int acknowledged=b_service_fs_end(NATIVE_FS_COMMIT,cut);
     revoke();
     if(!acknowledged || !efs_generation(&fs))
@@ -1670,14 +1744,14 @@ static void native_fs_commit(uint64_t id,int automatic) {
     }
 }
 static void native_fs_query(uint64_t id) {
-    uint64_t generation,highest;
+    uint64_t generation,highest,time;
     if(!id || !b_service_fs_ready()) {
-        native_fs_status("EIDOLON_NATIVE_FS_STORAGE",id,0); return;
+        native_receipt_status("EIDOLON_NATIVE_FS_STORAGE",id,0,NF_RECEIPT_STORAGE,0); return;
     }
-    unsigned rc=nf_receipt(&fs,id,0,&generation,&highest);
-    native_fs_status(rc==NF_RECEIPT_OK?"EIDOLON_NATIVE_FS_RECEIPT":
-        rc==NF_RECEIPT_ABSENT?"EIDOLON_NATIVE_FS_ABSENT":
-        rc==NF_RECEIPT_RETIRED?"EIDOLON_NATIVE_FS_RETIRED":"EIDOLON_NATIVE_FS_STORAGE",id,generation);
+    unsigned rc=nf_receipt(&fs,id,0,&generation,&highest,&time);
+    native_receipt_status(rc==NF_RECEIPT_OK?"EIDOLON_NATIVE_FS_RECEIPT":
+        rc==NF_RECEIPT_ABSENT?"EIDOLON_NATIVE_FS_UNRESOLVED":
+        rc==NF_RECEIPT_RETIRED?"EIDOLON_NATIVE_FS_RETIRED":"EIDOLON_NATIVE_FS_STORAGE",id,generation,rc,time);
 }
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
@@ -1686,7 +1760,7 @@ static void native_fs_query(uint64_t id) {
 #else
 #define NATIVE_CAP_HELP ""
 #endif
-#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH" NATIVE_CAP_HELP
+#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us]" NATIVE_CAP_HELP
 static void serial_dec(uint64_t v,unsigned width) {
     char b[21];
     unsigned n=0;
@@ -1724,8 +1798,40 @@ static void entropy_report(const char *prefix) {
     serial_write(" status="); serial_write(ent_status_name(boot_entropy.status));
     serial_write(" samples="); serial_dec(boot_entropy.samples,1);
 }
+static void console_boot(void) {
+    console_init(eidolon_boot_handoff);
+    const console_status *c=console_state();
+    /* Lines printed before the screen existed are already in the log. */
+    for(uint64_t seq=log_first(&klog);seq<klog.next;seq++) {
+        const log_entry *e=log_get(&klog,seq);
+        for(unsigned i=0;e && i<e->len;i++) console_feed((uint8_t)e->text[i]);
+        console_feed('\r'); console_feed('\n');
+    }
+    KLOG_BEGIN(LOG_DISPLAY,c->display==CD_REFUSED?LOG_WARN:LOG_INFO);
+    serial_write("EIDOLON_DISPLAY ");
+    if(c->display==CD_READY) {
+        serial_write("console cols="); serial_dec(c->cols,1);
+        serial_write(" rows="); serial_dec(c->rows,1);
+        serial_write(" mode="); serial_dec(c->width,1); serial_write("x"); serial_dec(c->height,1);
+        serial_write(c->cache==FB_WC?" cache=wc":c->cache==FB_UC_MINUS?" cache=uc-":" cache=uc");
+    } else if(c->display==CD_REFUSED) {
+        serial_write("refused mode="); serial_dec(c->width,1); serial_write("x"); serial_dec(c->height,1);
+    } else serial_write("none");
+    serial_write("\n");
+    KLOG_END();
+    KLOG_BEGIN(LOG_KEYBOARD,c->keyboard==CK_REFUSED?LOG_WARN:LOG_INFO);
+    serial_write("EIDOLON_KEYBOARD ");
+    serial_write(c->keyboard==CK_READY?"ps2 ready layout=":c->keyboard==CK_REFUSED?"ps2 refused":
+                 c->keyboard==CK_NOT_ADVERTISED?"ps2 not-advertised":"ps2 not-probed");
+    if(c->keyboard==CK_READY) serial_write(kbd_layout_name(console_layout()));
+    serial_write("\n");
+    KLOG_END();
+}
 static void native_time_boot(void) {
     clk_init(&boot_clock,eidolon_rtc_century);
+    log_init(&klog,gk_mono,gk_wall_ns,&boot_clock);
+    serial_mirror=gk_mirror;
+    KLOG_BEGIN(LOG_CLOCK,boot_clock.calibrated?LOG_INFO:LOG_WARN);
     serial_write("EIDOLON_CLOCK tsc_hz=");
     if(boot_clock.calibrated) serial_dec(boot_clock.hz,1);
     else serial_write("unavailable");
@@ -1736,9 +1842,22 @@ static void native_time_boot(void) {
     if(boot_clock.century_register) { serial_write("0x"); serial_hex_width(boot_clock.century_register,2); }
     else serial_write(eidolon_rtc_century<0?"no-fadt":"none");
     time_report(" wall=");
+    KLOG_END();
     (void)ent_detect(&boot_entropy);
+    KLOG_BEGIN(LOG_ENTROPY,boot_entropy.status==ENT_OK?LOG_INFO:LOG_WARN);
     entropy_report("EIDOLON_ENTROPY ");
     serial_write("\n");
+    KLOG_END();
+    /* A boot identifier ties persisted log lines to one boot. */
+    uint8_t id[8];
+    if(ent_fill(&boot_entropy,id,sizeof(id))==ENT_OK)
+        for(unsigned i=0;i<sizeof(id);i++) klog_boot=klog_boot<<8|id[i];
+    else klog_boot=gk_tsc()^((uint64_t)gk_wall_ns(&boot_clock)<<1);
+    KLOG_BEGIN(LOG_LOG,LOG_INFO);
+    serial_write("EIDOLON_LOG ring entries="); serial_dec(LOG_ENTRIES,1);
+    serial_write(" boot="); serial_hex_width(klog_boot,16); serial_write("\n");
+    KLOG_END();
+    console_boot();
 }
 static void entropy_command(void) {
     uint8_t sample[16];
@@ -1842,6 +1961,114 @@ static void stat_command(const char *path) {
     }
     serial_write("\n");
 }
+/* Persisted log: newest whole lines, bounded. A save appends entries not
+   yet saved this boot; the controller fences it like other maintenance. */
+enum { LOG_SAVE_BYTES=64*1024, LOG_SHOW=20 };
+#define LOG_PATH "/system/log"
+static char log_old[LOG_SAVE_BYTES], log_new[LOG_SAVE_BYTES];
+static uint64_t log_saved_through;
+static int log_autosave;
+static unsigned log_count(const char *s,unsigned fallback) {
+    if(!*s) return fallback;
+    unsigned n=0;
+    while(*s>='0' && *s<='9' && n<100000) n=n*10+(unsigned)(*s++-'0');
+    return *s || !n?0:n;
+}
+static size_t log_read_saved(efs_rc *rc) {
+    efs_info info;
+    size_t got=0;
+    *rc=efs_stat(&fs,0,0,LOG_PATH,&info);
+    if(*rc==EFS_MISSING) { *rc=EFS_OK; return 0; }
+    if(*rc) return 0;
+    if(info.kind!=EFS_FILE) { *rc=EFS_FORMAT; return 0; }
+    /* Never more than the bound; a longer file keeps only its tail. */
+    const uint64_t from=info.size>LOG_SAVE_BYTES?info.size-LOG_SAVE_BYTES:0;
+    *rc=efs_read(&fs,0,LOG_PATH,from,log_old,(size_t)(info.size-from),&got);
+    return *rc?0:got;
+}
+static void log_show(const char *arg) {
+    const unsigned want=log_count(arg,LOG_SHOW);
+    if(!want) { serial_write("usage: log [N]\n"); return; }
+    uint64_t seq=klog.next>want?klog.next-want:1;
+    if(seq<log_first(&klog)) seq=log_first(&klog);
+    char text[LOG_TEXT+256]; /* fixed fields, subsystem.level and a cut mark */
+    for(;seq<klog.next;seq++) {
+        const log_entry *e=log_get(&klog,seq);
+        const size_t n=e?log_format(e,klog_boot,text,sizeof(text)-1):0;
+        if(!n) continue;
+        text[n]=0;
+        serial_write(text);
+    }
+    serial_write("log end next="); serial_dec(klog.next,1);
+    serial_write(" first="); serial_dec(log_first(&klog),1); serial_write("\n");
+}
+static void log_save(void) {
+    const char *why=0;
+    efs_rc rc=EFS_OK;
+    size_t old=0, n=0;
+    uint64_t last=log_saved_through;
+    if(worker_draft_pending()) why="worker-draft-pending";
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    else if(!b_service_fs_ready()) why="storage-unavailable";
+#endif
+    else if((old=log_read_saved(&rc)),rc) why="unreadable";
+    else if(!(n=log_persist(log_old,old,&klog,log_saved_through,klog_boot,log_new,
+                            sizeof(log_new),&last))) why="empty";
+    else if((rc=efs_begin(&fs,"/"))!=EFS_OK) why="draft-unavailable";
+    else {
+        rc=efs_create(&fs,"/system",EFS_DIR);
+        if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,LOG_PATH,EFS_FILE);
+        if(!rc || rc==EFS_EXISTS) rc=efs_replace(&fs,LOG_PATH,log_new,n);
+        if(!rc) rc=efs_commit(&fs,0,0);
+        if(fs.editing) efs_discard(&fs);
+        if(rc) why="not-published";
+    }
+    KLOG_BEGIN(LOG_LOG,why?LOG_WARN:LOG_INFO);
+    if(why) {
+        serial_write("EIDOLON_LOG_SAVE_REFUSED "); serial_write(why);
+        serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
+    } else {
+        serial_write("EIDOLON_LOG_SAVED through="); serial_dec(last,1);
+        serial_write(" bytes="); serial_dec(n,1);
+        serial_write(" generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n");
+        log_saved_through=last;
+    }
+    KLOG_END();
+}
+static void log_saved(const char *arg) {
+    const unsigned want=log_count(arg,LOG_SHOW);
+    if(!want) { serial_write("usage: log saved [N]\n"); return; }
+    efs_rc rc;
+    const size_t n=log_read_saved(&rc);
+    if(rc) { serial_write("log saved unreadable rc="); serial_hex_width((unsigned)rc,2); serial_write("\n"); return; }
+    size_t at=n;
+    unsigned lines=0;
+    for(;at;--at) /* start of the last `want` lines */
+        if(log_old[at-1]=='\n' && at!=n && ++lines==want) break;
+    char one[2]={0,0};
+    for(;at<n;at++) { one[0]=log_old[at]; serial_write(one); }
+    serial_write("log saved end bytes="); serial_dec(n,1); serial_write("\n");
+}
+static void log_command(const char *cmd) {
+    if(equals(cmd,"log save")) log_save();
+    else if(equals(cmd,"log saved")) log_saved("");
+    else if(prefix(cmd,"log saved ")) log_saved(cmd+10);
+    else if(equals(cmd,"log autosave on") || equals(cmd,"log autosave off")) {
+        log_autosave=equals(cmd,"log autosave on");
+        serial_write(log_autosave?"log autosave on (saved before reboot)\n":"log autosave off\n");
+    }
+    else if(equals(cmd,"log")) log_show("");
+    else log_show(cmd+4);
+}
+static void keyboard_command(const char *arg) {
+    if(equals(arg,"uk")) console_set_layout(KBD_UK);
+    else if(equals(arg,"us")) console_set_layout(KBD_US);
+    else if(*arg) { serial_write("usage: keyboard layout uk|us\n"); return; }
+    KLOG_BEGIN(LOG_KEYBOARD,LOG_INFO);
+    serial_write("keyboard layout="); serial_write(kbd_layout_name(console_layout()));
+    serial_write(console_state()->keyboard==CK_READY?" ps2=ready\n":" ps2=unavailable\n");
+    KLOG_END();
+}
 static void identity_command(const char *path) {
     efs_oid id;
     const efs_rc rc=efs_identity(&fs,0,0,path,&id);
@@ -1879,6 +2106,18 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         unsigned n=line(cmd,sizeof(cmd),console_echo,0,"eidolon> ");
         if(n==GU_LINE_BYTES) { serial_write("line too long\n"); continue; }
         if(n>=sizeof(cmd)) continue;
+#ifdef EIDOLON_GUEST_NATIVE
+        if(*cmd) {
+            /* Commands, not their output, go to the log; output that
+               matters is logged where it is printed. */
+            KLOG_BEGIN(LOG_CONSOLE,LOG_DEBUG);
+            const uint8_t *c=(const uint8_t *)cmd;
+            for(const char *p="command ";*p;p++) log_byte(&klog,(uint8_t)*p);
+            while(*c) log_byte(&klog,*c++);
+            log_byte(&klog,'\n');
+            KLOG_END();
+        }
+#endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
         /* Package maintenance is still a controller operation. Fence it
            before touching storage, not around its nested health worker. */
@@ -1978,29 +2217,48 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | generation" NATIVE_HELP " | reboot\n");
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
-        else if(equals(cmd,"commit")) native_fs_commit(0,1);
-        else if(prefix(cmd,"commit ")) native_fs_commit(request_id(cmd+7),0);
-        else if(prefix(cmd,"receipt ")) native_fs_query(request_id(cmd+8));
+        else if(equals(cmd,"commit") || prefix(cmd,"commit ") || prefix(cmd,"receipt ")) {
+            KLOG_BEGIN(LOG_RECEIPTS,LOG_INFO);
+            if(equals(cmd,"commit")) native_fs_commit(0,1);
+            else if(prefix(cmd,"commit ")) native_fs_commit(request_id(cmd+7),0);
+            else native_fs_query(request_id(cmd+8));
+            KLOG_END();
+        }
 #else
         else if(equals(cmd,"commit")) {
             int rc=tx.value && sealed?es_publish(&svc,owner,tx,0,0):ES_DENIED;
+            KLOG_BEGIN(LOG_STORAGE,rc?LOG_WARN:LOG_INFO);
             if(rc) { serial_write("EIDOLON_GUEST_NOT_PUBLISHED rc="); serial_hex_width((unsigned)rc,2); serial_write("\n"); }
             else { serial_write("EIDOLON_GUEST_PUBLISHED generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n"); }
+            KLOG_END();
             revoke();
         }
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
         else if(equals(cmd,"time")) time_report("time ");
         else if(equals(cmd,"entropy")) entropy_command();
-        else if(equals(cmd,"namespace enable")) namespace_enable();
-        else if(equals(cmd,"timestamps enable")) timestamps_enable();
+        else if(equals(cmd,"namespace enable")) {
+            KLOG_BEGIN(LOG_STORAGE,LOG_INFO); namespace_enable(); KLOG_END();
+        }
+        else if(equals(cmd,"timestamps enable")) {
+            KLOG_BEGIN(LOG_STORAGE,LOG_INFO); timestamps_enable(); KLOG_END();
+        }
         else if(prefix(cmd,"stat ")) stat_command(cmd+5);
         else if(prefix(cmd,"identity ")) identity_command(cmd+9);
+        else if(equals(cmd,"log") || prefix(cmd,"log ")) log_command(cmd);
+        else if(equals(cmd,"keyboard layout")) keyboard_command("");
+        else if(prefix(cmd,"keyboard layout ")) keyboard_command(cmd+16);
 #endif
         else if(equals(cmd,"discard")) { revoke(); serial_write("draft discarded\n"); }
         else if(equals(cmd,"generation")) {
             serial_write("generation "); serial_hex_width(efs_generation(&fs),4); serial_write("\n");
-        } else if(equals(cmd,"reboot")) { revoke(); x86_out8(0xcf9,6); eidolon_park(); }
+        } else if(equals(cmd,"reboot")) {
+            revoke();
+#ifdef EIDOLON_GUEST_NATIVE
+            if(log_autosave) { log_text(&klog,LOG_KERNEL,LOG_INFO,"reboot requested"); log_save(); }
+#endif
+            x86_out8(0xcf9,6); eidolon_park();
+        }
         else if(*cmd) serial_write("unknown command\n");
     }
 }

@@ -40,7 +40,8 @@ def exercise(args, code, variables, sector):
             s.command('print(sentinel,fs.read("nested/notes"),fs.generation())',PROMPT,b"917\tabcdef\t1\r\n")
             s.command(":quit",TOP,b"DRAFT_READY")
             s.command("generation",TOP,b"generation 0001")
-            s.command("receipt 73",TOP,b"EIDOLON_NATIVE_FS_ABSENT")
+            out = s.command("receipt 73", TOP, b"EIDOLON_NATIVE_FS_UNRESOLVED")
+            require(b"state=unknown" in out, "unresolved receipt did not report state=unknown")
             out=s.command("commit 73",TOP,b"EIDOLON_NATIVE_FS_QUERY_REQUIRED id=0000000000000049")
             require(b"EIDOLON_BROKER_SWITCH image=01 epoch=0003" in out,"publication did not restart broker")
             s.command("receipt 73",TOP,b"EIDOLON_NATIVE_FS_RECEIPT id=0000000000000049 generation=0002")
@@ -56,7 +57,7 @@ def exercise(args, code, variables, sector):
                 if expected is not None:
                     require(data==expected,"file publication mismatch")
                 else:
-                    require(len(data)==56 and data[:8]==b"EIDNFS1\0" and
+                    require(len(data)==64 and data[:8]==b"EIDNFS2\0" and
                         int.from_bytes(data[8:16],"little")==73 and int.from_bytes(data[16:24],"little")==2,
                         "receipt not persisted in the same generation")
         before=disk.read_bytes()
@@ -164,12 +165,12 @@ def rollover(args, code, variables, sector):
                 s.command(f"commit {2*i}",TOP,f"PUBLISHED generation={i+1:04x}".encode())
             status(s,"receipt",2,"RECEIPT",2)
             status(s,"receipt",128,"RECEIPT",65)
-            status(s,"receipt",130,"ABSENT")
+            status(s,"receipt",130,"UNRESOLVED")
             s.command("fs-commit-cut-before",TOP,b"armed before publication")
             stage(s,65)
             out=status(s,"commit",130,"QUERY_REQUIRED")
             require(b"cut before superblock publication" in out,"missed pre-publication cut")
-            status(s,"receipt",130,"ABSENT")
+            status(s,"receipt",130,"UNRESOLVED")
             status(s,"receipt",2,"RECEIPT",2)
             s.command("generation",TOP,b"generation 0041")
             s.command("fs-commit-cut-after",TOP,b"armed after commit")
@@ -194,14 +195,14 @@ def rollover(args, code, variables, sector):
             dest=root/"ledger"
             export(f,files["/system/native-fs-receipts"],dest)
             data=dest.read_bytes()
-            require(len(data)==8+64*48 and data[:8]==b"EIDNFS1\0","ledger grew or format changed")
-            keys=[int.from_bytes(data[i:i+8],"little") for i in range(8,len(data),48)]
+            require(len(data)==8+64*56 and data[:8]==b"EIDNFS2\0","ledger grew or format changed")
+            keys=[int.from_bytes(data[i:i+8],"little") for i in range(8,len(data),56)]
             require(keys==list(range(6,131,2))+[131],"incorrect retained window")
         with boot(prod,code,variables,root/"cold",disk,sector,f"m93-{sector}-rollover-cold") as s:
             status(s,"receipt",131,"RECEIPT",67)
             status(s,"receipt",130,"RECEIPT",66)
             status(s,"receipt",2,"RETIRED")
-            status(s,"receipt",132,"ABSENT")
+            status(s,"receipt",132,"UNRESOLVED")
             stage(s,"cold-replay")
             status(s,"commit",2,"RETIRED")
             status(s,"commit",131,"CONFLICT")

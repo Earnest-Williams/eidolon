@@ -46,37 +46,7 @@ static _Noreturn void park(void) {
 #endif
 }
 
-/* Firmware advertises the controller, but may not have left the first
- * port enabled and translated. Inspect its config, never reconfigure it.
- * All controller waits are bounded; no controller access on absent ACPI bit. */
-static int ready_8042(void) {
-    unsigned drained=0;
-    unsigned idle=0;
-    for (unsigned i=0; i<10000; ++i) {
-        const uint8_t v=x86_in8(0x64);
-        if (v==0xff) return 0;
-        if (v&1) {
-            if (++drained>64) return 0;
-            (void)x86_in8(0x60);
-            continue;
-        }
-        if (!(v&2)) { idle=1; break; }
-        __asm__ volatile("pause");
-    }
-    if (!idle) return 0;
-    x86_out8(0x64,0x20); /* read controller configuration byte */
-    for (unsigned i=0; i<10000; ++i) {
-        const uint8_t v=x86_in8(0x64);
-        if (v==0xff) return 0;
-        if (v&1) {
-            const uint8_t c=x86_in8(0x60);
-            if (v&0xe0) continue; /* AUX, timeout or parity */
-            return (c&0xd8)==0x40;
-        }
-        __asm__ volatile("pause");
-    }
-    return 0;
-}
+#include "i8042.h"
 
 static const char *storage(const probe_native_state *s) {
     return s->checksum_ok ? "STORAGE CHECK OK" : "STORAGE UNVERIFIED";
@@ -98,7 +68,7 @@ _Noreturn void probe_native_main(const probe_native_state *s) {
     label(s,16,30,"EIDOLON NATIVE OK");
     label(s,16,56,storage(s));
     label(s,16,82,"RESET TO RETURN");
-    if (!s->ps2_advertised || !ready_8042()) {
+    if (!s->ps2_advertised || !i8042_ready()) {
         draw_result(s,"NO PS INPUT");
         park();
     }
