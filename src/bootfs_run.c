@@ -127,10 +127,16 @@ static void stage(const txn_fixture *boot,const struct trial_options *loaded,uns
     candidate.generation=2;
     tw_hash(image,len,candidate.build);
     check(tw_bytes_equal(candidate.build,config+32,32),"supplied-image-digest");
+    /* A read-only mount or a full catalog cannot start staging.
+       Leave the one-shot marker clear so an operator can remove the blocker. */
+    if(!efs_pin_available(&fs)) {
+        serial_write("EIDOLON_BOOTFS_REFUSE pin-capacity-or-readonly\n");
+        return;
+    }
     /* Detected rollback needs a fresh lineage before a write can publish.
        Fail before consuming the one-shot latch; keep the latch before
        writes once staging starts, so interrupted trials still do not repeat. */
-    if(efs_view_may_be_rolled_back(&fs) && efs_pin_available(&fs)) {
+    if(efs_view_may_be_rolled_back(&fs)) {
         uint8_t lineage[16];
         if(ent_detect(&bootfs_entropy)==ENT_OK)
             efs_set_entropy(&fs,ent_efs,&bootfs_entropy);
@@ -142,10 +148,6 @@ static void stage(const txn_fixture *boot,const struct trial_options *loaded,uns
     for(unsigned j=0;j<TW_SECTOR;j++) boot->sector[j]=0;
     boot->sector[0]=1;
     wr(boot,BOOTFS_ONCE); flush(boot);
-    if(!efs_pin_available(&fs)) {
-        serial_write("EIDOLON_BOOTFS_REFUSE pin-capacity-or-readonly\n");
-        return;
-    }
 
     struct bootfs_binding bind;
     check(!efs_begin(&fs,"/system") &&

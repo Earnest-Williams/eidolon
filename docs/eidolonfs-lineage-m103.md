@@ -23,8 +23,9 @@ A new token must begin at the newer bank's generation; an unchanged
 token must retain its original start. Pre-lineage pins remain readable.
 The host inspector validates these rules; `efs-recover` uses kernel
 `getrandom` and reports the token after publication. Boot-history staging
-checks entropy before consuming the one-shot attempt: if the source is
-unavailable, the confirmed boot still runs and a later boot can try again.
+checks the mount, pin capacity and any required entropy before consuming
+the one-shot attempt. A quarantined mount or unavailable entropy leaves
+the confirmed boot running and the request intact for a later boot.
 
 ## Native drafts and receipts
 
@@ -43,7 +44,8 @@ unavailable, the confirmed boot still runs and a later boot can try again.
 - Native drafts and file targets record their lineage when opened.
   Sealing cannot rebind them. Stale drafts and targets cannot publish.
   C storage-service handles expire on remount, even if its next
-  publication reuses the same generation number.
+  publication reuses the same generation number. The next begin retires
+  any stale writer reservation without discarding work on the new mount.
 
 Native ledgers write `EIDNFS3` (72-byte records, up to 64). Earlier versions
 decode as L0; v1 timestamps decode as unknown.

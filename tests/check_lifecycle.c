@@ -364,6 +364,30 @@ static void stale_version(void) {
     puts("Lifecycle versions: remount stales old version handles even when generation is reused PASS");
 }
 
+static void stale_writer(void) {
+    efs_service s={0};
+    es_transaction old,current;
+    es_object object;
+    format_volume(0);
+    es_bind(&s,&f);
+    assert(!es_grant(&s,1,"/work",0) && !es_grant(&s,2,"/work",0));
+    assert(!es_begin(&s,1,&old) && f.editing);
+    assert(!es_open(&s,1,old,(es_version){0},"/work/a",&object));
+    assert(es_begin(&s,2,&current)==ES_STATE); /* don't reap a live writer */
+    restart();
+    assert(!f.editing && es_seal(&s,1,old)==ES_STALE);
+    /* An independent resident draft is not owned by the expired writer. */
+    assert(!efs_begin(&f,"/work"));
+    assert(es_begin(&s,2,&current)==ES_STATE && f.editing);
+    efs_discard(&f);
+    assert(!es_begin(&s,2,&current));
+    assert(es_abort(&s,1,old)==ES_STALE && f.editing);
+    assert(es_replace(&s,1,object,"bad",3)==ES_STALE);
+    assert(!es_open(&s,2,current,(es_version){0},"/work/a",&object));
+    assert(!es_replace(&s,2,object,"fresh",5));
+    assert(!es_seal(&s,2,current) && !es_publish(&s,2,current,0,0));
+    puts("Lifecycle writers: remount releases stale reservation without touching a fresh draft PASS");
+}
 int main(void) {
     bindings();
     capabilities();
@@ -373,5 +397,6 @@ int main(void) {
     legacy_ledgers();
     stale_draft();
     stale_version();
+    stale_writer();
     return 0;
 }

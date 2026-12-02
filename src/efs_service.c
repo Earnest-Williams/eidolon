@@ -88,11 +88,26 @@ void es_disconnect(efs_service *s,uint64_t o) {
     for(unsigned i=0;i<ES_HANDLES;i++) if(s->slots[i].owner==o) s->slots[i].token=0;
     sessionp->owner=0;
 }
+/* Retirement is service-local. A remount already discarded the old
+   draft; touching the new mount here could discard somebody else's work. */
+static void reap_stale_writer(efs_service *s) {
+    if(!s->writer) return;
+    for(unsigned i=0;i<ES_HANDLES;i++) {
+        es_slot *h=&s->slots[i];
+        if(h->token!=s->writer || h->kind!=TX) continue;
+        if(live_mount(s,h)) return;
+        close_tree(s,h);
+        break;
+    }
+    s->writer=s->stream=0;
+}
 int es_begin(efs_service *s,uint64_t o,es_transaction *out) {
     es_session *a=session(s,o);
     if(!a || !out) return ES_DENIED;
     out->value=0;
-    if(s->writer || !s->disk->dev.write || !s->disk->dev.flush) return ES_STATE;
+    if(!s->disk->ready || !s->disk->dev.write || !s->disk->dev.flush) return ES_STATE;
+    reap_stale_writer(s);
+    if(s->writer) return ES_STATE;
     es_slot *t=make(s,o,TX);
     if(!t) return ES_LIMIT;
     int rc=efs_lineage(s->disk,t->lineage,0);

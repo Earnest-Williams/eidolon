@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import subprocess
 import tempfile
 import time
 
@@ -98,12 +99,17 @@ def scenario(args, code, variables, root, name, fault, logical):
     if name=="full-catalog":
         fill_catalog(raw)
     recovered = name.startswith("recover-")
+    quarantined = name.startswith("recover-quarantine-")
     if recovered:
         # Valid published superblock, damaged newest tree; keep the pinned
         # generation and its bytes intact so the baseline still runs.
         tree_copy(raw,15,2)
         sb=bytearray(raw[:BLOCK])
         struct.pack_into("<QQ",sb,24,2,15)
+        if quarantined:
+            # The lost publication advertised namespace activation; the
+            # older readable root is fenced until explicitly accepted.
+            struct.pack_into("<Q",sb,56,struct.unpack_from("<Q",sb,56)[0] | 12)
         raw[-BLOCK:]=block(sb[:4092])
         raw[15*BLOCK+200]^=1
     fs.write_bytes(raw)
@@ -127,6 +133,25 @@ def scenario(args, code, variables, root, name, fault, logical):
         return launch(args,code,variables,root/(name+suffix),boot,cpu,name+suffix,
                       selector="bootfs-selector",terminal=END,transport="nvme",
                       prefix="bootfs",power_cut=cut,filesystem=fs,fs_logical=logical)
+
+    if quarantined:
+        refused=run("-quarantined")
+        outcome(refused,[(1,1,1,0,"3611")],name+" quarantine")
+        require(b"EIDOLON_BOOTFS_REFUSE pin-capacity-or-readonly" in refused and
+                b"EIDOLON_BOOTFS_PENDING" not in refused and
+                boot.read_bytes()==orig and fs.read_bytes()==raw,
+                "quarantine consumed the one-shot attempt or modified storage")
+        repair=subprocess.run([str((args.build_dir/"host/efs-recover").resolve()),
+                               "--accept-surviving",str(fs)],capture_output=True,text=True)
+        require(repair.returncode==0 and "lineage:" in repair.stdout,
+                f"host could not accept the survivor: {repair.stdout} {repair.stderr}")
+        retried=run("-repaired")
+        outcome(retried,[(1,1,2,0,"3611"),(2,3,5,1,"3662"),(2,3,5,0,"3662")],
+                name+" repaired")
+        require(b"EIDOLON_TRIAL_PROMOTED" in retried,"retry did not promote")
+        print(name+": refusal preserves attempt; accepted survivor boots and stages the trial PASS",
+              flush=True)
+        return
 
     if recovered:
         refused=run("-no-entropy",cpu="Haswell,-rdrand,-rdseed")
@@ -251,7 +276,8 @@ def main():
            ("orphan-pin",2,4096),("wrong-root",3,4096),("wrong-uuid",4,4096),
            ("cut-pending",5,4096),("torn-pending",6,4096),("wrong-package",7,4096),
            ("cut-archive",8,4096),("full-catalog",0,4096),("damaged-root",5,4096),("damaged-package",5,4096),
-           ("promote-timed",0,4096),("recover-512",0,512),("recover-4k",0,4096)]
+           ("promote-timed",0,4096),("recover-512",0,512),("recover-4k",0,4096),
+           ("recover-quarantine-512",0,512),("recover-quarantine-4k",0,4096)]
     with tempfile.TemporaryDirectory(prefix="eidolon-m36-") as p,ThreadPoolExecutor(max_workers=3) as pool:
         jobs=[pool.submit(scenario,args,code,variables,Path(p),*case) for case in cases
               if args.only is None or args.only==case[0]]

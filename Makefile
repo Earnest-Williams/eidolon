@@ -426,7 +426,7 @@ $(OUT)/bootfs-selector/BOOTX64.EFI: $(foreach n,$(BOOTFS_SEL),src/$(n).c) src/bo
 
 .PHONY: bootfs check-bootfs
 bootfs: $(foreach v,old new selector,$(OUT)/bootfs-$(v)/BOOTX64.EFI)
-check-bootfs: bootfs $(OUT)/host/check_pins
+check-bootfs: bootfs $(OUT)/host/check_pins $(OUT)/host/efs-recover
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_pins
 	$(PYTHON) tools/check_bootfs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 $(OUT)/host/check_pins: tests/check_pins.c src/efs.c src/efs.h src/trial_hash.c src/hash.h src/efs_service.c src/efs_service.h src/efs_service_internal.h Makefile

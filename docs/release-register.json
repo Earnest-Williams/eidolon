@@ -144,6 +144,8 @@
       "expect": {
         "recover-512": "recover-512: entropy refusal preserves attempt and storage; next boot publishes lineage and promotes PASS",
         "recover-4k": "recover-4k: entropy refusal preserves attempt and storage; next boot publishes lineage and promotes PASS",
+        "recover-quarantine-512": "recover-quarantine-512: refusal preserves attempt; accepted survivor boots and stages the trial PASS",
+        "recover-quarantine-4k": "recover-quarantine-4k: refusal preserves attempt; accepted survivor boots and stages the trial PASS",
         "promote-4k": "promote-4k:.* PASS",
         "promote-512": "promote-512:.* PASS",
         "watchdog": "watchdog:.* PASS",
@@ -328,6 +330,7 @@
         "host-lifecycle-legacy-ledgers": "Lifecycle ledgers: v1 and v2 decode as L0 and retain values on upgrade to v3 PASS",
         "host-lifecycle-stale-draft": "Lifecycle drafts: stale transaction cannot seal or publish; a fresh one can PASS",
         "host-lifecycle-stale-version": "Lifecycle versions: remount stales old version handles even when generation is reused PASS",
+        "host-lifecycle-stale-writer": "Lifecycle writers: remount releases stale reservation without touching a fresh draft PASS",
         "host-log": "Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS",
         "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
         "host-ioapic": "check_ioapic: redirection entries and flag decoding PASS",
