@@ -6,7 +6,7 @@ in any version (disk formats, ledgers, wire codes, console commands, APIs)
 constrains a later version. See
 [no compatibility commitments yet](docs/current-verification.md#no-compatibility-commitments-yet).
 
-**Start with [M94 project status](PROJECT-STATUS.md)** for the current system map,
+**Start with [the project status](PROJECT-STATUS.md)** for the current system map,
 [build and test guide](docs/current-verification.md), and [dependency-ordered roadmap](docs/current-roadmap.md).
 The material below documents the original base seed and historical bring-up
 paths; it is not a description of the current native Luau or broker defaults.
