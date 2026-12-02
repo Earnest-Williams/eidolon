@@ -664,7 +664,7 @@
       "checks": ["local-console"]
     },
     "hpet": {
-      "claim": "The native kernel finds the HPET through ACPI, runs its counter to cross-check the TSC calibration, and routes timer 0 through the I/O APIC as the wake-up for timed waits, falling back to the local APIC timer.",
+      "claim": "The native kernel finds the HPET through ACPI and uses its running counter to cross-check TSC calibration. It uses HPET timer 0 to wake timed waits only when it can route the interrupt through a non-conflicting I/O APIC input. On the tested QEMU Q35 profiles timer 0 is unrouted and the local APIC timer wakes timed waits.",
       "checks": ["native-time", "local-console"]
     },
     "crash-dump-nvme-fault": {

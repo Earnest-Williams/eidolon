@@ -1865,7 +1865,7 @@ static void native_fs_query(uint64_t id) {
 #else
 #define NATIVE_CAP_HELP ""
 #endif
-#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings | set KEY VALUE | unset KEY | crash [enable / test]" NATIVE_CAP_HELP
+#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings [reset] | set KEY VALUE | unset KEY | crash [enable / test]" NATIVE_CAP_HELP
 static void serial_dec(uint64_t v,unsigned width) {
     char b[21];
     unsigned n=0;
@@ -2224,12 +2224,12 @@ _Noreturn void gu_crash(const struct frame *t) {
         serial_write("EIDOLON_CRASH_SAVED bytes="); serial_dec(crash_used,1);
         nvme_stats n;
         if(crash_queue && nvme_status(&n)) { serial_write(" controller_resets="); serial_dec(n.crash_resets,1); }
-        /* The dump is already durable. Frame ownership is supplementary
-           serial output, never a dependency of the on-disk report. */
-        serial_write("\n");
-        memory_command();
     }
-    serial_write(" rebooting\n");
+    /* The save attempt has finished. Frame ownership is supplementary
+       serial output, never a dependency of the on-disk report. */
+    serial_write("\n");
+    memory_command();
+    serial_write("EIDOLON_CRASH rebooting\n");
     x86_out8(0xcf9,6);
     for(;;) __asm__ volatile("cli; hlt");
 }
@@ -2587,6 +2587,8 @@ static const char *system_publish(const char *path,const void *data,size_t n,efs
 static settings gk_settings;
 static char settings_text[SETTINGS_TEXT], settings_kept[SETTINGS_TEXT];
 static size_t settings_kept_n; /* lines for keys a newer build knows */
+/* Only an absent or fully read store permits an implicit replacement. */
+static efs_rc settings_load_error=EFS_STATE;
 static void storage_interrupts(unsigned);
 static void settings_apply(void) {
     console_set_layout(setting_get(&gk_settings,SET_KEYBOARD_LAYOUT,SETTINGS_SYSTEM,0)?KBD_UK:KBD_US);
@@ -2599,12 +2601,17 @@ static void settings_boot(void) {
     unsigned ignored=0;
     int loaded=0;
     settings_init(&gk_settings);
+    settings_kept_n=0;
     efs_rc rc=efs_stat(&fs,0,0,SETTINGS_PATH,&info);
     if(rc==EFS_MISSING) rc=EFS_OK;
     else if(!rc && (info.kind!=EFS_FILE || info.size>sizeof(settings_text))) rc=EFS_FORMAT;
-    else if(!rc) rc=efs_read(&fs,0,SETTINGS_PATH,0,settings_text,(size_t)info.size,&got);
+    else if(!rc) {
+        rc=efs_read(&fs,0,SETTINGS_PATH,0,settings_text,(size_t)info.size,&got);
+        if(!rc && got!=info.size) rc=EFS_IO;
+    }
     if(!rc && got && (loaded=settings_load(&gk_settings,SETTINGS_SYSTEM,settings_text,got,&ignored))<0)
         rc=EFS_FORMAT;
+    settings_load_error=rc;
     if(!rc) settings_kept_n=settings_unknown(settings_text,got,settings_kept,sizeof(settings_kept));
     settings_apply();
     KLOG_BEGIN(LOG_KERNEL,rc || ignored?LOG_WARN:LOG_INFO);
@@ -2623,6 +2630,14 @@ static void settings_boot(void) {
    then record who changed what in the log. Returns 1 when changed. */
 static int setting_store(unsigned key,const char *value) {
     const setting_def *d=setting_def_of(key);
+    if(settings_load_error) {
+        KLOG_BEGIN(LOG_KERNEL,LOG_WARN);
+        serial_write("EIDOLON_SETTING_REFUSED "); serial_write(d->name);
+        serial_write(" settings-unreadable rc="); serial_hex_width((unsigned)settings_load_error,2);
+        serial_write("; reboot to retry, or use settings reset to discard stored settings\n");
+        KLOG_END();
+        return 0;
+    }
     uint32_t v=0;
     if(value && !setting_parse(key,value,&v)) {
         serial_write("setting refused: "); serial_write(d->name); serial_write(" cannot be ");
@@ -2663,8 +2678,33 @@ static int setting_store(unsigned key,const char *value) {
     return !why;
 }
 static int setting_change(unsigned key,const char *value) { return setting_store(key,value); }
+/* The controller may explicitly replace the store with defaults. A refused
+   or uncertain publication leaves the protection and running settings alone. */
+static void settings_reset(void) {
+    efs_rc rc=EFS_OK;
+    const char *why=maintenance_fenced();
+    if(!why) why=system_publish(SETTINGS_PATH,settings_text,0,&rc);
+    if(why) {
+        KLOG_BEGIN(LOG_KERNEL,LOG_WARN);
+        serial_write("EIDOLON_SETTINGS_RESET_REFUSED "); serial_write(why);
+        serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
+        KLOG_END();
+        return;
+    }
+    settings_init(&gk_settings);
+    settings_kept_n=0;
+    settings_load_error=EFS_OK;
+    settings_apply();
+    KLOG_BEGIN(LOG_KERNEL,LOG_INFO);
+    serial_write("EIDOLON_SETTINGS_RESET defaults published generation=");
+    serial_hex_width(efs_generation(&fs),4); serial_write("\n");
+    KLOG_END();
+}
 static void settings_command(const char *cmd) {
+    if(equals(cmd,"settings reset")) { settings_reset(); return; }
     if(equals(cmd,"settings")) {
+        if(settings_load_error)
+            serial_write("settings store unreadable; set and unset are disabled until reboot or settings reset\n");
         for(unsigned k=0;k<SETTINGS_KEYS;k++) {
             const setting_def *d=setting_def_of(k);
             unsigned from;
@@ -2978,7 +3018,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"storage")) storage_command();
         else if(equals(cmd,"memory")) memory_command();
         else if(equals(cmd,"crash") || prefix(cmd,"crash ")) crash_command(cmd);
-        else if(equals(cmd,"settings") || prefix(cmd,"set ") || prefix(cmd,"unset "))
+        else if(equals(cmd,"settings") || equals(cmd,"settings reset") || prefix(cmd,"set ") || prefix(cmd,"unset "))
             settings_command(cmd);
         else if(equals(cmd,"keyboard layout")) keyboard_command("");
         else if(prefix(cmd,"keyboard layout ")) keyboard_command(cmd+16);

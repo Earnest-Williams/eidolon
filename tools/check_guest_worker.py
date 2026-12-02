@@ -61,6 +61,10 @@ def command(args, code, variables, root, disk, logical):
     var=root/"vars"
     shutil.copyfile(variables,var)
     escaped_disk=str(disk).replace(",",",,")
+    injection = getattr(args, "state_injection", None)
+    if injection:
+        escaped_injection = str(injection).replace(",", ",,")
+        escaped_disk = f"blkdebug:{escaped_injection}:{escaped_disk}"
     esp_drive = (f"readonly=on,file=fat:{root/'esp'}" if getattr(args, "protect_esp", False)
                  else f"file=fat:rw:{root/'esp'}")
     esp_device = ("virtio-blk-pci,drive=esp,disable-legacy=on,bus=pcie.0,addr=0x07,bootindex=1"

@@ -49,6 +49,8 @@ static unsigned sequence(const char *s,uint8_t *out) {
     return n;
 }
 
+static unsigned ctrl_down(const kbd *k) { return k->ctrl_l||k->ctrl_r; }
+
 static unsigned extended(kbd *k,unsigned code,unsigned release,uint8_t *out) {
     switch(code) {
     case 0x1d: k->ctrl_r=!release; return 0;
@@ -61,7 +63,7 @@ static unsigned extended(kbd *k,unsigned code,unsigned release,uint8_t *out) {
     if(release) return 0;
     switch(code) {
     case 0x1c: return sequence("\r",out);
-    case 0x35: return sequence("/",out);
+    case 0x35: out[0]=ctrl_down(k)?0x1f:'/'; return 1;
     case 0x47: return sequence("\033[H",out);
     case 0x48: return sequence("\033[A",out);
     case 0x49: return sequence("\033[5~",out);
@@ -77,7 +79,7 @@ static unsigned extended(kbd *k,unsigned code,unsigned release,uint8_t *out) {
 }
 
 static unsigned mods(const kbd *k) {
-    return ((k->shift_l||k->shift_r)?KBD_SHIFT:0u)|((k->ctrl_l||k->ctrl_r)?KBD_CTRL:0u)|
+    return ((k->shift_l||k->shift_r)?KBD_SHIFT:0u)|(ctrl_down(k)?KBD_CTRL:0u)|
            ((k->alt_l||k->alt_r)?KBD_ALT:0u)|(k->altgr?KBD_ALTGR:0u)|(k->caps?KBD_CAPS:0u);
 }
 static unsigned decode(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]);
@@ -126,20 +128,22 @@ static unsigned decode(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]) {
             cp=k->altgr?uk[i].altgr:shift?uk[i].shifted:uk[i].plain;
             break;
         }
-        if(k->altgr && cp>0x7f && cp!=0) return utf8(cp,out);
-        if(k->altgr) return 0; /* no third level on this key */
+        /* AltGr provides text, not an alternate Ctrl binding. */
+        if(k->altgr) return !ctrl_down(k) && cp>0x7f?utf8(cp,out):0;
     }
     if(!cp) return 0;
-    unsigned n=0;
-    if(k->alt_l || k->alt_r) out[n++]=27;
-    if((k->ctrl_l||k->ctrl_r)) {
+    if(ctrl_down(k)) {
         if(letter) cp=base_us[code]&0x1fu;
         else if(cp=='[') cp=27;
         else if(cp==' ' || cp=='@' || cp=='2') cp=0;
         else if(cp=='\\') cp=28;
         else if(cp==']') cp=29;
-        else if(cp=='-' || cp=='_') cp=31;
+        else if(cp=='6' || cp=='^') cp=0x1e;
+        else if(cp=='-' || cp=='_' || cp=='/' || cp=='?') cp=0x1f;
+        else if(cp>=0x20 && cp!=0x7f) return 0; /* key event only */
     }
+    unsigned n=0;
+    if(k->alt_l || k->alt_r) out[n++]=27;
     return n+utf8(cp,out+n);
 }
 
