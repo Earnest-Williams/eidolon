@@ -89,6 +89,8 @@
       "expect": {
         "service-512": "Q35 multi-client broker 512:.*resident endpoint, leased client and service teardown.* PASS",
         "service-4096": "Q35 multi-client broker 4096:.*resident endpoint, leased client and service teardown.* PASS",
+        "lineage-512": "M103 broker scope 512:.* PASS",
+        "lineage-4096": "M103 broker scope 4096:.* PASS",
         "input-512": "Q35 broker input 512:.* PASS",
         "input-4096": "Q35 broker input 4096:.* PASS"
       }
@@ -634,6 +636,10 @@
     "receipt-times": {
       "claim": "Native commit receipts record when they were staged (UTC, or unknown), and version 1 and 2 ledgers are read as the initial lineage and upgraded on the next write.",
       "checks": ["native-time"]
+    },
+    "storage-lineage": {
+      "claim": "Detected loss of a newer EidolonFS publication rotates lineage before the next touched publication. Native and broker receipts remain tied to their issuing scope; retained old receipts can be recovered without authorizing a new write.",
+      "checks": ["efs", "native-time", "native-broker-fs", "native-file-capabilities", "broker-multi", "native-journal"]
     },
     "lifecycle-states": {
       "claim": "Bindings, capabilities, services and operations share one set of lifecycle states; conformance tests map the existing broker epochs, leases and receipts onto them, including every cut point of a receipted commit.",

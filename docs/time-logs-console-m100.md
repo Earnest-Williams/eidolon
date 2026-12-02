@@ -1,5 +1,7 @@
 # M100: Receipt times, the kernel log and the local console
 
+For current receipt and scope rules, see [M103 storage lineage](eidolonfs-lineage-m103.md). This note describes the historical milestone.
+
 [Project status](../PROJECT-STATUS.md) · [Lifecycle states](lifecycle-states.md) · [Future systems plan, wave 1](future-systems-plan.md#dependency-order)
 
 This milestone takes the four small wave 1 items of the future systems plan

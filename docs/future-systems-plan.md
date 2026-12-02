@@ -339,9 +339,10 @@ availability, would become lifecycle classes here once written down.
 2. **Conformance (M):** existing subsystems report through the common
    states, with tests that drive every transition, including a restart in
    each state.
-3. **Lineage (S):** accepting a surviving generation records a new lineage
-   identity; positions from an older lineage are refused with a
-   resynchronise error.
+3. **Lineage (S), implemented in [M103](eidolonfs-lineage-m103.md):**
+   detected loss rotates lineage on the next publication. Future indexed
+   metadata, sandbox images and agent interfaces must carry lineage with
+   generation and use scope tokens for retries.
 
 **Depends on:** nothing to write the vocabulary; implementation follows
 wave 0.

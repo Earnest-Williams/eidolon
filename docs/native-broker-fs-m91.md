@@ -1,5 +1,7 @@
 # Eidolon M91: brokered ordinary Luau filesystem drafts
 
+For current receipt and scope rules, see [M103 storage lineage](eidolonfs-lineage-m103.md). This note describes the historical milestone.
+
 Eidolon is an experimental x86-64 UEFI operating-system seed. M91 joins the
 native Luau REPL, restartable ring-3 broker, resident EidolonFS, and Q35 NVMe
 without moving filesystem code out of the supervisor.

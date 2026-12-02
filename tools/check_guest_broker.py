@@ -28,6 +28,8 @@ def exercise(args, code, variables, logical):
         with boot(args,code,variables,root/"live",image,logical,f"m44-{logical}-live") as s:
             require(b"EIDOLON_BROKER_CLIENT ring3" in s.log and
                     b"EIDOLON_BROKER_BASELINE image=01 epoch=0001" in s.log,"profile startup")
+            check(s,"query 17","refused 0")
+            check(s,"fresh","ok 0 "+"0"*32)
             rejected=s.command("op\x1ben",PROMPT,b"input rejected: unsupported byte 0x1b")
             require(b"ok 1" not in rejected,"broker acted on rejected input")
             check(s,"open","ok 1")
@@ -38,7 +40,7 @@ def exercise(args, code, variables, logical):
                     b"EIDOLON_BROKER_DRAFT_DISCARDED" in msg and
                     b"EIDOLON_BROKER_SWITCH image=01 epoch=0002" in msg,"before-commit stop")
             require(image.read_bytes()==durable,"before-commit death wrote the disk")
-            check(s,"alive","client step 3 handle 1")
+            check(s,"alive","client step 4 handle 1")
             check(s,"read","stale 0")
             check(s,"query 17","absent 0")
             check(s,"open","ok 2")
@@ -47,7 +49,7 @@ def exercise(args, code, variables, logical):
             require(b"EIDOLON_BROKER_STOP vector=06" in msg and
                     b"EIDOLON_BROKER_COMMITTED_REPLY_LOST" in msg and
                     b"EIDOLON_BROKER_SWITCH image=01 epoch=0003" in msg,"post-commit stop")
-            check(s,"alive","client step 8 handle 2")
+            check(s,"alive","client step 9 handle 2")
             check(s,"add 20 7","stale 0")
             check(s,"query 20","ok 11")
             check(s,"query 17","ok 4")
@@ -62,7 +64,7 @@ def exercise(args, code, variables, logical):
             require(image.read_bytes()==durable,"failed readiness changed the disk")
             msg=check(s,"swap good","ok 4")
             require(b"EIDOLON_BROKER_SWITCH image=02 epoch=0004" in msg,"candidate not promoted")
-            check(s,"alive","client step 17 handle 3")
+            check(s,"alive","client step 18 handle 3")
             check(s,"read","stale 0")
             check(s,"open","ok 4")
             check(s,"read","ok 11")
@@ -72,10 +74,11 @@ def exercise(args, code, variables, logical):
         require(gen==4,"wrong number of durable publications")
         with image.open("rb") as f:
             export(f,files[PATH],root/"ledger")
-        exact=b"EIDBRK1\0"+b"".join(struct.pack("<QQQ",*row) for row in [(17,4,4),(20,7,11),(30,2,13)])
+        exact=b"EIDBRK2\0"+b"".join(struct.pack("<QQQ",*row)+bytes(16) for row in [(17,4,4),(20,7,11),(30,2,13)])
         require((root/"ledger").read_bytes()==exact,"unexpected bytes in durable ledger")
         before=image.read_bytes()
         with boot(args,code,variables,root/"cold",image,logical,f"m44-{logical}-cold") as s:
+            check(s,"resume "+"0"*32,"ok 0 "+"0"*32)
             check(s,"open","ok 1")
             check(s,"read","ok 13")
             check(s,"query 20","ok 11")

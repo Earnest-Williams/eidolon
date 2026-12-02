@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from check_boot import firmware
 from check_guest_broker_files import current
-from check_guest_broker_multi import A, B, PROMPT
+from check_guest_broker_multi import A, B, PROMPT, scope0
 from check_guest_worker import boot
 from check_trial import require
 from mkefs import build_image
@@ -31,6 +31,7 @@ def exercise(args, code, variables, sector, mode):
         tag = f"m73-{sector}-{mode}"
         with boot(profile(f"guest-nvme-reset-{mode}"), code, variables, root / "live",
                   disk, sector, tag + "-live") as serial:
+            check(serial, "fresh", "ok 0 " + scope0())
             check(serial, "open journal", "ok 1")
             reply = check(serial, "append 7 alpha", "retry 0")
             phase = (b"publication-completion-withheld" if published
@@ -101,6 +102,7 @@ def exercise(args, code, variables, sector, mode):
         baseline = disk.read_bytes()
         with boot(profile("guest-broker-multi"), code, variables, root / "cold",
                   disk, sector, tag + "-cold") as serial:
+            check(serial, "resume " + scope0(), "ok 0 " + scope0())
             check(serial, "query 7", "absent 0" if terminal else "ok 7")
             check(serial, "open journal", "ok 1")
             if terminal:

@@ -106,6 +106,26 @@ void gu_entry(void) {
         m->op=eq(verb,"open")?B_OPEN:eq(verb,"read")?B_READ:eq(verb,"add")?B_ADD:
               eq(verb,"query")?B_QUERY:eq(verb,"swap")?B_SWAP:0;
 #endif
+        if(eq(verb,"fresh") || eq(verb,"scope") || eq(verb,"resume")) {
+            m->op=eq(verb,"fresh")?B_FRESH:eq(verb,"scope")?B_SCOPE:B_RESUME;
+            m->n=0;
+            if(m->op==B_RESUME) {
+                unsigned i=0;
+                while(i<=B_SCOPE_TEXT && arg[i]) { m->data[i]=(uint8_t)arg[i]; ++i; }
+                m->n=i;
+            }
+            if((m->op!=B_RESUME && *arg) || *arg2) { out("refused 0\n"); continue; }
+            call(B_REQUEST);
+            if(m->rc!=B_OK) { out(m->rc==B_STORAGE?"storage 0\n":"refused 0\n"); continue; }
+            char token[B_SCOPE_TEXT+1];
+            unsigned i=0;
+            while(i<m->n && i<B_SCOPE_TEXT) { token[i]=(char)m->data[i]; ++i; }
+            token[i]=0;
+            out("ok 0");
+            if(i) { out(" "); out(token); }
+            out("\n");
+            continue;
+        }
         if(!m->op) { out("unknown command\n"); continue; }
         const uint64_t op=m->op;
         m->handle=handle;
@@ -137,7 +157,7 @@ void gu_entry(void) {
         }
 #endif
         out(rc==B_OK?"ok":rc==B_ABSENT?"absent":rc==B_STALE?"stale":rc==B_CONFLICT?"conflict":
-            rc==B_RETRY?"retry":rc==B_REFUSED?"refused":rc==B_STORAGE?"storage":rc==B_LIMIT?"limit":"invalid"); out(" "); number(value);
+            rc==B_RETRY?"retry":rc==B_REFUSED?"refused":rc==B_STORAGE?"storage":rc==B_LIMIT?"limit":rc==B_RESYNC?"resync":"invalid"); out(" "); number(value);
 #ifdef B_FILES
         if(bytes) { out(" "); hex_data(got,bytes); }
 #endif

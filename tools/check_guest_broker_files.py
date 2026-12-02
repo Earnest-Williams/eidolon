@@ -41,6 +41,7 @@ def exercise(args, code, variables, logical):
             check(s,f"read {offset}",f"ok {len(expect)}"+(" "+expect.hex() if expect else ""))
         with boot(args,code,variables,root/"live",disk,logical,f"m45-{logical}-live") as s:
             require(b"scoped file broker" in s.log,"wrong EFI profile")
+            check(s,"fresh","ok 0 "+"0"*32)
             baseline=disk.read_bytes()
             for path in ["/system/keep","../system/keep","logs/../../system/keep",
                          "logs//a","logs/./a","logs","/workbench/private"]:
@@ -94,8 +95,8 @@ def exercise(args, code, variables, logical):
         gen,files=current(disk)
         require(gen==4,"expected one EFS generation per unique committed mutation")
         expected={TARGET:prefix+data+b"!",OTHER:b"other",SECRET:b"private","/work/logs/new":b"newly-created",
-                  LEDGER:b"EIDBFS1\0"+row(17,TARGET,data,4106)+row(18,TARGET,b"!",4107)+
-                         row(19,"/work/logs/new",b"newly-created",13)}
+                  LEDGER:b"EIDBFS3\0"+row(17,TARGET,data,4106)+bytes(16)+row(18,TARGET,b"!",4107)+bytes(16)+
+                         row(19,"/work/logs/new",b"newly-created",13)+bytes(16)}
         with disk.open("rb") as f:
             for i,(path,content) in enumerate(expected.items()):
                 dest=root/f"export-{i}"
@@ -103,6 +104,7 @@ def exercise(args, code, variables, logical):
                 require(dest.read_bytes()==content,"independent export mismatch: "+path)
         unchanged=disk.read_bytes()
         with boot(args,code,variables,root/"cold",disk,logical,f"m45-{logical}-cold") as s:
+            check(s,"resume "+"0"*32,"ok 0 "+"0"*32)
             check(s,"query 17","ok 4106")
             check(s,"open logs/a","ok 1")
             check(s,"append 17 "+data.decode(),"ok 4106")

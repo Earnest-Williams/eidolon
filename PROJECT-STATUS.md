@@ -1,6 +1,6 @@
-# EidolonOS: M102 NVMe and HPET interrupts, robust crash dumps
+# EidolonOS: M103 storage lineage
 
-**Reference:** 1 December 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
+**Reference:** 2 December 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
 selects supported bindings from discovered hardware, runs a native Luau shell
 in ring 3, and persists explicitly approved changes on EidolonFS over NVMe.
@@ -51,6 +51,11 @@ The [M92 review](docs/native-broker-parity-m92.md) adds package and REPL parity 
 its focused results are [bundled here](evidence/m91-native-broker-fs/verification.txt).
 The full gate report travels separately and is valid for the exact archive
 hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire format. See [receipt retention and replay](docs/native-receipt-retention-m93.md).
+
+**M103:** [Storage lineage](docs/eidolonfs-lineage-m103.md) ties native
+receipts, broker scopes and drafts to their original history. Detected
+loss starts a new lineage on the next publication. Restoring a complete
+old image remains outside this guarantee.
 
 **M95:** [Write-protected EFI and NVMe boots](docs/native-write-protection-m95.md) are now in the release gate.
 

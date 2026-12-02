@@ -470,7 +470,7 @@ check-eid-qemu: eid $(OUT)/efs-shell-read/BOOTX64.EFI
 	$(PYTHON) tools/check_eid.py --eid "$(OUT)/host/eid" --qemu-machine "$(MACHINE)" --build-dir "$(OUT)"
 
 # M39: isolated serial guest worker, native NVMe controller, no guest VM yet.
-GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h
+GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h src/lifecycle.h
 GUEST_ELF_LINK ?= ld.lld
 $(OUT)/guest/worker.bin: guest/user_entry.c guest/worker.ld $(GUEST_HEADERS) Makefile
 	mkdir -p $(@D)

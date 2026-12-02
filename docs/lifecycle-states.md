@@ -75,8 +75,9 @@ with the receipt mapping in `guest/native_fs_receipt.h`.
 | Service handles and broker epochs (M90) | Capability | Rebinding the service (a broker replacement) or disconnecting a session makes every handle `ES_STALE`; the codes match EidolonFS's. |
 | Mount state | Service | Ready is available; not ready (a failed commit or no mount) is unavailable; recovery quarantine is restarting. |
 | `efs_commit` | Operation | `EFS_OK` is committed. A failure that leaves `must_remount` is unknown. Any other failure is failed. |
-| Native receipts (M91, M93) | Operation | A matching receipt is committed; a different digest conflicts. Absent, retired or unreadable is unknown, even after republish and reboot. This stopgap removes the retry signal from absence; it does not prevent reuse of a lost ID or identify receipts across storage rollback. |
-| Broker lanes and journal (M46, M90) | Operation | After storage rollback, absence can reflect a lost receipt. Do not retry on that basis; storage lineage is still pending. |
+| Native receipts | Operation | A matching receipt in its issuing lineage is committed; a conflicting digest is failed. A current-lineage absence is failed; older-lineage absence, retirement and unreadable ledgers are unknown. |
+| Broker lanes, journal, and single-scope fixtures | Operation | A session binds explicitly. Matching receipts in an old scope can be read; a missing older-lineage receipt or unmatched append to an earlier scope returns resync. |
+| Drafts and file targets | Capability | Binding to the opening lineage prevents a stale publication even if the same generation or ID is seen again. |
 
 ## Rules
 
@@ -87,14 +88,14 @@ These are carried over from the plan:
 - **Unknown is resolved by receipt, never by guessing.**
 - **Nothing restored assumes continuity.** After a restore or recovery,
   names are re-resolved, capabilities revalidated and devices reconnected.
-- **Lost history starts a new lineage** (milestone 3, not yet implemented).
+- **Lost history starts a new lineage** ([M103](eidolonfs-lineage-m103.md)).
   When a surviving generation is accepted, positions in the old history
   must resynchronise.
 
 ## What reports these states today
 
-- **Receipt queries:** the native controller's `receipt ID` and
-  `commit ID` replies include `state=` (committed, failed or unknown), and
+- **Receipt queries:** the native controller's `receipt ID@TOKEN` and
+  `commit ID@TOKEN` replies include `state=` (committed, failed or unknown), and
   `time=` when a receipt is present.
 - **Conformance tests:** `tests/check_lifecycle.c`, run by
   `check-native-time-host`, drives every transition with a restart in each
@@ -109,13 +110,13 @@ These are carried over from the plan:
     restart the receipt alone decides committed or failed, always in
     agreement with the published generation;
   - a receipted commit whose newest tree is then damaged: mount falls
-    back, and the missing receipt reads unknown, not failed, until a new
-    publication overwrites the damaged bank.
+    back, and the missing old-lineage receipt stays unknown after a new
+    publication and cold reboot, even if the same ID and bytes are reused.
 
 ## Not done
 
 - **Milestone 2 (conformance) is partial.** Only receipts report through
   the common names to a person. Devices, the broker's own status lines and
   Luau errors still use their local words.
-- **Milestone 3 (lineage)** is not started.
+
 - **Tools and organs** from the backlog are not yet lifecycle classes.

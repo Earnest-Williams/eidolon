@@ -1,19 +1,22 @@
 #include "broker_files.h"
 #include "../src/hash.h"
+#include "../src/lifecycle.h"
 
 #ifdef EIDOLON_BROKER_MULTI
 #define REGISTRY "/system/broker-client-namespaces"
-enum { LANES=2, RECORD=56, SCOPE_BYTES=8 };
+enum { LANES=2, OLD_RECORD=56, RECORD=72, SCOPE_BYTES=8 };
 static const char root[LANES][SCOPE_BYTES]={"/work/a","/work/b"};
 static const char *const receipts[LANES]={"/system/broker-receipts-a","/system/broker-receipts-b"};
 static uint64_t namespaces[LANES];
 static const uint8_t namespace_tag[8]={'E','I','D','B','N','S','1',0};
-static const uint8_t tag[8]={'E','I','D','B','F','S','2',0};
+static const uint8_t old_tag[8]={'E','I','D','B','F','S','2',0};
+static const uint8_t tag[8]={'E','I','D','B','F','S','4',0};
 #else
-enum { LANES=1, RECORD=48, SCOPE_BYTES=6 };
+enum { LANES=1, OLD_RECORD=48, RECORD=64, SCOPE_BYTES=6 };
 static const char root[LANES][SCOPE_BYTES]={"/work"};
 static const char *const receipts[LANES]={"/system/broker-file-receipts"};
-static const uint8_t tag[8]={'E','I','D','B','F','S','1',0};
+static const uint8_t old_tag[8]={'E','I','D','B','F','S','1',0};
+static const uint8_t tag[8]={'E','I','D','B','F','S','3',0};
 #endif
 enum { RECEIPT_LIMIT=64, HANDLES=8, FILE_LIMIT=65535 };
 static uint8_t ledger[8+RECORD*RECEIPT_LIMIT];
@@ -75,10 +78,10 @@ unsigned bf_new_namespace(efs *fs,unsigned lane) {
     if(rc) efs_discard(fs);
     return rc?B_STORAGE:B_OK;
 }
+#endif
 void bf_revoke(unsigned lane) {
     for(unsigned i=0;i<HANDLES;i++) handles[lane][i].epoch=0;
 }
-#endif
 static uint64_t key_space(unsigned lane) {
 #ifdef EIDOLON_BROKER_MULTI
     return namespaces[lane];
@@ -93,15 +96,29 @@ static int load(efs *fs,unsigned lane,size_t *n) {
     int rc=efs_stat(fs,0,0,path,&info);
     if(rc==EFS_MISSING) { copy(ledger,tag,8); *n=8; return 1; }
     if(rc || info.kind!=EFS_FILE || info.size<8 || info.size>sizeof(ledger) ||
-       (info.size-8)%RECORD || efs_read(fs,0,path,0,ledger,(size_t)info.size,n) ||
-       *n!=info.size || !equal(ledger,tag,8)) return 0;
+       efs_read(fs,0,path,0,ledger,(size_t)info.size,n) || *n!=info.size) return 0;
+    const size_t width=equal(ledger,tag,8)?RECORD:equal(ledger,old_tag,8)?OLD_RECORD:0;
+    if(!width || (*n-8)%width || (*n-8)/width>RECEIPT_LIMIT) return 0;
+    const size_t count=(*n-8)/width;
+    if(width!=RECORD) {
+        /* Expand backwards because source and destination overlap. */
+        for(size_t i=count;i>0;i--) {
+            uint8_t *out=ledger+8+(i-1)*RECORD;
+            const uint8_t *in=ledger+8+(i-1)*width;
+            for(size_t j=width;j>0;j--) out[j-1]=in[j-1];
+            for(size_t j=width;j<RECORD;j++) out[j]=0;
+        }
+        copy(ledger,tag,8);
+    }
+    *n=8+count*RECORD;
     for(size_t i=8;i<*n;i+=RECORD) {
         uint64_t id=get(ledger+i),size=get(ledger+i+40);
-        uint64_t space=RECORD==56?get(ledger+i+48):0;
+        uint64_t space=OLD_RECORD==56?get(ledger+i+48):0;
         if(!id || id>UINT16_MAX || !size || size>FILE_LIMIT ||
-           (RECORD==56 && (!space || space>key_space(lane)))) return 0;
+           (OLD_RECORD==56 && (!space || space>key_space(lane)))) return 0;
         for(size_t j=8;j<i;j+=RECORD)
-            if(get(ledger+j)==id && (RECORD==48 || get(ledger+j+48)==space)) return 0;
+            if(get(ledger+j)==id && (OLD_RECORD==48 || get(ledger+j+48)==space) &&
+               equal(ledger+j+OLD_RECORD,ledger+i+OLD_RECORD,16)) return 0;
     }
     return 1;
 }
@@ -139,7 +156,8 @@ static void fingerprint(bf_plan *p,const b_message *req) {
     copy(encoded+16+p->path_size,req->data,(size_t)req->n);
     tw_hash(encoded,(unsigned)(16+p->path_size+req->n),p->fingerprint);
 }
-unsigned bf_prepare(efs *fs,unsigned lane,uint64_t epoch,const b_message *req,bf_plan *p) {
+unsigned bf_prepare(efs *fs,unsigned lane,uint64_t epoch,const b_message *req,bf_plan *p,
+                    const uint8_t lineage[16],uint64_t space,int current,int writable) {
     efs_info info;
     unsigned i=0;
     if(req->op==B_OPEN) {
@@ -161,7 +179,7 @@ unsigned bf_prepare(efs *fs,unsigned lane,uint64_t epoch,const b_message *req,bf
     }
     if(req->op!=B_QUERY) {
         while(i<HANDLES && (handles[lane][i].epoch!=epoch || handles[lane][i].id!=req->handle)) ++i;
-        if(i==HANDLES) return B_STALE;
+        if(i==HANDLES) return req->op==B_ADD && !writable?B_RESYNC:B_STALE;
         p->slot=i;
         p->path_size=length(handles[lane][i].path,EFS_PATH);
         copy(p->path,handles[lane][i].path,p->path_size+1);
@@ -189,13 +207,15 @@ unsigned bf_prepare(efs *fs,unsigned lane,uint64_t epoch,const b_message *req,bf
         fingerprint(p,req);
     }
     if(!load(fs,lane,&p->ledger_size)) return B_STORAGE;
-    for(size_t at=8;at<p->ledger_size;at+=RECORD) if(get(ledger+at)==req->id && (RECORD==48 || get(ledger+at+48)==key_space(lane))) {
+    for(size_t at=8;at<p->ledger_size;at+=RECORD) if(get(ledger+at)==req->id && (OLD_RECORD==48 || get(ledger+at+48)==space) &&
+       equal(ledger+at+OLD_RECORD,lineage,16)) {
         p->existing=1;
-        if(req->op==B_ADD && !equal(ledger+at+8,p->fingerprint,32)) return B_CONFLICT;
+        if(req->op==B_ADD && !equal(ledger+at+8,p->fingerprint,32)) return writable?B_CONFLICT:B_RESYNC;
         p->value=get(ledger+at+40);
         return B_OK;
     }
-    if(req->op==B_QUERY) return B_ABSENT;
+    if(req->op==B_QUERY) return lc_receipt(LC_RECEIPT_ABSENT,current)==LC_UNKNOWN?B_RESYNC:B_ABSENT;
+    if(!writable) return B_RESYNC;
     if(p->ledger_size>sizeof(ledger)-RECORD) return B_LIMIT;
     int rc=efs_stat(fs,0,0,p->path,&info);
     if(rc && rc!=EFS_MISSING) return status(rc);
@@ -205,12 +225,14 @@ unsigned bf_prepare(efs *fs,unsigned lane,uint64_t epoch,const b_message *req,bf
     p->proposal=p->value+req->n; p->mutation=1;
     return B_OK;
 }
-unsigned bf_stage(efs *fs,unsigned lane,const b_message *req,const bf_plan *p) {
-    if(!p->mutation || p->ledger_size>sizeof(ledger)-RECORD) return B_REFUSED;
+unsigned bf_stage(efs *fs,unsigned lane,const b_message *req,const bf_plan *p,
+                  const uint8_t lineage[16],uint64_t space) {
+    if(!efs_lineage_current(fs,lineage) || !p->mutation || p->ledger_size>sizeof(ledger)-RECORD) return B_REFUSED;
     put(ledger+p->ledger_size,req->id);
     copy(ledger+p->ledger_size+8,p->fingerprint,32);
     put(ledger+p->ledger_size+40,p->proposal);
-    if(RECORD==56) put(ledger+p->ledger_size+48,key_space(lane));
+    if(OLD_RECORD==56) put(ledger+p->ledger_size+48,space);
+    copy(ledger+p->ledger_size+OLD_RECORD,lineage,16);
     /* Resident-only root transaction: the caller supplied neither this
        authority nor the private receipt path. p->path came from its handle. */
     int rc=efs_begin(fs,"/");

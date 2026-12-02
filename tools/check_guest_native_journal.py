@@ -9,6 +9,7 @@ import tempfile
 
 from check_boot import firmware
 from check_guest_broker_files import row
+from check_guest_broker_multi import scope0
 from check_guest_packages import current
 from check_guest_worker import TOP, boot
 from check_trial import require
@@ -30,6 +31,8 @@ def test(args, code, variables, sector):
         with boot(fault, code, variables, root / "live", disk, sector, f"m90-{sector}-live") as s:
             s.command("journal-cut-after", TOP, b"armed after publication")
             s.command("eid", PROMPT, b"SOURCE CPL3")
+            s.command('print(journal.scope(), journal.query(7))', PROMPT, b"nil\trefused\tnil")
+            s.command('print(journal.fresh())', PROMPT, b"ok\t" + scope0().encode())
             s.command('state={value=739}; _,h=journal.open("journal"); print(journal.read(h))', PROMPT, b"ok\tA:\r\n")
             out = s.command('print(journal.append(h,7,"alpha"))', PROMPT, b"retry\tnil")
             require(b"EIDOLON_BROKER_COMMITTED_REPLY_LOST" in out and
@@ -45,6 +48,7 @@ def test(args, code, variables, sector):
             s.command("generation", TOP, b"generation 0002")
             s.command("journal-cut-before", TOP, b"armed before publication")
             s.command("eid", PROMPT, b"SOURCE CPL3")
+            s.command(f'print(journal.resume("{scope0()}"))', PROMPT, b"ok\r\n")
             s.command('state=841; _,h=journal.open("journal")', PROMPT)
             out = s.command('print(journal.append(h,8,"beta"))', PROMPT, b"retry\tnil")
             require(b"EIDOLON_BROKER_DRAFT_DISCARDED" in out and
@@ -55,8 +59,8 @@ def test(args, code, variables, sector):
         print(f"M90 {sector}: before/after publication replacement, same VM, stale handle, and retry checked", flush=True)
         generation, files = current(disk)
         require(generation == 3, "unexpected number of filesystem publications")
-        receipt = b"EIDBFS2\0" + row(7, PATH, b"alpha", 7) + struct.pack("<Q", 1)
-        receipt += row(8, PATH, b"beta", 11) + struct.pack("<Q", 1)
+        receipt = b"EIDBFS4\0" + row(7, PATH, b"alpha", 7) + struct.pack("<Q", 1) + bytes(16)
+        receipt += row(8, PATH, b"beta", 11) + struct.pack("<Q", 1) + bytes(16)
         with disk.open("rb") as f:
             for i, (name, expected) in enumerate(((PATH,b"A:alphabeta"), (RECEIPTS,receipt))):
                 dest = root / f"export-{i}"
@@ -66,6 +70,7 @@ def test(args, code, variables, sector):
         with boot(prod, code, variables, root / "cold", disk, sector, f"m90-{sector}-cold") as s:
             s.command("journal-cut-after", TOP, b"unknown command")
             s.command("eid", PROMPT, b"SOURCE CPL3")
+            s.command(f'print(journal.resume("{scope0()}"), journal.scope())', PROMPT, b"ok\t" + scope0().encode())
             s.command("print(journal.query(7))", PROMPT, b"ok\t7\r\n")
             s.command('_,h=journal.open("journal"); print(journal.read(h))', PROMPT, b"ok\tA:alphabeta\r\n")
             s.command('print(journal.append(h,8,"beta"))', PROMPT, b"ok\t11\r\n")
@@ -84,6 +89,7 @@ def fence(args, code, variables, sector):
         fixture = argparse.Namespace(**vars(args), selector="guest-native-journal-fence")
         with boot(fixture, code, variables, root / "live", disk, sector, f"m90-{sector}-fence") as s:
             s.command("eid", PROMPT, b"SOURCE CPL3")
+            s.command('print(journal.fresh())', PROMPT, b"ok\t" + scope0().encode())
             s.command('state=617; _,h=journal.open("journal")', PROMPT)
             out = s.command('print(journal.append(h,9,"delta"))', PROMPT, b"retry\tnil")
             require(b"publication-ack-lost" in out and b"PUBLICATION_UNKNOWN" in out,

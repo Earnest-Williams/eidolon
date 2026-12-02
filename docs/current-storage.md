@@ -1,5 +1,7 @@
 # Current storage: blocks, files, objects and recovery
 
+For current receipt and scope rules, see [M103 storage lineage](eidolonfs-lineage-m103.md).
+
 [Project status](../PROJECT-STATUS.md) · [Runtime and broker](current-runtime.md)
 · [Next steps](current-roadmap.md)
 

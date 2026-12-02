@@ -1018,7 +1018,8 @@ static void native_journal(const ei_request *q,ei_reply *r) {
     _Static_assert((int)EJ_OK==(int)B_OK && (int)EJ_ABSENT==(int)B_ABSENT &&
         (int)EJ_STALE==(int)B_STALE && (int)EJ_CONFLICT==(int)B_CONFLICT &&
         (int)EJ_RETRY==(int)B_RETRY && (int)EJ_REFUSED==(int)B_REFUSED &&
-        (int)EJ_STORAGE==(int)B_STORAGE && (int)EJ_LIMIT==(int)B_LIMIT,"journal status ABI");
+        (int)EJ_STORAGE==(int)B_STORAGE && (int)EJ_LIMIT==(int)B_LIMIT &&
+        (int)EJ_RESYNC==(int)B_RESYNC,"journal status ABI");
 #ifdef EIDOLON_NATIVE_BROKER_FS
     r->rc=EJ_REFUSED; return;
 #endif
@@ -1026,6 +1027,11 @@ static void native_journal(const ei_request *q,ei_reply *r) {
     b_message req;
     clear(&req,sizeof(req));
     switch(q->op) {
+    case EI_JOURNAL_FRESH: req.op=B_FRESH; break;
+    case EI_JOURNAL_SCOPE: req.op=B_SCOPE; break;
+    case EI_JOURNAL_RESUME:
+        if(q->n>B_SCOPE_TEXT) { r->rc=EJ_REFUSED; return; }
+        req.op=B_RESUME; req.n=q->n; bytes(req.data,q->bytes,q->n); break;
     case EI_JOURNAL_OPEN: req.op=B_OPEN; bytes(req.path,q->path,sizeof(req.path)); break;
     case EI_JOURNAL_READ: req.op=B_READ; req.handle=q->offset&UINT16_MAX; req.delta=q->offset>>16; break;
     case EI_JOURNAL_APPEND:
@@ -1045,7 +1051,8 @@ static void native_journal(const ei_request *q,ei_reply *r) {
     }
     b_service_request(0,&req);
     r->rc=(int)req.rc; r->value=req.value;
-    if(req.rc==B_OK && req.op==B_READ && req.n<=B_DATA) {
+    if(req.rc==B_OK && req.n<=B_DATA &&
+       (req.op==B_READ || req.op==B_FRESH || req.op==B_SCOPE || req.op==B_RESUME)) {
         r->n=(unsigned)req.n;
         bytes(r->bytes,req.data,r->n);
     }
@@ -1338,7 +1345,8 @@ static int worker_inner(const gu_health *health) {
                during dispatch. No user pointer is dereferenced. */
             clear(&reply,sizeof(reply));
 #ifdef EIDOLON_NATIVE_BROKER
-            if(m->q.op>=EI_JOURNAL_AVAILABLE && m->q.op<=EI_JOURNAL_CLOSE
+            if(((m->q.op>=EI_JOURNAL_AVAILABLE && m->q.op<=EI_JOURNAL_CLOSE) ||
+                (m->q.op>=EI_JOURNAL_FRESH && m->q.op<=EI_JOURNAL_SCOPE))
 #ifdef EIDOLON_NATIVE_BROKER_FS
                && !file_grant.restricted
 #endif
