@@ -5,10 +5,14 @@ name: CI
 # tests. Tests use QEMU TCG (no KVM) on Debian, matching the recorded
 # evidence toolchain (QEMU 10.0, Debian 4 MiB OVMF, GCC 14).
 
+# A change that touches only Markdown (docs, notes, AGENTS.md) runs no CI.
+# docs/release-register.json is not Markdown, so register changes still run.
 on:
   pull_request:
+    paths-ignore: ['**.md']
   push:
     branches: [main]
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
 permissions:

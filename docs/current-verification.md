@@ -121,7 +121,9 @@ suite/profile results and mapped claims, with logs separate. Compare its
 ## Continuous integration
 
 [GitHub Actions](../.github/workflows/ci.yml) runs on every pull request and
-on pushes to `main`. It archives the commit under test with `git archive`
+on pushes to `main`, except changes that touch only Markdown files (it can
+still be started by hand with `workflow_dispatch`). A change to
+`docs/release-register.json` is not Markdown-only and still runs. It archives the commit under test with `git archive`
 (the gate refuses dotfiles, so dotfiles and dot directories such as `.github/` are excluded) and runs
 each register check as its own job through `tools/release_gate.py --only
 CHECK --scope mapped`. A separate job runs `make check` and the gate's unit
