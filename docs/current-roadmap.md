@@ -10,6 +10,13 @@
 | 4. Route native storage through restartable broker | M90 journal; M91 ordinary filesystem draft+controller path verifies session survival, receipt lookup, conflict refusal and one application on Q35. M92 adds package/REPL parity; M93 proves rolling retention and cold refusal of retired IDs. M94 makes brokered Luau the default and proves cold return from the fallback. | Controller package maintenance is fenced but not covered by ordinary draft receipts. EidolonFS remains resident deliberately. |
 | 5. Make the project verifiable | Host read-only-device test, exact-archive release gate, same-host independent builds and Q35 write-protected EFI/NVMe verification (M95), and bundled GCC 14 runtime archives (M96). | Second-host reproduction passed for the native ELF and EFI on two Debian hosts; [receipt](../evidence/native-build-cross-host.md). |
 
+## Next implementation milestone
+
+[M103: storage lineage](f3-lineage-plan.md) is next. It gives storage
+recovery a new identity when it accepts a surviving generation, and binds
+receipts and drafts to their originating history. The M100 stopgap already
+reports an absent native receipt as unknown; it does not prevent replay.
+
 ## Recommended next acceptance gates
 
 1. **Build evidence gate met on the reference Debian toolchain.** A GitHub
