@@ -74,14 +74,18 @@
       "target": "check-guest-broker",
       "expect": {
         "512": "Q35 storage broker 512:.* PASS",
-        "4096": "Q35 storage broker 4096:.* PASS"
+        "4096": "Q35 storage broker 4096:.* PASS",
+        "lineage-512": "M103 counter scope 512:.* PASS",
+        "lineage-4096": "M103 counter scope 4096:.* PASS"
       }
     },
     "broker-files": {
       "target": "check-guest-broker-files",
       "expect": {
         "512": "Q35 scoped files 512:.* PASS",
-        "4096": "Q35 scoped files 4096:.* PASS"
+        "4096": "Q35 scoped files 4096:.* PASS",
+        "lineage-512": "M103 single-file scope 512:.* PASS",
+        "lineage-4096": "M103 single-file scope 4096:.* PASS"
       }
     },
     "broker-multi": {
@@ -229,7 +233,11 @@
         "replay-512": "M90 512: exact payload and receipt audited;.* PASS",
         "fence-512": "M90 512: native receipt withheld.* PASS",
         "replay-4096": "M90 4096: exact payload and receipt audited;.* PASS",
-        "fence-4096": "M90 4096: native receipt withheld.* PASS"
+        "fence-4096": "M90 4096: native receipt withheld.* PASS",
+        "lineage-512": "M103 journal scope 512:.* PASS",
+        "lineage-4096": "M103 journal scope 4096:.* PASS",
+        "live-remount-512": "M103 live journal 512:.* PASS",
+        "live-remount-4096": "M103 live journal 4096:.* PASS"
       }
     },
     "native-broker-fs": {
@@ -639,7 +647,7 @@
     },
     "storage-lineage": {
       "claim": "Detected loss of a newer EidolonFS publication rotates lineage before the next touched publication. Native and broker receipts remain tied to their issuing scope; retained old receipts can be recovered without authorizing a new write.",
-      "checks": ["efs", "native-time", "native-broker-fs", "native-file-capabilities", "broker-multi", "native-journal"]
+      "checks": ["efs", "native-time", "native-broker-fs", "native-file-capabilities", "broker", "broker-files", "broker-multi", "native-journal"]
     },
     "lifecycle-states": {
       "claim": "Bindings, capabilities, services and operations share one set of lifecycle states; conformance tests map the existing broker epochs, leases and receipts onto them, including every cut point of a receipted commit.",

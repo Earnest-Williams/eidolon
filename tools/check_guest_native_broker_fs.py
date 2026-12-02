@@ -10,7 +10,7 @@ import tempfile
 
 from check_boot import firmware
 from check_guest_packages import current, inbox
-from check_guest_worker import TOP, boot
+from check_guest_worker import TOP, boot, lose_newest_root
 from check_trial import require
 from inspect_efs import evaluate, export
 from mkefs import build_image
@@ -242,16 +242,7 @@ def lineage_recovery(args, code, variables, sector):
             s.command(f"commit 5@{old}", TOP, b"PUBLISHED generation=0002")
             check_receipt(s, old, b"EIDOLON_NATIVE_FS_RECEIPT", "committed")
 
-        with disk.open("r+b") as f:
-            report = evaluate(f)
-            chosen = next(b for b in report["banks"] if b["valid"] and b["generation"] == report["selected"])
-            f.seek(chosen["superblock"] * 4096 + 32)
-            bank = int.from_bytes(f.read(8), "little")
-            f.seek(bank * 4096 + 200)
-            byte = f.read(1)
-            require(len(byte) == 1, "fixture root not found")
-            f.seek(-1, 1)
-            f.write(bytes([byte[0] ^ 1]))
+        lose_newest_root(disk)
 
         with boot(prod, code, variables, root/"recover", disk, sector, "lineage-recover") as s:
             check_receipt(s, old, b"EIDOLON_NATIVE_FS_UNRESOLVED", "unknown")

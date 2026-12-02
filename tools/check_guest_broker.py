@@ -3,13 +3,14 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
+import re
 from pathlib import Path
 import struct
 import tempfile
 
 from check_boot import firmware
 from check_guest_packages import current
-from check_guest_worker import boot
+from check_guest_worker import boot, lose_newest_root
 from check_trial import require
 from inspect_efs import export
 from mkefs import build_image
@@ -90,6 +91,45 @@ def exercise(args, code, variables, logical):
         print(f"Q35 storage broker {logical}: surviving client, revoked handles, both crash windows, fallback, idempotent cold replay PASS",flush=True)
 
 
+def lineage_recovery(args, code, variables, logical):
+    with tempfile.TemporaryDirectory(prefix="eid103-single-") as d:
+        root=Path(d)
+        image=root/"disk.raw"
+        image.write_bytes(build_image(192, {"/system/keep":b"base"}))
+        old="0"*32
+        def check(s, cmd, result):
+            return s.command(cmd,PROMPT,(result+"\r\n").encode())
+
+        with boot(args,code,variables,root/"old",image,logical,"single-old") as s:
+            check(s,"fresh","ok 0 "+old)
+            check(s,"open","ok 1")
+            check(s,"add 7 3","ok 3")
+            s.command("quit",b"EIDOLON_BROKER_DONE")
+        require(lose_newest_root(image)==2,"wrong publication damaged")
+
+        with boot(args,code,variables,root/"new",image,logical,"single-new") as s:
+            check(s,"resume "+old,"ok 0 "+old)
+            check(s,"query 7","resync 0")
+            check(s,"open","ok 1")
+            check(s,"add 7 3","resync 0")
+            out=s.command("fresh",PROMPT,b"ok 0 ")
+            token=re.search(rb"ok 0 ([0-9a-f]{32})\r?\n",out)
+            require(token and token[1].decode()!=old,"scope did not rotate")
+            fresh=token[1].decode()
+            check(s,"open","ok 1")
+            check(s,"add 7 3","ok 3")
+            s.command("quit",b"EIDOLON_BROKER_DONE")
+        before=image.read_bytes()
+        with boot(args,code,variables,root/"cold",image,logical,"single-cold") as s:
+            check(s,"resume "+old,"ok 0 "+old)
+            check(s,"query 7","resync 0")
+            check(s,"resume "+fresh,"ok 0 "+fresh)
+            check(s,"query 7","ok 3")
+            s.command("quit",b"EIDOLON_BROKER_DONE")
+        require(image.read_bytes()==before and current(image)[0]==2,"recovery or receipt lookup published twice")
+        print(f"M103 counter scope {logical}: historical replay refused, fresh receipt recovered cold PASS",flush=True)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--machine",required=True)
@@ -102,7 +142,7 @@ def main():
     code,variables=firmware()
     widths=[args.only] if args.only else [512,4096]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        for job in [pool.submit(exercise,args,code,variables,w) for w in widths]:
+        for job in [pool.submit(case,args,code,variables,w) for case in (exercise,lineage_recovery) for w in widths]:
             job.result()
 
 

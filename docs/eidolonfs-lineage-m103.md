@@ -82,4 +82,6 @@ drive qualification or compatibility commitment.
 
 Host tests cover receipts, stale drafts, and recovery publication. Q35
 tests use both sector sizes and exercise reused IDs, historical scopes,
-lost acknowledgements and cold reopen. See the [release register](release-register.json).
+lost acknowledgements and cold reopen. Journal tests also remount within
+a live Luau session using a test-only damaged-root view and check that
+the bound scope becomes query-only without writing to the disk. See the [release register](release-register.json).

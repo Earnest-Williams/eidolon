@@ -47,6 +47,9 @@ int b_service_start(efs *,efs_device,const uint8_t [16]);
 void b_service_request(unsigned lane,b_message *mailbox);
 #ifdef EIDOLON_NATIVE_BROKER
 void b_service_forget_handles(unsigned lane);
+#if EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+void b_service_fixture_lose_root(void);
+#endif
 int b_service_fs_ready(void);
 int b_service_fs_begin(unsigned op,unsigned cut);
 int b_service_fs_end(unsigned op,unsigned cut);

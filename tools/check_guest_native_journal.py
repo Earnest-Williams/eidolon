@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
+import re
 from pathlib import Path
 import struct
 import tempfile
@@ -11,7 +12,7 @@ from check_boot import firmware
 from check_guest_broker_files import row
 from check_guest_broker_multi import scope0
 from check_guest_packages import current
-from check_guest_worker import TOP, boot
+from check_guest_worker import TOP, boot, lose_newest_root
 from check_trial import require
 from inspect_efs import export
 from mkefs import build_image
@@ -108,6 +109,77 @@ def fence(args, code, variables, sector):
         print(f"M90 {sector}: native receipt withheld until recovery fence and broker reprobe PASS", flush=True)
 
 
+def lineage_recovery(args, code, variables, sector):
+    with tempfile.TemporaryDirectory(prefix="eid103-journal-") as d:
+        root=Path(d)
+        disk=root/"disk.raw"
+        disk.write_bytes(build_image(192,{PATH:b"A:"},["/system"]))
+        prod=argparse.Namespace(**vars(args),selector="guest-native-journal")
+        old=scope0()
+        def open_journal(s):
+            s.command('_,h=journal.open("journal"); assert(h)',PROMPT)
+        def resume(s, token):
+            s.command(f'print(journal.resume("{token}"),journal.scope())',PROMPT,b"ok\t"+token.encode())
+        with boot(prod,code,variables,root/"old",disk,sector,"journal-lineage-old") as s:
+            s.command("eid",PROMPT,b"SOURCE CPL3")
+            s.command("print(journal.fresh())",PROMPT,b"ok\t"+old.encode())
+            open_journal(s)
+            s.command('print(journal.append(h,6,"first"))',PROMPT,b"ok\t7")
+            s.command('print(journal.append(h,7,"same"))',PROMPT,b"ok\t11")
+            s.command(":quit",TOP,b"EIDOLON_BACKING_RELEASE")
+        require(lose_newest_root(disk)==3,"wrong journal publication damaged")
+        with boot(prod,code,variables,root/"recover",disk,sector,"journal-lineage-recover") as s:
+            s.command("eid",PROMPT,b"SOURCE CPL3")
+            s.command("print(journal.scope(),journal.query(7))",PROMPT,b"nil\trefused\tnil")
+            resume(s,old)
+            s.command("print(journal.query(6))",PROMPT,b"ok\t7")
+            s.command("print(journal.query(7))",PROMPT,b"resync\tnil")
+            open_journal(s)
+            s.command('print(journal.append(h,7,"same"))',PROMPT,b"resync\tnil")
+            out=s.command("print(journal.fresh())",PROMPT,b"ok\t")
+            found=re.search(rb"ok\t([0-9a-f]{32}\.[0-9a-f]{16})",out)
+            require(found and found[1].decode()!=old,"fresh journal scope did not rotate")
+            fresh=found[1].decode()
+            open_journal(s)
+            s.command('print(journal.append(h,7,"same"))',PROMPT,b"ok\t11")
+            s.command(":quit",TOP,b"EIDOLON_BACKING_RELEASE")
+        before=disk.read_bytes()
+        with boot(prod,code,variables,root/"cold",disk,sector,"journal-lineage-cold") as s:
+            s.command("eid",PROMPT,b"SOURCE CPL3")
+            resume(s,old)
+            s.command("print(journal.query(7))",PROMPT,b"resync\tnil")
+            resume(s,fresh)
+            s.command("print(journal.query(7))",PROMPT,b"ok\t11")
+            s.command(":quit",TOP,b"EIDOLON_BACKING_RELEASE")
+        require(disk.read_bytes()==before and current(disk)[0]==3,"journal resolved an old ID by writing")
+        print(f"M103 journal scope {sector}: Luau resume preserves history and refuses historical writes PASS",flush=True)
+
+
+def live_lineage_remount(args, code, variables, sector):
+    with tempfile.TemporaryDirectory(prefix="eid103-live-journal-") as d:
+        root=Path(d)
+        disk=root/"disk.raw"
+        disk.write_bytes(build_image(192,{PATH:b"A:"},["/system"]))
+        fixture=argparse.Namespace(**vars(args),selector="guest-native-journal-test")
+        with boot(fixture,code,variables,root/"live",disk,sector,"journal-lineage-live") as s:
+            s.command("journal-fixture-lose-root",TOP,b"armed remount")
+            s.command("eid",PROMPT,b"SOURCE CPL3")
+            s.command("state=319; print(journal.fresh())",PROMPT,b"ok\t"+scope0().encode())
+            s.command('_,h=journal.open("journal"); print(journal.append(h,6,"first"))',PROMPT,b"ok\t7")
+            s.command('print(journal.append(h,7,"same"))',PROMPT,b"ok\t11")
+            before=disk.read_bytes()
+            out=s.command("print(state,journal.query(7))",PROMPT,b"319\tresync\tnil")
+            require(b"lineage-loss-remount" in out and b"EIDOLON_BROKER_SWITCH" in out,
+                    "did not remount within the same Luau session")
+            s.command("print(journal.scope())",PROMPT,scope0().encode()+b"\r\n")
+            s.command("print(journal.query(6))",PROMPT,b"ok\t7")
+            s.command('print(journal.append(h,7,"same"))',PROMPT,b"resync\tnil")
+            s.command('_,h=journal.open("journal"); print(journal.append(h,7,"same"))',PROMPT,b"resync\tnil")
+            s.command(":quit",TOP,b"EIDOLON_BACKING_RELEASE")
+        require(disk.read_bytes()==before,"a downgraded session wrote to the disk")
+        print(f"M103 live journal {sector}: remount keeps the session and downgrades its scope to query-only PASS",flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--machine", default="q35")
@@ -117,6 +189,6 @@ if __name__ == "__main__":
     code, variables = firmware()
     with ThreadPoolExecutor(2) as pool:
         jobs = [pool.submit(case,args,code,variables,sector)
-                for case in (test,fence) for sector in (512,4096)]
+                for case in (test,fence,lineage_recovery,live_lineage_remount) for sector in (512,4096)]
         for job in jobs:
             job.result()

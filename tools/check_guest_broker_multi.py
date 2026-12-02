@@ -12,7 +12,7 @@ from check_boot import firmware
 from check_guest_broker import PROMPT
 from check_guest_broker_files import row
 from check_guest_packages import current
-from check_guest_worker import boot
+from check_guest_worker import boot, lose_newest_root
 from check_trial import require
 from inspect_efs import evaluate, export
 from mkefs import build_image
@@ -200,16 +200,7 @@ def lineage_recovery(args, code, variables, logical):
             check(s,"append 7 same","ok 11")
             s.command(":quit",b"EIDOLON_BROKER_DONE")
 
-        with image.open("r+b") as f:
-            report = evaluate(f)
-            chosen = next(b for b in report["banks"] if b["valid"] and b["generation"] == report["selected"])
-            f.seek(chosen["superblock"] * 4096 + 32)
-            bank = int.from_bytes(f.read(8),"little")
-            f.seek(bank * 4096 + 200)
-            val = f.read(1)
-            require(len(val)==1,"missing fixture root")
-            f.seek(-1,1)
-            f.write(bytes([val[0]^1]))
+        lose_newest_root(image)
 
         with boot(args,code,variables,root/"recover",image,logical,"lane-recover") as s:
             check(s,"query 7","refused 0")
@@ -231,8 +222,21 @@ def lineage_recovery(args, code, variables, logical):
             check(s,"open journal","ok 2")
             check(s,"append 7 same","ok 11")
             check(s,"query 7","ok 11")
+            check(s,":new","EIDOLON_BROKER_CLIENT A namespace=0000000000000002")
+            check(s,":restart","EIDOLON_BROKER_CLIENT A namespace=0000000000000002")
+            check(s,"query 7","refused 0")
+            newest=fresh[:33]+"0000000000000002"
+            check(s,"resume "+fresh,"ok 0 "+fresh)
+            check(s,"query 7","ok 11")
+            check(s,"query 8","absent 0")
+            check(s,"open journal","ok 3")
+            check(s,"append 8 wrong","resync 0")
             check(s,"resume "+old,"ok 0 "+old)
             check(s,"query 7","resync 0")
+            check(s,"fresh","ok 0 "+newest)
+            check(s,"query 7","absent 0")
+            check(s,"open journal","ok 4")
+            check(s,"append 7 third","ok 16")
             s.command(":quit",b"EIDOLON_BROKER_DONE")
 
         before = image.read_bytes()
@@ -242,6 +246,8 @@ def lineage_recovery(args, code, variables, logical):
             check(s,"query 7","resync 0")
             check(s,"resume "+fresh,"ok 0 "+fresh)
             check(s,"query 7","ok 11")
+            check(s,"resume "+newest,"ok 0 "+newest)
+            check(s,"query 7","ok 16")
             # The peer can name tokens but is still confined to its own lane.
             check(s,":b","EIDOLON_BROKER_SELECTED B")
             check(s,"resume "+fresh,"ok 0 "+fresh)
@@ -249,11 +255,11 @@ def lineage_recovery(args, code, variables, logical):
             s.command(":quit",b"EIDOLON_BROKER_DONE")
         require(image.read_bytes()==before,"cold history lookup modified disk")
         generation,files=current(image)
-        require(generation==3,"old scope or cold lookup published")
+        require(generation==5,"old scope or cold lookup published")
         with image.open("rb") as f:
             out=root/"journal"
             export(f,files[A],out)
-        require(out.read_bytes()==b"A:firstsame","the append was not applied exactly once")
+        require(out.read_bytes()==b"A:firstsamethird","the append was not applied exactly once")
         print(f"M103 broker scope {logical}: old receipts readable; lost replay refused; new scope writes once PASS",flush=True)
 
 

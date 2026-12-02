@@ -182,6 +182,18 @@ static int fixture_reset_flush(void *ctx) {
     return disk.flush(ctx);
 }
 #endif
+#if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+/* Only the opt-in test journal uses this view. The next query remounts
+   with its newest root damaged in the read buffer, without touching disk. */
+static unsigned fixture_lineage_pending;
+static uint64_t fixture_lost_root;
+void b_service_fixture_lose_root(void) { fixture_lineage_pending=1; }
+static int fixture_lineage_read(void *ctx,uint64_t block,void *out) {
+    if(!disk.read(ctx,block,out)) return 0;
+    if(block==fixture_lost_root) ((uint8_t *)out)[200]^=1;
+    return 1;
+}
+#endif
 static int reopen(void) {
     efs_device d=disk;
     if(!nvme_volume_recover(&disk)) return 0;
@@ -192,7 +204,17 @@ static int reopen(void) {
     if(!d.flush) return 0;
     d.flush=fixture_reset_flush;
 #endif
-    if(efs_mount_expected(fs,d,volume)!=EFS_OK) return 0;
+#if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+    if(fixture_lineage_pending==2) d.read=fixture_lineage_read;
+#endif
+    efs_rc rc=efs_mount_expected(fs,d,volume);
+#if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+    if(fixture_lineage_pending==2) {
+        fixture_lineage_pending=0;
+        fs->dev.read=fs->held.read=disk.read;
+    }
+#endif
+    if(rc!=EFS_OK) return 0;
 #ifdef EIDOLON_GUEST_NATIVE
     gk_bind_storage(fs);
 #else
@@ -522,6 +544,16 @@ void b_service_request(unsigned lane,b_message *mailbox) {
     }
     b_message request;
     copy(&request,mailbox,sizeof(request));
+#if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+    if(fixture_lineage_pending==1 && request.op==B_QUERY && efs_generation(fs)>1 &&
+       !receipt_recheck) {
+        fixture_lost_root=1+fs->active*EFS_BANK;
+        fixture_lineage_pending=2;
+        fs->ready=0;
+        fence_broker();
+        serial_write("EIDOLON_BROKER_FIXTURE lineage-loss-remount\n");
+    }
+#endif
     uint64_t result=0;
     mailbox->rc=route(lane,&request,&result,mailbox);
     mailbox->value=result;

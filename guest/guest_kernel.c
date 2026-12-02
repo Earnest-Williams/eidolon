@@ -3040,6 +3040,12 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
             fs_commit_cut=B_AFTER; serial_write("EIDOLON_NATIVE_FS_FIXTURE armed after commit\n");
         }
 #endif
+#ifndef EIDOLON_NATIVE_BROKER_FS
+        else if(equals(cmd,"journal-fixture-lose-root")) {
+            b_service_fixture_lose_root();
+            serial_write("EIDOLON_JOURNAL_FIXTURE armed remount\n");
+        }
+#endif
         else if(equals(cmd,"journal-cut-after")) {
             broker_cut=B_AFTER; serial_write("EIDOLON_JOURNAL_FIXTURE armed after publication\n");
         } else if(equals(cmd,"journal-cut-before")) {
