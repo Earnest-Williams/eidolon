@@ -15,6 +15,9 @@ its trusted entropy provider. The token remains pending in RAM until a
 touched commit publishes it; an untouched commit does not publish it.
 With no trusted entropy the draw and the publication are refused.
 Explicit acceptance of a quarantined survivor uses this same path.
+If the lost publication's superblock and matching root header are still
+valid, its token is also rejected during the draw. This does not recover
+tokens whose headers are damaged or histories no longer on the medium.
 
 Feature bit 64 in the superblock must agree with root flag 0x200. The
 root stores the token at byte 384 and its first published generation,

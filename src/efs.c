@@ -238,6 +238,7 @@ static int namespace_agrees(const efs_root *a,const efs_root *b) {
 static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t last,uint8_t *digest) {
     uint8_t *b=f->buf,*leaf=f->leaf;
     r->gen=0; r->n=r->nobj=r->nrun=0;
+    zero(r->lineage,sizeof(r->lineage)); r->lineage_since=0;
     if(digest) zero(digest,32);
     if(!f->dev.read(f->dev.ctx,base,b)) return EFS_IO;
     const unsigned watermark=WATERMARK;
@@ -259,14 +260,10 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
         tail=PUBLISHED_AT+8;
     }
     r->incompat&=~(uint64_t)EFS_FEATURE_LINEAGE;
-    zero(r->lineage,sizeof(r->lineage));
-    r->lineage_since=0;
+    const uint64_t lineage_since=(word&ROOT_LINEAGE)?get(b+LINEAGE_SINCE_AT,8):0;
     if(word&ROOT_LINEAGE) {
-        if(!allzero(b+tail,LINEAGE_AT-tail)) return EFS_FORMAT;
-        move(r->lineage,b+LINEAGE_AT,sizeof(r->lineage));
-        r->lineage_since=get(b+LINEAGE_SINCE_AT,8);
-        if(allzero(r->lineage,sizeof(r->lineage)) || !r->lineage_since ||
-           r->lineage_since>gen) return EFS_FORMAT;
+        if(!allzero(b+tail,LINEAGE_AT-tail) || allzero(b+LINEAGE_AT,sizeof(r->lineage)) ||
+           !lineage_since || lineage_since>gen) return EFS_FORMAT;
         r->incompat|=EFS_FEATURE_LINEAGE;
         tail=LINEAGE_SINCE_AT+8;
     }
@@ -280,6 +277,12 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
        r->next_object<2 || !allzero(b+HDR+leaves*INDEX_KEY,watermark-HDR-leaves*INDEX_KEY) ||
        !allzero(b+tail,CRC_AT-tail) ||
        (!r->namespace_mode && !allzero(b+watermark,8))) return EFS_FORMAT;
+    /* This checked header can still rule out reusing its lineage even
+       when a descendant is invalid and the tree cannot mount. */
+    if(word&ROOT_LINEAGE) {
+        move(r->lineage,b+LINEAGE_AT,sizeof(r->lineage));
+        r->lineage_since=lineage_since;
+    }
     chain(f,b,digest);
     for(unsigned i=0;i<nr;) {
         unsigned pg=i/EFS_EXTENTS_PER_PAGE, count=nr-i;
@@ -365,10 +368,11 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
     r->gen=gen; return EFS_OK;
 }
 /* A superblock can still prove publication order if its tree is damaged. */
-typedef struct { uint64_t gen; unsigned namespace_hint, crash_hint; } efs_super;
+typedef struct { uint64_t gen; unsigned namespace_hint, crash_hint, lineage_marked; } efs_super;
 /* EFS_IO is deliberately distinct: an unreadable bank may own pages. */
 static efs_rc load(efs *f,unsigned slot,efs_super *super) {
     efs_root *r=&f->roots[slot]; r->gen=0; r->n=r->nobj=r->nrun=0;
+    zero(r->lineage,sizeof(r->lineage)); r->lineage_since=0;
     uint8_t *b=f->buf;
     uint64_t base=root_block(slot),last=f->dev.blocks-1;
     if(!f->dev.read(f->dev.ctx,super_block(f,slot),b)) return EFS_IO;
@@ -382,6 +386,7 @@ static efs_rc load(efs *f,unsigned slot,efs_super *super) {
     super->crash_hint=!!(r->incompat&EFS_FEATURE_CRASH);
     if(!checked(b,"EIDFS002") || !allzero(b+80,CRC_AT-80)) return EFS_FORMAT;
     super->gen=get(b+24,8);
+    super->lineage_marked=!!(r->incompat&EFS_FEATURE_LINEAGE);
     move(r->id,b+64,16);
     if((r->incompat & ~(uint64_t)(EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES|EFS_FEATURE_CRASH|EFS_FEATURE_LINEAGE)) ||
        ((r->incompat&EFS_FEATURE_RANDOM_IDS) && !(r->incompat&EFS_FEATURE_NAMESPACE)) ||
@@ -498,6 +503,7 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     f->ready=f->editing=f->touched=f->stream.state=0; f->dev=d; zero(&f->diag,sizeof(f->diag));
     f->leased.gen=0; f->entropy=0; f->entropy_ctx=0; f->clock=0; f->clock_ctx=0;
     f->quarantine=0; f->held=d; f->lineage_state=0;
+    zero(f->lost_lineage,sizeof(f->lost_lineage));
     if(f->mount_serial==UINT64_MAX) return EFS_LIMIT;
     ++f->mount_serial;
     if(!d.read || d.blocks<=EFS_FIRST_DATA+1) return EFS_FORMAT;
@@ -543,6 +549,10 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
         if(!d.read(d.ctx,super_block(f,alternate),f->buf)) return EFS_IO;
         for(unsigned i=0;i<EFS_BLOCK && !f->newer_lost;i++) f->newer_lost=f->buf[i]!=0;
     }
+    const efs_root *lost=&f->roots[alternate];
+    if(f->newer_lost && other->gen>active->gen && other->lineage_marked &&
+       same(active->id,lost->id,sizeof(active->id)))
+        move(f->lost_lineage,lost->lineage,sizeof(f->lost_lineage));
     if(suspect) {
         namespace_recovery=active->namespace_mode || other->namespace_hint;
         if(!namespace_recovery && !other->gen) {
@@ -789,7 +799,8 @@ static efs_rc lineage_draw(efs *f) {
     if(!f->entropy) return EFS_UNSUPPORTED;
     uint8_t candidate[16]={0};
     if(!f->entropy(f->entropy_ctx,candidate) || allzero(candidate,sizeof(candidate)) ||
-       same(candidate,f->roots[f->active].lineage,sizeof(candidate))) return EFS_IO;
+       same(candidate,f->roots[f->active].lineage,sizeof(candidate)) ||
+       same(candidate,f->lost_lineage,sizeof(candidate))) return EFS_IO;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++)
         if(f->archived[i].gen && same(candidate,f->archived[i].lineage,sizeof(candidate)))
             return EFS_IO;

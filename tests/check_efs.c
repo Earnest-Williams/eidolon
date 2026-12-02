@@ -1172,9 +1172,19 @@ static void lineage_recovery(void) {
     assert(efs_target_stat(&f,&target,&info)==EFS_STALE);
     assert(!efs_target_file(&f,"/file",&target) && !efs_target_stat(&f,&target,&info));
 
-    /* Lose the first publication of b. A new mount must not revive it. */
-    persist[1+f.active*EFS_BANK][200]^=1;
+    /* Lose the first publication of b by damaging a leaf, leaving the
+       superblock and root header intact. A stuck entropy source must not
+       revive b or let this failed attempt write anything. */
+    persist[2+f.active*EFS_BANK][200]^=1;
     restart();
+    entropy_script stuck={.fail_after=100};
+    memcpy(stuck.id.bytes,b,16);
+    efs_set_entropy(&f,scripted_entropy,&stuck);
+    const unsigned before=operation;
+    assert(efs_lineage(&f,c,&since)==EFS_IO && !efs_lineage_current(&f,b));
+    assert(efs_namespace_accept_surviving(&f,0,0)==EFS_IO &&
+           operation==before && efs_namespace_quarantined(&f));
+    efs_set_entropy(&f,host_entropy,0);
     assert(!efs_lineage(&f,c,&since) && !since && memcmp(a,c,16) && memcmp(b,c,16));
     assert(!efs_namespace_accept_surviving(&f,0,0));
     assert(!efs_checkpoint(&f));

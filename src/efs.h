@@ -104,6 +104,8 @@ typedef struct {
     unsigned newer_lost;
     unsigned lineage_state; /* 0: published, 1: needed, 2: drawn */
     uint8_t next_lineage[16];
+    /* Deny reuse only; never authorizes or describes a mounted view. */
+    uint8_t lost_lineage[16];
     /* The crash area is reserved: the mounted root has the feature, or a
        superblock that may be newer declares it (its tree damaged). The
        allocation boundary follows this, never an uncommitted draft. */
