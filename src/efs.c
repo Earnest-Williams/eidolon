@@ -1586,7 +1586,7 @@ static void stamp(efs *f,efs_root *pending) {
         else if(content_changed(f,a,old,&old->objects[j])) a->modified=now;
     }
 }
-efs_rc efs_commit(efs *f,efs_prepublished hook,void *arg) {
+static efs_rc commit(efs *f,efs_prepublished before,efs_prepublished hook,void *arg) {
     if(!f->ready || !f->editing || !f->dev.write || !f->dev.flush) return EFS_STATE;
     const unsigned slot=1-f->active;
     zero(&f->diag,sizeof(f->diag));
@@ -1646,6 +1646,7 @@ efs_rc efs_commit(efs *f,efs_prepublished hook,void *arg) {
         } else if(remap(&f->pending,dest,a,f,ordered+start,phys+start,j-start)) continue;
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_EXTENTS,EFS_EXTENTS+1,EFS_EXTENTS);
     }
+    if(before && !before(arg)) return EFS_STOP;
     for(unsigned i=0;i<n;i++)
         if(!f->dev.write(f->dev.ctx,phys[i],f->pages[ordered[i]])) return unknown(f,EFS_IO,EFS_DIAG_PREPARE_IO);
     if(!store_tree(f,&f->pending,root_block(slot)) || !f->dev.flush(f->dev.ctx)) return unknown(f,EFS_IO,EFS_DIAG_PREPARE_IO);
@@ -1663,6 +1664,14 @@ efs_rc efs_commit(efs *f,efs_prepublished hook,void *arg) {
     if(f->pending.incompat&EFS_FEATURE_CRASH) f->crash_reserved=1;
     efs_discard(f);
     return EFS_OK;
+}
+
+efs_rc efs_commit(efs *f,efs_prepublished hook,void *arg) {
+    return commit(f,0,hook,arg);
+}
+
+efs_rc efs_commit_before_write(efs *f,efs_prepublished before,void *arg) {
+    return commit(f,before,0,arg);
 }
 
 efs_rc efs_checkpoint(efs *f) {

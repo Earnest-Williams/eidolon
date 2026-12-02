@@ -14,7 +14,7 @@ from check_boot import firmware
 from check_generations import identity, launch, sha, write_slot
 from check_trial import config, journal, require
 from inspect_efs import evaluate, export
-from mkefs import BLOCK, PIN_SPAN, PIN_STRIDE, block, build_image
+from mkefs import BLOCK, FIRST, PIN_SPAN, PIN_STRIDE, block, build_image
 
 BOOT=512
 BLOCKS=160
@@ -92,7 +92,9 @@ def scenario(args, code, variables, root, name, fault, logical):
     new=(args.build_dir/"bootfs-new/BOOTX64.EFI").read_bytes()
     old_package=capsule(0x3611)
     timed=name=="promote-timed"
-    raw=bytearray(build_image(BLOCKS,{PATH:old_package,"/system/proof":b"stage-stability"},pins=True,
+    full_data=name.startswith("full-data-")
+    proof=b"p"*((BLOCKS-1-PIN_SPAN-FIRST-1)*BLOCK) if full_data else b"stage-stability"
+    raw=bytearray(build_image(BLOCKS,{PATH:old_package,"/system/proof":proof},pins=True,
                               times=FORMATTED if timed else None))
     started=time.time_ns()
     pin=provision(raw)
@@ -133,6 +135,33 @@ def scenario(args, code, variables, root, name, fault, logical):
         return launch(args,code,variables,root/(name+suffix),boot,cpu,name+suffix,
                       selector="bootfs-selector",terminal=END,transport="nvme",
                       prefix="bootfs",power_cut=cut,filesystem=fs,fs_logical=logical)
+
+    if full_data:
+        for suffix in ("-initial","-cold"):
+            refused=run(suffix)
+            outcome(refused,[(1,1,1,0,"3611")],name+suffix)
+            require(b"EIDOLON_BOOTFS_REFUSE candidate-preflight rc=07" in refused and
+                    b"EIDOLON_BOOTFS_PENDING" not in refused and
+                    boot.read_bytes()==orig and fs.read_bytes()==raw,
+                    "allocation refusal used the one-shot attempt or wrote data")
+        print(name+": allocation refusal leaves both disks intact and the trial pending PASS",
+              flush=True)
+        return
+
+    if fault==9:
+        stopped=run("-armed",cut=True)
+        outcome(stopped,[(1,1,1,0,"3611")],name+" cut")
+        require(b"cut-after-arm-before-data" in stopped and fs.read_bytes()==raw and
+                boot.read_bytes()[36*BOOT]==1,"attempt was not durable before the first data write")
+        boot_after=boot.read_bytes()
+        reopened=run("-cold")
+        outcome(reopened,[(1,1,1,0,"3611")],name+" cold")
+        require(b"EIDOLON_BOOTFS_STABLE" in reopened and b"cut-after-arm" not in reopened and
+                b"EIDOLON_BOOTFS_PENDING" not in reopened and boot.read_bytes()==boot_after and
+                fs.read_bytes()==raw,"an armed interruption retried staging")
+        print(name+": latch survives interruption before first write and forbids retry PASS",
+              flush=True)
+        return
 
     if quarantined:
         refused=run("-quarantined")
@@ -277,7 +306,9 @@ def main():
            ("cut-pending",5,4096),("torn-pending",6,4096),("wrong-package",7,4096),
            ("cut-archive",8,4096),("full-catalog",0,4096),("damaged-root",5,4096),("damaged-package",5,4096),
            ("promote-timed",0,4096),("recover-512",0,512),("recover-4k",0,4096),
-           ("recover-quarantine-512",0,512),("recover-quarantine-4k",0,4096)]
+           ("recover-quarantine-512",0,512),("recover-quarantine-4k",0,4096),
+           ("full-data-512",0,512),("full-data-4k",0,4096),
+           ("cut-arm-512",9,512),("cut-arm-4k",9,4096)]
     with tempfile.TemporaryDirectory(prefix="eidolon-m36-") as p,ThreadPoolExecutor(max_workers=3) as pool:
         jobs=[pool.submit(scenario,args,code,variables,Path(p),*case) for case in cases
               if args.only is None or args.only==case[0]]

@@ -222,4 +222,9 @@ efs_rc efs_link(efs *,const char *,const char *);
  * publication (test harness). Return EFS_IO after uncertain publication:
  * remount is then mandatory. Do not run from concurrent/reentrant callers. */
 efs_rc efs_commit(efs *,efs_prepublished,void *);
+/* For a touched RAM draft, call after all preparation/allocation checks but
+ * before the first commit I/O. Refusal (0) leaves the draft open and makes
+ * no filesystem writes. The callback must not change this mount or draft.
+ * This does not fence writes made earlier by the streaming API. */
+efs_rc efs_commit_before_write(efs *,efs_prepublished,void *);
 #endif

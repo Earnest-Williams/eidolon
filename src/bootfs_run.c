@@ -107,6 +107,17 @@ refuse:
     serial_write("EIDOLON_BOOTFS_RETIRE_REFUSE "); serial_write(denied);
     serial_write("\n"); return 0;
 }
+struct arm_trial { const txn_fixture *boot; unsigned fault, armed; };
+static int arm_trial_before_write(void *ctx) {
+    struct arm_trial *arm=ctx;
+    const txn_fixture *boot=arm->boot;
+    for(unsigned j=0;j<TW_SECTOR;j++) boot->sector[j]=0;
+    boot->sector[0]=1;
+    wr(boot,BOOTFS_ONCE); flush(boot);
+    arm->armed=1;
+    if(arm->fault==BOOTFS_CUT_ARM) stop("cut-after-arm-before-data");
+    return 1;
+}
 static void stage(const txn_fixture *boot,const struct trial_options *loaded,unsigned fault) {
     struct trial_selection records[2],next;
     uint64_t seq[2]={0,0};
@@ -145,14 +156,21 @@ static void stage(const txn_fixture *boot,const struct trial_options *loaded,uns
             return;
         }
     }
-    for(unsigned j=0;j<TW_SECTOR;j++) boot->sector[j]=0;
-    boot->sector[0]=1;
-    wr(boot,BOOTFS_ONCE); flush(boot);
-
+    /* All fallible in-memory staging and allocation checks run before
+       spending the attempt. The callback still fences the latch before
+       the filesystem's first write. */
+    struct arm_trial arm={boot,fault,0};
+    efs_rc rc=efs_begin(&fs,"/system");
+    if(!rc) rc=efs_replace(&fs,BOOTFS_PATH,new_payload,sizeof(new_payload));
+    if(!rc) rc=efs_commit_before_write(&fs,arm_trial_before_write,&arm);
+    if(!arm.armed) {
+        efs_discard(&fs);
+        serial_write("EIDOLON_BOOTFS_REFUSE candidate-preflight rc=");
+        serial_hex_width(rc,2); serial_write("\n");
+        return;
+    }
+    check(!rc,"candidate-data");
     struct bootfs_binding bind;
-    check(!efs_begin(&fs,"/system") &&
-          !efs_replace(&fs,BOOTFS_PATH,new_payload,sizeof(new_payload)) &&
-          !efs_commit(&fs,0,0),"candidate-data");
     check(!efs_pin_current(&fs,&bind.pin,fault==BOOTFS_CUT_ARCHIVE?cut_archive:0,0),"candidate-pin");
     bind.bytes=sizeof(new_payload);
     tw_hash(new_payload,bind.bytes,bind.hash);
@@ -205,7 +223,7 @@ void bootfs_run(const txn_fixture *boot,efs_device storage,const uint8_t expecte
     serial_write("EIDOLON_BOOTFS_EXECUTED\n");
     copy(config,rd(boot,TW_CONFIG),TW_SECTOR);
     unsigned fault=config[17];
-    check(fault<=BOOTFS_CUT_ARCHIVE,"fault");
+    check(fault<=BOOTFS_CUT_ARM,"fault");
     if(o->attempt) {
         if(fault==BOOTFS_FAIL_HEALTH) stop("injected-pre-health");
         tw_store_health(boot->sector,o->attempt,&o->pair);

@@ -23,9 +23,11 @@ A new token must begin at the newer bank's generation; an unchanged
 token must retain its original start. Pre-lineage pins remain readable.
 The host inspector validates these rules; `efs-recover` uses kernel
 `getrandom` and reports the token after publication. Boot-history staging
-checks the mount, pin capacity and any required entropy before consuming
-the one-shot attempt. A quarantined mount or unavailable entropy leaves
-the confirmed boot running and the request intact for a later boot.
+checks the mount, pin capacity, any required entropy, and allocation
+for the candidate draft before consuming the one-shot attempt. A refusal
+during these checks leaves the confirmed boot running and the request
+intact for a later boot. Once the attempt is armed, its marker is durable
+before the first staging write, so an interruption does not retry it.
 
 ## Native drafts and receipts
 
