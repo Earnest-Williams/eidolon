@@ -12,6 +12,10 @@ static ent_state bootfs_entropy;
 static uint8_t image[TW_IMAGE_SECTORS*TW_SECTOR],capsule[BOOTFS_CAPSULE];
 static const uint8_t new_payload[]={'E','I','D',1,1,5,1,0x62,0x36,4,0xff};
 static const uint8_t later_payload[]={'E','I','D',1,1,5,1,0x03,0x99,4,0xff};
+/* Each full replacement needs one block and one extent; the checkpoint
+   and pin only use pre-reserved metadata. */
+_Static_assert(sizeof(new_payload)<=EFS_BLOCK && sizeof(later_payload)<=EFS_BLOCK,
+               "boot-history space preflight assumes one block per capsule");
 static uint8_t config[TW_SECTOR];
 /* The trial kernel publishes EidolonFS generations, so on a volume with
    timestamps it must stamp them. It reads the real-time clock at each
@@ -126,7 +130,7 @@ static void stage(const txn_fixture *boot,const struct trial_options *loaded,uns
         check(tw_load_record(r,i,&seq[i],&records[i]) || blank(r,TW_SECTOR),"journal");
     }
     unsigned i=seq[1]>seq[0];
-    check(seq[i] && seq[i^1]==seq[i]-1 && seq[i]!=UINT64_MAX &&
+    check(seq[i] && seq[i^1]==seq[i]-1 &&
           records[i].phase==TRIAL_NONE && equal(&loaded->pair,&records[i].confirmed),"stage-base");
     check(loaded->slot==0 && EIDOLON_OS_BUILD==1,"stage-slot");
     const unsigned len=tw_read32(config+12);
@@ -144,6 +148,23 @@ static void stage(const txn_fixture *boot,const struct trial_options *loaded,uns
         serial_write("EIDOLON_BOOTFS_REFUSE pin-capacity-or-readonly\n");
         return;
     }
+    /* Pending, Spent and settlement must all fit, as must the candidate,
+       live replacement and checkpoint generations. */
+    if(boot->readonly || seq[i]>UINT64_MAX-3 || records[i].attempt==UINT64_MAX) {
+        serial_write("EIDOLON_BOOTFS_REFUSE journal-readonly-or-counter-limit\n");
+        return;
+    }
+    if(efs_generation(&fs)>UINT64_MAX-3) {
+        serial_write("EIDOLON_BOOTFS_REFUSE filesystem-generation-limit\n");
+        return;
+    }
+    /* Staging is exclusive. The candidate consumes one currently free block;
+       adding its pin introduces no other data blocks. The same-path full
+       replacement needs one more block and can't grow the extent count. */
+    if(!efs_has_free_data_blocks(&fs,2)) {
+        serial_write("EIDOLON_BOOTFS_REFUSE staging-data-space\n");
+        return;
+    }
     /* Detected rollback needs a fresh lineage before a write can publish.
        Fail before consuming the one-shot latch; keep the latch before
        writes once staging starts, so interrupted trials still do not repeat. */
@@ -156,9 +177,8 @@ static void stage(const txn_fixture *boot,const struct trial_options *loaded,uns
             return;
         }
     }
-    /* All fallible in-memory staging and allocation checks run before
-       spending the attempt. The callback still fences the latch before
-       the filesystem's first write. */
+    /* Finish validating the candidate draft before spending the attempt.
+       The callback fences the latch before the first filesystem write. */
     struct arm_trial arm={boot,fault,0};
     efs_rc rc=efs_begin(&fs,"/system");
     if(!rc) rc=efs_replace(&fs,BOOTFS_PATH,new_payload,sizeof(new_payload));

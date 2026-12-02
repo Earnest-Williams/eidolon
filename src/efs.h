@@ -144,6 +144,10 @@ efs_rc efs_resize(efs *,const char *,uint64_t);
 efs_rc efs_replace(efs *,const char *,const void *,size_t);
 int efs_has_pin(const efs *,uint64_t);
 unsigned efs_pin_available(const efs *);
+/* Ordinary, currently allocatable blocks; excludes both roots, pins,
+ * leases and reserved areas. A read-only or editing mount refuses.
+ * Advisory only: caller needs exclusive access until its writes complete. */
+int efs_has_free_data_blocks(const efs *,unsigned);
 efs_rc efs_pin_current(efs *,efs_pin *,efs_prepublished,void *);
 /* Exclusive maintenance only: no attached service/reader sessions and all
  * external durable roots supplied by the owner. Not a worker capability. */

@@ -1394,6 +1394,16 @@ static uint64_t allocate(const efs *f,uint64_t p) {
     }
     return 0;
 }
+int efs_has_free_data_blocks(const efs *f,unsigned count) {
+    if(!f->ready || f->editing || !f->dev.write || !f->dev.flush) return 0;
+    uint64_t from=EFS_FIRST_DATA;
+    while(count--) {
+        uint64_t block=allocate(f,from);
+        if(!block) return 0;
+        from=block+1;
+    }
+    return 1;
+}
 static int append(efs_root *r,unsigned first,efs_run x) {
     if(r->nrun>first) {
         efs_run *prev=&r->runs[r->nrun-1];

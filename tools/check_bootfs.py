@@ -18,11 +18,12 @@ from mkefs import BLOCK, FIRST, PIN_SPAN, PIN_STRIDE, block, build_image
 
 BOOT=512
 BLOCKS=160
+MAX64=(1<<64)-1
 FORMATTED=1_600_000_000*10**9  # 2020-09-13: the timed case's format-time stamp
 PATH="/system/boot.eidb"
 UUID=bytes(range(16))
 END=re.compile(rb"EIDOLON_BOOTFS_(?:STABLE|STOP cut-[a-z-]+)\r?\n")
-RUN=re.compile(rb"EIDOLON_BOOTFS_RUNNING os=(\d) pinned=(\d+) live=(\d+) trial=(\d)\r?\n"
+RUN=re.compile(rb"EIDOLON_BOOTFS_RUNNING os=(\d) pinned=([0-9a-f]{4}) live=([0-9a-f]{4}) trial=(\d)\r?\n"
                rb"([0-9a-f]{4})\r?\nEIDOLON_BOOTFS_EXECUTED")
 
 
@@ -46,7 +47,7 @@ def tree_copy(fs, tree, gen):
     root=bytearray(fs[BLOCK:2*BLOCK])
     leaf=bytearray(fs[2*BLOCK:3*BLOCK])
     ext=bytearray(fs[6*BLOCK:7*BLOCK])
-    assert struct.unpack_from("<III",root,16)==(1,3,2)
+    require(struct.unpack_from("<III",root,16)==(1,3,2),"unexpected boot-history fixture layout")
     struct.pack_into("<Q",root,104,tree+1)
     for page in (root,leaf,ext):
         struct.pack_into("<Q",page,8,gen)
@@ -92,12 +93,23 @@ def scenario(args, code, variables, root, name, fault, logical):
     new=(args.build_dir/"bootfs-new/BOOTX64.EFI").read_bytes()
     old_package=capsule(0x3611)
     timed=name=="promote-timed"
-    full_data=name.startswith("full-data-")
-    proof=b"p"*((BLOCKS-1-PIN_SPAN-FIRST-1)*BLOCK) if full_data else b"stage-stability"
+    free=next((n for key,n in (("full-data-",0),("one-free-",1),("two-free-",2))
+               if name.startswith(key)),None)
+    proof=b"stage-stability" if free is None else b"p"*((BLOCKS-1-PIN_SPAN-FIRST-1-free)*BLOCK)
+    generation_limit=name.startswith("generation-limit-")
+    journal_limit=name=="journal-sequence-limit"
+    attempt_limit=name=="journal-attempt-limit"
+    exact_counters=name=="exact-counter-headroom"
+    live=MAX64-2 if generation_limit else MAX64-3 if exact_counters else 1
     raw=bytearray(build_image(BLOCKS,{PATH:old_package,"/system/proof":proof},pins=True,
                               times=FORMATTED if timed else None))
     started=time.time_ns()
     pin=provision(raw)
+    if generation_limit or exact_counters:
+        tree_copy(raw,1,live)
+        sb=bytearray(raw[:BLOCK])
+        struct.pack_into("<Q",sb,24,live)
+        raw[:BLOCK]=block(sb[:4092])
     if name=="full-catalog":
         fill_catalog(raw)
     recovered = name.startswith("recover-")
@@ -127,8 +139,11 @@ def scenario(args, code, variables, root, name, fault, logical):
     orig[res*BOOT:(res+1)*BOOT]=cfg
     write_slot(orig,0,old,initial_state)
     write_slot(orig,1,new,bytes(BOOT))
-    lba,j=journal(1,0,0,old_id)
-    orig[lba*BOOT:(lba+1)*BOOT]=j
+    sequences=(MAX64-3,MAX64-2) if journal_limit else (MAX64-4,MAX64-3) if exact_counters else (1,)
+    attempt=MAX64 if attempt_limit else MAX64-1 if exact_counters else 0
+    for seq in sequences:
+        lba,j=journal(seq,attempt,0,old_id)
+        orig[lba*BOOT:(lba+1)*BOOT]=j
     boot.write_bytes(orig)
 
     def run(suffix,cut=False,cpu="Haswell"):
@@ -136,15 +151,36 @@ def scenario(args, code, variables, root, name, fault, logical):
                       selector="bootfs-selector",terminal=END,transport="nvme",
                       prefix="bootfs",power_cut=cut,filesystem=fs,fs_logical=logical)
 
-    if full_data:
+    reason=(b"staging-data-space" if free in (0,1) else
+            b"filesystem-generation-limit" if generation_limit else
+            b"journal-readonly-or-counter-limit" if journal_limit or attempt_limit else None)
+    if reason:
         for suffix in ("-initial","-cold"):
             refused=run(suffix)
-            outcome(refused,[(1,1,1,0,"3611")],name+suffix)
-            require(b"EIDOLON_BOOTFS_REFUSE candidate-preflight rc=07" in refused and
+            outcome(refused,[(1,1,live&0xffff,0,"3611")],name+suffix)
+            require(b"EIDOLON_BOOTFS_REFUSE "+reason in refused and
+                    b"EIDOLON_BOOTFS_PINNED" not in refused and
                     b"EIDOLON_BOOTFS_PENDING" not in refused and
                     boot.read_bytes()==orig and fs.read_bytes()==raw,
-                    "allocation refusal used the one-shot attempt or wrote data")
-        print(name+": allocation refusal leaves both disks intact and the trial pending PASS",
+                    "preflight used the one-shot attempt or changed either disk")
+        print(name+": preflight refusal leaves both disks intact and the trial pending PASS",
+              flush=True)
+        return
+
+    if exact_counters:
+        first=run("-initial")
+        good=(2,0xfffd,0xffff,0,"3662")
+        outcome(first,[(1,1,0xfffc,0,"3611"),(2,0xfffd,0xffff,1,"3662"),good],name)
+        require(b"EIDOLON_TRIAL_PROMOTED" in first,"last usable counters did not promote")
+        settled=boot.read_bytes(),fs.read_bytes()
+        outcome(run("-cold"),[good],name+" cold")
+        require(settled==(boot.read_bytes(),fs.read_bytes()),"exhausted counter cold boot wrote data")
+        with fs.open("rb") as stream:
+            read=evaluate(stream)
+        require(read["selected"]==MAX64 and
+                {p["generation"] for p in read["pins"] if p["valid"]}=={1,MAX64-2},
+                "filesystem generations wrapped at the boundary")
+        print(name+": final filesystem generations, journal records and attempt ID promote PASS",
               flush=True)
         return
 
@@ -308,7 +344,12 @@ def main():
            ("promote-timed",0,4096),("recover-512",0,512),("recover-4k",0,4096),
            ("recover-quarantine-512",0,512),("recover-quarantine-4k",0,4096),
            ("full-data-512",0,512),("full-data-4k",0,4096),
-           ("cut-arm-512",9,512),("cut-arm-4k",9,4096)]
+           ("cut-arm-512",9,512),("cut-arm-4k",9,4096),
+           ("one-free-512",0,512),("one-free-4k",0,4096),
+           ("two-free-512",0,512),("two-free-4k",0,4096),
+           ("generation-limit-512",0,512),("generation-limit-4k",0,4096),
+           ("journal-sequence-limit",0,4096),("journal-attempt-limit",0,4096),
+           ("exact-counter-headroom",0,4096)]
     with tempfile.TemporaryDirectory(prefix="eidolon-m36-") as p,ThreadPoolExecutor(max_workers=3) as pool:
         jobs=[pool.submit(scenario,args,code,variables,Path(p),*case) for case in cases
               if args.only is None or args.only==case[0]]
