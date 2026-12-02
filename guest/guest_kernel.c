@@ -15,6 +15,8 @@
 #include "../src/log.h"
 #include "../src/ioapic.h"
 #include "../src/crash_policy.h"
+#include "../src/hpet.h"
+#include "../src/nvme.h"
 #include "../src/settings.h"
 #endif
 #endif
@@ -27,7 +29,7 @@
 #if defined(EIDOLON_BROKER) || defined(EIDOLON_NATIVE_BROKER)
 #include "broker.h"
 #endif
-#ifdef EIDOLON_BROKER_CLIENT_LEASES
+#if defined(EIDOLON_BROKER_CLIENT_LEASES) || defined(EIDOLON_FRAME_SEED)
 #include "frame_seed.h"
 #endif
 #ifdef EIDOLON_FRAME_FIXTURE
@@ -173,19 +175,35 @@ static void gk_mirror(uint8_t b) {
 #define KLOG_END() ((void)0)
 #endif
 static volatile uint32_t *apic;
-/* Interrupts delivered per vector (64 timer, 65 keyboard, 66 serial):
+/* Interrupts delivered per vector (64 timer, 65 keyboard, 66 serial,
+   67 NVMe MSI-X, 68 HPET timer 0):
    counted by the trap entry for wakes from an idle HLT and here for exits
    from ring 3. */
-uint64_t gu_irq_counts[3];
+uint64_t gu_irq_counts[5];
 /* A kernel fault runs the crash handler on a stack of its own; a double
    fault (say, a kernel stack overflow) arrives on another through IST1. */
 static _Alignas(16) uint8_t crash_stack[16384], fault_stack[8192];
 uint8_t *gu_crash_stack_top=crash_stack+sizeof(crash_stack);
 void gu_df(void);
-enum { IRQ_KEYBOARD=65, IRQ_SERIAL=66 };
+enum { IRQ_KEYBOARD=65, IRQ_SERIAL=66, IRQ_NVME=67, IRQ_HPET=68 };
 #ifdef EIDOLON_GUEST_NATIVE
-static unsigned irq_keyboard_routed, irq_serial_routed, irq_idle;
-static uint64_t irq_exits[3];
+static unsigned irq_keyboard_routed, irq_serial_routed, irq_idle, irq_ready;
+static uint64_t irq_exits[5];
+static hpet_state hpet;
+static unsigned hpet_ready, hpet_stalled;
+static uint64_t gk_tsc(void);
+/* The main counter moves within about 1 ms (TSC time, or a bounded spin
+   before calibration). */
+static int hpet_advances(void) {
+    const uint64_t h0=hpet_counter(&hpet), t0=gk_tsc();
+    const uint64_t budget=boot_clock.calibrated?boot_clock.hz/1000:UINT64_C(50000000);
+    while(gk_tsc()-t0<budget) {
+        if(hpet_counter(&hpet)!=h0) return 1;
+        __asm__ volatile("pause");
+    }
+    return 0;
+}
+static int64_t hpet_ppm;
 static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply);
 #endif
 #ifndef EIDOLON_GUEST_NATIVE
@@ -200,7 +218,7 @@ _Noreturn void gu_crash(const struct frame *t) {
 static int gk_irq_exit(uint64_t vec) {
     if(vec==255) return 1;
 #ifdef EIDOLON_GUEST_NATIVE
-    if(vec==IRQ_KEYBOARD || vec==IRQ_SERIAL) {
+    if(vec>=IRQ_KEYBOARD && vec<=IRQ_HPET) {
         ++irq_exits[vec-64];
         /* The keyboard byte is read now, so keys reach a capturing program
            while it runs. Serial bytes stay in the UART until read. */
@@ -228,7 +246,7 @@ _Static_assert(GU_STACK+GU_RUNTIME_STACK+PAGE<=GU_PERSONALITY_CODE &&
 void gu_install(const struct table *,const struct table *);
 void gu_resume(struct frame *);
 void gu_gp(void),gu_pf(void),gu_ud(void),gu_default(void),gu_othererr(void),gu_sys(void),gu_irq(void),gu_spurious(void),
-     gu_irq_keyboard(void),gu_irq_serial(void);
+     gu_irq_keyboard(void),gu_irq_serial(void),gu_irq_nvme(void),gu_irq_hpet(void);
 
 static void bytes(void *out,const void *in,size_t n) {
 #ifdef EIDOLON_GUEST_NATIVE
@@ -352,6 +370,7 @@ static int platform(void) {
     gate(6,gu_ud,0); gate(13,gu_gp,0); gate(14,gu_pf,0);
     gate(64,gu_irq,0); gate(128,gu_sys,3); gate(255,gu_spurious,0);
     gate(IRQ_KEYBOARD,gu_irq_keyboard,0); gate(IRQ_SERIAL,gu_irq_serial,0);
+    gate(IRQ_NVME,gu_irq_nvme,0); gate(IRQ_HPET,gu_irq_hpet,0);
     gate(8,gu_df,0); idt[8].ist=1;
     struct table gd={sizeof(gdt)-1,(uintptr_t)gdt},id={sizeof(idt)-1,(uintptr_t)idt};
     gu_install(&gd,&id);
@@ -1846,7 +1865,7 @@ static void native_fs_query(uint64_t id) {
 #else
 #define NATIVE_CAP_HELP ""
 #endif
-#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | settings | set KEY VALUE | unset KEY | crash [enable / test]" NATIVE_CAP_HELP
+#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings | set KEY VALUE | unset KEY | crash [enable / test]" NATIVE_CAP_HELP
 static void serial_dec(uint64_t v,unsigned width) {
     char b[21];
     unsigned n=0;
@@ -1884,6 +1903,29 @@ static void entropy_report(const char *prefix) {
     serial_write(" status="); serial_write(ent_status_name(boot_entropy.status));
     serial_write(" samples="); serial_dec(boot_entropy.samples,1);
 }
+/* Sleep until any interrupt, or about 30 ms: HPET timer 0 when it is
+   routed, else a local APIC one-shot. A tick that expires as the timer is
+   stopped is taken here, in kernel mode, so it cannot end a program's next
+   slice. */
+static void timed_sleep(void) {
+    if(hpet_ready) {
+        hpet_arm(&hpet,30000000);
+        __asm__ volatile("sti; hlt; cli":::"memory");
+        hpet_disarm(&hpet);
+    } else {
+        apic[0x320/4]=64;
+        apic[0x380/4]=2000000;
+        __asm__ volatile("sti; hlt; cli":::"memory");
+        apic[0x380/4]=0;
+    }
+    __asm__ volatile("sti; nop; cli":::"memory");
+}
+/* storage.interrupts applies once routing is known. */
+static void storage_interrupts(unsigned on) {
+    if(!irq_ready) return;
+    nvme_idle=timed_sleep;
+    (void)nvme_irq_set((int)on);
+}
 /* GU_KEY for a native program (see guest_abi.h). */
 static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply) {
     const console_status *c=console_state();
@@ -1903,15 +1945,8 @@ static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply) {
         /* With IRQ1 routed a key wakes the HLT, and a short one-shot of the
            local APIC timer wakes it to notice the deadline; otherwise poll.
            Serial input does not end the wait. */
-        if(irq_keyboard_routed) {
-            apic[0x320/4]=64;
-            apic[0x380/4]=2000000;
-            __asm__ volatile("sti; hlt; cli":::"memory");
-            apic[0x380/4]=0;
-            /* Take a tick that expired as it was stopped here, in kernel
-               mode, so it cannot end the program's next slice. */
-            __asm__ volatile("sti; nop; cli":::"memory");
-        } else __asm__ volatile("pause");
+        if(irq_keyboard_routed) timed_sleep();
+        else __asm__ volatile("pause");
     }
     gu_key k;
     clear(&k,sizeof(k));
@@ -1937,6 +1972,7 @@ static int outside_ram(uint64_t base,uint64_t len) {
     }
     return 1;
 }
+static settings gk_settings; /* defined with the settings code below */
 /* F1, first step: route ISA IRQ1 (keyboard) and IRQ4 (COM1) through the
    I/O APIC that the MADT describes. Without a valid route, input stays
    polled exactly as before. */
@@ -1984,6 +2020,47 @@ static void irq_boot(void) {
             }
         }
         irq_idle=irq_serial_routed && (c->keyboard!=CK_READY || irq_keyboard_routed);
+        /* HPET: the counter must move, and keep moving through a 20 ms
+           cross-check of the PIT-calibrated TSC bounded by 200 ms of TSC
+           time, before timer 0 is routed; a stalled counter is reported
+           and never used (timed sleeps keep the local APIC one-shot). */
+        if(r->hpet_base && outside_ram(r->hpet_base,0x400) && hpet_init(&hpet,(uintptr_t)r->hpet_base)) {
+            hpet_stalled=!hpet_advances();
+            if(!hpet_stalled && boot_clock.calibrated) {
+                const uint64_t ticks=hpet_ticks(hpet.period_fs,20000000);
+                const uint64_t h0=hpet_counter(&hpet), t0=gk_tsc();
+                while(!hpet_stalled && hpet_counter(&hpet)-h0<ticks) {
+                    if(gk_tsc()-t0>boot_clock.hz/5) hpet_stalled=1;
+                    __asm__ volatile("pause");
+                }
+                if(!hpet_stalled) {
+                    const uint64_t dt=gk_tsc()-t0, dh=hpet_counter(&hpet)-h0;
+                    const uint64_t ns=dh*hpet.period_fs/UINT64_C(1000000); /* about 2e7 */
+                    const uint64_t hz=ns?dt*UINT64_C(1000000000)/ns:0;
+                    hpet_ppm=hz && boot_clock.hz?((int64_t)hz-(int64_t)boot_clock.hz)*1000000/
+                                                 (int64_t)boot_clock.hz:0;
+                }
+            }
+            /* Q35 routes PCI INTx to GSIs 16–23; do not program one of
+               those as an edge-triggered timer. Also keep the legacy
+               timer, keyboard, cascade, serial and RTC inputs free. */
+            uint32_t avoid=UINT32_C(0x00ff0000);
+            static const unsigned legacy[]={0,1,2,4,8};
+            for(unsigned i=0;i<sizeof(legacy)/sizeof(*legacy);i++) {
+                const uint32_t gsi=r->isa_gsi[legacy[i]];
+                avoid|=UINT32_C(1)<<legacy[i];
+                if(gsi<32) avoid|=UINT32_C(1)<<gsi;
+            }
+            const unsigned route=hpet_stalled?32:hpet_pick_route(hpet.route_caps,avoid,
+                                        r->ioapic_gsi_base,ioapic_entries(io));
+            const uint64_t entry=ioapic_entry(IRQ_HPET,0,self);
+            if(route<32 && route>=r->ioapic_gsi_base &&
+               ioapic_route(io,r->ioapic_gsi_base,route,entry)) {
+                hpet.route=route;
+                hpet_ready=1;
+            }
+        }
+        irq_ready=1;
     }
     KLOG_BEGIN(LOG_KERNEL,why?LOG_WARN:LOG_INFO);
     if(why) { serial_write("EIDOLON_INTERRUPTS polled reason="); serial_write(why); }
@@ -1999,6 +2076,28 @@ static void irq_boot(void) {
     }
     serial_write("\n");
     KLOG_END();
+    KLOG_BEGIN(LOG_CLOCK,LOG_INFO);
+    if(!hpet.base) serial_write("EIDOLON_HPET none\n");
+    else {
+        serial_write("EIDOLON_HPET base="); serial_hex_width((uintptr_t)hpet.base,8);
+        serial_write(" period_fs="); serial_dec(hpet.period_fs,1);
+        serial_write(" timers="); serial_dec(hpet.timers,1);
+        serial_write(hpet.wide?" counter=64":" counter=32");
+        if(hpet_ready) { serial_write(" timer0=gsi"); serial_dec(hpet.route,1); }
+        else serial_write(hpet_stalled?" timer0=unused counter=stalled":" timer0=unrouted");
+        serial_write(" tsc_ppm="); serial_signed(hpet_ppm);
+        serial_write("\n");
+    }
+    KLOG_END();
+    storage_interrupts(setting_get(&gk_settings,SET_STORAGE_INTERRUPTS,SETTINGS_SYSTEM,0));
+    nvme_stats n;
+    KLOG_BEGIN(LOG_STORAGE,LOG_INFO);
+    if(nvme_status(&n)) {
+        serial_write("EIDOLON_STORAGE_INTERRUPTS ");
+        serial_write(n.irq?"msix":n.msix?"polled (setting)":"polled (no msix)");
+        serial_write(n.crash_queue?" crash_queue=2\n":" crash_queue=none\n");
+    } else serial_write("EIDOLON_STORAGE_INTERRUPTS none\n");
+    KLOG_END();
 }
 /* Crash dumps (plan section 13, milestone 3) in the EidolonFS crash area:
    block 0 is a header, the text follows. The fault path writes them with
@@ -2009,7 +2108,7 @@ static _Alignas(EFS_BLOCK) uint8_t crash_head[EFS_BLOCK], crash_text[CRASH_TEXT]
 static size_t crash_used;
 static uint64_t crash_base;
 static efs_device crash_dev;
-static unsigned crash_ready, crash_holding;
+static unsigned crash_ready, crash_holding, crash_queue;
 static const char *maintenance_fenced(void);
 static void crash_put(const char *t,size_t n) {
     for(size_t i=0;i<n && crash_used<CRASH_TEXT;i++) crash_text[crash_used++]=(uint8_t)t[i];
@@ -2029,6 +2128,43 @@ static uint64_t crash_get(const uint8_t *p,unsigned n) {
     for(unsigned i=0;i<n;i++) v|=(uint64_t)p[i]<<(8*i);
     return v;
 }
+/* Who owns which frames, for `memory` and optional post-save output. */
+#ifdef EIDOLON_FRAME_SEED
+static const char *owner_label(uint64_t owner) {
+    if(owner==FRAME_SEED_RECOVERY_OWNER) return "recovery";
+    if(owner==FRAME_SEED_NVME_OWNER) return "nvme";
+    if(owner>=FRAME_SEED_BROKER_BASE) return "broker";
+    if(owner>=(UINT64_C(1)<<62)) return "dynamic";
+    return "account";
+}
+#endif
+static void memory_summary(void (*out)(const char *),void (*hex)(const char *,uint64_t),
+                           void (*dec)(const char *,uint64_t)) {
+#ifdef EIDOLON_FRAME_SEED
+    static fp_owner_row rows[16];
+    fp_summary sum;
+    if(!frame_seed_summary(&sum,rows,16)) { out("frames inconsistent\n"); return; }
+    dec("frames total=",sum.frames); dec(" runs=",sum.runs); dec(" free=",sum.fresh+sum.zero);
+    dec(" owned=",sum.owned); dec(" quarantined=",sum.quarantined); dec(" dirty=",sum.dirty);
+    dec(" dma=",sum.dma); dec(" loaned=",sum.loaned); dec(" owners=",sum.owners);
+    out("\n");
+    const unsigned shown=sum.owners-sum.more;
+    for(unsigned i=0;i<shown;i++) {
+        hex("owner ",rows[i].owner); out(" "); out(owner_label(rows[i].owner));
+        dec(" owned=",rows[i].owned); dec(" quarantined=",rows[i].quarantined);
+        dec(" dirty=",rows[i].dirty); dec(" dma=",rows[i].dma); dec(" loaned=",rows[i].loaned);
+        out("\n");
+    }
+    if(sum.more) { dec("owners not shown=",sum.more); out("\n"); }
+#else
+    (void)hex; (void)dec;
+    out("frames none (no frame pool in this image)\n");
+#endif
+}
+static void mem_out(const char *t) { serial_write(t); }
+static void mem_hex(const char *l,uint64_t v) { serial_write(l); serial_hex_width(v,16); }
+static void mem_dec(const char *l,uint64_t v) { serial_write(l); serial_dec(v,1); }
+static void memory_command(void) { memory_summary(mem_out,mem_hex,mem_dec); }
 _Noreturn void gu_crash(const struct frame *t) {
     static unsigned entered;
     /* The fault may have happened inside the framebuffer mapping or
@@ -2066,6 +2202,7 @@ _Noreturn void gu_crash(const struct frame *t) {
     crash_str("end\n");
     const char *why=crash_holding?"holding-previous-dump":!crash_ready?"no-crash-area":!crash_dev.write || !crash_dev.flush?"read-only":0;
     if(!why) {
+        nvme_crash_fatal();
         clear(crash_head,sizeof(crash_head));
         bytes(crash_head,"EIDCRSH1",8);
         crash_le(crash_head+8,klog_boot,8); crash_le(crash_head+16,crash_used,8);
@@ -2083,7 +2220,15 @@ _Noreturn void gu_crash(const struct frame *t) {
     serial_write("\n");
     serial_emit((const char *)crash_text,crash_used);
     if(why) { serial_write("EIDOLON_CRASH_NOT_SAVED reason="); serial_write(why); }
-    else { serial_write("EIDOLON_CRASH_SAVED bytes="); serial_dec(crash_used,1); }
+    else {
+        serial_write("EIDOLON_CRASH_SAVED bytes="); serial_dec(crash_used,1);
+        nvme_stats n;
+        if(crash_queue && nvme_status(&n)) { serial_write(" controller_resets="); serial_dec(n.crash_resets,1); }
+        /* The dump is already durable. Frame ownership is supplementary
+           serial output, never a dependency of the on-disk report. */
+        serial_write("\n");
+        memory_command();
+    }
     serial_write(" rebooting\n");
     x86_out8(0xcf9,6);
     for(;;) __asm__ volatile("cli; hlt");
@@ -2099,12 +2244,15 @@ static void crash_boot(void) {
         return;
     }
     crash_base=base; crash_dev=fs.dev;
+    /* Prefer the dedicated queue pair: a fault inside the filesystem's own
+       NVMe command cannot leave it half-used. */
+    crash_queue=fs.dev.write && nvme_crash_device(&fs.dev,&crash_dev);
     crash_ready=crash_dev.write && crash_dev.flush;
     /* Gather the facts, then let the tested policy decide; only an
        imported or provably corrupt dump is ever erased. */
     crash_facts facts={0};
     uint64_t boot=0,size=0;
-    facts.header_read=crash_dev.read(crash_dev.ctx,base,crash_head);
+    facts.header_read=fs.dev.read(fs.dev.ctx,base,crash_head);
     if(facts.header_read) {
         facts.header_blank=!crash_get(crash_head,8) && !crash_get(crash_head+16,8);
         boot=crash_get(crash_head+8,8); size=crash_get(crash_head+16,8);
@@ -2115,7 +2263,7 @@ static void crash_boot(void) {
     if(facts.header_read && !facts.header_blank && facts.header_valid) {
         facts.payload_read=1;
         for(uint64_t b=0;facts.payload_read && b*EFS_BLOCK<size;b++)
-            facts.payload_read=crash_dev.read(crash_dev.ctx,base+1+b,crash_text+b*EFS_BLOCK);
+            facts.payload_read=fs.dev.read(fs.dev.ctx,base+1+b,crash_text+b*EFS_BLOCK);
         facts.payload_valid=facts.payload_read &&
                             crash_get(crash_head+32,4)==efs_crc(crash_text,(size_t)size);
     }
@@ -2141,10 +2289,12 @@ static void crash_boot(void) {
     const enum crash_state state=crash_assess(&facts);
     const char *cleared="";
     if(crash_clear(state)) {
-        if(!crash_ready) cleared=" clear=read-only";
+        /* Through the filesystem's own device: the crash device may reset
+           the controller, which only the fatal path may do. */
+        if(!fs.dev.write || !fs.dev.flush) cleared=" clear=read-only";
         else {
             clear(crash_head,sizeof(crash_head));
-            cleared=crash_dev.write(crash_dev.ctx,base,crash_head) && crash_dev.flush(crash_dev.ctx)?
+            cleared=fs.dev.write(fs.dev.ctx,base,crash_head) && fs.dev.flush(fs.dev.ctx)?
                     "":" clear=failed";
         }
     }
@@ -2171,14 +2321,28 @@ static void crash_boot(void) {
     /* A dump kept for the next boot is not overwritten by a new fault. */
     if(state==CRASH_IMPORT_REFUSED || state==CRASH_UNREADABLE) {
         crash_ready=0; crash_holding=1;
-        serial_write(" state=holding-dump\n");
-    } else serial_write(crash_ready?" state=ready\n":" state=read-only\n");
+        serial_write(" state=holding-dump");
+    } else serial_write(crash_ready?" state=ready":" state=read-only");
+    serial_write(crash_queue?" path=nvme-queue2\n":" path=shared\n");
     KLOG_END();
 }
 static void crash_command(const char *cmd) {
     if(equals(cmd,"crash test")) {
         serial_write("crash test: faulting in the kernel\n");
         __asm__ volatile("ud2");
+    }
+    if(equals(cmd,"crash test nvme") || equals(cmd,"crash test nvme-reset")) {
+        /* Fault inside the NVMe driver with a filesystem command in
+           flight; nvme-reset also disables the controller first. */
+        if(!nvme_fault_arm(&fs.dev,equals(cmd,"crash test nvme")?1:2)) {
+            serial_write("crash test refused: writable NVMe required\n");
+            return;
+        }
+        serial_write("crash test: faulting inside the NVMe driver\n");
+        (void)fs.dev.flush(fs.dev.ctx);
+        (void)nvme_fault_arm(&fs.dev,0);
+        serial_write("crash test: the armed fault did not fire\n");
+        return;
     }
     if(equals(cmd,"crash enable")) {
         efs_rc rc=EFS_OK;
@@ -2205,7 +2369,20 @@ static void crash_command(const char *cmd) {
     uint64_t base,blocks;
     if(efs_crash_area(&fs,&base,&blocks)) { serial_write("crash area=none (crash enable)\n"); return; }
     serial_write("crash area="); serial_dec(base,1); serial_write(" blocks="); serial_dec(blocks,1);
-    serial_write(crash_ready?" state=ready\n":" state=read-only\n");
+    serial_write(crash_ready?" state=ready":" state=read-only");
+    serial_write(crash_queue?" path=nvme-queue2\n":" path=shared\n");
+}
+static void storage_command(void) {
+    nvme_stats n;
+    if(!nvme_status(&n)) { serial_write("storage nvme=none\n"); return; }
+    serial_write("storage completions="); serial_write(n.irq?"msix":"polled");
+    serial_write(n.msix?" msix=yes":" msix=no");
+    serial_write(" irq_completions="); serial_dec(n.irq_completions,1);
+    serial_write(" polled_completions="); serial_dec(n.polled_completions,1);
+    serial_write(" irq_waits="); serial_dec(n.irq_waits,1);
+    serial_write(" nvme_wakes="); serial_dec(gu_irq_counts[3],1);
+    serial_write(" nvme_interrupts="); serial_dec(gu_irq_counts[3]+irq_exits[3],1);
+    serial_write(n.crash_queue?" crash_queue=2\n":" crash_queue=none\n");
 }
 static void interrupts_command(void) {
     serial_write("interrupts keyboard=");
@@ -2216,6 +2393,9 @@ static void interrupts_command(void) {
     serial_write(" wake_serial="); serial_dec(gu_irq_counts[2],1);
     serial_write(" exit_keyboard="); serial_dec(irq_exits[1],1);
     serial_write(" exit_serial="); serial_dec(irq_exits[2],1);
+    serial_write(" wake_nvme="); serial_dec(gu_irq_counts[3],1);
+    serial_write(" wake_hpet="); serial_dec(gu_irq_counts[4],1);
+    serial_write(hpet_ready?" hpet=routed":" hpet=none");
     serial_write("\n");
 }
 static void console_boot(void) {
@@ -2407,9 +2587,11 @@ static const char *system_publish(const char *path,const void *data,size_t n,efs
 static settings gk_settings;
 static char settings_text[SETTINGS_TEXT], settings_kept[SETTINGS_TEXT];
 static size_t settings_kept_n; /* lines for keys a newer build knows */
+static void storage_interrupts(unsigned);
 static void settings_apply(void) {
     console_set_layout(setting_get(&gk_settings,SET_KEYBOARD_LAYOUT,SETTINGS_SYSTEM,0)?KBD_UK:KBD_US);
     klog_console_level=setting_get(&gk_settings,SET_LOG_CONSOLE,SETTINGS_SYSTEM,0);
+    storage_interrupts(setting_get(&gk_settings,SET_STORAGE_INTERRUPTS,SETTINGS_SYSTEM,0));
 }
 static void settings_boot(void) {
     efs_info info;
@@ -2793,6 +2975,8 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(prefix(cmd,"identity ")) identity_command(cmd+9);
         else if(equals(cmd,"log") || prefix(cmd,"log ")) log_command(cmd);
         else if(equals(cmd,"interrupts")) interrupts_command();
+        else if(equals(cmd,"storage")) storage_command();
+        else if(equals(cmd,"memory")) memory_command();
         else if(equals(cmd,"crash") || prefix(cmd,"crash ")) crash_command(cmd);
         else if(equals(cmd,"settings") || prefix(cmd,"set ") || prefix(cmd,"unset "))
             settings_command(cmd);

@@ -514,6 +514,7 @@ def settings_profile(args: argparse.Namespace, root: Path) -> str:
                 "log.autosave": "off level=default",
                 "log.console": "warn level=system",
                 "log.save_bytes": "65536 level=default",
+                "storage.interrupts": "on level=default",
             },
             f"settings {shown}",
         )
@@ -696,12 +697,131 @@ def crash_full_profile(args: argparse.Namespace, root: Path) -> str:
     return "a refused import keeps the dump intact and the area holds it"
 
 
+def storage_run(
+    args: argparse.Namespace, root: Path, sector: int, interrupts: str
+) -> tuple[dict[str, str], int, dict[str, bytes]]:
+    """The same workload with NVMe completions by interrupt or by polling."""
+    disk: Path = root / f"storage-{interrupts}-{sector}.raw"
+    disk.write_bytes(build_image(224, {"/work/seed": b"seed"}))
+    name: str = f"storage-{interrupts}-{sector}"
+    with vm(args, root, disk, name, sector=sector) as s:
+        s.command(f"set storage.interrupts {interrupts}", TOP, b"EIDOLON_SETTING ")
+        before: dict[str, str] = fields(
+            line_starting(s.command("storage", TOP), "storage ")
+        )
+        for i in range(6):
+            s.command("eid", LUAU)
+            out: bytes = s.command(
+                "print(pcall(function() fs.begin(); "
+                f'fs.write("f{i}","{i}"..string.rep("x",{300 * (i + 1)})); '
+                "fs.seal() end))",
+                LUAU,
+            )
+            require(b"true" in out, f"workload write {i}: {out!r}")
+            s.command(":quit", TOP)
+            s.command("commit", TOP, b"PUBLISHED")
+        stats: dict[str, str] = fields(
+            line_starting(s.command("storage", TOP), "storage ")
+        )
+        # The workload's own counts: the setting's own publication is not.
+        for key in (
+            "irq_waits",
+            "irq_completions",
+            "polled_completions",
+            "nvme_wakes",
+            "nvme_interrupts",
+        ):
+            stats[key] = str(int(stats[key]) - int(before[key]))
+    generation, files = current(disk)
+    contents: dict[str, bytes] = {}
+    with disk.open("rb") as stream:
+        for path, row in sorted(files.items()):
+            if path.startswith("/work/f"):
+                out_path: Path = root / f"{name}{path.replace('/', '_')}"
+                export(stream, row, out_path)
+                contents[path] = out_path.read_bytes()
+    return stats, generation, contents
+
+
+def storage_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
+    on, gen_on, files_on = storage_run(args, root, sector, "on")
+    off, gen_off, files_off = storage_run(args, root, sector, "off")
+    require(on["completions"] == "msix" and on["msix"] == "yes", f"on {on}")
+    require(
+        int(on["irq_waits"]) > 0 and int(on["nvme_wakes"]) > 0, f"no interrupts: {on}"
+    )
+    require(off["completions"] == "polled" and off["irq_waits"] == "0", f"off {off}")
+    # Off means the controller sends nothing, not just that nobody sleeps.
+    require(off["nvme_interrupts"] == "0", f"MSI-X still signalled when off: {off}")
+    require(int(on["nvme_interrupts"]) > 0, f"no MSI-X signals when on: {on}")
+    require(gen_on == gen_off and len(files_on) == 6, f"generations {gen_on} {gen_off}")
+    require(files_on == files_off, "interrupt and polled runs wrote different bytes")
+    return (
+        f"{on['irq_waits']} interrupt waits and {on['nvme_wakes']} MSI-X wakes vs polled; "
+        f"same {len(files_on)} files and generation {gen_on}"
+    )
+
+
+def nvme_crash_profile(
+    args: argparse.Namespace, root: Path, sector: int, mode: str
+) -> str:
+    """A fault inside the NVMe driver, with a filesystem command in flight
+    (and, for nvme-reset, the controller disabled), still leaves a dump."""
+    disk: Path = root / f"crash-{mode}-{sector}.raw"
+    disk.write_bytes(build_image(224, {"/work/seed": b"seed"}, crash=True))
+    with vm(args, root, disk, f"crash-{mode}-{sector}", sector=sector) as s:
+        require(b"path=nvme-queue2" in boot_text(s), "crash queue not in use")
+        memory: bytes = s.command("memory", TOP)
+        require(
+            b"frames total=" in memory and b" nvme owned=5" in memory,
+            f"memory {memory!r}",
+        )
+        boot_id: str = fields(line_starting(boot_text(s), "EIDOLON_LOG ring"))["boot"]
+        s.vm.stdin.write(f"crash test {mode}\r".encode())  # type: ignore[attr-defined]
+        s.vm.stdin.flush()  # type: ignore[attr-defined]
+        dump: bytes = s.wait(b"rebooting")
+        require(b"EIDOLON_CRASH_SAVED bytes=" in dump, f"not saved: {dump[-400:]!r}")
+        resets: bytes = (
+            b"controller_resets=1" if mode == "nvme-reset" else b"controller_resets=0"
+        )
+        require(resets in dump, f"expected {resets!r}: {dump[-200:]!r}")
+        require(
+            dump.find(b"EIDOLON_CRASH_SAVED bytes=") < dump.find(b"\nframes total=")
+            and b" nvme owned=5" in dump,
+            "frame summary must be printed only after the dump is saved",
+        )
+        start: int = s.offset
+        s.wait(b"EIDOLON_GUEST_READY")
+        s.wait(TOP)
+        again: bytes = bytes(s.log[start : s.offset])
+        require(
+            b"EIDOLON_CRASH_FOUND state=imported boot=" + boot_id.encode() in again,
+            f"import {again[-600:]!r}",
+        )
+    _, files = current(disk)
+    out: Path = root / f"crash-{mode}-{sector}.txt"
+    with disk.open("rb") as stream:
+        export(stream, files[f"/system/crash/{boot_id}"], out)
+    text: str = out.read_text()
+    for part in (
+        "vector=0000000000000006",
+        "command crash test",
+    ):
+        require(part in text, f"{part!r} missing from the {mode} dump")
+    return (
+        f"dump saved through queue pair 2 and imported ({len(text)} bytes, "
+        "with a post-save frame summary on serial)"
+    )
+
+
 def main() -> None:
     p: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--build-dir", type=Path, required=True)
     p.add_argument("--machine", required=True)
     p.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
-    p.add_argument("--only", choices=("log", "console", "keys", "settings", "crash"))
+    p.add_argument(
+        "--only", choices=("log", "console", "keys", "settings", "crash", "storage")
+    )
     args: argparse.Namespace = p.parse_args()
     args.build_dir = args.build_dir.resolve()
     args.selector = "guest-native-source"
@@ -727,6 +847,14 @@ def main() -> None:
             print(
                 f"Q35 crash retained: {crash_full_profile(args, root)} PASS", flush=True
             )
+            for mode in ("nvme", "nvme-reset"):
+                for sector in (512, 4096):
+                    result = nvme_crash_profile(args, root, sector, mode)
+                    print(f"Q35 crash {mode} {sector}: {result} PASS", flush=True)
+        if args.only in (None, "storage"):
+            for sector in (512, 4096):
+                result = storage_profile(args, root, sector)
+                print(f"Q35 storage interrupts {sector}: {result} PASS", flush=True)
 
 
 if __name__ == "__main__":

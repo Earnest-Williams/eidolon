@@ -45,6 +45,12 @@ int frame_seed_init(const eidolon_handoff *h) {
 #endif
 }
 fp_pool *frame_seed_pool(void) { return pool.frames?&pool:0; }
+/* Only the seed knows the actual descriptor backing and its capacity. */
+int frame_seed_summary(fp_summary *sum,fp_owner_row *rows,unsigned max) {
+    if(pool.runs!=descriptors || !pool.frames ||
+       pool.frames>sizeof(descriptors)/sizeof(*descriptors)) return 0;
+    return fp_summarize(&pool,sum,rows,max);
+}
 unsigned frame_seed_span(unsigned index) {
     unsigned span=0;
     (void)bp_address(&plan,index,&span);

@@ -395,7 +395,46 @@ static void incarnation_scale(void) {
            !u.subtree_used && !u.delegated && pool.budget_count==3 && pool.used==3);
     puts("Frame pool host: worker-sized admission, two peers, NVMe and recovery coexist at capacity PASS");
 }
+static void summary(void) {
+    fp_init(&pool,pool_bytes);
+    fp_summary s;
+    fp_owner_row rows[2];
+    assert(fp_summarize(&pool,&s,rows,2) && s.frames==FP_FRAMES && !s.owners &&
+           s.fresh+s.zero==FP_FRAMES);
+    fp_lease a[3],b,c,d;
+    assert(fp_take_many(&pool,7,3,a) && fp_take(&pool,9,&b) && fp_take(&pool,11,&c) &&
+           fp_take(&pool,13,&d));
+    assert(fp_dma_pin(&pool,a[0]) && fp_loan_grant(&pool,b,7));
+    assert(fp_retire(&pool,c));
+    assert(fp_summarize(&pool,&s,rows,2));
+    /* Owner 7 holds most; 9 next; 11 (dirty) and 13 are beyond two rows. */
+    assert(s.owned==5 && s.dirty==1 && s.dma==1 && s.loaned==1 && s.owners==4 && s.more==2);
+    assert(rows[0].owner==7 && rows[0].owned==3 && rows[0].dma==1);
+    assert(rows[1].owner==9 && rows[1].owned==1 && rows[1].loaned==1);
+    fp_owner_row all[8];
+    assert(fp_summarize(&pool,&s,all,8) && s.owners==4 && !s.more);
+    assert(all[3].owned+all[2].owned==1 && all[2].dirty+all[3].dirty==1);
+    /* The largest holder enters late and has two nonadjacent runs. */
+    fp_init(&pool,pool_bytes);
+    fp_lease extra[2], interleaved;
+    assert(fp_take(&pool,7,&b) && fp_take(&pool,9,&c) && fp_take(&pool,13,&d) &&
+           fp_take(&pool,9,&interleaved) && fp_take_many(&pool,13,2,extra));
+    assert(fp_summarize(&pool,&s,rows,2) && s.owners==3 && s.more==1);
+    assert(rows[0].owner==13 && rows[0].owned==3);
+    assert(rows[1].owner==9 && rows[1].owned==2);
+    assert(fp_summarize(&pool,&s,0,0) && s.owners==3 && s.more==3);
+    assert(!fp_summarize(0,&s,rows,2));
+    /* An inconsistent table is refused, not walked. */
+    const unsigned saved=pool.runs[0].count;
+    pool.runs[0].count=saved+1;
+    assert(!fp_summarize(&pool,&s,all,8));
+    pool.runs[0].count=saved;
+    pool.used=0;
+    assert(!fp_summarize(&pool,&s,all,8));
+    puts("Frame pool host: ownership summary by owner and state, bounded, refuses an inconsistent table PASS");
+}
 int main(void) {
+    summary();
     fp_init(&pool,pool_bytes);
     for(uint64_t round=1;round<=4096;round++) {
         fp_lease a, b;

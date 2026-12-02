@@ -7,6 +7,7 @@ static const setting_def defs[SETTINGS_KEYS]={
     [SET_LOG_AUTOSAVE]={"log.autosave","save the log to /system/log before reboot",SETTING_BOOL,0,0,1,0},
     [SET_LOG_CONSOLE]={"log.console","lowest log level shown on serial and screen",SETTING_ENUM,1,0,3,levels},
     [SET_LOG_SAVE_BYTES]={"log.save_bytes","bound on /system/log in bytes",SETTING_UINT,65536,4096,65536,0},
+    [SET_STORAGE_INTERRUPTS]={"storage.interrupts","NVMe completions by MSI-X interrupt (off: polled)",SETTING_BOOL,1,0,1,0},
 };
 
 const setting_def *setting_def_of(unsigned key) { return key<SETTINGS_KEYS?&defs[key]:0; }

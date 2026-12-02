@@ -24,6 +24,13 @@ void q35_pci_write_command(pci_address address, uint16_t command) {
     x86_out16(PCI_DATA, command);
 }
 
+/* A 16-bit configuration write, for capability registers such as MSI-X
+ * message control. Never use it on the command/status register. */
+void q35_pci_write16(pci_address address, uint8_t offset, uint16_t value) {
+    x86_out32(PCI_ADDRESS, select_register(address, offset));
+    x86_out16((uint16_t)(PCI_DATA + (offset & 2u)), value);
+}
+
 void pci_enumerate(pci_read32_fn read32, pci_visit_fn visit, void *context) {
     uint8_t buses[256];
     uint64_t queued[4] = { 1, 0, 0, 0 };

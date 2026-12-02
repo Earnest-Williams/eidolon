@@ -82,6 +82,8 @@ gu_resume:
 NOERR gu_irq, 64
 NOERR gu_irq_keyboard, 65
 NOERR gu_irq_serial, 66
+NOERR gu_irq_nvme, 67
+NOERR gu_irq_hpet, 68
 NOERR gu_sys, 128
 NOERR gu_spurious, 255
 NOERR gu_default, 254
@@ -145,7 +147,7 @@ ERR gu_df, 8
     je .Lkernel_return          /* spurious: no EOI */
     cmpq $64,(%rsp)
     jb .Lkernel_fault
-    cmpq $66,(%rsp)
+    cmpq $68,(%rsp)
     ja .Lkernel_fault
     pushq %rax
     pushq %rcx

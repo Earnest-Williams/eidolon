@@ -401,3 +401,70 @@ unsigned fp_scrub(fp_pool *p,unsigned budget) {
     }
     return n;
 }
+
+static unsigned owner_frames(const fp_owner_row *row) {
+    return row->owned+row->quarantined+row->dirty;
+}
+static int charged(const fp_record *r) {
+    return r->state==FP_OWNED || r->state==FP_QUARANTINE || r->state==FP_DIRTY;
+}
+
+int fp_summarize(const fp_pool *p,fp_summary *sum,fp_owner_row *rows,unsigned max) {
+    fp_summary s={0};
+    if(!p || !sum || (max && !rows) || !p->runs ||
+       p->frames>FP_INTEGRATED_FRAMES || p->used>p->frames || !p->used) return 0;
+    unsigned next=0, shown=0;
+    for(unsigned i=0;i<p->used;i++) {
+        const fp_run *r=&p->runs[i];
+        if(r->first!=next || !r->count || r->count>p->frames-next) return 0;
+        next+=r->count;
+        const fp_record *x=&r->record;
+        switch(x->state) {
+        case FP_FRESH: s.fresh+=r->count; continue;
+        case FP_ZERO: s.zero+=r->count; continue;
+        case FP_OWNED: s.owned+=r->count; break;
+        case FP_QUARANTINE: s.quarantined+=r->count; break;
+        case FP_DIRTY: s.dirty+=r->count; break;
+        default: return 0;
+        }
+        if(x->dma) s.dma+=r->count;
+        if(x->borrower) s.loaned+=r->count;
+    }
+    if(next!=p->frames) return 0;
+    /* Aggregate all runs of each owner before deciding whether it belongs
+       in the largest max holders. No allocation, and all scans are
+       bounded by the validated run count. Equal totals keep run order. */
+    for(unsigned i=0;i<p->used;i++) {
+        const fp_record *x=&p->runs[i].record;
+        if(!charged(x)) continue;
+        unsigned earlier=0;
+        while(earlier<i) {
+            const fp_record *r=&p->runs[earlier].record;
+            if(r->owner==x->owner && charged(r)) break;
+            ++earlier;
+        }
+        if(earlier<i) continue;
+        ++s.owners;
+        if(!max) continue;
+        fp_owner_row row={.owner=x->owner};
+        for(unsigned j=i;j<p->used;j++) {
+            const fp_run *r=&p->runs[j];
+            const fp_record *q=&r->record;
+            if(q->owner!=row.owner || !charged(q)) continue;
+            if(q->state==FP_OWNED) row.owned+=r->count;
+            else if(q->state==FP_QUARANTINE) row.quarantined+=r->count;
+            else row.dirty+=r->count;
+            if(q->dma) row.dma+=r->count;
+            if(q->borrower) row.loaned+=r->count;
+        }
+        unsigned at=0;
+        while(at<shown && owner_frames(&rows[at])>=owner_frames(&row)) ++at;
+        if(at==max) continue;
+        if(shown<max) ++shown;
+        for(unsigned j=shown-1;j>at;j--) rows[j]=rows[j-1];
+        rows[at]=row;
+    }
+    s.frames=p->frames; s.runs=p->used; s.more=s.owners-shown;
+    *sum=s;
+    return 1;
+}

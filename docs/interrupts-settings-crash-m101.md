@@ -255,11 +255,12 @@ fault does not overwrite it. The decision is a small pure function
 area's state. `crash test` deliberately executes an invalid instruction in
 the kernel, to prove the path.
 
-**Limits:**
+**Limits** (as of M101; [M102](nvme-irq-hpet-crash-m102.md) writes dumps
+through a dedicated NVMe queue pair and adds a frame-ownership summary):
 
-- The dump is written with the same NVMe queue the filesystem uses. A
-  fault inside the NVMe driver itself may leave no dump.
-- There is no frame-ownership summary yet.
+- The dump was written with the same NVMe queue the filesystem uses, so a
+  fault inside the NVMe driver itself could leave no dump.
+- There was no frame-ownership summary.
 - A watchdog warning does not produce a dump.
 
 ## Checks

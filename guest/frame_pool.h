@@ -84,4 +84,15 @@ int fp_scrub_lease(fp_pool *,fp_lease);
  * serialized; keep the list stable and outside the frames it frees. */
 int fp_scrub_many(fp_pool *,uint64_t owner,const fp_lease *,unsigned);
 unsigned fp_scrub(fp_pool *,unsigned);
+/* Who owns which frames: totals by state, and per owner the frames it
+ * holds in each state, its DMA grants and loans out, ordered by frames held
+ * (largest first, up to max rows; *more counts the owners left out).
+ * Read-only and bounded, so a crash handler can call it on a pool it
+ * cannot trust: returns 0, with nothing filled, if the run table is
+ * inconsistent. */
+typedef struct { uint64_t owner; unsigned owned, quarantined, dirty, dma, loaned; } fp_owner_row;
+typedef struct {
+    unsigned frames, runs, fresh, zero, owned, quarantined, dirty, dma, loaned, owners, more;
+} fp_summary;
+int fp_summarize(const fp_pool *,fp_summary *,fp_owner_row *rows,unsigned max);
 #endif

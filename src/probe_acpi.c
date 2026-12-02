@@ -103,6 +103,10 @@ int acpi_irq_routing(const efi_system_table *st, eidolon_irq_routing *out) {
     }
     if (!r.ioapic_count || !r.ioapic_base) return out->status=0, 0;
     r.status=1;
+    /* HPET: one table, its timer block in system memory space, 1 KiB
+       aligned. Anything else leaves the base 0. */
+    const uint8_t *h=acpi_table(st,"HPET",56);
+    if (h && h[40]==0 && le64(h+44) && !(le64(h+44)&0x3ff)) r.hpet_base=le64(h+44);
     *out=r;
     return 1;
 }

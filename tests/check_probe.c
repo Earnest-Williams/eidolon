@@ -117,6 +117,18 @@ static void madt_tests(void) {
     assert(!acpi_irq_routing(&st,&r) && r.status==0);
     madt[44+8]=1; fix(madt,good,9);
     assert(acpi_irq_routing(&st,&r));
+    /* An HPET table in memory space is recorded; I/O space is not. */
+    uint8_t xsdt2[52]={0}, hpet[56]={0};
+    memcpy(xsdt2,"XSDT",4); put(xsdt2+4,52,4); put(xsdt2+36,(uintptr_t)madt,8);
+    put(xsdt2+44,(uintptr_t)hpet,8); fix(xsdt2,52,9);
+    put(rsdp+24,(uintptr_t)xsdt2,8); fix(rsdp,20,8); fix(rsdp,36,32);
+    memcpy(hpet,"HPET",4); put(hpet+4,56,4); put(hpet+44,0xfed00000,8); fix(hpet,56,9);
+    assert(acpi_irq_routing(&st,&r) && r.hpet_base==0xfed00000);
+    hpet[40]=1; fix(hpet,56,9);
+    assert(acpi_irq_routing(&st,&r) && r.hpet_base==0);
+    hpet[40]=0; put(hpet+44,0xfed00010,8); fix(hpet,56,9);
+    assert(acpi_irq_routing(&st,&r) && r.hpet_base==0);
+    put(rsdp+24,(uintptr_t)xsdt,8); fix(rsdp,20,8); fix(rsdp,36,32);
     madt[50]^=1;                                 /* bad checksum: no MADT */
     assert(!acpi_irq_routing(&st,&r) && r.status==-1);
     madt[50]^=1;
@@ -125,5 +137,5 @@ static void madt_tests(void) {
 int main(void) {
     shell_tests(); acpi_tests(); madt_tests();
     puts("PASS: translated keyboard command handling and fail-closed ACPI 8042 discovery");
-    puts("PASS: MADT interrupt routing with overrides; malformed tables refused");
+    puts("MADT: interrupt routing with overrides, malformed tables refused, HPET base PASS");
 }

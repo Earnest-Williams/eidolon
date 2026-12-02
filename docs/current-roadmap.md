@@ -45,7 +45,9 @@ Its first small items have landed: kernel clocks in
 [lifecycle vocabulary](lifecycle-states.md), the kernel log, a PS/2 keyboard
 and a framebuffer text console in [M100](time-logs-console-m100.md), and
 interrupt-driven input, key events for Luau, system settings, log-first
-output and crash dumps in [M101](interrupts-settings-crash-m101.md).
+output and crash dumps in [M101](interrupts-settings-crash-m101.md), and NVMe
+MSI-X, the HPET and driver-proof crash dumps in
+[M102](nvme-irq-hpet-crash-m102.md).
 
 The purpose and proposed interfaces in the historical notes explain where
 these systems may go. They are not functionality delivered by M94.

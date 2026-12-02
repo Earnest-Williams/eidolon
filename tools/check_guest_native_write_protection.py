@@ -14,6 +14,8 @@ from check_guest_native_broker_fs import (
     PROMPT, TOP, boot, build_image, current, export, firmware, profile, require,
 )
 
+from mkefs import BLOCK, crc
+
 LEDGER = "/system/native-fs-receipts"
 
 
@@ -133,6 +135,21 @@ def run(args, code, variables, sector):
         after = root/"write-audit"
         after.mkdir()
         inspect(disk, after, 3, b"would-be-write", [71, 73])
+        # QEMU's read-only backing alone is not advertised to the guest as
+        # NVMe namespace write protection. Exercise the null-flush path
+        # with an EidolonFS policy-read-only mount on a writable backing.
+        policy_disk = root / "policy-read-only.raw"
+        policy_image = bytearray(build_image(224, {"/work/start": b"policy"}))
+        policy_image[48:56] = (1).to_bytes(8, "little")  # rocompat
+        policy_image[BLOCK-4:BLOCK] = crc(policy_image[:BLOCK-4]).to_bytes(4, "little")
+        policy_disk.write_bytes(policy_image)
+        with boot(prod, code, variables, root/"policy", policy_disk, sector, f"m95-{sector}-ro-policy") as s:
+            require(qmp_modes(root/"policy"/"qmp") == (True, False), "wrong policy control media modes")
+            for mode in ("nvme", "nvme-reset"):
+                s.command(f"crash test {mode}", TOP, b"crash test refused: writable NVMe required")
+            read(s, b"policy")
+            s.command("generation", TOP, b"generation 0001")
+        require(policy_disk.read_bytes() == policy_image, "policy-read-only test changed raw disk")
     print(f"M95 {sector}: protected EFI boot, NVMe publication refused, cold receipt and writable control PASS",
           flush=True)
 
