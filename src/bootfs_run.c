@@ -1,5 +1,6 @@
 #include "bootfs.h"
 #include "clock.h"
+#include "entropy.h"
 #include "handoff.h"
 #include "serial.h"
 #include "watchdog.h"
@@ -7,9 +8,14 @@
 #include "../portable/vm.h"
 
 static efs fs;
+static ent_state bootfs_entropy;
 static uint8_t image[TW_IMAGE_SECTORS*TW_SECTOR],capsule[BOOTFS_CAPSULE];
 static const uint8_t new_payload[]={'E','I','D',1,1,5,1,0x62,0x36,4,0xff};
 static const uint8_t later_payload[]={'E','I','D',1,1,5,1,0x03,0x99,4,0xff};
+/* Each full replacement needs one block and one extent; the checkpoint
+   and pin only use pre-reserved metadata. */
+_Static_assert(sizeof(new_payload)<=EFS_BLOCK && sizeof(later_payload)<=EFS_BLOCK,
+               "boot-history space preflight assumes one block per capsule");
 static uint8_t config[TW_SECTOR];
 /* The trial kernel publishes EidolonFS generations, so on a volume with
    timestamps it must stamp them. It reads the real-time clock at each
@@ -105,6 +111,17 @@ refuse:
     serial_write("EIDOLON_BOOTFS_RETIRE_REFUSE "); serial_write(denied);
     serial_write("\n"); return 0;
 }
+struct arm_trial { const txn_fixture *boot; unsigned fault, armed; };
+static int arm_trial_before_write(void *ctx) {
+    struct arm_trial *arm=ctx;
+    const txn_fixture *boot=arm->boot;
+    for(unsigned j=0;j<TW_SECTOR;j++) boot->sector[j]=0;
+    boot->sector[0]=1;
+    wr(boot,BOOTFS_ONCE); flush(boot);
+    arm->armed=1;
+    if(arm->fault==BOOTFS_CUT_ARM) stop("cut-after-arm-before-data");
+    return 1;
+}
 static void stage(const txn_fixture *boot,const struct trial_options *loaded,unsigned fault) {
     struct trial_selection records[2],next;
     uint64_t seq[2]={0,0};
@@ -113,7 +130,7 @@ static void stage(const txn_fixture *boot,const struct trial_options *loaded,uns
         check(tw_load_record(r,i,&seq[i],&records[i]) || blank(r,TW_SECTOR),"journal");
     }
     unsigned i=seq[1]>seq[0];
-    check(seq[i] && seq[i^1]==seq[i]-1 && seq[i]!=UINT64_MAX &&
+    check(seq[i] && seq[i^1]==seq[i]-1 &&
           records[i].phase==TRIAL_NONE && equal(&loaded->pair,&records[i].confirmed),"stage-base");
     check(loaded->slot==0 && EIDOLON_OS_BUILD==1,"stage-slot");
     const unsigned len=tw_read32(config+12);
@@ -125,18 +142,55 @@ static void stage(const txn_fixture *boot,const struct trial_options *loaded,uns
     candidate.generation=2;
     tw_hash(image,len,candidate.build);
     check(tw_bytes_equal(candidate.build,config+32,32),"supplied-image-digest");
-    for(unsigned j=0;j<TW_SECTOR;j++) boot->sector[j]=0;
-    boot->sector[0]=1;
-    wr(boot,BOOTFS_ONCE); flush(boot);
+    /* A read-only mount or a full catalog cannot start staging.
+       Leave the one-shot marker clear so an operator can remove the blocker. */
     if(!efs_pin_available(&fs)) {
         serial_write("EIDOLON_BOOTFS_REFUSE pin-capacity-or-readonly\n");
         return;
     }
-
+    /* Pending, Spent and settlement must all fit, as must the candidate,
+       live replacement and checkpoint generations. */
+    if(boot->readonly || seq[i]>UINT64_MAX-3 || records[i].attempt==UINT64_MAX) {
+        serial_write("EIDOLON_BOOTFS_REFUSE journal-readonly-or-counter-limit\n");
+        return;
+    }
+    if(efs_generation(&fs)>UINT64_MAX-3) {
+        serial_write("EIDOLON_BOOTFS_REFUSE filesystem-generation-limit\n");
+        return;
+    }
+    /* Staging is exclusive. The candidate consumes one currently free block;
+       adding its pin introduces no other data blocks. The same-path full
+       replacement needs one more block and can't grow the extent count. */
+    if(!efs_has_free_data_blocks(&fs,2)) {
+        serial_write("EIDOLON_BOOTFS_REFUSE staging-data-space\n");
+        return;
+    }
+    /* Detected rollback needs a fresh lineage before a write can publish.
+       Fail before consuming the one-shot latch; keep the latch before
+       writes once staging starts, so interrupted trials still do not repeat. */
+    if(efs_view_may_be_rolled_back(&fs)) {
+        uint8_t lineage[16];
+        if(ent_detect(&bootfs_entropy)==ENT_OK)
+            efs_set_entropy(&fs,ent_efs,&bootfs_entropy);
+        if(efs_lineage(&fs,lineage,0)!=EFS_OK) {
+            serial_write("EIDOLON_BOOTFS_REFUSE lineage-entropy\n");
+            return;
+        }
+    }
+    /* Finish validating the candidate draft before spending the attempt.
+       The callback fences the latch before the first filesystem write. */
+    struct arm_trial arm={boot,fault,0};
+    efs_rc rc=efs_begin(&fs,"/system");
+    if(!rc) rc=efs_replace(&fs,BOOTFS_PATH,new_payload,sizeof(new_payload));
+    if(!rc) rc=efs_commit_before_write(&fs,arm_trial_before_write,&arm);
+    if(!arm.armed) {
+        efs_discard(&fs);
+        serial_write("EIDOLON_BOOTFS_REFUSE candidate-preflight rc=");
+        serial_hex_width(rc,2); serial_write("\n");
+        return;
+    }
+    check(!rc,"candidate-data");
     struct bootfs_binding bind;
-    check(!efs_begin(&fs,"/system") &&
-          !efs_replace(&fs,BOOTFS_PATH,new_payload,sizeof(new_payload)) &&
-          !efs_commit(&fs,0,0),"candidate-data");
     check(!efs_pin_current(&fs,&bind.pin,fault==BOOTFS_CUT_ARCHIVE?cut_archive:0,0),"candidate-pin");
     bind.bytes=sizeof(new_payload);
     tw_hash(new_payload,bind.bytes,bind.hash);
@@ -189,7 +243,7 @@ void bootfs_run(const txn_fixture *boot,efs_device storage,const uint8_t expecte
     serial_write("EIDOLON_BOOTFS_EXECUTED\n");
     copy(config,rd(boot,TW_CONFIG),TW_SECTOR);
     unsigned fault=config[17];
-    check(fault<=BOOTFS_CUT_ARCHIVE,"fault");
+    check(fault<=BOOTFS_CUT_ARM,"fault");
     if(o->attempt) {
         if(fault==BOOTFS_FAIL_HEALTH) stop("injected-pre-health");
         tw_store_health(boot->sector,o->attempt,&o->pair);

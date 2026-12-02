@@ -2,10 +2,10 @@
 #define EIDOLON_BROKER_H
 #include "guest_abi.h"
 enum { B_LINE=32, B_OUTPUT, B_REQUEST, B_REPLY, B_STAGE, B_COMMIT, B_EXIT };
-enum { B_OPEN=1, B_READ, B_ADD, B_QUERY, B_SWAP, B_PROBE, B_STAT, B_CLOSE, B_FS_DISPATCH };
-enum { B_OK, B_ABSENT, B_STALE, B_CONFLICT, B_RETRY, B_REFUSED, B_STORAGE, B_LIMIT };
+enum { B_OPEN=1, B_READ, B_ADD, B_QUERY, B_SWAP, B_PROBE, B_STAT, B_CLOSE, B_FS_DISPATCH, B_FRESH, B_RESUME, B_SCOPE };
+enum { B_OK, B_ABSENT, B_STALE, B_CONFLICT, B_RETRY, B_REFUSED, B_STORAGE, B_LIMIT, B_RESYNC };
 enum { B_BEFORE=1, B_AFTER=2 };
-enum { B_PATH=72, B_DATA=160 };
+enum { B_PATH=72, B_DATA=160, B_SCOPE_TEXT=49 };
 typedef struct {
     uint64_t op, id, delta, handle, fault, rc, value, existing;
     char text[GU_LINE_BYTES];
@@ -47,6 +47,9 @@ int b_service_start(efs *,efs_device,const uint8_t [16]);
 void b_service_request(unsigned lane,b_message *mailbox);
 #ifdef EIDOLON_NATIVE_BROKER
 void b_service_forget_handles(unsigned lane);
+#if EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+void b_service_fixture_lose_root(void);
+#endif
 int b_service_fs_ready(void);
 int b_service_fs_begin(unsigned op,unsigned cut);
 int b_service_fs_end(unsigned op,unsigned cut);

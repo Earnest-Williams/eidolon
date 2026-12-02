@@ -46,12 +46,13 @@ def reader(f, blocks):
     return read, record
 
 
-ROOT_TIMES = 0x100
+ROOT_TIMES, ROOT_LINEAGE = 0x100, 0x200
+LINEAGE_AT, LINEAGE_SINCE_AT = 384, 400
 PUBLISHED_AT, CREATED_AT, MODIFIED_AT, TIMED_ROW = 376, 124, 132, 140
 
 
 def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None,
-                 namespace_mode=None, timestamps=None):
+                 namespace_mode=None, timestamps=None, has_lineage=None):
     def page(i, kind):
         raw = record(i, kind)
         if hashes is not None:
@@ -67,15 +68,26 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
     next_object = unpack("Q", b, 352)[0] if identity else 0
     identity_tail = (376 if random_ids else 360) if identity else 352
     published = unpack("Q", b, PUBLISHED_AT)[0] if timed else 0
-    zero_tail = (not any(b[32 + leaves*80:352]) and
-                 (identity or not any(b[352:identity_tail])) and
-                 not any(b[identity_tail:PUBLISHED_AT if timed else 4092]) and
-                 (not timed or not any(b[PUBLISHED_AT+8:4092])))
+    lineage = bool(word & ROOT_LINEAGE) and v == 2
+    token = b[LINEAGE_AT:LINEAGE_SINCE_AT] if lineage else b""
+    since = unpack("Q", b, LINEAGE_SINCE_AT)[0] if lineage else 0
+    tail = identity_tail
+    zero_tail = not any(b[32 + leaves*80:352])
+    if timed:
+        zero_tail = zero_tail and not any(b[tail:PUBLISHED_AT])
+        tail = PUBLISHED_AT + 8
+    if lineage:
+        zero_tail = zero_tail and not any(b[tail:LINEAGE_AT])
+        tail = LINEAGE_SINCE_AT + 8
+    zero_tail = zero_tail and not any(b[tail:4092])
     need(g == generation and 0 <= names <= 84 and leaves == (names + 20) // 21 and
-         not word & ~(ROOT_TIMES | 0xff) and
-         marker in ((0, 1, 2) if v == 2 else (0,)) and (v == 2 or not word & ROOT_TIMES) and
+         not word & ~(ROOT_TIMES | ROOT_LINEAGE | 0xff) and
+         marker in ((0, 1, 2) if v == 2 else (0,)) and
+         (v == 2 or not word & (ROOT_TIMES | ROOT_LINEAGE)) and
          (namespace_mode is None or namespace_mode == marker) and
          (timestamps is None or timestamps == timed) and
+         (has_lineage is None or has_lineage == lineage) and
+         (not lineage or (any(token) and 0 < since <= generation)) and
          (not identity or next_object >= 2) and (not random_ids or any(root_oid)) and
          run_count <= (0 if v == 1 else 2048) and zero_tail,
          f"invalid index at block {base}")
@@ -168,6 +180,8 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
     report = dict(valid=True, files=items, allocated=allocated, timestamps=timed)
     if timed:
         report["published_ns"] = published
+    if lineage:
+        report.update(lineage=token.hex(), lineage_since=since)
     if identity:
         report.update(namespace=True, namespace_mode=marker, next_object_locator=next_object)
         if random_ids:
@@ -204,7 +218,7 @@ def inspect_bank(f, blocks, slot):
             report["recycle_pins"] = bool(inc & 2)
             report["timestamps_feature"] = bool(inc & 16)
             report["crash_feature"] = bool(inc & 32)
-            if inc & ~48 not in (0, 1, 3, 4, 5, 7, 12, 13, 15):
+            if inc & ~112 not in (0, 1, 3, 4, 5, 7, 12, 13, 15):
                 report["unsupported"] = True
                 raise Invalid(f"unsupported incompatible feature mask 0x{inc:x}")
         else:
@@ -214,7 +228,8 @@ def inspect_bank(f, blocks, slot):
         need(end_data > first+1, "pin or crash reservation leaves insufficient data space")
         report.update(inspect_tree(read, record, v, generation, base, first, end_data,
                                    namespace_mode=(2 if inc & 8 else int(bool(inc & 4))) if v == 2 else 0,
-                                   timestamps=bool(inc & 16) if v == 2 else False))
+                                   timestamps=bool(inc & 16) if v == 2 else False,
+                                   has_lineage=bool(inc & 64) if v == 2 else False))
     except (Invalid, UnicodeError, ValueError) as exc:
         report["reason"] = str(exc)
     return report
@@ -300,7 +315,8 @@ def namespace_sequence(old, new):
 def namespace_agrees(a, b):
     if a["generation"] == b["generation"]:
         return all(a.get(key) == b.get(key) for key in
-                   ("namespace_mode", "root_object_id", "next_object_locator", "files"))
+                   ("namespace_mode", "root_object_id", "next_object_locator", "files",
+                    "lineage", "lineage_since", "published_ns"))
     if all(tree.get("namespace_mode") != 2 for tree in (a, b)):
         return True
     old, new = sorted((a, b), key=lambda tree: tree["generation"])
@@ -324,6 +340,12 @@ def quarantine_pins(pins, banks):
             pin.update(valid=False, reason="archive disagrees with another retained generation")
 
 
+def lineage_sequence(old, new):
+    if old.get("lineage") == new.get("lineage"):
+        return old.get("lineage_since") == new.get("lineage_since")
+    return "lineage" in new and new["lineage_since"] == new["generation"]
+
+
 def evaluate(f, expected=None):
     st = os.fstat(f.fileno())
     need(stat.S_ISREG(st.st_mode) and not st.st_size % BLOCK and st.st_size >= 13*BLOCK,
@@ -343,6 +365,7 @@ def evaluate(f, expected=None):
                                       newest.get("recycle_pins") != success[0].get("recycle_pins") or
                                       (success[0].get("timestamps") and not newest.get("timestamps")) or
                                       (success[0].get("crash_feature") and not newest.get("crash_feature")) or
+                                      not lineage_sequence(success[0], newest) or
                                       not namespace_sequence(success[0], newest) or
                                       newest["generation"] != success[0]["generation"]+1):
             reason = "valid banks disagree on identity or generation sequence"

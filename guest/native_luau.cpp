@@ -346,6 +346,13 @@ template<unsigned op> int journal_call(lua_State* L) {
     ei_reply r{};
     q.op=op;
     if(op==EI_JOURNAL_OPEN) pathname(L,q);
+    if(op==EI_JOURNAL_RESUME) {
+        size_t n=0;
+        const char* token=luaL_checklstring(L,1,&n);
+        if(n>EI_JOURNAL_DATA) { lua_pushliteral(L,"refused"); return 1; }
+        q.n=unsigned(n);
+        std::memcpy(q.bytes,token,n);
+    }
     if(op==EI_JOURNAL_READ) {
         q.offset=(number(L,2,0,uint64_t(UINT32_MAX)*4096)<<16)|number(L,1,0,UINT16_MAX);
     }
@@ -364,8 +371,21 @@ template<unsigned op> int journal_call(lua_State* L) {
         input(L).disconnected=true;
         luaL_error(L,"journal: controller connection lost");
     }
-    static const char* const status[]={"ok","absent","stale","conflict","retry","refused","storage","limit"};
+    static const char* const status[]={"ok","absent","stale","conflict","retry","refused","storage","limit","resync"};
+    if(op==EI_JOURNAL_SCOPE) {
+        if(r.rc==EJ_OK && r.n && r.n<=EI_JOURNAL_DATA)
+            lua_pushlstring(L,reinterpret_cast<const char*>(r.bytes),r.n);
+        else lua_pushnil(L);
+        return 1;
+    }
     lua_pushstring(L,r.rc>=0 && unsigned(r.rc)<sizeof(status)/sizeof(*status)?status[r.rc]:"storage");
+    if(op==EI_JOURNAL_RESUME) return 1;
+    if(op==EI_JOURNAL_FRESH) {
+        if(r.rc==EJ_OK && r.n && r.n<=EI_JOURNAL_DATA)
+            lua_pushlstring(L,reinterpret_cast<const char*>(r.bytes),r.n);
+        else lua_pushnil(L);
+        return 2;
+    }
     if(r.rc!=EJ_OK) { lua_pushnil(L); return 2; }
     if(op==EI_JOURNAL_READ) lua_pushlstring(L,reinterpret_cast<const char*>(r.bytes),r.n);
     else lua_pushnumber(L,double(r.value));
@@ -467,7 +487,8 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
             static const luaL_Reg journal[]={
                 {"open",journal_call<EI_JOURNAL_OPEN>},{"read",journal_call<EI_JOURNAL_READ>},
                 {"append",journal_call<EI_JOURNAL_APPEND>},{"query",journal_call<EI_JOURNAL_QUERY>},
-                {"close",journal_call<EI_JOURNAL_CLOSE>},{nullptr,nullptr}
+                {"close",journal_call<EI_JOURNAL_CLOSE>},{"fresh",journal_call<EI_JOURNAL_FRESH>},
+                {"resume",journal_call<EI_JOURNAL_RESUME>},{"scope",journal_call<EI_JOURNAL_SCOPE>},{nullptr,nullptr}
             };
             luaL_register(owner,"journal",journal); lua_pop(owner,1);
         }

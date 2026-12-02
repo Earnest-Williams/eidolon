@@ -77,8 +77,8 @@ def inspect(disk, root, generation, expected, ids):
             export(stream, files[key], root / name)
     require((root / "data").read_bytes() == expected, "unexpected durable payload")
     ledger = (root / "ledger").read_bytes()
-    require(ledger[:8] == b"EIDNFS2\0" and len(ledger) == 8 + 56 * len(ids), "unexpected receipt count")
-    require([int.from_bytes(ledger[i:i+8], "little") for i in range(8, len(ledger), 56)] == ids,
+    require(ledger[:8] == b"EIDNFS3\0" and len(ledger) == 8 + 72 * len(ids), "unexpected receipt count")
+    require([int.from_bytes(ledger[i:i+8], "little") for i in range(8, len(ledger), 72)] == ids,
             "unexpected receipt IDs")
 
 
@@ -119,8 +119,8 @@ def run(args, code, variables, sector):
             require(qmp_modes(root/"cold"/"qmp") == (True, True), "misconfigured cold media")
             read(s, b"committed")
             receipt(s, "receipt", 71, "RECEIPT", 2)
-            out = receipt(s, "receipt", 73, "UNRESOLVED", 0)
-            require(b"state=unknown" in out, "unresolved receipt did not report state=unknown")
+            out = receipt(s, "receipt", 73, "ABSENT", 0)
+            require(b"state=failed" in out, "current-lineage absence did not report state=failed")
             s.command("generation", TOP, b"generation 0002")
         require(hashlib.sha256(disk.read_bytes()).digest() == baseline, "protected cold boot changed raw disk")
         print(f"M95 {sector}: protected disk unchanged, SHA-256 {baseline.hex()}", flush=True)
@@ -128,8 +128,8 @@ def run(args, code, variables, sector):
         print(f"M95 {sector}: restoring writability on the same namespace", flush=True)
         with boot(prod, code, variables, root/"writable", disk, sector, f"m95-{sector}-ro-writable") as s:
             require(qmp_modes(root/"writable"/"qmp") == (True, False), "misconfigured writable media")
-            out = receipt(s, "receipt", 73, "UNRESOLVED", 0)
-            require(b"state=unknown" in out, "unresolved receipt did not report state=unknown")
+            out = receipt(s, "receipt", 73, "ABSENT", 0)
+            require(b"state=failed" in out, "current-lineage absence did not report state=failed")
             stage(s, "would-be-write")
             s.command("commit 73", TOP, b"PUBLISHED generation=0003")
         after = root/"write-audit"

@@ -1,5 +1,7 @@
 # Build, test, and read the evidence
 
+For current receipt and scope rules, see [M103 storage lineage](eidolonfs-lineage-m103.md).
+
 [Project status](../PROJECT-STATUS.md) · [Roadmap](current-roadmap.md)
 
 ## Start from the source archive

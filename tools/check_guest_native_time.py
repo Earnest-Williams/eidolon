@@ -492,13 +492,14 @@ def receipts_profile(args: argparse.Namespace, root: Path) -> str:
                 "generation": "0001",
                 "state": "committed",
                 "time": "unknown",
+                "lineage": "0" * 32,
             },
             old,
         )
         absent: str = line_starting(s.command("receipt 7", TOP), "EIDOLON_NATIVE_FS")
         require(
-            absent.startswith("EIDOLON_NATIVE_FS_UNRESOLVED")
-            and fields(absent)["state"] == "unknown",
+            absent.startswith("EIDOLON_NATIVE_FS_ABSENT")
+            and fields(absent)["state"] == "failed",
             absent,
         )
         retired: str = line_starting(s.command("receipt 3", TOP), "EIDOLON_NATIVE_FS")
@@ -516,14 +517,14 @@ def receipts_profile(args: argparse.Namespace, root: Path) -> str:
     with disk.open("rb") as stream:
         export(stream, files[LEDGER], out_path)
     ledger: bytes = out_path.read_bytes()
-    require(ledger[:8] == b"EIDNFS2\0" and len(ledger) == 8 + 2 * 56, "ledger not v2")
+    require(ledger[:8] == b"EIDNFS3\0" and len(ledger) == 8 + 2 * 72, "ledger not v3")
     records: list[tuple[int, int, int]] = [
         (
             int.from_bytes(ledger[at : at + 8], "little"),
             int.from_bytes(ledger[at + 8 : at + 16], "little"),
             int.from_bytes(ledger[at + 48 : at + 56], "little"),
         )
-        for at in range(8, len(ledger), 56)
+        for at in range(8, len(ledger), 72)
     ]
     require(records[0] == (5, 1, 0), f"old record {records[0]}")
     require(ledger[24:56] == bytes(range(32)), "old digest not carried over")

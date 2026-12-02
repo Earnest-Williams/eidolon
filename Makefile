@@ -410,7 +410,7 @@ $(OUT)/host/check_efs_worker: tests/check_efs_worker.c src/efs.c src/efs.h src/t
 check-efs: check-efs-worker
 
 # M36: exact OS/pinned-FS trial pairs, two namespaces on the same Q35 NVMe.
-BOOTFS_KERNEL = $(filter-out src/efs_fixture.c,$(FS_SOURCES)) src/bootfs.h src/bootfs_wire.c src/bootfs_run.c src/trial.c src/trial_wire.c src/watchdog.c src/clock.c src/clock.h src/probe_acpi.c src/probe_acpi.h $(PORT_COMMON) $(PORT_HEADERS)
+BOOTFS_KERNEL = $(filter-out src/efs_fixture.c,$(FS_SOURCES)) src/bootfs.h src/bootfs_wire.c src/bootfs_run.c src/trial.c src/trial_wire.c src/watchdog.c src/clock.c src/clock.h src/entropy.c src/entropy.h src/probe_acpi.c src/probe_acpi.h $(PORT_COMMON) $(PORT_HEADERS)
 # The trial slot holds at most 64 KiB (TW_IMAGE_SECTORS). Per-function and
 # per-object sections let lld-link's default /OPT:REF drop the EidolonFS code
 # this kernel never calls; -Oz then favours size over speed, which costs
@@ -426,7 +426,7 @@ $(OUT)/bootfs-selector/BOOTX64.EFI: $(foreach n,$(BOOTFS_SEL),src/$(n).c) src/bo
 
 .PHONY: bootfs check-bootfs
 bootfs: $(foreach v,old new selector,$(OUT)/bootfs-$(v)/BOOTX64.EFI)
-check-bootfs: bootfs $(OUT)/host/check_pins
+check-bootfs: bootfs $(OUT)/host/check_pins $(OUT)/host/efs-recover
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_pins
 	$(PYTHON) tools/check_bootfs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 $(OUT)/host/check_pins: tests/check_pins.c src/efs.c src/efs.h src/trial_hash.c src/hash.h src/efs_service.c src/efs_service.h src/efs_service_internal.h Makefile
@@ -470,7 +470,7 @@ check-eid-qemu: eid $(OUT)/efs-shell-read/BOOTX64.EFI
 	$(PYTHON) tools/check_eid.py --eid "$(OUT)/host/eid" --qemu-machine "$(MACHINE)" --build-dir "$(OUT)"
 
 # M39: isolated serial guest worker, native NVMe controller, no guest VM yet.
-GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h
+GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h src/lifecycle.h
 GUEST_ELF_LINK ?= ld.lld
 $(OUT)/guest/worker.bin: guest/user_entry.c guest/worker.ld $(GUEST_HEADERS) Makefile
 	mkdir -p $(@D)

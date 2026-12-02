@@ -48,6 +48,12 @@ static efs_rc enable(void) {
     return rc;
 }
 
+static int test_entropy(void *ctx, uint8_t out[16]) {
+    (void)ctx;
+    memset(out, 0x73, 16); /* this fixture performs one recovery */
+    return 1;
+}
+
 int main(void) {
     uint64_t base,count;
     /* Without the feature there is no area. */
@@ -117,6 +123,7 @@ int main(void) {
     assert(efs_crash_area(&f,&base,&count)==EFS_UNSUPPORTED);
     base=N-1-EFS_CRASH_BLOCKS; count=EFS_CRASH_BLOCKS;
     assert(f.data_end==base);
+    efs_set_entropy(&f,test_entropy,0);
     for(uint64_t b=base;b<base+count;b++) memset(disk[b],0xd7,EFS_BLOCK);
     for(unsigned i=0;;i++) {
         char path[16];

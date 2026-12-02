@@ -74,14 +74,18 @@
       "target": "check-guest-broker",
       "expect": {
         "512": "Q35 storage broker 512:.* PASS",
-        "4096": "Q35 storage broker 4096:.* PASS"
+        "4096": "Q35 storage broker 4096:.* PASS",
+        "lineage-512": "M103 counter scope 512:.* PASS",
+        "lineage-4096": "M103 counter scope 4096:.* PASS"
       }
     },
     "broker-files": {
       "target": "check-guest-broker-files",
       "expect": {
         "512": "Q35 scoped files 512:.* PASS",
-        "4096": "Q35 scoped files 4096:.* PASS"
+        "4096": "Q35 scoped files 4096:.* PASS",
+        "lineage-512": "M103 single-file scope 512:.* PASS",
+        "lineage-4096": "M103 single-file scope 4096:.* PASS"
       }
     },
     "broker-multi": {
@@ -89,6 +93,8 @@
       "expect": {
         "service-512": "Q35 multi-client broker 512:.*resident endpoint, leased client and service teardown.* PASS",
         "service-4096": "Q35 multi-client broker 4096:.*resident endpoint, leased client and service teardown.* PASS",
+        "lineage-512": "M103 broker scope 512:.* PASS",
+        "lineage-4096": "M103 broker scope 4096:.* PASS",
         "input-512": "Q35 broker input 512:.* PASS",
         "input-4096": "Q35 broker input 4096:.* PASS"
       }
@@ -136,6 +142,23 @@
     "boot-history": {
       "target": "check-bootfs",
       "expect": {
+        "recover-512": "recover-512: entropy refusal preserves attempt and storage; next boot publishes lineage and promotes PASS",
+        "recover-4k": "recover-4k: entropy refusal preserves attempt and storage; next boot publishes lineage and promotes PASS",
+        "recover-quarantine-512": "recover-quarantine-512: refusal preserves attempt; accepted survivor boots and stages the trial PASS",
+        "recover-quarantine-4k": "recover-quarantine-4k: refusal preserves attempt; accepted survivor boots and stages the trial PASS",
+        "full-data-512": "full-data-512: preflight refusal leaves both disks intact and the trial pending PASS",
+        "full-data-4k": "full-data-4k: preflight refusal leaves both disks intact and the trial pending PASS",
+        "one-free-512": "one-free-512: preflight refusal leaves both disks intact and the trial pending PASS",
+        "one-free-4k": "one-free-4k: preflight refusal leaves both disks intact and the trial pending PASS",
+        "generation-limit-512": "generation-limit-512: preflight refusal leaves both disks intact and the trial pending PASS",
+        "generation-limit-4k": "generation-limit-4k: preflight refusal leaves both disks intact and the trial pending PASS",
+        "journal-sequence-limit": "journal-sequence-limit: preflight refusal leaves both disks intact and the trial pending PASS",
+        "journal-attempt-limit": "journal-attempt-limit: preflight refusal leaves both disks intact and the trial pending PASS",
+        "exact-counter-headroom": "exact-counter-headroom: final filesystem generations, journal records and attempt ID promote PASS",
+        "two-free-512": "two-free-512: exact boot pair and cold reopen PASS",
+        "two-free-4k": "two-free-4k: exact boot pair and cold reopen PASS",
+        "cut-arm-512": "cut-arm-512: latch survives interruption before first write and forbids retry PASS",
+        "cut-arm-4k": "cut-arm-4k: latch survives interruption before first write and forbids retry PASS",
         "promote-4k": "promote-4k:.* PASS",
         "promote-512": "promote-512:.* PASS",
         "watchdog": "watchdog:.* PASS",
@@ -227,7 +250,11 @@
         "replay-512": "M90 512: exact payload and receipt audited;.* PASS",
         "fence-512": "M90 512: native receipt withheld.* PASS",
         "replay-4096": "M90 4096: exact payload and receipt audited;.* PASS",
-        "fence-4096": "M90 4096: native receipt withheld.* PASS"
+        "fence-4096": "M90 4096: native receipt withheld.* PASS",
+        "lineage-512": "M103 journal scope 512:.* PASS",
+        "lineage-4096": "M103 journal scope 4096:.* PASS",
+        "live-remount-512": "M103 live journal 512:.* PASS",
+        "live-remount-4096": "M103 live journal 4096:.* PASS"
       }
     },
     "native-broker-fs": {
@@ -240,7 +267,9 @@
         "ingress-512": "M92 512: brokered source ingress,.* PASS",
         "ingress-4096": "M92 4096: brokered source ingress,.* PASS",
         "rollover-512": "M93 512: bounded receipt rollover,.* PASS",
-        "rollover-4096": "M93 4096: bounded receipt rollover,.* PASS"
+        "rollover-4096": "M93 4096: bounded receipt rollover,.* PASS",
+        "native-lineage-512": "M103 native lineage 512:.* PASS",
+        "native-lineage-4096": "M103 native lineage 4096:.* PASS"
       }
     },
     "native-broker-parity": {
@@ -310,7 +339,11 @@
         "host-lifecycle-capabilities": "Lifecycle capabilities:.* PASS",
         "host-lifecycle-service": "Lifecycle service:.* PASS",
         "host-lifecycle-operations": "Lifecycle operations:.* PASS",
-        "host-lifecycle-rollback": "Lifecycle receipts: a missing receipt is unknown before and after republish and reboot PASS",
+        "host-lifecycle-rollback": "Lifecycle receipts: identical ID and bytes cannot resolve a lost older-lineage receipt PASS",
+        "host-lifecycle-legacy-ledgers": "Lifecycle ledgers: v1 and v2 decode as L0 and retain values on upgrade to v3 PASS",
+        "host-lifecycle-stale-draft": "Lifecycle drafts: stale transaction cannot seal or publish; a fresh one can PASS",
+        "host-lifecycle-stale-version": "Lifecycle versions: remount stales old version handles even when generation is reused PASS",
+        "host-lifecycle-stale-writer": "Lifecycle writers: remount releases stale reservation without touching a fresh draft PASS",
         "host-log": "Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS",
         "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
         "host-ioapic": "check_ioapic: redirection entries and flag decoding PASS",
@@ -628,8 +661,12 @@
       "checks": ["efs", "native-time", "boot-history"]
     },
     "receipt-times": {
-      "claim": "Native commit receipts record when they were staged (UTC, or unknown), and version 1 ledgers are still read and upgraded.",
+      "claim": "Native commit receipts record when they were staged (UTC, or unknown), and version 1 and 2 ledgers are read as the initial lineage and upgraded on the next write.",
       "checks": ["native-time"]
+    },
+    "storage-lineage": {
+      "claim": "Detected loss of a newer EidolonFS publication rotates lineage before the next touched publication. Native and broker receipts remain tied to their issuing scope; retained old receipts can be recovered without authorizing a new write.",
+      "checks": ["efs", "native-time", "native-broker-fs", "native-file-capabilities", "broker", "broker-files", "broker-multi", "native-journal", "boot-history"]
     },
     "lifecycle-states": {
       "claim": "Bindings, capabilities, services and operations share one set of lifecycle states; conformance tests map the existing broker epochs, leases and receipts onto them, including every cut point of a receipted commit.",

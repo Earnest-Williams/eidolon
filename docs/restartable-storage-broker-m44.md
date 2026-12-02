@@ -1,5 +1,7 @@
 # M44: Replace a storage broker without restarting its client
 
+For current receipt and scope rules, see [M103 storage lineage](eidolonfs-lineage-m103.md). This note describes the historical milestone.
+
 This Q35 profile tests one component boundary from the resident-seed
 proposal. The booted kernel, NVMe driver, EidolonFS mount and client
 stay up while a storage broker stops or is replaced. The broker and

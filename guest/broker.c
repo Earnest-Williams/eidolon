@@ -8,11 +8,13 @@
 #include "../src/handoff.h"
 #include "../src/nvme.h"
 #include "../src/serial.h"
+#include "../src/entropy.h"
+#include "../src/lifecycle.h"
 
 #ifndef EIDOLON_BROKER_FILES
 #define LEDGER "/system/broker-ledger"
-enum { RECORD=24, MAX_RECEIPTS=64 };
-static const char ledger_tag[]="EIDBRK1";
+enum { OLD_RECORD=24, RECORD=40, MAX_RECEIPTS=64 };
+static const char ledger_tag[]="EIDBRK2", ledger_old_tag[]="EIDBRK1";
 #endif
 static efs *fs;
 static unsigned attached;
@@ -46,6 +48,15 @@ static b_task slots[2]
     ={{.frame_owner=3},{.frame_owner=4}}
 #endif
     ;
+typedef struct {
+    uint8_t lineage[16];
+    uint64_t space;
+    unsigned bound,writable;
+} broker_scope;
+static broker_scope scopes[B_SERVICE_LANES];
+#ifndef EIDOLON_GUEST_NATIVE
+static ent_state broker_entropy;
+#endif
 static unsigned service_online=1, receipt_recheck;
 static _Alignas(4096) uint8_t image[3][16384];
 static unsigned pages[3], active_slot, active_image=1;
@@ -58,6 +69,11 @@ extern const uint8_t b_first[],b_first_end[],b_next[],b_next_end[],b_bad[],b_bad
 static void copy(void *out,const void *in,size_t n) {
     volatile uint8_t *d=out; const uint8_t *s=in;
     for(size_t i=0;i<n;i++) d[i]=s[i];
+}
+static int equal(const void *a,const void *b,size_t n) {
+    const uint8_t *x=a,*y=b;
+    for(size_t i=0;i<n;i++) if(x[i]!=y[i]) return 0;
+    return 1;
 }
 #ifndef EIDOLON_BROKER_FILES
 static uint64_t get(const uint8_t *p) {
@@ -86,23 +102,38 @@ static int ledger_load(size_t *n,uint64_t *total) {
     efs_info info;
     int rc=efs_stat(fs,0,0,LEDGER,&info);
     if(rc==EFS_MISSING) { copy(ledger,ledger_tag,8); *n=8; return 1; }
-    if(rc || info.kind!=EFS_FILE || info.size<8 || info.size>sizeof(ledger) ||
-       (info.size-8)%RECORD) return 0;
+    if(rc || info.kind!=EFS_FILE || info.size<8 || info.size>sizeof(ledger)) return 0;
     rc=efs_read(fs,0,LEDGER,0,ledger,(size_t)info.size,n);
     if(rc || *n!=info.size) return 0;
-    for(unsigned i=0;i<8;i++) if(ledger[i]!=(uint8_t)ledger_tag[i]) return 0;
+    const size_t width=equal(ledger,ledger_tag,8)?RECORD:
+                       equal(ledger,ledger_old_tag,8)?OLD_RECORD:0;
+    if(!width || (*n-8)%width || (*n-8)/width>MAX_RECEIPTS) return 0;
+    const size_t count=(*n-8)/width;
+    if(width!=RECORD) {
+        for(size_t i=count;i>0;i--) {
+            uint8_t *out=ledger+8+(i-1)*RECORD;
+            const uint8_t *in=ledger+8+(i-1)*width;
+            for(size_t j=width;j>0;j--) out[j-1]=in[j-1];
+            for(size_t j=width;j<RECORD;j++) out[j]=0;
+        }
+        copy(ledger,ledger_tag,8);
+    }
+    *n=8+count*RECORD;
     for(size_t i=8;i<*n;i+=RECORD) {
         uint64_t id=get(ledger+i),delta=get(ledger+i+8);
         if(!id || id>65535 || !delta || delta>65535 || UINT64_MAX-*total<delta) return 0;
-        for(size_t j=8;j<i;j+=RECORD) if(get(ledger+j)==id) return 0;
+        for(size_t j=8;j<i;j+=RECORD) if(get(ledger+j)==id &&
+            equal(ledger+j+OLD_RECORD,ledger+i+OLD_RECORD,16)) return 0;
         *total+=delta;
         if(get(ledger+i+16)!=*total) return 0;
     }
     return 1;
 }
-static unsigned stage(size_t n,uint64_t id,uint64_t delta,uint64_t value) {
+static unsigned stage(size_t n,uint64_t id,uint64_t delta,uint64_t value,const uint8_t lineage[16]) {
+    if(!efs_lineage_current(fs,lineage)) return B_RESYNC;
     if(n>sizeof(ledger)-RECORD) return B_LIMIT;
     put(ledger+n,id); put(ledger+n+8,delta); put(ledger+n+16,value);
+    copy(ledger+n+OLD_RECORD,lineage,16);
     int rc=efs_begin(fs,"/system");
     if(!rc) {
         rc=efs_create(fs,LEDGER,EFS_FILE);
@@ -151,6 +182,18 @@ static int fixture_reset_flush(void *ctx) {
     return disk.flush(ctx);
 }
 #endif
+#if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+/* Only the opt-in test journal uses this view. The next query remounts
+   with its newest root damaged in the read buffer, without touching disk. */
+static unsigned fixture_lineage_pending;
+static uint64_t fixture_lost_root;
+void b_service_fixture_lose_root(void) { fixture_lineage_pending=1; }
+static int fixture_lineage_read(void *ctx,uint64_t block,void *out) {
+    if(!disk.read(ctx,block,out)) return 0;
+    if(block==fixture_lost_root) ((uint8_t *)out)[200]^=1;
+    return 1;
+}
+#endif
 static int reopen(void) {
     efs_device d=disk;
     if(!nvme_volume_recover(&disk)) return 0;
@@ -161,9 +204,21 @@ static int reopen(void) {
     if(!d.flush) return 0;
     d.flush=fixture_reset_flush;
 #endif
-    if(efs_mount_expected(fs,d,volume)!=EFS_OK) return 0;
+#if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+    if(fixture_lineage_pending==2) d.read=fixture_lineage_read;
+#endif
+    efs_rc rc=efs_mount_expected(fs,d,volume);
+#if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+    if(fixture_lineage_pending==2) {
+        fixture_lineage_pending=0;
+        fs->dev.read=fs->held.read=disk.read;
+    }
+#endif
+    if(rc!=EFS_OK) return 0;
 #ifdef EIDOLON_GUEST_NATIVE
     gk_bind_storage(fs);
+#else
+    efs_set_entropy(fs,broker_entropy.status==ENT_OK?ent_efs:0,&broker_entropy);
 #endif
     return !nvme_volume_needs_recovery(&disk);
 }
@@ -252,6 +307,82 @@ static void recover(int vector) {
     if(nvme_volume_needs_recovery(&disk)) fence_broker();
     if(receipt_recheck || swap(active_image)) serial_write("EIDOLON_BROKER_NO_FALLBACK\n");
 }
+static uint64_t scope_space(unsigned lane) {
+#ifdef EIDOLON_BROKER_MULTI
+    return bf_namespace(lane);
+#else
+    (void)lane;
+    return 0;
+#endif
+}
+#ifdef EIDOLON_BROKER_MULTI
+enum { SCOPE_LEN=B_SCOPE_TEXT };
+#else
+enum { SCOPE_LEN=32 };
+#endif
+static int hex_digit(unsigned c) {
+    if(c>='0' && c<='9') return (int)(c-'0');
+    c|=32;
+    return c>='a' && c<='f'?(int)(c-'a'+10):-1;
+}
+static int scope_parse(broker_scope *s,const b_message *req) {
+    if(req->n!=SCOPE_LEN) return 0;
+    for(unsigned i=0;i<16;i++) {
+        int a=hex_digit(req->data[2*i]),b=hex_digit(req->data[2*i+1]);
+        if(a<0 || b<0) return 0;
+        s->lineage[i]=(uint8_t)(a*16+b);
+    }
+#ifdef EIDOLON_BROKER_MULTI
+    if(req->data[32]!='.') return 0;
+    for(unsigned i=33;i<SCOPE_LEN;i++) {
+        int d=hex_digit(req->data[i]);
+        if(d<0) return 0;
+        s->space=(s->space<<4)|(unsigned)d;
+    }
+    if(!s->space) return 0;
+#endif
+    return 1;
+}
+static void scope_reply(b_message *out,const broker_scope *s) {
+    const char hex[]="0123456789abcdef";
+    for(unsigned i=0;i<16;i++) {
+        out->data[2*i]=(uint8_t)hex[s->lineage[i]>>4];
+        out->data[2*i+1]=(uint8_t)hex[s->lineage[i]&15];
+    }
+#ifdef EIDOLON_BROKER_MULTI
+    out->data[32]='.';
+    for(unsigned i=0;i<16;i++) out->data[33+i]=(uint8_t)hex[(s->space>>(60-4*i))&15];
+#endif
+    out->n=SCOPE_LEN;
+}
+static void forget(unsigned lane) {
+    scopes[lane].bound=scopes[lane].writable=0;
+#ifdef EIDOLON_BROKER_FILES
+    bf_revoke(lane);
+#endif
+}
+static unsigned scope_request(unsigned lane,const b_message *req,b_message *out) {
+    if(req->op==B_SCOPE) {
+        if(scopes[lane].bound) scope_reply(out,&scopes[lane]);
+        return B_OK;
+    }
+    broker_scope candidate={0};
+    if(req->op==B_FRESH) {
+        if(efs_lineage(fs,candidate.lineage,0)) return B_REFUSED;
+        candidate.space=scope_space(lane);
+    } else {
+        if(!scope_parse(&candidate,req)) return B_REFUSED;
+        /* Resume can bind query-only even if the current token cannot be drawn. */
+    }
+    candidate.bound=1;
+    candidate.writable=efs_lineage_current(fs,candidate.lineage) &&
+                       candidate.space==scope_space(lane);
+    if(!scopes[lane].bound || scopes[lane].space!=candidate.space ||
+       !equal(scopes[lane].lineage,candidate.lineage,16)) forget(lane);
+    scopes[lane]=candidate;
+    scope_reply(out,&scopes[lane]);
+    return B_OK;
+}
 static unsigned route(unsigned lane,const b_message *req,uint64_t *result,b_message *out) {
     (void)lane;
     out->n=0;
@@ -266,17 +397,25 @@ static unsigned route(unsigned lane,const b_message *req,uint64_t *result,b_mess
 #endif
     }
     if(!service_online) return B_STORAGE;
+    if(req->op==B_FRESH || req->op==B_RESUME || req->op==B_SCOPE)
+        return scope_request(lane,req,out);
+    broker_scope *scope=&scopes[lane];
+    if((req->op==B_QUERY || req->op==B_ADD) && !scope->bound) return B_REFUSED;
+    const int current=scope->bound && efs_lineage_current(fs,scope->lineage);
+    if(!current || scope->space!=scope_space(lane)) scope->writable=0;
 #ifdef EIDOLON_BROKER_FILES
     bf_plan plan;
     volatile uint8_t *zero=(volatile uint8_t *)&plan;
     for(size_t i=0;i<sizeof(plan);i++) zero[i]=0;
-    unsigned expected=bf_prepare(fs,lane,epoch,req,&plan);
+    unsigned expected=bf_prepare(fs,lane,epoch,req,&plan,scope->lineage,scope->space,
+                                 current,scope->writable);
     if(expected!=B_OK && !(expected==B_ABSENT && req->op==B_QUERY)) return expected;
     const uint64_t value_in=plan.value, delta=req->n, proposal=plan.proposal;
     const unsigned existing=plan.existing, mutation=plan.mutation;
 #else
     if(req->op!=B_OPEN && req->op!=B_READ && req->op!=B_ADD && req->op!=B_QUERY) return B_REFUSED;
-    if((req->op==B_READ || req->op==B_ADD) && req->handle!=epoch) return B_STALE;
+    if((req->op==B_READ || req->op==B_ADD) && req->handle!=epoch)
+        return req->op==B_ADD && !scope->writable?B_RESYNC:B_STALE;
     if((req->op==B_ADD || req->op==B_QUERY) && (!req->id || req->id>65535)) return B_REFUSED;
     if(req->op==B_ADD && (!req->delta || req->delta>65535 || req->fault>B_AFTER)) return B_REFUSED;
     size_t n;
@@ -286,13 +425,21 @@ static unsigned route(unsigned lane,const b_message *req,uint64_t *result,b_mess
     uint64_t value=total;
     if(req->op==B_OPEN) value=epoch;
     else if(req->op==B_ADD || req->op==B_QUERY) {
-        for(size_t i=8;i<n;i+=RECORD) if(get(ledger+i)==req->id) {
+        for(size_t i=8;i<n;i+=RECORD) if(get(ledger+i)==req->id &&
+            equal(ledger+i+OLD_RECORD,scope->lineage,16)) {
             existing=1;
             value=get(ledger+i+16);
-            if(req->op==B_ADD && get(ledger+i+8)!=req->delta) { expected=B_CONFLICT; value=0; }
+            if(req->op==B_ADD && get(ledger+i+8)!=req->delta) {
+                if(!scope->writable) return B_RESYNC;
+                expected=B_CONFLICT; value=0;
+            }
             break;
         }
-        if(!existing && req->op==B_QUERY) { expected=B_ABSENT; value=0; }
+        if(!existing && req->op==B_QUERY) {
+            if(lc_receipt(LC_RECEIPT_ABSENT,current)==LC_UNKNOWN) return B_RESYNC;
+            expected=B_ABSENT; value=0;
+        }
+        if(!existing && req->op==B_ADD && !scope->writable) return B_RESYNC;
         /* B_QUERY takes no epoch handle: this is the stable client session's
            outcome channel, not a resurrected authority of the dead broker. */
     }
@@ -326,9 +473,9 @@ static unsigned route(unsigned lane,const b_message *req,uint64_t *result,b_mess
            m->op==req->op && m->id==req->id && m->delta==delta && m->value==proposal) {
             if(op==B_STAGE && !staged) {
 #ifdef EIDOLON_BROKER_FILES
-                expected=bf_stage(fs,lane,req,&plan);
+                expected=bf_stage(fs,lane,req,&plan,scope->lineage,scope->space);
 #else
-                expected=stage(n,req->id,delta,m->value);
+                expected=stage(n,req->id,delta,m->value,scope->lineage);
 #endif
                 staged=expected==B_OK; finished=!staged;
             } else if(op==B_COMMIT && staged) {
@@ -374,6 +521,9 @@ int b_service_start(efs *storage,efs_device d,const uint8_t id[16]) {
     fs=storage;
     disk=d;
     copy(volume,id,sizeof(volume));
+#ifndef EIDOLON_GUEST_NATIVE
+    (void)ent_detect(&broker_entropy);
+#endif
     if(!reopen() ||
        !(pages[0]=load(0,b_first,b_first_end)) || !(pages[1]=load(1,b_next,b_next_end)) ||
        !(pages[2]=load(2,b_bad,b_bad_end))) return 0;
@@ -394,6 +544,16 @@ void b_service_request(unsigned lane,b_message *mailbox) {
     }
     b_message request;
     copy(&request,mailbox,sizeof(request));
+#if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+    if(fixture_lineage_pending==1 && request.op==B_QUERY && efs_generation(fs)>1 &&
+       !receipt_recheck) {
+        fixture_lost_root=1+fs->active*EFS_BANK;
+        fixture_lineage_pending=2;
+        fs->ready=0;
+        fence_broker();
+        serial_write("EIDOLON_BROKER_FIXTURE lineage-loss-remount\n");
+    }
+#endif
     uint64_t result=0;
     mailbox->rc=route(lane,&request,&result,mailbox);
     mailbox->value=result;
@@ -435,7 +595,7 @@ int b_service_fs_end(unsigned op,unsigned cut) {
     return 0;
 }
 void b_service_forget_handles(unsigned lane) {
-    if(attached && lane<B_SERVICE_LANES) bf_revoke(lane);
+    if(attached && lane<B_SERVICE_LANES) forget(lane);
 }
 #endif
 
@@ -454,7 +614,7 @@ static int same(const char *a,const char *b) {
     return *a==*b;
 }
 static void client_start(unsigned lane) {
-    bf_revoke(lane);
+    forget(lane);
     b_start(&clients[lane]);
     new_input(lane);
     waiting[lane]=halted[lane]=0;
@@ -550,7 +710,7 @@ _Noreturn void b_run(efs_device d,const uint8_t id[16]) {
         int bad_call=vec==128 && !client_call_known(op);
 #ifdef EIDOLON_BROKER_MULTI
         if(vec!=128 || bad_call || op==B_EXIT) {
-            bf_revoke(lane);
+            forget(lane);
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
             b_stop(client);
 #else

@@ -1,5 +1,7 @@
 # M46: Two scoped clients across broker and client restarts
 
+For current receipt and scope rules, see [M103 storage lineage](eidolonfs-lineage-m103.md). This note describes the historical milestone.
+
 The new Q35 profile keeps two ring-3 client tasks active on one CPU.
 Each has its own saved frame, stack, mailbox, handle table, and file
 scope. The serial supervisor interleaves the tasks at input boundaries;

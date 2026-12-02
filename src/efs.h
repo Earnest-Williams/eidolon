@@ -9,7 +9,7 @@ enum { EFS_BLOCK=4096, EFS_PATH=72, EFS_EXTENTS=2048, EFS_LEAVES=4,
        EFS_BANK=1+EFS_LEAVES+EFS_EXTENT_PAGES, EFS_FIRST_DATA=1+2*EFS_BANK };
 enum { EFS_PIN_COUNT=4, EFS_PIN_STRIDE=EFS_BANK+2,
        EFS_PIN_SPAN=EFS_PIN_COUNT*EFS_PIN_STRIDE, EFS_FEATURE_PINS=1, EFS_FEATURE_RECYCLE=2, EFS_FEATURE_NAMESPACE=4,
-       EFS_FEATURE_RANDOM_IDS=8, EFS_FEATURE_TIMES=16, EFS_FEATURE_CRASH=32,
+       EFS_FEATURE_RANDOM_IDS=8, EFS_FEATURE_TIMES=16, EFS_FEATURE_CRASH=32, EFS_FEATURE_LINEAGE=64,
        EFS_CRASH_BLOCKS=16 };
 enum { EFS_NS_NONE, EFS_NS_SEQUENTIAL, EFS_NS_RANDOM128 };
 typedef struct { uint8_t bytes[16]; } efs_oid;
@@ -64,6 +64,8 @@ typedef struct { uint64_t gen; unsigned n, nobj, nrun, readonly; uint8_t id[16];
                  unsigned namespace_mode, times;
                  uint64_t published; /* EFS_FEATURE_TIMES only; 0 is unknown */
                  efs_oid root_oid;
+                 uint8_t lineage[16];
+                 uint64_t lineage_since;
                  efs_binding bindings[EFS_ENTRIES]; efs_object objects[EFS_ENTRIES];
                  efs_run runs[EFS_EXTENTS]; } efs_root;
 typedef struct {
@@ -86,6 +88,7 @@ typedef struct {
     /* In-memory retention for one committed file, not a durable pin. */
     efs_root leased;
     uint64_t lease_serial;
+    uint64_t mount_serial; /* lifetime of this zero-initialized efs object */
     uint64_t data_end;
     efs_pin pins[EFS_PIN_COUNT], retired[EFS_PIN_COUNT];
     unsigned pin_damaged;
@@ -99,6 +102,10 @@ typedef struct {
        by the next publication, which overwrites that bank. While set, the
        absence of something (a receipt) does not prove it never committed. */
     unsigned newer_lost;
+    unsigned lineage_state; /* 0: published, 1: needed, 2: drawn */
+    uint8_t next_lineage[16];
+    /* Deny reuse only; never authorizes or describes a mounted view. */
+    uint8_t lost_lineage[16];
     /* The crash area is reserved: the mounted root has the feature, or a
        superblock that may be newer declares it (its tree damaged). The
        allocation boundary follows this, never an uncommitted draft. */
@@ -139,6 +146,10 @@ efs_rc efs_resize(efs *,const char *,uint64_t);
 efs_rc efs_replace(efs *,const char *,const void *,size_t);
 int efs_has_pin(const efs *,uint64_t);
 unsigned efs_pin_available(const efs *);
+/* Ordinary, currently allocatable blocks; excludes both roots, pins,
+ * leases and reserved areas. A read-only or editing mount refuses.
+ * Advisory only: caller needs exclusive access until its writes complete. */
+int efs_has_free_data_blocks(const efs *,unsigned);
 efs_rc efs_pin_current(efs *,efs_pin *,efs_prepublished,void *);
 /* Exclusive maintenance only: no attached service/reader sessions and all
  * external durable roots supplied by the owner. Not a worker capability. */
@@ -167,12 +178,17 @@ int efs_namespace_quarantined(const efs *);
 /* The mounted view may be older than the newest publication (see
    newer_lost): absence in it is not evidence. */
 int efs_view_may_be_rolled_back(const efs *);
+/* Legacy lineage is all zero with since=0. A pending lineage has no
+   published generation yet (since=0). Only efs_lineage may draw entropy. */
+efs_rc efs_lineage(efs *,uint8_t [16],uint64_t *);
+int efs_lineage_current(const efs *,const uint8_t [16]);
+int efs_lineage_changed(const efs *);
 efs_rc efs_namespace_accept_surviving(efs *,efs_prepublished,void *);
 efs_rc efs_identity(const efs *,unsigned,uint64_t,const char *,efs_oid *);
 /* Trusted resident target for file capabilities, never a bearer handle.
  * Resolve once at grant time, then use committed objects without names. */
 typedef struct {
-    uint8_t volume[16];
+    uint8_t volume[16], lineage[16];
     efs_oid root, object;
     uint64_t minimum_generation;
 } efs_target;
@@ -212,4 +228,9 @@ efs_rc efs_link(efs *,const char *,const char *);
  * publication (test harness). Return EFS_IO after uncertain publication:
  * remount is then mandatory. Do not run from concurrent/reentrant callers. */
 efs_rc efs_commit(efs *,efs_prepublished,void *);
+/* For a touched RAM draft, call after all preparation/allocation checks but
+ * before the first commit I/O. Refusal (0) leaves the draft open and makes
+ * no filesystem writes. The callback must not change this mount or draft.
+ * This does not fence writes made earlier by the streaming API. */
+efs_rc efs_commit_before_write(efs *,efs_prepublished,void *);
 #endif

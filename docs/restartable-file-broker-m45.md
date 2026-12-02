@@ -1,5 +1,7 @@
 # M45: Restartable broker for scoped EidolonFS files
 
+For current receipt and scope rules, see [M103 storage lineage](eidolonfs-lineage-m103.md). This note describes the historical milestone.
+
 M45 replaces the M44 counter workload with actual scoped file operations
 in a separate Q35 profile. The seed, NVMe driver, and filesystem engine
 remain resident. The same ring-3 client continues running as the broker

@@ -1,16 +1,15 @@
 #include "native_fs_receipt.h"
 #include "../src/hash.h"
 
-/* Version 2 records add the wall time the receipt was staged, as UTC
-   nanoseconds (0 unknown): id, generation, digest, time. Version 1 ledgers
-   (48-byte records, no time) are still read; the next staged receipt
-   rewrites the whole ledger as version 2 with unknown times for them. */
-enum { HEADER=8, RECORD_V1=48, RECORD=56, CAPACITY=64 };
+/* V3 adds the lineage to the v2 id, generation, digest and UTC time.
+   V1 and v2 records are in L0; v1 also has unknown time. */
+enum { HEADER=8, TIME_AT=48, LINEAGE_AT=56, RECORD=72, CAPACITY=64 };
 #define RECEIPTS "/system/native-fs-receipts"
 static const uint8_t tag_v1[HEADER]={'E','I','D','N','F','S','1',0};
-static const uint8_t tag[HEADER]={'E','I','D','N','F','S','2',0};
+static const uint8_t tag_v2[HEADER]={'E','I','D','N','F','S','2',0};
+static const uint8_t tag[HEADER]={'E','I','D','N','F','S','3',0};
 /* Resident-only, one sequential controller. Not exposed as a worker path.
-   Held in version 2 form; raw holds the file as read. */
+   Held in version 3 form; raw holds the file as read. */
 static uint8_t table[HEADER+CAPACITY*RECORD], raw[HEADER+CAPACITY*RECORD];
 static size_t used;
 
@@ -64,7 +63,7 @@ int nf_target_writable(const efs *fs,const efs_target *target) {
     int rc=efs_target_file(fs,RECEIPTS,&ledger);
     return rc==EFS_MISSING || (rc==EFS_OK && !equal(ledger.object.bytes,target->object.bytes,16));
 }
-unsigned nf_receipt(efs *fs,uint64_t id,const uint8_t *digest,uint64_t *generation,uint64_t *highest,
+unsigned nf_receipt(efs *fs,const uint8_t lineage[16],uint64_t id,const uint8_t *digest,uint64_t *generation,uint64_t *highest,
                     uint64_t *time) {
     *highest=*generation=0; used=0;
     if(time) *time=0;
@@ -77,15 +76,14 @@ unsigned nf_receipt(efs *fs,uint64_t id,const uint8_t *digest,uint64_t *generati
     if(rc || info.kind!=EFS_FILE || info.size<HEADER || info.size>sizeof(raw) ||
        efs_read(fs,0,RECEIPTS,0,raw,(size_t)info.size,&got) || got!=info.size)
         return NF_RECEIPT_STORAGE;
-    const int v1=equal(raw,tag_v1,HEADER);
-    const size_t width=v1?RECORD_V1:RECORD;
-    if((!v1 && !equal(raw,tag,HEADER)) || (got-HEADER)%width ||
-       (got-HEADER)/width>CAPACITY) return NF_RECEIPT_STORAGE;
+    const size_t width=equal(raw,tag_v1,HEADER)?TIME_AT:
+        equal(raw,tag_v2,HEADER)?LINEAGE_AT:equal(raw,tag,HEADER)?RECORD:0;
+    if(!width || (got-HEADER)%width || (got-HEADER)/width>CAPACITY)
+        return NF_RECEIPT_STORAGE;
     copy(table,tag,HEADER); used=HEADER;
     for(size_t at=HEADER;at<got;at+=width,used+=RECORD) {
-        copy(table+used,raw+at,RECORD_V1);
-        if(v1) put(table+used+RECORD_V1,0);
-        else copy(table+used+RECORD_V1,raw+at+RECORD_V1,8);
+        copy(table+used,raw+at,width);
+        for(size_t i=width;i<RECORD;i++) table[used+i]=0;
     }
     size_t found=0;
     uint64_t prev=0;
@@ -93,19 +91,21 @@ unsigned nf_receipt(efs *fs,uint64_t id,const uint8_t *digest,uint64_t *generati
         uint64_t key=get(table+i), gen=get(table+i+8);
         if(key<=*highest || gen<=prev || gen>current) return NF_RECEIPT_STORAGE;
         *highest=key; prev=gen;
-        if(key==id) found=i;
+        if(key==id && equal(table+i+LINEAGE_AT,lineage,16)) found=i;
     }
     /* The newest retained key is the durable high-water mark. A gap
        below it is also ineligible, whether or not it ever executed. */
     if(!found) return id && id<=*highest?NF_RECEIPT_RETIRED:NF_RECEIPT_ABSENT;
     if(digest && !equal(digest,table+found+16,32)) return NF_RECEIPT_CONFLICT;
     *generation=get(table+found+8);
-    if(time) *time=get(table+found+RECORD_V1);
+    if(time) *time=get(table+found+TIME_AT);
     return NF_RECEIPT_OK;
 }
-unsigned nf_receipt_stage(efs *fs,uint64_t id,const uint8_t digest[32],uint64_t time) {
+unsigned nf_receipt_stage(efs *fs,const uint8_t lineage[16],uint64_t id,const uint8_t digest[32],uint64_t time) {
+    if(!efs_lineage_current(fs,lineage)) return NF_RECEIPT_STALE;
     uint64_t gen=0,highest=0;
-    unsigned rc=nf_receipt(fs,id,digest,&gen,&highest,0);
+    unsigned rc=nf_receipt(fs,lineage,id,digest,&gen,&highest,0);
+    if(rc==NF_RECEIPT_RETIRED) return NF_RECEIPT_LIMIT;
     if(rc!=NF_RECEIPT_ABSENT) return rc;
     if(!id || id<=highest || efs_generation(fs)==UINT64_MAX) return NF_RECEIPT_LIMIT;
     if(used==sizeof(table)) {
@@ -117,7 +117,7 @@ unsigned nf_receipt_stage(efs *fs,uint64_t id,const uint8_t digest[32],uint64_t 
     }
     if(used>sizeof(table)-RECORD) return NF_RECEIPT_STORAGE;
     put(table+used,id); put(table+used+8,efs_generation(fs)+1); copy(table+used+16,digest,32);
-    put(table+used+RECORD_V1,time);
+    put(table+used+TIME_AT,time); copy(table+used+LINEAGE_AT,lineage,16);
     /* This fixed resident-owned path joins the sealed draft atomically.
        No broader scope is ever passed to the worker or retained on return. */
     char scope[EFS_PATH];

@@ -53,6 +53,21 @@ class Serial:
         return msg
 
 
+def lose_newest_root(disk):
+    """Between boots, damage only the selected root of a disposable image."""
+    with disk.open("r+b") as f:
+        report = evaluate(f)
+        bank = next(b for b in report["banks"] if b["valid"] and b["generation"] == report["selected"])
+        f.seek(bank["superblock"] * 4096 + 32)
+        root = int.from_bytes(f.read(8), "little")
+        f.seek(root * 4096 + 200)
+        byte = f.read(1)
+        require(len(byte) == 1, "fixture root not found")
+        f.seek(-1, 1)
+        f.write(bytes([byte[0] ^ 1]))
+    return bank["generation"]
+
+
 def command(args, code, variables, root, disk, logical):
     root.mkdir()
     esp=root/"esp/EFI/BOOT"

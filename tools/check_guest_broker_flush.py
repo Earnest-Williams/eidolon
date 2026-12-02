@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from check_boot import firmware
 from check_guest_broker_files import current
-from check_guest_broker_multi import A, B, PROMPT
+from check_guest_broker_multi import A, B, PROMPT, scope0
 from check_guest_worker import boot
 from check_trial import require
 from inspect_efs import export
@@ -31,6 +31,7 @@ def exercise(args, code, variables, sector, published):
         fixture = "guest-broker-flush" if published else "guest-broker-prepare-flush"
         with boot(profile(fixture), code, variables, root / "live",
                   disk, sector, f"m63-{sector}-{phase}-live") as serial:
+            check(serial, "fresh", "ok 0 " + scope0())
             check(serial, "open journal", "ok 1")
             reply = check(serial, "append 7 alpha", "retry 0")
             fault = b"publication-ack-lost" if published else b"prepare-flush-failed"
@@ -51,6 +52,7 @@ def exercise(args, code, variables, sector, published):
         baseline = disk.read_bytes()
         with boot(profile("guest-broker-multi"), code, variables, root / "cold",
                   disk, sector, f"m63-{sector}-{phase}-cold") as serial:
+            check(serial, "resume " + scope0(), "ok 0 " + scope0())
             check(serial, "query 7", "ok 7")
             check(serial, "open journal", "ok 1")
             check(serial, "append 7 alpha", "ok 7")

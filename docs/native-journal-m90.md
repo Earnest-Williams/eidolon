@@ -1,5 +1,7 @@
 # Eidolon M90: native Luau journal recovery
 
+For current receipt and scope rules, see [M103 storage lineage](eidolonfs-lineage-m103.md). This note describes the historical milestone.
+
 Eidolon is an experimental x86-64 UEFI operating-system seed. The current
 Q35 work joins a single-vCPU supervisor, ring-3 native Luau, a restartable
 ring-3 storage service, NVMe, and the resident transactional EidolonFS. This

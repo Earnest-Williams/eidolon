@@ -12,9 +12,9 @@ from check_boot import firmware
 from check_guest_broker import PROMPT
 from check_guest_broker_files import row
 from check_guest_packages import current
-from check_guest_worker import boot
+from check_guest_worker import boot, lose_newest_root
 from check_trial import require
-from inspect_efs import export
+from inspect_efs import evaluate, export
 from mkefs import build_image
 
 A="/work/a/journal"
@@ -22,6 +22,10 @@ B="/work/b/journal"
 RA="/system/broker-receipts-a"
 RB="/system/broker-receipts-b"
 REG="/system/broker-client-namespaces"
+L0="0"*32
+
+def scope0(namespace=1):
+    return f"{L0}.{namespace:016x}"
 
 
 def exercise(args, code, variables, logical):
@@ -38,8 +42,10 @@ def exercise(args, code, variables, logical):
             require(b"multi-client file broker" in s.log and b"[A] broker> " in s.log
                     and bytes(s.log).count(b"EIDOLON_BROKER_ENDPOINT_READY caller-owned mount")==1,
                     "shared resident broker endpoint missing")
+            check(s,"fresh","ok 0 "+scope0())
             check(s,"open journal","ok 1")
             select(s,"B")
+            check(s,"fresh","ok 0 "+scope0())
             check(s,"open journal","ok 2")
             check(s,"use 1","selected 1")
             check(s,"stat","stale 0")
@@ -81,10 +87,14 @@ def exercise(args, code, variables, logical):
                     b_page_return not in bytes(s.log),
                     "restart reused the retired owner or moved the peer")
             check(s,"alive","client step 0 handle 0")
+            check(s,"scope","ok 0")
+            check(s,"query 7","refused 0")
+            check(s,"resume "+scope0(),"ok 0 "+scope0())
             check(s,"query 7","ok 7")
             check(s,"use 4","selected 4")
             check(s,"stat","stale 0")
             check(s,":new","EIDOLON_BROKER_CLIENT A namespace=0000000000000002")
+            check(s,"fresh","ok 0 "+scope0(2))
             check(s,"query 7","absent 0")
             check(s,"open journal","ok 5")
             check(s,"append 7 fresh","ok 12")
@@ -107,8 +117,8 @@ def exercise(args, code, variables, logical):
             require(b_page_return in quit_log,"broker shutdown leaked the peer's leases")
         gen,files=current(image)
         expected={A:b"A:alphafresh",B:b"B:beta",
-                  RA:b"EIDBFS2\0"+row(7,A,b"alpha",7)+struct.pack("<Q",1)+row(7,A,b"fresh",12)+struct.pack("<Q",2),
-                  RB:b"EIDBFS2\0"+row(7,B,b"beta",6)+struct.pack("<Q",1),
+                  RA:b"EIDBFS4\0"+row(7,A,b"alpha",7)+struct.pack("<Q",1)+bytes(16)+row(7,A,b"fresh",12)+struct.pack("<Q",2)+bytes(16),
+                  RB:b"EIDBFS4\0"+row(7,B,b"beta",6)+struct.pack("<Q",1)+bytes(16),
                   REG:b"EIDBNS1\0"+struct.pack("<QQ",2,1)}
         require(gen==5,"unexpected number of publications")
         with image.open("rb") as f:
@@ -120,11 +130,16 @@ def exercise(args, code, variables, logical):
         with boot(args,code,variables,root/"cold",image,logical,f"m46-{logical}-cold") as s:
             require(b"A namespace=0000000000000002" in s.log and
                     b"B namespace=0000000000000001" in s.log,"wrong cold namespaces")
+            check(s,"resume "+scope0(),"ok 0 "+scope0())
+            check(s,"query 7","ok 7")
+            check(s,"query 8","absent 0")
+            check(s,"resume "+scope0(2),"ok 0 "+scope0(2))
             check(s,"query 7","ok 12")
             check(s,"open journal","ok 1")
             check(s,"append 7 fresh","ok 12")
             check(s,"append 7 alpha","conflict 0")
             select(s,"B")
+            check(s,"resume "+scope0(),"ok 0 "+scope0())
             check(s,"query 7","ok 6")
             check(s,"open journal","ok 2")
             check(s,"append 7 beta","ok 6")
@@ -137,6 +152,7 @@ def exercise(args, code, variables, logical):
         full.write_bytes(build_image(192,{A:b"x"*64,B:b"",RA:b"EIDBFS2\0"+records},["/system"]))
         before=full.read_bytes()
         with boot(args,code,variables,root/"full",full,logical,f"m46-{logical}-full") as s:
+            check(s,"fresh","ok 0 "+scope0())
             check(s,"open journal","ok 1")
             check(s,"append 65 y","limit 0")
             check(s,"query 65","absent 0")
@@ -144,6 +160,7 @@ def exercise(args, code, variables, logical):
             check(s,"stat","ok 64")
             require(full.read_bytes()==before,"saturated receipt test changed the disk")
             select(s,"B")
+            check(s,"fresh","ok 0 "+scope0())
             check(s,"open journal","ok 2")
             check(s,"append 65 y","ok 1")
             s.command(":quit",b"EIDOLON_BROKER_DONE")
@@ -166,6 +183,86 @@ def exercise(args, code, variables, logical):
         print(f"Q35 broker input {logical}: 96 ordinary inputs per lane, alternating consoles, no disk writes PASS",flush=True)
 
 
+def lineage_recovery(args, code, variables, logical):
+    """A returned client can read its history without writing into the new one."""
+    with tempfile.TemporaryDirectory(prefix=f"eid103-lane-{logical}-") as d:
+        root = Path(d)
+        image = root / "state.raw"
+        image.write_bytes(build_image(192, {A:b"A:", B:b"B:"}, ["/system"]))
+        old = scope0()
+        def check(s, cmd, result):
+            return s.command(cmd, PROMPT, (result+"\r\n").encode())
+
+        with boot(args,code,variables,root/"old",image,logical,"lane-old") as s:
+            check(s,"fresh","ok 0 "+old)
+            check(s,"open journal","ok 1")
+            check(s,"append 6 first","ok 7")
+            check(s,"append 7 same","ok 11")
+            s.command(":quit",b"EIDOLON_BROKER_DONE")
+
+        lose_newest_root(image)
+
+        with boot(args,code,variables,root/"recover",image,logical,"lane-recover") as s:
+            check(s,"query 7","refused 0")
+            check(s,"resume "+old,"ok 0 "+old)
+            check(s,"query 6","ok 7")
+            check(s,"query 7","resync 0")
+            check(s,"open journal","ok 1")
+            before = image.read_bytes()
+            check(s,"append 6 first","ok 7")
+            check(s,"append 6 wrong","resync 0")
+            check(s,"append 7 same","resync 0")
+            require(image.read_bytes()==before,"historical scope wrote to the recovered view")
+            out=s.command("fresh",PROMPT,b"ok 0 ")
+            found=re.search(rb"ok 0 ([0-9a-f]{32}\.[0-9a-f]{16})",out)
+            require(found and found[1].decode()!=old,f"fresh scope did not rotate: {out!r}")
+            fresh=found[1].decode()
+            check(s,"scope","ok 0 "+fresh)
+            check(s,"query 7","absent 0")
+            check(s,"open journal","ok 2")
+            check(s,"append 7 same","ok 11")
+            check(s,"query 7","ok 11")
+            check(s,":new","EIDOLON_BROKER_CLIENT A namespace=0000000000000002")
+            check(s,":restart","EIDOLON_BROKER_CLIENT A namespace=0000000000000002")
+            check(s,"query 7","refused 0")
+            newest=fresh[:33]+"0000000000000002"
+            check(s,"resume "+fresh,"ok 0 "+fresh)
+            check(s,"query 7","ok 11")
+            check(s,"query 8","absent 0")
+            check(s,"open journal","ok 3")
+            check(s,"append 8 wrong","resync 0")
+            check(s,"resume "+old,"ok 0 "+old)
+            check(s,"query 7","resync 0")
+            check(s,"fresh","ok 0 "+newest)
+            check(s,"query 7","absent 0")
+            check(s,"open journal","ok 4")
+            check(s,"append 7 third","ok 16")
+            s.command(":quit",b"EIDOLON_BROKER_DONE")
+
+        before = image.read_bytes()
+        with boot(args,code,variables,root/"cold",image,logical,"lane-cold") as s:
+            check(s,"resume "+old,"ok 0 "+old)
+            check(s,"query 6","ok 7")
+            check(s,"query 7","resync 0")
+            check(s,"resume "+fresh,"ok 0 "+fresh)
+            check(s,"query 7","ok 11")
+            check(s,"resume "+newest,"ok 0 "+newest)
+            check(s,"query 7","ok 16")
+            # The peer can name tokens but is still confined to its own lane.
+            check(s,":b","EIDOLON_BROKER_SELECTED B")
+            check(s,"resume "+fresh,"ok 0 "+fresh)
+            check(s,"query 7","absent 0")
+            s.command(":quit",b"EIDOLON_BROKER_DONE")
+        require(image.read_bytes()==before,"cold history lookup modified disk")
+        generation,files=current(image)
+        require(generation==5,"old scope or cold lookup published")
+        with image.open("rb") as f:
+            out=root/"journal"
+            export(f,files[A],out)
+        require(out.read_bytes()==b"A:firstsamethird","the append was not applied exactly once")
+        print(f"M103 broker scope {logical}: old receipts readable; lost replay refused; new scope writes once PASS",flush=True)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--machine",required=True)
@@ -177,7 +274,8 @@ def main():
     args.prompt=PROMPT
     code,variables=firmware()
     with ThreadPoolExecutor(max_workers=2) as pool:
-        for job in [pool.submit(exercise,args,code,variables,w) for w in ([args.only] if args.only else [512,4096])]:
+        for job in [pool.submit(case,args,code,variables,w) for case in (exercise,lineage_recovery)
+                    for w in ([args.only] if args.only else [512,4096])]:
             job.result()
 
 
