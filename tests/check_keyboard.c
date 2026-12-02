@@ -37,6 +37,12 @@ int main(void) {
     if(k.caps) { fputs("caps stuck\n",stderr); return 1; }
     KEYS(0x1d,0x2e,0xae,0x9d,0x2e); expect("\003c","ctrl-c");
     KEYS(0xe0,0x1d,0x16,0x96,0xe0,0x9d); expect("\025","right ctrl-u");
+    KEYS(0x1d,0x07,0x87,0x35,0xb5,0xe0,0x35,0xe0,0xb5,0x2a,0x07,0x87,0x35,0xb5,0xaa,0x9d);
+    expect("\036\037\037\036\037","ctrl-6, ctrl-/, ctrl-keypad divide, ctrl-^, ctrl-?");
+    KEYS(0x1d,0x02,0x82,0x0d,0x8d,0x38,0x27,0xa7,0xb8,0x9d,0x0d,0x8d);
+    expect("=","unmapped ctrl chord sends neither text nor an alt prefix");
+    KEYS(0x1d,0x0e,0x8e,0x0f,0x8f,0x1c,0x9c,0x01,0x81,0x9d);
+    expect("\177\t\r\033","ctrl preserves already non-printable keys");
     KEYS(0x38,0x30,0xb0,0xb8); expect("\033b","alt-b");
     KEYS(0x0e,0x8e,0x0f,0x01); expect("\177\t\033","bs tab esc");
     KEYS(0xe0,0x48,0xe0,0xc8,0xe0,0x50,0xe0,0x4d,0xe0,0x4b,0xe0,0x53,0xe0,0x49);
@@ -76,6 +82,17 @@ int main(void) {
     if(k.has_event) return 1; /* fake shift */
     kbd_feed(&k,0x1d,out); kbd_feed(&k,0x2e,out);
     if(!(k.event.mods&KBD_CTRL) || k.event.text_len) return 1; /* control byte is not text */
+    if(kbd_feed(&k,0x35,out)!=1 || out[0]!=0x1f || k.event.text_len) return 1;
+    if(kbd_feed(&k,0x03,out)!=1 || out[0]!=0 || k.event.text_len) return 1; /* Ctrl+2 is NUL */
+    if(kbd_feed(&k,0x02,out)!=0 || !k.has_event || k.event.key!=0x02 ||
+       !k.event.down || !(k.event.mods&KBD_CTRL) || k.event.text_len) return 1;
+    kbd_feed(&k,0x2a,out);
+    if(kbd_feed(&k,0x04,out)!=0 || k.event.text_len) return 1; /* no Ctrl+UK pound text */
+    kbd_feed(&k,0xaa,out);
+    kbd_feed(&k,0xe0,out); kbd_feed(&k,0x38,out);
+    if(kbd_feed(&k,0x05,out)!=0 || k.event.text_len ||
+       !(k.event.mods&KBD_CTRL) || !(k.event.mods&KBD_ALTGR)) return 1;
+    kbd_feed(&k,0xe0,out); kbd_feed(&k,0xb8,out);
     kbd_feed(&k,0x9d,out);
     kbd_feed(&k,0x38,out); kbd_feed(&k,0x30,out);
     if(k.event.text_len!=1 || k.event.text[0]!='b' || !(k.event.mods&KBD_ALT)) return 1;

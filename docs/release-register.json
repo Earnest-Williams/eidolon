@@ -332,7 +332,7 @@
         "q35-crash-512": "Q35 crash dump 512:.* imported and cleared .* PASS",
         "q35-crash-4096": "Q35 crash dump 4096:.* imported and cleared .* PASS",
         "q35-crash-area": "Q35 crash area: refused while data owns the area; enabled in place on a free volume PASS",
-        "q35-crash-retained": "Q35 crash retained: a refused import keeps the dump intact and the area holds it PASS",
+        "q35-crash-retained": "Q35 crash retained: refused import kept the dump; the next crash reported refusal and frame ownership PASS",
         "q35-crash-nvme-512": "Q35 crash nvme 512: dump saved through queue pair 2 and imported .* PASS",
         "q35-crash-nvme-4096": "Q35 crash nvme 4096: dump saved through queue pair 2 and imported .* PASS",
         "q35-crash-nvme-reset-512": "Q35 crash nvme-reset 512: dump saved through queue pair 2 and imported .* PASS",
@@ -664,7 +664,7 @@
       "checks": ["local-console"]
     },
     "hpet": {
-      "claim": "The native kernel finds the HPET through ACPI, runs its counter to cross-check the TSC calibration, and routes timer 0 through the I/O APIC as the wake-up for timed waits, falling back to the local APIC timer.",
+      "claim": "The native kernel finds the HPET through ACPI and uses its running counter to cross-check TSC calibration. It uses HPET timer 0 to wake timed waits only when it can route the interrupt through a non-conflicting I/O APIC input. On the tested QEMU Q35 profiles timer 0 is unrouted and the local APIC timer wakes timed waits.",
       "checks": ["native-time", "local-console"]
     },
     "crash-dump-nvme-fault": {

@@ -93,9 +93,11 @@ def vm(
     name: str,
     extra: Sequence[str] = (),
     sector: int = 512,
+    injection: Path | None = None,
 ) -> Iterator[Session]:
     run: argparse.Namespace = argparse.Namespace(**vars(args))
     run.qemu_extra = list(extra)
+    run.state_injection = injection
     code, variables = firmware()
     with boot(run, code, variables, root / name, disk, sector, f"m100-{name}") as s:
         yield s
@@ -575,6 +577,72 @@ def settings_profile(args: argparse.Namespace, root: Path) -> str:
     )
 
 
+def settings_unreadable_profile(args: argparse.Namespace, root: Path) -> str:
+    """An NVMe read error must not turn a valid store into an empty one."""
+    settings_path: str = "/system/settings"
+    seeded: bytes = b"future.key=7\nlog.console=warn\n"
+    original: bytes = build_image(224, {settings_path: seeded, "/work/seed": b"seed"})
+    disk: Path = root / "settings-unreadable.raw"
+    disk.write_bytes(original)
+    _, files = current(disk)
+    [(logical, count, physical)] = files[settings_path]["extents"]
+    require(logical == 0 and count == 1, "settings fixture is not one data block")
+    fault: Path = root / "settings-read-error.conf"
+    # Mount reads this block once to check zero padding before its
+    # durability fence. Fail the settings loader's read, not the mount.
+    fault.write_text(
+        '[set-state]\nevent = "flush_to_os"\nstate = "1"\nnew_state = "2"\n'
+        '[inject-error]\nevent = "read_aio"\nstate = "2"\n'
+        f'sector = "{physical * (mkefs.BLOCK // 512)}"\n'
+        'errno = "5"\nonce = "on"\n'
+    )
+    failed: bytes = b"EIDOLON_SETTINGS defaults reason=unreadable rc=01"
+    with vm(args, root, disk, "settings-unreadable", injection=fault) as s:
+        require(failed in boot_text(s), "settings boot did not see the injected error")
+        s.command("settings", TOP, b"log.console=info level=default")
+        s.command(
+            "set keyboard.layout uk", TOP,
+            b"EIDOLON_SETTING_REFUSED keyboard.layout settings-unreadable rc=01",
+        )
+        s.command(
+            "unset log.console", TOP,
+            b"EIDOLON_SETTING_REFUSED log.console settings-unreadable rc=01",
+        )
+        s.command("keyboard layout", TOP, b"keyboard layout=us")
+    require(disk.read_bytes() == original, "refused settings changes altered the disk")
+    with vm(args, root, disk, "settings-readable-again") as s:
+        require(
+            b"EIDOLON_SETTINGS system=1 ignored=1" in boot_text(s),
+            "settings did not reload after a new mount",
+        )
+        s.command("settings", TOP, b"log.console=warn level=system")
+        s.command("set keyboard.layout uk", TOP, b"EIDOLON_SETTING keyboard.layout=uk")
+    _, files = current(disk)
+    stored: Path = root / "settings-recovered.txt"
+    with disk.open("rb") as stream:
+        export(stream, files[settings_path], stored)
+    require(
+        stored.read_bytes() == b"keyboard.layout=uk\nlog.console=warn\nfuture.key=7\n",
+        "recovered update dropped existing settings",
+    )
+    disk.write_bytes(original)
+    with vm(args, root, disk, "settings-explicit-reset", injection=fault) as s:
+        require(failed in boot_text(s), "settings reset fixture did not see a read error")
+        write_draft(s)
+        s.command(
+            "settings reset", TOP, b"EIDOLON_SETTINGS_RESET_REFUSED worker-draft-pending"
+        )
+        s.command("discard", TOP, b"draft discarded")
+        s.command("settings reset", TOP, b"EIDOLON_SETTINGS_RESET defaults published")
+        s.command("set keyboard.layout uk", TOP, b"EIDOLON_SETTING keyboard.layout=uk")
+    _, files = current(disk)
+    reset_store: Path = root / "settings-reset.txt"
+    with disk.open("rb") as stream:
+        export(stream, files[settings_path], reset_store)
+    require(reset_store.read_bytes() == b"keyboard.layout=uk\n", "explicit reset did not persist")
+    return "failed reads preserve every disk byte until reload or explicit reset"
+
+
 def crash_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
     """A kernel fault writes a dump to the reserved area with the device
     directly; the next boot imports it into /system/crash and clears it."""
@@ -589,7 +657,7 @@ def crash_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
         s.command("time", TOP)
         s.vm.stdin.write(b"crash test\r")  # type: ignore[attr-defined]
         s.vm.stdin.flush()  # type: ignore[attr-defined]
-        dump: bytes = s.wait(b"rebooting")
+        dump: bytes = s.wait(b"\r\nEIDOLON_CRASH rebooting\r\n")
         require(
             f"EIDOLON_CRASH boot={boot_id} vector=0000000000000006".encode() in dump
             and b"EIDOLON_CRASH_SAVED bytes=" in dump,
@@ -685,6 +753,12 @@ def crash_full_profile(args: argparse.Namespace, root: Path) -> str:
             found,
         )
         require(b"state=holding-dump" in again, f"area {again[-300:]!r}")
+        s.vm.stdin.write(b"crash test\r")  # type: ignore[attr-defined]
+        s.vm.stdin.flush()  # type: ignore[attr-defined]
+        refusal: bytes = s.wait(b"\r\nEIDOLON_CRASH rebooting\r\n")
+        not_saved = refusal.find(b"EIDOLON_CRASH_NOT_SAVED reason=holding-previous-dump")
+        summary = refusal.find(b"\nframes total=")
+        require(0 <= not_saved < summary, f"refused dump output {refusal[-600:]!r}")
     with disk.open("rb") as stream:
         report: dict[str, Any] = evaluate(stream)
     dump: dict[str, Any] = report["crash_area"]["dump"]
@@ -694,7 +768,7 @@ def crash_full_profile(args: argparse.Namespace, root: Path) -> str:
     )
     _, files = current(disk)
     require(not any(p.startswith("/system/crash") for p in files), "imported anyway")
-    return "a refused import keeps the dump intact and the area holds it"
+    return "refused import kept the dump; the next crash reported refusal and frame ownership"
 
 
 def storage_run(
@@ -779,16 +853,16 @@ def nvme_crash_profile(
         boot_id: str = fields(line_starting(boot_text(s), "EIDOLON_LOG ring"))["boot"]
         s.vm.stdin.write(f"crash test {mode}\r".encode())  # type: ignore[attr-defined]
         s.vm.stdin.flush()  # type: ignore[attr-defined]
-        dump: bytes = s.wait(b"rebooting")
+        dump: bytes = s.wait(b"\r\nEIDOLON_CRASH rebooting\r\n")
         require(b"EIDOLON_CRASH_SAVED bytes=" in dump, f"not saved: {dump[-400:]!r}")
         resets: bytes = (
             b"controller_resets=1" if mode == "nvme-reset" else b"controller_resets=0"
         )
         require(resets in dump, f"expected {resets!r}: {dump[-200:]!r}")
         require(
-            dump.find(b"EIDOLON_CRASH_SAVED bytes=") < dump.find(b"\nframes total=")
+            0 <= dump.find(b"EIDOLON_CRASH_SAVED bytes=") < dump.find(b"\nframes total=")
             and b" nvme owned=5" in dump,
-            "frame summary must be printed only after the dump is saved",
+            "expected save status before the frame summary on serial",
         )
         start: int = s.offset
         s.wait(b"EIDOLON_GUEST_READY")
@@ -837,6 +911,10 @@ def main() -> None:
             print(f"Q35 keys: {keys_profile(args, root)} PASS", flush=True)
         if args.only in (None, "settings"):
             print(f"Q35 settings: {settings_profile(args, root)} PASS", flush=True)
+            print(
+                f"Q35 settings read error: {settings_unreadable_profile(args, root)} PASS",
+                flush=True,
+            )
         if args.only in (None, "crash"):
             for sector in (512, 4096):
                 result: str = crash_profile(args, root, sector)

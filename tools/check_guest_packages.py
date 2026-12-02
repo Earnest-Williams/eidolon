@@ -97,7 +97,7 @@ def exercise(args, code, variables, logical):
                 s.command("installcut mathlib 2.0",b"EIDOLON_PKG_CUT pre-publication")
                 s.vm.kill()
                 s.vm.wait(timeout=5)
-        assert current(image)[0]==3
+        require(current(image)[0]==3,"staged package image did not retain generation 3")
         with boot(args,code,variables,root/"upgrade",image,logical,prefix+"-upgrade") as s:
             check_entry(s,42)
             s.command("install mathlib 2.0",TOP,b"EIDOLON_PKG_INSTALLED mathlib 2.0 generation=0004")
