@@ -22,6 +22,15 @@ enum lc_service { LC_AVAILABLE, LC_UNAVAILABLE, LC_RESTARTING, LC_GONE };
    without one. */
 enum lc_operation { LC_PENDING, LC_COMMITTED, LC_FAILED, LC_UNKNOWN };
 
+enum lc_receipt { LC_RECEIPT_PRESENT, LC_RECEIPT_CONFLICT, LC_RECEIPT_ABSENT,
+                  LC_RECEIPT_RETIRED, LC_RECEIPT_UNREADABLE };
+static inline enum lc_operation lc_receipt(enum lc_receipt receipt,int lineage_current) {
+    if(receipt==LC_RECEIPT_PRESENT) return LC_COMMITTED;
+    if(receipt==LC_RECEIPT_CONFLICT ||
+       (receipt==LC_RECEIPT_ABSENT && lineage_current)) return LC_FAILED;
+    return LC_UNKNOWN;
+}
+
 static inline const char *lc_binding_name(enum lc_binding s) {
     return s==LC_BOUND?"bound":"dangling";
 }

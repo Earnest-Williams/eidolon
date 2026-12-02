@@ -240,7 +240,9 @@
         "ingress-512": "M92 512: brokered source ingress,.* PASS",
         "ingress-4096": "M92 4096: brokered source ingress,.* PASS",
         "rollover-512": "M93 512: bounded receipt rollover,.* PASS",
-        "rollover-4096": "M93 4096: bounded receipt rollover,.* PASS"
+        "rollover-4096": "M93 4096: bounded receipt rollover,.* PASS",
+        "native-lineage-512": "M103 native lineage 512:.* PASS",
+        "native-lineage-4096": "M103 native lineage 4096:.* PASS"
       }
     },
     "native-broker-parity": {
@@ -310,7 +312,9 @@
         "host-lifecycle-capabilities": "Lifecycle capabilities:.* PASS",
         "host-lifecycle-service": "Lifecycle service:.* PASS",
         "host-lifecycle-operations": "Lifecycle operations:.* PASS",
-        "host-lifecycle-rollback": "Lifecycle receipts: a missing receipt is unknown before and after republish and reboot PASS",
+        "host-lifecycle-rollback": "Lifecycle receipts: identical ID and bytes cannot resolve a lost older-lineage receipt PASS",
+        "host-lifecycle-legacy-ledgers": "Lifecycle ledgers: v1 and v2 decode as L0 and retain values on upgrade to v3 PASS",
+        "host-lifecycle-stale-draft": "Lifecycle drafts: stale transaction cannot seal or publish; a fresh one can PASS",
         "host-log": "Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS",
         "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
         "host-ioapic": "check_ioapic: redirection entries and flag decoding PASS",
@@ -628,7 +632,7 @@
       "checks": ["efs", "native-time", "boot-history"]
     },
     "receipt-times": {
-      "claim": "Native commit receipts record when they were staged (UTC, or unknown), and version 1 ledgers are still read and upgraded.",
+      "claim": "Native commit receipts record when they were staged (UTC, or unknown), and version 1 and 2 ledgers are read as the initial lineage and upgraded on the next write.",
       "checks": ["native-time"]
     },
     "lifecycle-states": {

@@ -170,20 +170,29 @@ static void volume_service(void) {
     puts("Lifecycle service: available, unavailable after a failed commit, restarting under quarantine PASS");
 }
 
-/* Unknown is resolved by receipt: cut a receipted commit at every write
-   and flush, restart, and check that the receipt alone decides. */
+static const uint8_t l0[16]={0};
+static enum lc_operation state_of(const uint8_t lineage[16],uint64_t id,
+                                  const uint8_t digest[32],uint64_t *highest) {
+    uint64_t gen,time;
+    unsigned rc=nf_receipt(&f,lineage,id,digest,&gen,highest,&time);
+    return nf_receipt_state(rc,efs_lineage_current(&f,lineage));
+}
+static void stage_receipted(const uint8_t lineage[16],uint64_t id,const uint8_t digest[32]) {
+    assert(!efs_begin(&f,"/work") && !efs_write(&f,"/work/a",0,"gamma",5));
+    assert(nf_receipt_stage(&f,lineage,id,digest,UINT64_C(1700000000000000000))==NF_RECEIPT_OK);
+}
+/* Clean interrupted publication preserves L0, so absence there is failure. */
 static void operations(void) {
-    unsigned cuts=0, committed=0, unknown=0;
-    uint8_t digest[32];
+    unsigned cuts=0, committed=0, failed=0;
+    uint8_t digest[32],other[32]={0};
     memset(digest,0x5a,sizeof(digest));
     for(unsigned mode=0;mode<2;mode++) for(unsigned cut=1;;cut++) {
         format_random_ids();
         durable_failure=mode;
         const uint64_t before=efs_generation(&f);
-        uint64_t gen,highest,time;
-        assert(nf_receipt_state(nf_receipt(&f,42,digest,&gen,&highest,&time))==LC_UNKNOWN);
-        assert(!efs_begin(&f,"/") && !efs_write(&f,"/work/a",0,"gamma",5) &&
-               nf_receipt_stage(&f,42,digest,UINT64_C(1700000000000000000))==NF_RECEIPT_OK);
+        uint64_t highest;
+        assert(state_of(l0,42,digest,&highest)==LC_FAILED);
+        stage_receipted(l0,42,digest);
         fail_at=operation+cut;
         const efs_rc rc=efs_commit(&f,0,0);
         const enum lc_operation seen=lc_commit(rc,&f.diag);
@@ -194,72 +203,138 @@ static void operations(void) {
         assert(seen==LC_UNKNOWN);
         ++cuts;
         restart();
-        const enum lc_operation resolved=nf_receipt_state(nf_receipt(&f,42,digest,&gen,&highest,&time));
-        assert(resolved==LC_COMMITTED || resolved==LC_UNKNOWN);
+        assert(!efs_lineage_changed(&f));
+        const enum lc_operation resolved=state_of(l0,42,digest,&highest);
+        assert(resolved==LC_COMMITTED || resolved==LC_FAILED);
         assert((resolved==LC_COMMITTED)==(efs_generation(&f)==before+1));
         if(resolved==LC_COMMITTED) {
+            uint64_t gen,time;
             ++committed;
-            assert(gen==before+1 && time==UINT64_C(1700000000000000000));
-        } else ++unknown;
-        /* A different request under the same ID is never mistaken for it. */
-        uint8_t other[32];
-        memset(other,0x33,sizeof(other));
-        if(resolved==LC_COMMITTED)
-            assert(nf_receipt_state(nf_receipt(&f,42,other,&gen,&highest,&time))==LC_FAILED);
+            assert(nf_receipt(&f,l0,42,digest,&gen,&highest,&time)==NF_RECEIPT_OK &&
+                   gen==before+1 && time==UINT64_C(1700000000000000000));
+            assert(state_of(l0,42,other,&highest)==LC_FAILED);
+        } else ++failed;
     }
-    /* A commit refused before any write fails without uncertainty. */
     format_random_ids();
-    assert(!efs_begin(&f,"/work") && efs_commit(&f,0,0)==EFS_OK); /* untouched: no-op */
+    assert(!efs_begin(&f,"/work") && efs_commit(&f,0,0)==EFS_OK);
     assert(lc_commit(EFS_LIMIT,&f.diag)==LC_FAILED);
-    assert(nf_receipt_state(NF_RECEIPT_RETIRED)==LC_UNKNOWN && nf_receipt_state(NF_RECEIPT_STORAGE)==LC_UNKNOWN);
+    for(int current=0;current<2;current++) {
+        assert(lc_receipt(LC_RECEIPT_PRESENT,current)==LC_COMMITTED);
+        assert(lc_receipt(LC_RECEIPT_CONFLICT,current)==LC_FAILED);
+        assert(lc_receipt(LC_RECEIPT_ABSENT,current)==(current?LC_FAILED:LC_UNKNOWN));
+        assert(lc_receipt(LC_RECEIPT_RETIRED,current)==LC_UNKNOWN);
+        assert(lc_receipt(LC_RECEIPT_UNREADABLE,current)==LC_UNKNOWN);
+    }
     assert(!strcmp(lc_operation_name(LC_UNKNOWN),"unknown") && !strcmp(lc_service_name(LC_RESTARTING),"restarting") &&
            !strcmp(lc_capability_name(LC_STALE),"stale") && !strcmp(lc_binding_name(LC_DANGLING),"dangling"));
-    printf("Lifecycle operations: %u cut commits unknown, checked by receipt (%u committed, %u unknown) PASS\n",
-           cuts,committed,unknown);
-    assert(cuts && committed && unknown);
+    printf("Lifecycle operations: %u cut commits unknown, checked by receipt (%u committed, %u failed) PASS\n",
+           cuts,committed,failed);
+    assert(cuts && committed && failed);
 }
-
-/* Absence does not prove failure, even after republish and reboot. */
 static void lose_newest(uint64_t id,const uint8_t digest[32]) {
-    uint64_t gen,highest,time;
-    assert(!efs_begin(&f,"/") && !efs_write(&f,"/work/a",0,"delta",5) &&
-           nf_receipt_stage(&f,id,digest,0)==NF_RECEIPT_OK && !efs_commit(&f,0,0));
+    stage_receipted(l0,id,digest);
+    assert(!efs_commit(&f,0,0));
     const uint64_t committed=efs_generation(&f);
-    assert(nf_receipt_state(nf_receipt(&f,id,digest,&gen,&highest,&time))==LC_COMMITTED &&
-           gen==committed);
-    persist[1+f.active*EFS_BANK][200]^=1; /* the newest root fails its checksum */
+    uint64_t highest;
+    assert(state_of(l0,id,digest,&highest)==LC_COMMITTED);
+    persist[1+f.active*EFS_BANK][200]^=1;
     restart();
     assert(efs_generation(&f)==committed-1 && efs_view_may_be_rolled_back(&f));
 }
-static enum lc_operation state_of(uint64_t id,const uint8_t digest[32],uint64_t *highest) {
-    uint64_t gen,time;
-    return nf_receipt_state(nf_receipt(&f,id,digest,&gen,highest,&time));
-}
 static void rolled_back(void) {
-    uint8_t digest[32];
+    uint8_t digest[32], l1[16], other[32]={0};
     memset(digest,0x5a,sizeof(digest));
     uint64_t highest;
     for(unsigned path=0;path<3;path++) {
         format_volume(path==2);
-        lose_newest(42,digest);
-        assert(state_of(42,digest,&highest)==LC_UNKNOWN);
+        lose_newest(5,digest);
+        assert(state_of(l0,5,digest,&highest)==LC_UNKNOWN);
         restart();
-        assert(efs_view_may_be_rolled_back(&f) && state_of(42,digest,&highest)==LC_UNKNOWN);
+        assert(efs_view_may_be_rolled_back(&f) && state_of(l0,5,digest,&highest)==LC_UNKNOWN);
         assert(efs_namespace_quarantined(&f)==(path==2));
+        assert(!efs_lineage(&f,l1,0) && memcmp(l1,l0,16));
+        assert(nf_receipt_stage(&f,l0,5,digest,0)==NF_RECEIPT_STALE);
         if(path==2) assert(!efs_namespace_accept_surviving(&f,0,0));
-        else {
-            assert(!efs_begin(&f,path==0?"/":"/work") && !efs_write(&f,"/work/a",0,"e",1));
-            if(path==0) assert(nf_receipt_stage(&f,7,digest,0)==NF_RECEIPT_OK);
+        if(path==1) {
+            assert(!efs_begin(&f,"/work") && !efs_write(&f,"/work/a",0,"unrelated",9));
             assert(!efs_commit(&f,0,0));
         }
-        assert(!efs_view_may_be_rolled_back(&f) && state_of(42,digest,&highest)==LC_UNKNOWN);
-        for(unsigned boot=0;boot<2;boot++) {
-            restart();
-            assert(!efs_view_may_be_rolled_back(&f) && state_of(42,digest,&highest)==LC_UNKNOWN);
-            if(path==0) assert(state_of(7,digest,&highest)==LC_COMMITTED);
+        stage_receipted(l1,5,digest);
+        assert(!efs_commit(&f,0,0));
+        for(unsigned boot=0;boot<3;boot++) {
+            assert(!efs_view_may_be_rolled_back(&f));
+            assert(state_of(l0,5,digest,&highest)==LC_UNKNOWN && highest==5);
+            assert(state_of(l1,5,digest,&highest)==LC_COMMITTED);
+            if(boot<2) restart();
         }
     }
-    puts("Lifecycle receipts: a missing receipt is unknown before and after republish and reboot PASS");
+
+    format_volume(0);
+    stage_receipted(l0,9,digest);
+    assert(!efs_commit(&f,0,0));
+    lose_newest(10,digest);
+    assert(!efs_lineage(&f,l1,0));
+    assert(state_of(l0,9,digest,&highest)==LC_COMMITTED);
+    assert(state_of(l0,9,other,&highest)==LC_FAILED);
+    assert(state_of(l1,5,digest,&highest)==LC_UNKNOWN && highest==9);
+    assert(nf_receipt_stage(&f,l1,5,digest,0)==NF_RECEIPT_LIMIT);
+    stage_receipted(l1,10,digest);
+    assert(!efs_commit(&f,0,0));
+    restart();
+    assert(state_of(l0,10,digest,&highest)==LC_UNKNOWN);
+    assert(state_of(l1,10,digest,&highest)==LC_COMMITTED);
+    puts("Lifecycle receipts: identical ID and bytes cannot resolve a lost older-lineage receipt PASS");
+}
+static void legacy_ledgers(void) {
+    uint8_t digest[32]={0}, raw[8+56]={0};
+    uint64_t gen, highest, time;
+    for(unsigned version=1;version<=2;version++) {
+        format_volume(0);
+        memcpy(raw,"EIDNFS1",8); raw[6]=(uint8_t)('0'+version);
+        put(raw+8,8,5); put(raw+16,8,2); put(raw+56,8,1234);
+        assert(!efs_begin(&f,"/") && !efs_create(&f,"/system",EFS_DIR) &&
+               !efs_create(&f,"/system/native-fs-receipts",EFS_FILE) &&
+               !efs_replace(&f,"/system/native-fs-receipts",raw,8+(version==1?48:56)) &&
+               !efs_commit(&f,0,0));
+        assert(nf_receipt(&f,l0,5,digest,&gen,&highest,&time)==NF_RECEIPT_OK);
+        assert(gen==2 && highest==5 && time==(version==1?0u:1234u));
+        stage_receipted(l0,6,digest);
+        assert(!efs_commit(&f,0,0));
+        restart();
+        assert(nf_receipt(&f,l0,5,digest,&gen,&highest,&time)==NF_RECEIPT_OK);
+        assert(gen==2 && highest==6 && time==(version==1?0u:1234u));
+        assert(state_of((uint8_t[16]){1},5,digest,&highest)==LC_UNKNOWN);
+    }
+    puts("Lifecycle ledgers: v1 and v2 decode as L0 and retain values on upgrade to v3 PASS");
+}
+static void stale_draft(void) {
+    uint8_t digest[32]={0}, l1[16];
+    efs_service s={0};
+    es_transaction tx;
+    es_object file;
+    format_volume(0);
+    stage_receipted(l0,5,digest);
+    assert(!efs_commit(&f,0,0));
+    es_bind(&s,&f);
+    assert(!es_grant(&s,1,"/work",0) && !es_begin(&s,1,&tx));
+    assert(!es_open(&s,1,tx,(es_version){0},"/work/a",&file));
+    assert(!es_replace(&s,1,file,"stale",5));
+    persist[1+f.active*EFS_BANK][200]^=1;
+    restart();
+    efs_set_entropy(&f,0,0);
+    assert(es_seal(&s,1,tx)==ES_STALE);
+    assert(es_replace(&s,1,file,"stale",5)==ES_STALE);
+    assert(es_publish(&s,1,tx,0,0)==ES_STALE);
+    es_disconnect(&s,1);
+    assert(!es_grant(&s,2,"/work",0) && es_begin(&s,2,&tx)==ES_UNSUPPORTED);
+    efs_set_entropy(&f,entropy,0);
+    assert(!efs_lineage(&f,l1,0) && !es_begin(&s,2,&tx));
+    assert(!es_open(&s,2,tx,(es_version){0},"/work/a",&file));
+    assert(!es_replace(&s,2,file,"fresh",5) && !es_seal(&s,2,tx) &&
+           !es_publish(&s,2,tx,0,0));
+    restart();
+    assert(efs_lineage_current(&f,l1));
+    puts("Lifecycle drafts: stale transaction cannot seal or publish; a fresh one can PASS");
 }
 
 int main(void) {
@@ -268,5 +343,7 @@ int main(void) {
     volume_service();
     operations();
     rolled_back();
+    legacy_ledgers();
+    stale_draft();
     return 0;
 }

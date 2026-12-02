@@ -1083,6 +1083,7 @@ static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
         if(!a->rc) a->n=(unsigned)got;
     } else if(file_grant.writable && !file_draft.sealed) {
         if(q->op==EI_CAP_SEAL && file_draft.op) {
+            if(!efs_lineage_current(&fs,file_draft.target.lineage)) { a->rc=ES_STALE; return; }
             nf_target_digest(file_draft.digest,&file_draft.target,file_draft.op,
                              file_draft.offset,file_draft.data,file_draft.n);
             file_draft.sealed=1; a->rc=ES_OK;
@@ -1096,6 +1097,8 @@ static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
             if(a->rc) return;
             if(!nf_target_writable(&fs,&file_grant.target)) { a->rc=ES_DENIED; return; }
             file_draft.target=file_grant.target;
+            a->rc=efs_lineage(&fs,file_draft.target.lineage,0);
+            if(a->rc) return;
             file_draft.offset=q->op==EI_CAP_WRITE_AT?q->offset:0;
             bytes(file_draft.data,q->bytes,q->n);
             file_draft.n=q->n; file_draft.op=q->op;
@@ -1743,13 +1746,36 @@ static void package_checked_for(char *cmd,int activate) {
 
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
-static uint64_t request_id(const char *s) {
-    uint64_t id=0;
-    while(*s) {
-        if(*s<'0' || *s>'9' || id>(UINT64_C(9007199254740991)-(unsigned)(*s-'0'))/10) return 0;
-        id=10*id+(unsigned)(*s++-'0');
+typedef struct {
+    uint64_t id;
+    uint8_t lineage[16];
+    unsigned qualified;
+} native_request;
+static int request_hex(unsigned c) {
+    if(c>='0' && c<='9') return (int)(c-'0');
+    c|=32u;
+    return c>='a' && c<='f'?(int)(c-'a'+10):-1;
+}
+static int request_parse(const char *s,native_request *req) {
+    *req=(native_request){0};
+    while(*s>='0' && *s<='9') {
+        unsigned digit=(unsigned)(*s++-'0');
+        if(req->id>(UINT64_C(9007199254740991)-digit)/10) return 0;
+        req->id=req->id*10+digit;
     }
-    return id;
+    if(!req->id || (*s && *s!='@')) return 0;
+    if(!*s) return 1;
+    ++s; req->qualified=1;
+    for(unsigned i=0;i<16;i++) {
+        int hi=request_hex((unsigned char)*s);
+        if(hi<0) return 0;
+        ++s;
+        int lo=request_hex((unsigned char)*s);
+        if(lo<0) return 0;
+        ++s;
+        req->lineage[i]=(uint8_t)((unsigned)hi*16+(unsigned)lo);
+    }
+    return !*s;
 }
 static void native_cap_worker(const char *path,unsigned writable) {
     if(worker_draft_pending()) { serial_write("commit or discard the sealed draft first\n"); return; }
@@ -1769,23 +1795,48 @@ static void native_cap_worker(const char *path,unsigned writable) {
     clear(&file_grant,sizeof(file_grant));
 }
 static void serial_utc(int64_t);
-static void native_fs_status(const char *s,uint64_t id,uint64_t generation) {
-    serial_write(s); serial_write(" id="); serial_hex(id);
-    serial_write(" generation="); serial_hex_width(generation,4); serial_write("\n");
+static void native_lineage_hex(const uint8_t lineage[16]) {
+    for(unsigned i=0;i<16;i++) serial_hex_width(lineage[i],2);
 }
-/* Receipt query results also name the F3 operation state, and the time
-   the receipt was staged when the ledger records one. */
-static void native_receipt_status(const char *s,uint64_t id,uint64_t generation,unsigned rc,uint64_t time) {
-    serial_write(s); serial_write(" id="); serial_hex(id);
+static void native_lineage_suffix(const uint8_t lineage[16]) {
+    serial_write(" lineage="); native_lineage_hex(lineage); serial_write("\n");
+}
+static void native_fs_status(const char *s,const native_request *req,uint64_t generation) {
+    serial_write(s); serial_write(" id="); serial_hex(req->id);
+    serial_write(" generation="); serial_hex_width(generation,4);
+    native_lineage_suffix(req->lineage);
+}
+/* Every operation reply keeps the request's lineage, even if the reply
+   comes after a broker replacement or from a surviving older ledger. */
+static void native_receipt_status(const char *s,const native_request *req,uint64_t generation,
+                                  unsigned rc,uint64_t time) {
+    serial_write(s); serial_write(" id="); serial_hex(req->id);
     serial_write(" generation="); serial_hex_width(generation,4);
     serial_write(" state=");
-    serial_write(lc_operation_name(nf_receipt_state(rc)));
+    serial_write(lc_operation_name(nf_receipt_state(rc,efs_lineage_current(&fs,req->lineage))));
     if(rc==NF_RECEIPT_OK) {
         serial_write(" time=");
         if(time) serial_utc((int64_t)(time/UINT64_C(1000000000)));
         else serial_write("unknown");
     }
-    serial_write("\n");
+    native_lineage_suffix(req->lineage);
+}
+static void native_lineage_command(void) {
+    uint8_t lineage[16];
+    uint64_t since;
+    if(!b_service_fs_ready() || efs_lineage(&fs,lineage,&since)) {
+        serial_write("EIDOLON_NATIVE_FS_LINEAGE_UNAVAILABLE\n"); return;
+    }
+    serial_write("EIDOLON_NATIVE_FS_LINEAGE lineage="); native_lineage_hex(lineage);
+    serial_write(" since="); serial_hex(since); serial_write("\n");
+}
+static void native_lineage_stale(const native_request *req) {
+    uint8_t current[16];
+    serial_write("EIDOLON_NATIVE_FS_LINEAGE_STALE current_lineage=");
+    if(efs_lineage(&fs,current,0)) serial_write("unavailable");
+    else native_lineage_hex(current);
+    serial_write(" id="); serial_hex(req->id);
+    serial_write(" state=unknown"); native_lineage_suffix(req->lineage);
 }
 #if EIDOLON_NATIVE_BROKER_TEST
 static int native_fs_prepared_cut(void *unused) {
@@ -1794,38 +1845,71 @@ static int native_fs_prepared_cut(void *unused) {
     return 0;
 }
 #endif
-static int native_cap_publish(uint64_t id,efs_prepublished hook) {
-    if(!nf_target_writable(&fs,&file_draft.target) || !fs.dev.write || !fs.dev.flush ||
+static int native_cap_publish(const native_request *req,efs_prepublished hook) {
+    if(!efs_lineage_current(&fs,file_draft.target.lineage) ||
+       !nf_target_writable(&fs,&file_draft.target) || !fs.dev.write || !fs.dev.flush ||
        efs_begin(&fs,"/")) return 0;
     int rc=file_draft.op==EI_CAP_WRITE
         ?efs_target_replace(&fs,&file_draft.target,file_draft.data,file_draft.n)
         :efs_target_write(&fs,&file_draft.target,file_draft.offset,file_draft.data,file_draft.n);
-    if(!rc && nf_receipt_stage(&fs,id,file_draft.digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK)
+    if(!rc && nf_receipt_stage(&fs,req->lineage,req->id,file_draft.digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK)
         rc=efs_commit(&fs,hook,0);
     else rc=EFS_STATE;
     efs_discard(&fs);
     return rc==EFS_OK;
 }
-static void native_fs_commit(uint64_t id,int automatic) {
-    if((!id && !automatic) || !b_service_fs_ready()) {
-        serial_write("EIDOLON_NATIVE_FS_NOT_PUBLISHED invalid id or storage unavailable\n"); return;
+/* The readiness probe can remount. Check bare forms only after that
+   single probe, and never retry a failed probe in the same command. */
+static int native_lineage_required(const native_request *req) {
+    if(req->qualified || !efs_lineage_changed(&fs)) return 0;
+    uint8_t current[16];
+    if(efs_lineage(&fs,current,0)) serial_write("EIDOLON_NATIVE_FS_LINEAGE_UNAVAILABLE\n");
+    else {
+        serial_write("EIDOLON_NATIVE_FS_LINEAGE_REQUIRED");
+        native_lineage_suffix(current);
     }
+    return 1;
+}
+static void native_fs_commit(native_request req,int automatic) {
+    if(!b_service_fs_ready()) {
+        native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED storage unavailable",&req,0); return;
+    }
+    if(!automatic && native_lineage_required(&req)) return;
     const int capable=file_draft.sealed;
     const int has_draft=capable || (tx.value && sealed);
+    /* Retire a stale sealed draft before allowing any newer publication. */
+    if(has_draft && !(capable?efs_lineage_current(&fs,file_draft.target.lineage):
+                             es_transaction_current(&svc,owner,tx))) {
+        if(capable) bytes(req.lineage,file_draft.target.lineage,16);
+        else (void)es_transaction_lineage(&svc,owner,tx,req.lineage);
+        revoke();
+        native_lineage_stale(&req); return;
+    }
+    if(automatic && efs_lineage(&fs,req.lineage,0)) {
+        native_fs_status("EIDOLON_NATIVE_FS_LINEAGE_UNAVAILABLE",&req,0); return;
+    }
     const uint8_t *digest=capable?file_draft.digest:has_draft?draft_digest:0;
     uint64_t generation,highest,time;
-    unsigned rc=nf_receipt(&fs,id,digest,&generation,&highest,&time);
+    unsigned rc=nf_receipt(&fs,req.lineage,req.id,digest,&generation,&highest,&time);
+    const int current=efs_lineage_current(&fs,req.lineage);
     if(rc==NF_RECEIPT_OK) {
-        native_receipt_status("EIDOLON_NATIVE_FS_RECEIPT",id,generation,rc,time);
-        if(has_draft) revoke();
+        native_receipt_status("EIDOLON_NATIVE_FS_RECEIPT",&req,generation,rc,time);
+        if(has_draft && current) revoke();
         return;
     }
-    if(rc==NF_RECEIPT_CONFLICT) { native_fs_status("EIDOLON_NATIVE_FS_CONFLICT",id,0); return; }
-    if(rc==NF_RECEIPT_RETIRED) { native_fs_status("EIDOLON_NATIVE_FS_RETIRED",id,0); return; }
-    if(rc!=NF_RECEIPT_ABSENT || !has_draft || (automatic && highest>=UINT64_C(9007199254740991))) {
-        serial_write("EIDOLON_NATIVE_FS_NOT_PUBLISHED no authorized sealed draft or storage unavailable\n"); return;
+    if(rc==NF_RECEIPT_CONFLICT) {
+        native_receipt_status("EIDOLON_NATIVE_FS_CONFLICT",&req,0,rc,0); return;
     }
-    if(automatic) id=highest+1;
+    if(!current) { native_lineage_stale(&req); return; }
+    if(rc==NF_RECEIPT_RETIRED) {
+        native_fs_status(efs_lineage_changed(&fs)?"EIDOLON_NATIVE_FS_LIMIT":
+                         "EIDOLON_NATIVE_FS_RETIRED",&req,0); return;
+    }
+    if(rc!=NF_RECEIPT_ABSENT || !has_draft || (automatic && highest>=UINT64_C(9007199254740991))) {
+        native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED no authorized sealed draft or storage unavailable",&req,0);
+        return;
+    }
+    if(automatic) req.id=highest+1;
     unsigned cut=0;
     efs_prepublished hook=0;
 #if EIDOLON_NATIVE_BROKER_TEST
@@ -1833,37 +1917,51 @@ static void native_fs_commit(uint64_t id,int automatic) {
     if(cut==B_BEFORE) { hook=native_fs_prepared_cut; cut=0; }
 #endif
     if(!b_service_fs_begin(NATIVE_FS_COMMIT,cut)) {
-        native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED broker unavailable",id,0); return;
+        native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED broker unavailable",&req,0); return;
     }
-    int published=capable?native_cap_publish(id,hook):
-        nf_receipt_stage(&fs,id,digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK &&
+    int published=capable?native_cap_publish(&req,hook):
+        nf_receipt_stage(&fs,req.lineage,req.id,digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK &&
         !es_publish(&svc,owner,tx,hook,0);
     int acknowledged=b_service_fs_end(NATIVE_FS_COMMIT,cut);
     revoke();
     if(!acknowledged || !efs_generation(&fs))
-        native_fs_status("EIDOLON_NATIVE_FS_QUERY_REQUIRED",id,0);
-    else if(!published) native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED",id,0);
+        native_fs_status("EIDOLON_NATIVE_FS_QUERY_REQUIRED",&req,0);
+    else if(!published) native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED",&req,0);
     else {
-        /* Retain the established generation prefix for serial clients. */
         serial_write("EIDOLON_GUEST_PUBLISHED generation=");
         serial_hex_width(efs_generation(&fs),4);
-        serial_write(" id="); serial_hex(id); serial_write("\n");
+        serial_write(" id="); serial_hex(req.id); native_lineage_suffix(req.lineage);
     }
 }
-static void native_fs_query(uint64_t id) {
+static void native_fs_query(const native_request *req) {
     uint64_t generation,highest,time;
-    if(!id || !b_service_fs_ready()) {
-        native_receipt_status("EIDOLON_NATIVE_FS_STORAGE",id,0,NF_RECEIPT_STORAGE,0); return;
+    if(!b_service_fs_ready()) {
+        native_receipt_status("EIDOLON_NATIVE_FS_STORAGE",req,0,NF_RECEIPT_STORAGE,0); return;
     }
-    unsigned rc=nf_receipt(&fs,id,0,&generation,&highest,&time);
+    if(native_lineage_required(req)) return;
+    unsigned rc=nf_receipt(&fs,req->lineage,req->id,0,&generation,&highest,&time);
+    const int current=efs_lineage_current(&fs,req->lineage);
     native_receipt_status(rc==NF_RECEIPT_OK?"EIDOLON_NATIVE_FS_RECEIPT":
-        rc==NF_RECEIPT_ABSENT?"EIDOLON_NATIVE_FS_UNRESOLVED":
-        rc==NF_RECEIPT_RETIRED?"EIDOLON_NATIVE_FS_RETIRED":"EIDOLON_NATIVE_FS_STORAGE",id,generation,rc,time);
+        rc==NF_RECEIPT_ABSENT?(current?"EIDOLON_NATIVE_FS_ABSENT":"EIDOLON_NATIVE_FS_UNRESOLVED"):
+        rc==NF_RECEIPT_RETIRED?(current?"EIDOLON_NATIVE_FS_RETIRED":"EIDOLON_NATIVE_FS_UNRESOLVED"):
+        "EIDOLON_NATIVE_FS_STORAGE",
+        req,generation,rc,time);
+}
+static void native_fs_command(const char *cmd) {
+    if(equals(cmd,"lineage")) { native_lineage_command(); return; }
+    if(equals(cmd,"commit")) { native_fs_commit((native_request){0},1); return; }
+    const int commit=prefix(cmd,"commit ");
+    native_request req;
+    if(!request_parse(cmd+(commit?7:8),&req)) {
+        serial_write("EIDOLON_NATIVE_FS_LINEAGE_INVALID\n"); return;
+    }
+    if(commit) native_fs_commit(req,0);
+    else native_fs_query(&req);
 }
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
 #ifdef EIDOLON_NATIVE_BROKER_FS
-#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH"
+#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH | lineage | commit ID[@LINEAGE] | receipt ID[@LINEAGE]"
 #else
 #define NATIVE_CAP_HELP ""
 #endif
@@ -2987,11 +3085,10 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | generation" NATIVE_HELP " | reboot\n");
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
-        else if(equals(cmd,"commit") || prefix(cmd,"commit ") || prefix(cmd,"receipt ")) {
+        else if(equals(cmd,"commit") || equals(cmd,"lineage") ||
+                prefix(cmd,"commit ") || prefix(cmd,"receipt ")) {
             KLOG_BEGIN(LOG_RECEIPTS,LOG_INFO);
-            if(equals(cmd,"commit")) native_fs_commit(0,1);
-            else if(prefix(cmd,"commit ")) native_fs_commit(request_id(cmd+7),0);
-            else native_fs_query(request_id(cmd+8));
+            native_fs_command(cmd);
             KLOG_END();
         }
 #else

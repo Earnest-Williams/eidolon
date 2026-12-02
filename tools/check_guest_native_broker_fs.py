@@ -4,6 +4,7 @@ import argparse
 import json
 from concurrent.futures import ThreadPoolExecutor
 import os
+import re
 from pathlib import Path
 import tempfile
 
@@ -11,7 +12,7 @@ from check_boot import firmware
 from check_guest_packages import current, inbox
 from check_guest_worker import TOP, boot
 from check_trial import require
-from inspect_efs import export
+from inspect_efs import evaluate, export
 from mkefs import build_image
 
 PROMPT = b"luau> "
@@ -40,8 +41,8 @@ def exercise(args, code, variables, sector):
             s.command('print(sentinel,fs.read("nested/notes"),fs.generation())',PROMPT,b"917\tabcdef\t1\r\n")
             s.command(":quit",TOP,b"DRAFT_READY")
             s.command("generation",TOP,b"generation 0001")
-            out = s.command("receipt 73", TOP, b"EIDOLON_NATIVE_FS_UNRESOLVED")
-            require(b"state=unknown" in out, "unresolved receipt did not report state=unknown")
+            out = s.command("receipt 73", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
+            require(b"state=failed" in out, "current-lineage absence did not report state=failed")
             out=s.command("commit 73",TOP,b"EIDOLON_NATIVE_FS_QUERY_REQUIRED id=0000000000000049")
             require(b"EIDOLON_BROKER_SWITCH image=01 epoch=0003" in out,"publication did not restart broker")
             s.command("receipt 73",TOP,b"EIDOLON_NATIVE_FS_RECEIPT id=0000000000000049 generation=0002")
@@ -57,7 +58,7 @@ def exercise(args, code, variables, sector):
                 if expected is not None:
                     require(data==expected,"file publication mismatch")
                 else:
-                    require(len(data)==64 and data[:8]==b"EIDNFS2\0" and
+                    require(len(data)==80 and data[:8]==b"EIDNFS3\0" and
                         int.from_bytes(data[8:16],"little")==73 and int.from_bytes(data[16:24],"little")==2,
                         "receipt not persisted in the same generation")
         before=disk.read_bytes()
@@ -165,12 +166,12 @@ def rollover(args, code, variables, sector):
                 s.command(f"commit {2*i}",TOP,f"PUBLISHED generation={i+1:04x}".encode())
             status(s,"receipt",2,"RECEIPT",2)
             status(s,"receipt",128,"RECEIPT",65)
-            status(s,"receipt",130,"UNRESOLVED")
+            status(s,"receipt",130,"ABSENT")
             s.command("fs-commit-cut-before",TOP,b"armed before publication")
             stage(s,65)
             out=status(s,"commit",130,"QUERY_REQUIRED")
             require(b"cut before superblock publication" in out,"missed pre-publication cut")
-            status(s,"receipt",130,"UNRESOLVED")
+            status(s,"receipt",130,"ABSENT")
             status(s,"receipt",2,"RECEIPT",2)
             s.command("generation",TOP,b"generation 0041")
             s.command("fs-commit-cut-after",TOP,b"armed after commit")
@@ -195,14 +196,14 @@ def rollover(args, code, variables, sector):
             dest=root/"ledger"
             export(f,files["/system/native-fs-receipts"],dest)
             data=dest.read_bytes()
-            require(len(data)==8+64*56 and data[:8]==b"EIDNFS2\0","ledger grew or format changed")
-            keys=[int.from_bytes(data[i:i+8],"little") for i in range(8,len(data),56)]
+            require(len(data)==8+64*72 and data[:8]==b"EIDNFS3\0","ledger grew or format changed")
+            keys=[int.from_bytes(data[i:i+8],"little") for i in range(8,len(data),72)]
             require(keys==list(range(6,131,2))+[131],"incorrect retained window")
         with boot(prod,code,variables,root/"cold",disk,sector,f"m93-{sector}-rollover-cold") as s:
             status(s,"receipt",131,"RECEIPT",67)
             status(s,"receipt",130,"RECEIPT",66)
             status(s,"receipt",2,"RETIRED")
-            status(s,"receipt",132,"UNRESOLVED")
+            status(s,"receipt",132,"ABSENT")
             stage(s,"cold-replay")
             status(s,"commit",2,"RETIRED")
             status(s,"commit",131,"CONFLICT")
@@ -214,6 +215,76 @@ def rollover(args, code, variables, sector):
         print(f"M93 {sector}: bounded receipt rollover, atomic before/after cuts, retired-ID refusal and cold replay PASS",flush=True)
 
 
+def lineage_recovery(args, code, variables, sector):
+    """Identical bytes and ID in a new lineage must not resolve the old request."""
+    with tempfile.TemporaryDirectory(prefix=f"eid103-native-{sector}-") as tmp:
+        root = Path(tmp)
+        disk = root / "disk.raw"
+        disk.write_bytes(build_image(192, {"/work/start": b"seed"}, ["/system"]))
+        prod = profile(args, "guest-native-broker-fs")
+        old = "0" * 32
+
+        def stage(s):
+            s.command("eid", PROMPT, b"SOURCE CPL3")
+            s.command('fs.begin(); fs.write("start","same bytes"); fs.seal()', PROMPT)
+            s.command(":quit", TOP, b"DRAFT_READY")
+
+        def check_receipt(s, token, marker, state, ident=5):
+            out = s.command(f"receipt {ident}@{token}", TOP, marker)
+            require(f"state={state}".encode() in out and f"lineage={token}".encode() in out,
+                    f"incorrect receipt outcome: {out!r}")
+
+        with boot(prod, code, variables, root/"old", disk, sector, "lineage-old") as s:
+            s.command("lineage", TOP, f"EIDOLON_NATIVE_FS_LINEAGE lineage={old}".encode())
+            for malformed in ("5@", "5@1", "5@" + "f" * 33, "5@" + "g" * 32, "9007199254740992"):
+                s.command(f"receipt {malformed}", TOP, b"EIDOLON_NATIVE_FS_LINEAGE_INVALID")
+            stage(s)
+            s.command(f"commit 5@{old}", TOP, b"PUBLISHED generation=0002")
+            check_receipt(s, old, b"EIDOLON_NATIVE_FS_RECEIPT", "committed")
+
+        with disk.open("r+b") as f:
+            report = evaluate(f)
+            chosen = next(b for b in report["banks"] if b["valid"] and b["generation"] == report["selected"])
+            f.seek(chosen["superblock"] * 4096 + 32)
+            bank = int.from_bytes(f.read(8), "little")
+            f.seek(bank * 4096 + 200)
+            byte = f.read(1)
+            require(len(byte) == 1, "fixture root not found")
+            f.seek(-1, 1)
+            f.write(bytes([byte[0] ^ 1]))
+
+        with boot(prod, code, variables, root/"recover", disk, sector, "lineage-recover") as s:
+            check_receipt(s, old, b"EIDOLON_NATIVE_FS_UNRESOLVED", "unknown")
+            out = s.command("lineage", TOP, b"EIDOLON_NATIVE_FS_LINEAGE lineage=")
+            match = re.search(rb"EIDOLON_NATIVE_FS_LINEAGE lineage=([0-9a-f]{32}) since=0+\r?\n", out)
+            require(match and match[1].decode() != old, f"no new pending lineage: {out!r}")
+            new = match[1].decode()
+            s.command("receipt 5", TOP, b"EIDOLON_NATIVE_FS_LINEAGE_REQUIRED")
+            stage(s)
+            s.command("commit 5", TOP, b"EIDOLON_NATIVE_FS_LINEAGE_REQUIRED")
+            out = s.command(f"commit 5@{old}", TOP, b"EIDOLON_NATIVE_FS_LINEAGE_STALE")
+            require(f"current_lineage={new}".encode() in out and b"state=unknown" in out,
+                    f"old commit did not fence: {out!r}")
+            s.command("generation", TOP, b"generation 0001")
+            s.command(f"commit 5@{new}", TOP, b"PUBLISHED generation=0002")
+            check_receipt(s, old, b"EIDOLON_NATIVE_FS_UNRESOLVED", "unknown")
+            check_receipt(s, new, b"EIDOLON_NATIVE_FS_RECEIPT", "committed")
+            stage(s)
+            s.command("commit", TOP, b"PUBLISHED generation=0003 id=0000000000000006")
+
+        for index in range(2):
+            with boot(prod, code, variables, root/f"cold-{index}", disk, sector, "lineage-cold") as s:
+                check_receipt(s, old, b"EIDOLON_NATIVE_FS_UNRESOLVED", "unknown")
+                check_receipt(s, new, b"EIDOLON_NATIVE_FS_RECEIPT", "committed")
+                check_receipt(s, new, b"EIDOLON_NATIVE_FS_RECEIPT", "committed", 6)
+        with disk.open("rb") as f:
+            report = evaluate(f)
+            newest = next(b for b in report["banks"] if b["valid"] and b["generation"] == report["selected"])
+            require(newest.get("lineage") == new and newest.get("lineage_since") == 2,
+                    f"disk does not record first publication of the new lineage: {newest!r}")
+        print(f"M103 native lineage {sector}: identical ID and bytes isolated through recovery and two cold boots PASS", flush=True)
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--machine",default="q35")
@@ -222,5 +293,5 @@ if __name__=="__main__":
     args=parser.parse_args()
     code,variables=firmware()
     with ThreadPoolExecutor(2) as pool:
-        for job in [pool.submit(run,args,code,variables,sector) for run in (exercise,fence,ingress,rollover) for sector in (512,4096)]:
+        for job in [pool.submit(run,args,code,variables,sector) for run in (exercise,fence,ingress,rollover,lineage_recovery) for sector in (512,4096)]:
             job.result()

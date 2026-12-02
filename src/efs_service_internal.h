@@ -11,6 +11,7 @@ typedef struct {
 typedef struct {
     uint64_t token, owner, parent, generation;
     unsigned kind, flags;
+    uint8_t lineage[16];
     char path[EFS_PATH];
 } es_slot;
 struct efs_service {
@@ -24,5 +25,7 @@ struct efs_service {
 void es_bind(efs_service *,efs *);
 int es_grant(efs_service *,uint64_t,const char *,unsigned);
 void es_disconnect(efs_service *,uint64_t);
+int es_transaction_lineage(efs_service *,uint64_t,es_transaction,uint8_t [16]);
+int es_transaction_current(efs_service *,uint64_t,es_transaction);
 int es_publish(efs_service *,uint64_t,es_transaction,efs_prepublished,void *);
 #endif
