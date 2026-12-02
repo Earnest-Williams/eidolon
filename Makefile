@@ -410,7 +410,7 @@ $(OUT)/host/check_efs_worker: tests/check_efs_worker.c src/efs.c src/efs.h src/t
 check-efs: check-efs-worker
 
 # M36: exact OS/pinned-FS trial pairs, two namespaces on the same Q35 NVMe.
-BOOTFS_KERNEL = $(filter-out src/efs_fixture.c,$(FS_SOURCES)) src/bootfs.h src/bootfs_wire.c src/bootfs_run.c src/trial.c src/trial_wire.c src/watchdog.c src/clock.c src/clock.h src/probe_acpi.c src/probe_acpi.h $(PORT_COMMON) $(PORT_HEADERS)
+BOOTFS_KERNEL = $(filter-out src/efs_fixture.c,$(FS_SOURCES)) src/bootfs.h src/bootfs_wire.c src/bootfs_run.c src/trial.c src/trial_wire.c src/watchdog.c src/clock.c src/clock.h src/entropy.c src/entropy.h src/probe_acpi.c src/probe_acpi.h $(PORT_COMMON) $(PORT_HEADERS)
 # The trial slot holds at most 64 KiB (TW_IMAGE_SECTORS). Per-function and
 # per-object sections let lld-link's default /OPT:REF drop the EidolonFS code
 # this kernel never calls; -Oz then favours size over speed, which costs

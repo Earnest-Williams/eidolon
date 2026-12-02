@@ -1,5 +1,6 @@
 #include "bootfs.h"
 #include "clock.h"
+#include "entropy.h"
 #include "handoff.h"
 #include "serial.h"
 #include "watchdog.h"
@@ -7,6 +8,7 @@
 #include "../portable/vm.h"
 
 static efs fs;
+static ent_state bootfs_entropy;
 static uint8_t image[TW_IMAGE_SECTORS*TW_SECTOR],capsule[BOOTFS_CAPSULE];
 static const uint8_t new_payload[]={'E','I','D',1,1,5,1,0x62,0x36,4,0xff};
 static const uint8_t later_payload[]={'E','I','D',1,1,5,1,0x03,0x99,4,0xff};
@@ -125,6 +127,18 @@ static void stage(const txn_fixture *boot,const struct trial_options *loaded,uns
     candidate.generation=2;
     tw_hash(image,len,candidate.build);
     check(tw_bytes_equal(candidate.build,config+32,32),"supplied-image-digest");
+    /* Detected rollback needs a fresh lineage before a write can publish.
+       Fail before consuming the one-shot latch; keep the latch before
+       writes once staging starts, so interrupted trials still do not repeat. */
+    if(efs_view_may_be_rolled_back(&fs) && efs_pin_available(&fs)) {
+        uint8_t lineage[16];
+        if(ent_detect(&bootfs_entropy)==ENT_OK)
+            efs_set_entropy(&fs,ent_efs,&bootfs_entropy);
+        if(efs_lineage(&fs,lineage,0)!=EFS_OK) {
+            serial_write("EIDOLON_BOOTFS_REFUSE lineage-entropy\n");
+            return;
+        }
+    }
     for(unsigned j=0;j<TW_SECTOR;j++) boot->sector[j]=0;
     boot->sector[0]=1;
     wr(boot,BOOTFS_ONCE); flush(boot);

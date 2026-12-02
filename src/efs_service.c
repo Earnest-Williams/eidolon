@@ -28,16 +28,25 @@ static es_slot *slot(efs_service *s,uint64_t o,uint64_t token,unsigned kind) {
     }
     return 0;
 }
+static int live_mount(const efs_service *s,const es_slot *h) {
+    return h && s->disk && s->disk->ready && h->mount_serial==s->disk->mount_serial;
+}
+static es_slot *live_slot(efs_service *s,uint64_t o,uint64_t token,unsigned kind) {
+    es_slot *h=slot(s,o,token,kind);
+    return live_mount(s,h)?h:0;
+}
 static es_slot *make(efs_service *s,uint64_t o,unsigned kind) {
-    if(s->issued!=UINT64_MAX) for(unsigned i=0;i<ES_HANDLES;i++) if(!s->slots[i].token) {
+    if(s->issued!=UINT64_MAX) for(unsigned i=0;i<ES_HANDLES;i++) {
         es_slot *h=&s->slots[i];
+        if(h->token && (live_mount(s,h) || h->token==s->writer)) continue;
         h->owner=o; h->token=++s->issued; h->kind=kind; h->flags=0; h->parent=0;
-        h->generation=0; h->path[0]=0; return h;
+        h->generation=0; h->mount_serial=s->disk->mount_serial;
+        h->path[0]=0; return h;
     }
     return 0;
 }
 static es_slot *current_tx(efs_service *s,uint64_t o,uint64_t token) {
-    es_slot *h=slot(s,o,token,TX);
+    es_slot *h=live_slot(s,o,token,TX);
     return h && efs_lineage_current(s->disk,h->lineage)?h:0;
 }
 int es_transaction_current(efs_service *s,uint64_t o,es_transaction t) {
@@ -106,7 +115,8 @@ int es_version_open(efs_service *s,uint64_t o,uint64_t generation,es_version *ou
 int es_version_close(efs_service *s,uint64_t o,es_version v) {
     es_slot *h=slot(s,o,v.value,VER);
     if(!h) return ES_STALE;
-    close_tree(s,h); return ES_OK;
+    int rc=live_mount(s,h)?ES_OK:ES_STALE;
+    close_tree(s,h); return rc;
 }
 int es_open(efs_service *s,uint64_t o,es_transaction t,es_version v,const char *path,es_object *out) {
     es_session *a=session(s,o);
@@ -114,7 +124,7 @@ int es_open(efs_service *s,uint64_t o,es_transaction t,es_version v,const char *
     out->value=0;
     if(!within(path,a->scope)) return ES_DENIED;
     if(!!t.value==!!v.value) return ES_STATE;
-    es_slot *p=t.value?current_tx(s,o,t.value):slot(s,o,v.value,VER);
+    es_slot *p=t.value?current_tx(s,o,t.value):live_slot(s,o,v.value,VER);
     if(!p) return ES_STALE;
     efs_info info;
     int rc=efs_stat(s->disk,!!t.value,p->generation,path,&info);
@@ -127,8 +137,9 @@ int es_open(efs_service *s,uint64_t o,es_transaction t,es_version v,const char *
 int es_close(efs_service *s,uint64_t o,es_object ob) {
     es_slot *h=slot(s,o,ob.value,OBJ);
     if(!h) return ES_STALE;
-    if(s->stream==ob.value && s->disk->stream.state==1) return ES_STATE;
-    h->token=0; return ES_OK;
+    int rc=live_mount(s,h)?ES_OK:ES_STALE;
+    if(!rc && s->stream==ob.value && s->disk->stream.state==1) return ES_STATE;
+    h->token=0; return rc;
 }
 int es_create(efs_service *s,uint64_t o,es_transaction t,const char *path,unsigned kind) {
     es_slot *tx=current_tx(s,o,t.value);
@@ -137,7 +148,7 @@ int es_create(efs_service *s,uint64_t o,es_transaction t,const char *path,unsign
     return efs_create(s->disk,path,kind);
 }
 int es_stat(efs_service *s,uint64_t o,es_object ob,es_info *out) {
-    es_slot *h=slot(s,o,ob.value,OBJ);
+    es_slot *h=live_slot(s,o,ob.value,OBJ);
     if(!h || !out || (!h->generation && !current_tx(s,o,h->parent))) return ES_STALE;
     efs_info info;
     int rc=efs_stat(s->disk,!h->generation,h->generation,h->path,&info);
@@ -145,14 +156,14 @@ int es_stat(efs_service *s,uint64_t o,es_object ob,es_info *out) {
     return rc;
 }
 int es_read(efs_service *s,uint64_t o,es_object ob,uint64_t off,void *out,size_t n,size_t *got) {
-    es_slot *h=slot(s,o,ob.value,OBJ);
+    es_slot *h=live_slot(s,o,ob.value,OBJ);
     if(!h) return ES_STALE;
     if(!h->generation && !current_tx(s,o,h->parent)) return ES_STALE;
     return h->generation?efs_read_version(s->disk,h->generation,h->path,off,out,n,got):
                          efs_read(s->disk,1,h->path,off,out,n,got);
 }
 static int draft(efs_service *s,uint64_t o,es_object ob,es_slot **out) {
-    es_slot *h=slot(s,o,ob.value,OBJ);
+    es_slot *h=live_slot(s,o,ob.value,OBJ);
     if(!h) return ES_STALE;
     if(h->generation) return ES_DENIED;
     es_slot *t=current_tx(s,o,h->parent);
@@ -206,7 +217,9 @@ int es_seal(efs_service *s,uint64_t o,es_transaction t) {
 int es_abort(efs_service *s,uint64_t o,es_transaction t) {
     es_slot *h=slot(s,o,t.value,TX);
     if(!h) return ES_STALE;
-    efs_discard(s->disk); close_tree(s,h); s->writer=s->stream=0; return ES_OK;
+    int rc=live_mount(s,h)?ES_OK:ES_STALE;
+    if(!rc) efs_discard(s->disk);
+    close_tree(s,h); s->writer=s->stream=0; return rc;
 }
 int es_publish(efs_service *s,uint64_t o,es_transaction t,efs_prepublished hook,void *args) {
     es_slot *h=current_tx(s,o,t.value);
@@ -215,7 +228,7 @@ int es_publish(efs_service *s,uint64_t o,es_transaction t,efs_prepublished hook,
     uint64_t target=s->disk->roots[1-s->disk->active].gen;
     if(target && s->disk->touched && !efs_has_pin(s->disk,target)) for(unsigned i=0;i<ES_HANDLES;i++) {
         const es_slot *v=&s->slots[i];
-        if(v->token && v->kind==VER && v->generation==target) return ES_PINNED;
+        if(v->token && live_mount(s,v) && v->kind==VER && v->generation==target) return ES_PINNED;
     }
     int rc=efs_commit(s->disk,hook,args);
     if(!s->disk->ready) {

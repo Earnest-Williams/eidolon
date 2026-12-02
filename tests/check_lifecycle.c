@@ -337,6 +337,33 @@ static void stale_draft(void) {
     puts("Lifecycle drafts: stale transaction cannot seal or publish; a fresh one can PASS");
 }
 
+static void stale_version(void) {
+    efs_service s={0};
+    es_version old,fresh;
+    es_object original,reopened;
+    size_t n=0;
+    char data[3];
+    format_volume(0);
+    assert(!efs_begin(&f,"/") && !efs_replace(&f,"/work/a","old",3) && !efs_commit(&f,0,0));
+    const uint64_t gen=efs_generation(&f);
+    es_bind(&s,&f);
+    assert(!es_grant(&s,1,"/work",0) && !es_version_open(&s,1,gen,&old));
+    assert(!es_open(&s,1,(es_transaction){0},old,"/work/a",&original));
+    assert(!es_read(&s,1,original,0,data,sizeof(data),&n) && n==3 && !memcmp(data,"old",3));
+    persist[1+f.active*EFS_BANK][200]^=1;
+    restart();
+    assert(es_read(&s,1,original,0,data,sizeof(data),&n)==ES_STALE);
+    assert(!efs_begin(&f,"/") && !efs_replace(&f,"/work/a","new",3) && !efs_commit(&f,0,0));
+    assert(efs_generation(&f)==gen);
+    assert(es_read(&s,1,original,0,data,sizeof(data),&n)==ES_STALE);
+    assert(es_open(&s,1,(es_transaction){0},old,"/work/a",&reopened)==ES_STALE);
+    assert(es_version_close(&s,1,old)==ES_STALE);
+    assert(!es_version_open(&s,1,gen,&fresh));
+    assert(!es_open(&s,1,(es_transaction){0},fresh,"/work/a",&reopened));
+    assert(!es_read(&s,1,reopened,0,data,sizeof(data),&n) && n==3 && !memcmp(data,"new",3));
+    puts("Lifecycle versions: remount stales old version handles even when generation is reused PASS");
+}
+
 int main(void) {
     bindings();
     capabilities();
@@ -345,5 +372,6 @@ int main(void) {
     rolled_back();
     legacy_ledgers();
     stale_draft();
+    stale_version();
     return 0;
 }

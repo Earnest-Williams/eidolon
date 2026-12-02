@@ -498,6 +498,8 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     f->ready=f->editing=f->touched=f->stream.state=0; f->dev=d; zero(&f->diag,sizeof(f->diag));
     f->leased.gen=0; f->entropy=0; f->entropy_ctx=0; f->clock=0; f->clock_ctx=0;
     f->quarantine=0; f->held=d; f->lineage_state=0;
+    if(f->mount_serial==UINT64_MAX) return EFS_LIMIT;
+    ++f->mount_serial;
     if(!d.read || d.blocks<=EFS_FIRST_DATA+1) return EFS_FORMAT;
     /* Only a read-only device can assert durable reads by omitting flush. */
     if(d.write && !d.flush) return EFS_UNSUPPORTED;

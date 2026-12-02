@@ -142,6 +142,8 @@
     "boot-history": {
       "target": "check-bootfs",
       "expect": {
+        "recover-512": "recover-512: entropy refusal preserves attempt and storage; next boot publishes lineage and promotes PASS",
+        "recover-4k": "recover-4k: entropy refusal preserves attempt and storage; next boot publishes lineage and promotes PASS",
         "promote-4k": "promote-4k:.* PASS",
         "promote-512": "promote-512:.* PASS",
         "watchdog": "watchdog:.* PASS",
@@ -325,6 +327,7 @@
         "host-lifecycle-rollback": "Lifecycle receipts: identical ID and bytes cannot resolve a lost older-lineage receipt PASS",
         "host-lifecycle-legacy-ledgers": "Lifecycle ledgers: v1 and v2 decode as L0 and retain values on upgrade to v3 PASS",
         "host-lifecycle-stale-draft": "Lifecycle drafts: stale transaction cannot seal or publish; a fresh one can PASS",
+        "host-lifecycle-stale-version": "Lifecycle versions: remount stales old version handles even when generation is reused PASS",
         "host-log": "Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS",
         "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
         "host-ioapic": "check_ioapic: redirection entries and flag decoding PASS",
@@ -647,7 +650,7 @@
     },
     "storage-lineage": {
       "claim": "Detected loss of a newer EidolonFS publication rotates lineage before the next touched publication. Native and broker receipts remain tied to their issuing scope; retained old receipts can be recovered without authorizing a new write.",
-      "checks": ["efs", "native-time", "native-broker-fs", "native-file-capabilities", "broker", "broker-files", "broker-multi", "native-journal"]
+      "checks": ["efs", "native-time", "native-broker-fs", "native-file-capabilities", "broker", "broker-files", "broker-multi", "native-journal", "boot-history"]
     },
     "lifecycle-states": {
       "claim": "Bindings, capabilities, services and operations share one set of lifecycle states; conformance tests map the existing broker epochs, leases and receipts onto them, including every cut point of a receipted commit.",

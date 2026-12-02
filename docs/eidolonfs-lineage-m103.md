@@ -22,7 +22,9 @@ little-endian, at byte 400. Adjacent valid banks cannot lose the bit.
 A new token must begin at the newer bank's generation; an unchanged
 token must retain its original start. Pre-lineage pins remain readable.
 The host inspector validates these rules; `efs-recover` uses kernel
-`getrandom` and reports the token after publication.
+`getrandom` and reports the token after publication. Boot-history staging
+checks entropy before consuming the one-shot attempt: if the source is
+unavailable, the confirmed boot still runs and a later boot can try again.
 
 ## Native drafts and receipts
 
@@ -40,6 +42,8 @@ The host inspector validates these rules; `efs-recover` uses kernel
   including IDs in older lineages.
 - Native drafts and file targets record their lineage when opened.
   Sealing cannot rebind them. Stale drafts and targets cannot publish.
+  C storage-service handles expire on remount, even if its next
+  publication reuses the same generation number.
 
 Native ledgers write `EIDNFS3` (72-byte records, up to 64). Earlier versions
 decode as L0; v1 timestamps decode as unknown.
@@ -60,6 +64,9 @@ historical append returns `resync`, not permission to retry. A closed
 namespace in the current lineage may still return `absent` for an unused
 ID. A broker replacement ends the implementation's handle epoch; a
 remount that changes lineage also prevents a bound old scope from writing.
+If the remounted namespace registry differs from the broker's last fenced
+view, the broker instead stays offline for that boot. Reboot to reload
+the registry, then resume explicitly; do not retry on an unknown result.
 `:new` advances the namespace and creates an unbound client. `:restart`
 also starts unbound; it never selects a scope.
 

@@ -88,6 +88,7 @@ typedef struct {
     /* In-memory retention for one committed file, not a durable pin. */
     efs_root leased;
     uint64_t lease_serial;
+    uint64_t mount_serial; /* lifetime of this zero-initialized efs object */
     uint64_t data_end;
     efs_pin pins[EFS_PIN_COUNT], retired[EFS_PIN_COUNT];
     unsigned pin_damaged;

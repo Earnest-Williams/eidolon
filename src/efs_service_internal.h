@@ -9,7 +9,7 @@ typedef struct {
     char scope[EFS_PATH];
 } es_session;
 typedef struct {
-    uint64_t token, owner, parent, generation;
+    uint64_t token, owner, parent, generation, mount_serial;
     unsigned kind, flags;
     uint8_t lineage[16];
     char path[EFS_PATH];

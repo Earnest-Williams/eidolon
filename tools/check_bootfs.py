@@ -97,6 +97,15 @@ def scenario(args, code, variables, root, name, fault, logical):
     pin=provision(raw)
     if name=="full-catalog":
         fill_catalog(raw)
+    recovered = name.startswith("recover-")
+    if recovered:
+        # Valid published superblock, damaged newest tree; keep the pinned
+        # generation and its bytes intact so the baseline still runs.
+        tree_copy(raw,15,2)
+        sb=bytearray(raw[:BLOCK])
+        struct.pack_into("<QQ",sb,24,2,15)
+        raw[-BLOCK:]=block(sb[:4092])
+        raw[15*BLOCK+200]^=1
     fs.write_bytes(raw)
     initial_state=state(1,1,pin,old_package)
     old_id=identity(old,1,initial_state)
@@ -114,10 +123,29 @@ def scenario(args, code, variables, root, name, fault, logical):
     orig[lba*BOOT:(lba+1)*BOOT]=j
     boot.write_bytes(orig)
 
-    def run(suffix,cut=False):
-        return launch(args,code,variables,root/(name+suffix),boot,"Haswell",name+suffix,
+    def run(suffix,cut=False,cpu="Haswell"):
+        return launch(args,code,variables,root/(name+suffix),boot,cpu,name+suffix,
                       selector="bootfs-selector",terminal=END,transport="nvme",
                       prefix="bootfs",power_cut=cut,filesystem=fs,fs_logical=logical)
+
+    if recovered:
+        refused=run("-no-entropy",cpu="Haswell,-rdrand,-rdseed")
+        outcome(refused,[(1,1,1,0,"3611")],name+" no entropy")
+        require(b"EIDOLON_BOOTFS_REFUSE lineage-entropy" in refused and
+                b"EIDOLON_BOOTFS_PENDING" not in refused and
+                boot.read_bytes()==orig and fs.read_bytes()==raw,
+                "unavailable entropy consumed the one-shot attempt or modified storage")
+        retried=run("-with-entropy",cpu="Haswell,+rdrand")
+        outcome(retried,[(1,1,1,0,"3611"),(2,2,4,1,"3662"),(2,2,4,0,"3662")],
+                name+" with entropy")
+        with fs.open("rb") as image:
+            report=evaluate(image)
+        final=next(b for b in report["banks"] if b["valid"] and b["generation"]==report["selected"])
+        require(final.get("lineage_since")==2 and final.get("lineage") not in (None,"0"*32),
+                "the trial did not publish a durable recovery lineage")
+        print(name+": entropy refusal preserves attempt and storage; next boot publishes lineage and promotes PASS",
+              flush=True)
+        return
 
     cut=fault in (2,5,6,8) or name in ("damaged-root","damaged-package")
     initial=run("-initial",cut)
@@ -223,7 +251,7 @@ def main():
            ("orphan-pin",2,4096),("wrong-root",3,4096),("wrong-uuid",4,4096),
            ("cut-pending",5,4096),("torn-pending",6,4096),("wrong-package",7,4096),
            ("cut-archive",8,4096),("full-catalog",0,4096),("damaged-root",5,4096),("damaged-package",5,4096),
-           ("promote-timed",0,4096)]
+           ("promote-timed",0,4096),("recover-512",0,512),("recover-4k",0,4096)]
     with tempfile.TemporaryDirectory(prefix="eidolon-m36-") as p,ThreadPoolExecutor(max_workers=3) as pool:
         jobs=[pool.submit(scenario,args,code,variables,Path(p),*case) for case in cases
               if args.only is None or args.only==case[0]]
