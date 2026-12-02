@@ -95,7 +95,7 @@ def main() -> None:
 
         # A feature bit the inspector does not know stays unsupported.
         unknown: bytearray = bytearray(original)
-        struct.pack_into("<Q", unknown, super_at + 56, features | 32)
+        struct.pack_into("<Q", unknown, super_at + 56, features | 64)
         reseal(unknown, blocks - 1)
         refused: dict[str, Any] = report_for(bytes(unknown), root, "unknown.raw")
         assert any(b.get("unsupported") for b in refused["banks"])

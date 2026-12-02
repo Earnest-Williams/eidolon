@@ -58,11 +58,12 @@ without them.
 ### F1. ACPI and interrupt routing (M)
 
 The guest kernel programs the local APIC timer at the architectural
-default address (`0xfee00000`) rather than discovering it, and ACPI
-reading so far covers only the XSDT and FADT, to detect a PS/2 controller
-(M26). There is no MADT
-parsing, I/O APIC, HPET, MSI or MSI-X support, and NVMe runs with
-interrupts masked and polls for completions. Multiprocessor start-up,
+default address (`0xfee00000`). Since [M101](interrupts-settings-crash-m101.md)
+the native images parse and validate the MADT (refusing malformed tables,
+with host tests) and route ISA IRQ1 and IRQ4 through the I/O APIC, so the
+keyboard and COM1 wake an idle `HLT`; they check that the MADT's local APIC
+address matches the one in use. There is still no HPET, MCFG, MSI or MSI-X
+support, and NVMe runs with interrupts masked and polls for completions. Multiprocessor start-up,
 networking, USB input and efficient storage all need interrupts routed
 properly.
 
@@ -348,8 +349,8 @@ wave 0.
 | Wave | Items | Why this order |
 | --- | --- | --- |
 | 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations ([single-file grants](native-file-capabilities.md) landed); writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
-| 1 | F1 interrupts; ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
-| 2 | **Settings that inherit**; **agent interface** v1 (local); **crash dumps**; F2 execution model (loading from storage, spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
+| 1 | F1 interrupts (MADT, I/O APIC and legacy routing in [M101](interrupts-settings-crash-m101.md); HPET, MCFG and MSI-X open); ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
+| 2 | **Settings that inherit** (model and system store in M101); **agent interface** v1 (local); ~~**crash dumps**~~ (M101); F2 execution model (loading from storage, spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
 | 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
 | 4 | **Self-hosting**; graphics service; real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff; per-sandbox images and branching. | The long programmes, built on everything above. |
 
@@ -606,9 +607,16 @@ keystroke, are switches that default to off, settable system-wide, per
 sandbox and per document. Each level inherits from the one above and can
 be overridden below.
 
-**Where it stands:** There is no settings mechanism. Behaviour is fixed per
-build profile, and limits such as the broker's input budgets (M62) are
-constants.
+**Where it stands:** [M101](interrupts-settings-crash-m101.md) delivers the
+model of milestone 1 (typed keys with defaults and ranges, three levels,
+nearest-explicit resolution, host tests) with a store for the system level
+only, `/system/settings`, and milestone 3's audit: every change is a
+fenced, published controller change recorded in the log with who made it.
+The first keys are the keyboard layout and the log settings. Sandbox and
+document levels wait for CoW workspaces and per-object settings, and
+changing a setting is not yet a separate capability. Other behaviour is
+still fixed per build profile, and limits such as the broker's input
+budgets (M62) are constants.
 
 **Approach:**
 
@@ -743,9 +751,11 @@ too coarse to stop a misbehaving agent.
 **Where it stands:** Milestones 1 and 2 are delivered by
 [M100](time-logs-console-m100.md) on Q35: the native images poll a PS/2
 keyboard (full Set 1, Shift, Ctrl, Alt, extended keys) alongside the serial
-line and feed the same line editor, with US and UK layouts chosen by the
-`keyboard layout` command until settings exist. Input is still polled, and
-Luau gets no key events. Before M100 the native Luau images took input from
+line and feed the same line editor, with US and UK layouts. Since
+[M101](interrupts-settings-crash-m101.md) the layout is a system setting,
+IRQ1 is routed through the I/O APIC (polling remains the fallback), and
+Luau programs can capture the keyboard and receive key events (milestone
+3). Before M100 the native Luau images took input from
 serial only (COM1). The separate M26 removable probe image ([note](native-shell-m26.md))
 already has a minimal polled PS/2 driver. It checks the ACPI FADT for an
 8042 controller, accepts only a controller firmware left enabled in
@@ -779,7 +789,8 @@ editor (PR #2) handles UTF-8, highlighting and editing for serial input.
    shifted keys.
 2. **Layouts (S), delivered in M100:** US and UK layouts, with `£` typed
    correctly; selected by a console command until settings exist.
-3. **Key events for Luau (S):** a test program receives key events.
+3. **Key events for Luau (S), delivered in M101:** a test program receives
+   key events, including while it computes.
 4. **USB HID on x64 (M):** xHCI and a boot-protocol keyboard on Q35, then
    on your machine.
 
@@ -1080,14 +1091,16 @@ often as backup.
 
 **Goal:** Know what happened, including after a crash.
 
-**Where it stands:** [M100](time-logs-console-m100.md) delivers a first
-version of milestones 1 and 2. The native kernel keeps a 256-entry ring of
-status lines, each with subsystem, level, sequence number, monotonic and wall
-time, captured from the serial stream (so serial is still the primary
-output). `log save`, or autosave before reboot, appends to a bounded 64 KiB
-`/system/log`. The console commands `log` and `log saved` and the host
-inspector's export cover part of milestone 4. There is still no record of
-why the kernel stopped.
+**Where it stands:** [M100](time-logs-console-m100.md) and
+[M101](interrupts-settings-crash-m101.md) deliver milestones 1 to 3. The
+native kernel keeps a 256-entry ring of status lines, each with subsystem,
+level, sequence number, monotonic and wall time; the ring is the source, and
+the serial line and screen are sinks filtered by the `log.console` setting.
+`log save`, or autosave before reboot, appends to a bounded `/system/log`.
+A kernel fault writes a crash dump (registers, stack, the last log entries)
+to a reserved raw EidolonFS area through the storage device directly, and
+the next boot imports it to `/system/crash`. The console commands `log`,
+`log saved` and `crash` and the host inspector cover part of milestone 4.
 
 **Approach:**
 
@@ -1105,12 +1118,12 @@ why the kernel stopped.
 
 **Milestones:**
 
-1. **Log ring (S), first version in M100:** status lines are entries in a
-   ring. Making the ring the source and serial one consumer of it remains.
+1. **Log ring (S), delivered in M100 and M101:** status lines are entries in
+   a ring, and the serial line and screen are its consumers.
 2. **Persisted logs (M), delivered in M100 on request and before reboot:**
    entries survive reboot with bounded retention.
-3. **Crash dump (M):** a deliberate kernel fault produces a dump that the
-   next boot imports, on both NVMe sector sizes.
+3. **Crash dump (M), delivered in M101:** a deliberate kernel fault produces
+   a dump that the next boot imports, on both NVMe sector sizes.
 4. **Inspection (S):** a host tool and a Luau command read logs and dumps.
 
 **Depends on:** a clock for wall time; a reserved disk area, which is a
@@ -1119,8 +1132,9 @@ format decision.
 **Risks:** Logging in the failure path making failures worse. The crash
 path must be as simple as possible.
 
-**Decisions for Earnest:** Reserve a raw disk area for crash dumps, or keep
-everything inside EidolonFS and accept losing dumps when it is the failure?
+**Decisions for Earnest:** ~~Reserve a raw disk area for crash dumps, or keep
+everything inside EidolonFS and accept losing dumps when it is the
+failure?~~ Decided: a reserved raw area (M101).
 
 ## 14. Indexed metadata and live queries (L)
 
@@ -1264,7 +1278,8 @@ until then.
 12. **Encryption:** passphrase, seed or both; give up cross-object
     deduplication for encrypted data?
 13. **Backup:** first destination and frequency.
-14. **Crash dumps:** a reserved raw area, or EidolonFS only?
+14. ~~**Crash dumps:** a reserved raw area, or EidolonFS only?~~ A reserved
+    raw area (M101).
 15. **Compartments and portability (F2):** WebAssembly as the portable
     form; whether same-principal Luau compartments are allowed.
 16. **Images (section 2):** branching for agents, or only for you?

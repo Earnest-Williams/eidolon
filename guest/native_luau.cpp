@@ -402,6 +402,37 @@ bool package_exchange(lua_State* L,const ei_request& q,ei_reply& r) {
 unsigned& package_depth(lua_State* L) { return input(L).module_depth; }
 #include "../shell/eid_luau_packages.inl"
 
+// keyboard: key events for programs. capture(true) takes keys from the line
+// editor until capture(false) or the end of the session.
+int key_capture(lua_State* L) {
+    lua_pushboolean(L,en_key_capture(lua_toboolean(L,1)));
+    return 1;
+}
+int key_next(lua_State* L) {
+    const double wait=luaL_optnumber(L,1,0);
+    if(!(wait>=0 && wait<=GU_KEY_WAIT_MAX)) luaL_argerror(L,1,"milliseconds 0 to 60000");
+    gu_key k{};
+    if(!en_key_next(static_cast<unsigned>(wait),&k)) { lua_pushnil(L); return 1; }
+    k.name[sizeof(k.name)-1]=0;
+    lua_createtable(L,0,8);
+    lua_pushstring(L,k.name); lua_setfield(L,-2,"key");
+    lua_pushinteger(L,k.key); lua_setfield(L,-2,"code");
+    lua_pushboolean(L,k.down); lua_setfield(L,-2,"down");
+    if(k.text_len && k.text_len<=sizeof(k.text)) {
+        lua_pushlstring(L,reinterpret_cast<const char*>(k.text),k.text_len);
+        lua_setfield(L,-2,"text");
+    }
+    lua_pushboolean(L,k.mods&1); lua_setfield(L,-2,"shift");
+    lua_pushboolean(L,k.mods&2); lua_setfield(L,-2,"ctrl");
+    lua_pushboolean(L,k.mods&4); lua_setfield(L,-2,"alt");
+    lua_pushboolean(L,k.mods&8); lua_setfield(L,-2,"altgr");
+    return 1;
+}
+int key_layout(lua_State* L) {
+    lua_pushstring(L,en_key_layout()?"uk":"us");
+    return 1;
+}
+
 lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
     init_vm();
     owner=lua_newstate(allocate,nullptr);
@@ -425,6 +456,10 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
         luaL_register(owner,"fs",ops); lua_pop(owner,1);
         // Package health checks get no clock: an install must not depend on when it ran.
         bind(owner,"os",luaopen_os);
+        static const luaL_Reg keyboard[]={
+            {"capture",key_capture},{"next",key_next},{"layout",key_layout},{nullptr,nullptr}
+        };
+        luaL_register(owner,"keyboard",keyboard); lua_pop(owner,1);
         ei_request q{};
         ei_reply r{};
         q.op=EI_JOURNAL_AVAILABLE;

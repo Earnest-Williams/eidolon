@@ -347,7 +347,7 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
     r->gen=gen; return EFS_OK;
 }
 /* A superblock can still prove publication order if its tree is damaged. */
-typedef struct { uint64_t gen; unsigned namespace_hint; } efs_super;
+typedef struct { uint64_t gen; unsigned namespace_hint, crash_hint; } efs_super;
 /* EFS_IO is deliberately distinct: an unreadable bank may own pages. */
 static efs_rc load(efs *f,unsigned slot,efs_super *super) {
     efs_root *r=&f->roots[slot]; r->gen=0; r->n=r->nobj=r->nrun=0;
@@ -361,16 +361,21 @@ static efs_rc load(efs *f,unsigned slot,efs_super *super) {
        allzero(b+64,16)) return EFS_FORMAT;
     r->incompat=get(b+56,8);
     super->namespace_hint=!!(r->incompat&EFS_FEATURE_NAMESPACE);
+    super->crash_hint=!!(r->incompat&EFS_FEATURE_CRASH);
     if(!checked(b,"EIDFS002") || !allzero(b+80,CRC_AT-80)) return EFS_FORMAT;
     super->gen=get(b+24,8);
     move(r->id,b+64,16);
-    if((r->incompat & ~(uint64_t)(EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES)) ||
+    if((r->incompat & ~(uint64_t)(EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES|EFS_FEATURE_CRASH)) ||
        ((r->incompat&EFS_FEATURE_RANDOM_IDS) && !(r->incompat&EFS_FEATURE_NAMESPACE)) ||
        ((r->incompat&EFS_FEATURE_RECYCLE) && !(r->incompat&EFS_FEATURE_PINS)))
         return EFS_UNSUPPORTED;
     if(r->incompat&EFS_FEATURE_PINS) {
         if(last<=EFS_FIRST_DATA+EFS_PIN_SPAN+1) return EFS_FORMAT;
         last-=EFS_PIN_SPAN;
+    }
+    if(r->incompat&EFS_FEATURE_CRASH) {
+        if(last<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) return EFS_FORMAT;
+        last-=EFS_CRASH_BLOCKS;
     }
     r->compat=get(b+40,8); r->rocompat=get(b+48,8); r->readonly=r->rocompat!=0;
     efs_rc rc=load_tree(f,r,super->gen,base,last,0);
@@ -381,7 +386,20 @@ static efs_rc load(efs *f,unsigned slot,efs_super *super) {
     }
     return rc;
 }
-static uint64_t pin_base(const efs *f,unsigned i) { return f->data_end+i*EFS_PIN_STRIDE; }
+/* The allocation boundary of the committed state: below the pins of the
+   mounted root and below a reserved crash area. */
+static uint64_t ordinary_boundary(const efs *f) {
+    return f->dev.blocks-1-((f->roots[f->active].incompat&EFS_FEATURE_PINS)?EFS_PIN_SPAN:0);
+}
+static uint64_t boundary(const efs *f) {
+    return ordinary_boundary(f)-(f->crash_reserved?EFS_CRASH_BLOCKS:0);
+}
+static int owns_from(const efs_root *r,uint64_t from);
+/* Pins sit just below the last superblock, whether or not a crash area
+   sits below them. */
+static uint64_t pin_base(const efs *f,unsigned i) {
+    return f->dev.blocks-1-EFS_PIN_SPAN+i*EFS_PIN_STRIDE;
+}
 static int same_pin(const efs_pin *a,const efs_pin *b) {
     return a->gen==b->gen && same(a->uuid,b->uuid,16) && same(a->digest,b->digest,32);
 }
@@ -473,9 +491,12 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
         const efs_root *old=&f->roots[f->roots[0].gen>f->roots[1].gen];
         const efs_root *newer=&f->roots[old==&f->roots[0]];
         /* Namespace and timestamp features may be gained, never lost. */
-        const uint64_t grows=EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES;
+        const uint64_t grows=EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES|
+                             EFS_FEATURE_CRASH;
         if(!same(old->id,newer->id,16) || ((old->incompat^newer->incompat)&~grows) ||
-           (old->times && !newer->times) || !namespace_sequence(old,newer)) return EFS_FORMAT;
+           (old->times && !newer->times) ||
+           ((old->incompat&~newer->incompat)&EFS_FEATURE_CRASH) ||
+           !namespace_sequence(old,newer)) return EFS_FORMAT;
     }
     if(!a && !b && (f->roots[0].gen==f->roots[1].gen ||
        (f->roots[0].gen>f->roots[1].gen? f->roots[0].gen-f->roots[1].gen :
@@ -515,12 +536,17 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
         return EFS_IO;
     }
 
-    f->pin_damaged=0; f->data_end=d.blocks-1;
+    f->pin_damaged=0;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) f->retired[i].gen=f->pins[i].gen=f->archived[i].gen=0;
-    if(f->roots[f->active].incompat&EFS_FEATURE_PINS) {
-        f->data_end-=EFS_PIN_SPAN;
-        load_pins(f);
-    }
+    /* Keep a reservation recovery cannot rule out: the first root with the
+       crash area may be the damaged one, and the older root then mounted
+       must not hand those blocks to ordinary files. */
+    f->crash_reserved=!!(f->roots[f->active].incompat&EFS_FEATURE_CRASH) ||
+                      supers[0].crash_hint || supers[1].crash_hint;
+    /* A damaged superblock may claim an area that cannot fit at all. */
+    if(ordinary_boundary(f)<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) f->crash_reserved=0;
+    f->data_end=boundary(f);
+    if(f->roots[f->active].incompat&EFS_FEATURE_PINS) load_pins(f);
     const int policy_readonly=(!a && f->roots[0].readonly) || (!b && f->roots[1].readonly);
     if(namespace_recovery || f->pin_damaged || policy_readonly) {
         f->dev.write=0; f->dev.flush=0;
@@ -544,11 +570,24 @@ efs_rc efs_begin(efs *f,const char *scope) {
     }
     move(f->scope,scope,n+1);
     move(&f->overlay,r,sizeof(*r));
+    f->data_end=boundary(f);
+    /* A reservation kept through recovery is written back with the next
+       publication, unless a retained tree already reaches into the area
+       (then it stays reserved in memory only). */
+    if(f->crash_reserved && !(f->overlay.incompat&EFS_FEATURE_CRASH)) {
+        int owned=owns_from(&f->roots[0],f->data_end) || owns_from(&f->roots[1],f->data_end) ||
+                  owns_from(&f->leased,f->data_end);
+        for(unsigned i=0;i<EFS_PIN_COUNT;i++) owned|=owns_from(&f->archived[i],f->data_end);
+        if(!owned) f->overlay.incompat|=EFS_FEATURE_CRASH;
+    }
     for(unsigned i=0;i<EFS_RAM_PAGES;i++) f->dirty[i].used=0;
     f->nreplaced=0;
     f->editing=1; f->touched=0; f->stream.state=0; return EFS_OK;
 }
-void efs_discard(efs *f) { f->editing=f->stream.state=0; }
+void efs_discard(efs *f) {
+    f->editing=f->stream.state=0;
+    if(f->ready) f->data_end=boundary(f); /* an abandoned enable reserves nothing */
+}
 static efs_rc path_check(const efs *f,unsigned work,const char *path) {
     if(!f->ready || (work && !f->editing)) return EFS_STATE;
     if(!pathlen(path) || (work && !within(f->scope,path))) return EFS_PATH_ERROR;
@@ -674,6 +713,49 @@ efs_rc efs_times_enable(efs *f) {
     r->incompat|=EFS_FEATURE_TIMES;
     r->times=1;
     f->touched=1;
+    return EFS_OK;
+}
+static int owns_from(const efs_root *r,uint64_t from) {
+    if(!r->gen) return 0;
+    for(unsigned i=0;i<r->nrun;i++)
+        if(r->runs[i].physical+r->runs[i].count>from) return 1;
+    return 0;
+}
+efs_rc efs_crash_enable(efs *f) {
+    if(!f->ready || !f->editing || f->stream.state) return EFS_STATE;
+    if(f->scope[1]) return EFS_DENIED;
+    efs_root *r=&f->overlay;
+    if(r->incompat&EFS_FEATURE_CRASH) {
+        /* Reserved through recovery but not yet in the mounted root:
+           publish it now. */
+        if(!(f->roots[f->active].incompat&EFS_FEATURE_CRASH)) f->touched=1;
+        return EFS_OK;
+    }
+    /* Nothing else in the draft: its pages would be placed by the old
+       boundary at commit. */
+    if(f->touched) return EFS_STATE;
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++) if(f->dirty[i].used) return EFS_STATE;
+    if(ordinary_boundary(f)<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) return EFS_LIMIT;
+    const uint64_t end=ordinary_boundary(f)-EFS_CRASH_BLOCKS;
+    int owned=owns_from(&f->roots[0],end) || owns_from(&f->roots[1],end) ||
+              owns_from(r,end) || owns_from(&f->leased,end);
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) owned|=owns_from(&f->archived[i],end);
+    if(owned) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,EFS_CRASH_BLOCKS,0);
+    r->incompat|=EFS_FEATURE_CRASH;
+    /* This draft allocates below the area; discarding it restores the
+       committed boundary, and committing it makes the reservation
+       committed state. */
+    f->data_end=end;
+    f->touched=1;
+    return EFS_OK;
+}
+efs_rc efs_crash_area(const efs *f,uint64_t *base,uint64_t *blocks) {
+    /* A hint can restrict allocation, never authorize raw writes. Even
+       a checksum-valid surviving tree can still own the hinted blocks.
+       Only a mounted publication which reserves the area exposes it. */
+    if(!f->ready || !(f->roots[f->active].incompat&EFS_FEATURE_CRASH)) return EFS_UNSUPPORTED;
+    *base=ordinary_boundary(f)-EFS_CRASH_BLOCKS;
+    *blocks=EFS_CRASH_BLOCKS;
     return EFS_OK;
 }
 int efs_namespace_quarantined(const efs *f) { return f->ready && f->quarantine; }
@@ -1508,7 +1590,9 @@ efs_rc efs_commit(efs *f,efs_prepublished hook,void *arg) {
     if(!f->dev.write(f->dev.ctx,super_block(f,slot),b) || !f->dev.flush(f->dev.ctx))
         return unknown(f,EFS_IO,EFS_DIAG_PUBLICATION);
     move(&f->roots[slot],&f->pending,sizeof(f->pending));
-    f->active=slot; f->newer_lost=0; efs_discard(f);
+    f->active=slot; f->newer_lost=0;
+    if(f->pending.incompat&EFS_FEATURE_CRASH) f->crash_reserved=1;
+    efs_discard(f);
     return EFS_OK;
 }
 

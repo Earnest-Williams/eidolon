@@ -21,6 +21,11 @@ int en_storage(const ei_request *,ei_reply *);
 int en_clock(unsigned which,gu_time *);
 /* 1 with n conditioned entropy bytes (n <= GU_RANDOM_MAX), 0 otherwise. */
 int en_random(void *,size_t n);
+/* GU_KEY: capture (1 when a keyboard exists), next key within wait_ms
+   (1 with *out), layout (0 US, 1 UK). */
+int en_key_capture(int on);
+int en_key_next(unsigned wait_ms,gu_key *out);
+int en_key_layout(void);
 void *en_map(uint64_t,size_t);
 int en_unmap(void *,size_t);
 EN_NORETURN void en_exit(unsigned);

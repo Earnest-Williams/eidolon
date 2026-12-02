@@ -65,7 +65,9 @@
         "worker": "worker:.* PASS",
         "worker-cut": "worker-cut:.* PASS",
         "formatter": "formatter:.* PASS",
-        "inspector": "inspector:.* PASS"
+        "inspector": "inspector:.* PASS",
+        "crash-area": "EidolonFS crash area: reserved, enabled only when free, survives allocation, pins kept PASS",
+        "crash-area-recovery": "EidolonFS crash area: follows committed state; kept through recovery of a damaged first root PASS"
       }
     },
     "broker": {
@@ -308,7 +310,11 @@
         "host-lifecycle-service": "Lifecycle service:.* PASS",
         "host-lifecycle-operations": "Lifecycle operations:.* PASS",
         "host-lifecycle-rollback": "Lifecycle receipts: a missing receipt is unknown before and after republish and reboot PASS",
-        "host-log": "Log ring: capture, nesting, truncation, wrap gaps, line format, bounded persistence PASS",
+        "host-log": "Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS",
+        "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
+        "host-ioapic": "check_ioapic: redirection entries and flag decoding PASS",
+        "host-key-events": "check_keyboard: key events with modifiers, text and names PASS",
+        "host-crash-policy": "Crash policy: dumps are erased only after import or proven corruption PASS",
         "host-console": "check_fb_console: terminal model PASS",
         "host-keyboard": "check_keyboard: set 1 decoding, US and UK layouts PASS"
       }
@@ -317,7 +323,13 @@
       "target": "check-guest-local-console",
       "expect": {
         "q35-log": "Q35 log:.* read back by the host PASS",
-        "q35-console": "Q35 console:.* screen matches serial PASS"
+        "q35-console": "Q35 console:.* screen matches serial PASS",
+        "q35-keys": "Q35 keys: IRQ1 and IRQ4 routed.* key events reach Luau, including while it computes PASS",
+        "q35-settings": "Q35 settings:.* unknown keys kept PASS",
+        "q35-crash-512": "Q35 crash dump 512:.* imported and cleared .* PASS",
+        "q35-crash-4096": "Q35 crash dump 4096:.* imported and cleared .* PASS",
+        "q35-crash-area": "Q35 crash area: refused while data owns the area; enabled in place on a free volume PASS",
+        "q35-crash-retained": "Q35 crash retained: a refused import keeps the dump intact and the area holds it PASS"
       }
     }
   },
@@ -615,12 +627,28 @@
       "checks": ["native-time"]
     },
     "kernel-log": {
-      "claim": "The native kernel keeps an in-memory log of timed, sequenced status lines with a boot identifier, and saves it on request (or before reboot) to a bounded /system/log that the host reader agrees with.",
+      "claim": "The native kernel's status lines are log entries first: a ring of timed, sequenced entries with a boot identifier, rendered to serial and screen by level, and saved on request (or before reboot) to a bounded /system/log that the host reader agrees with.",
       "checks": ["native-time", "local-console"]
     },
     "local-console": {
       "claim": "With a firmware framebuffer and an advertised 8042, the native kernel is usable without the serial line: a text console mirrors the serial output and a PS/2 keyboard (US or UK layout) drives the same line editor.",
       "checks": ["native-time", "local-console"]
+    },
+    "interrupt-input": {
+      "claim": "On Q35 the native kernel routes the keyboard and COM1 interrupts through the I/O APIC that a validated MADT describes, sleeps in HLT at an idle prompt, and reads keys that arrive while a program runs; without a valid route it polls as before.",
+      "checks": ["local-console"]
+    },
+    "luau-key-events": {
+      "claim": "A native Luau program can capture the PS/2 keyboard and receive key down and up events with key names, modifiers and typed text, until it releases capture or its session ends.",
+      "checks": ["native-time", "local-console"]
+    },
+    "system-settings": {
+      "claim": "Typed system settings (keyboard layout, log autosave, log console level, log bound) are validated, published to /system/settings as a fenced controller change recorded in the log, applied at boot, and keep keys a newer build wrote; the three-level resolution model is host-tested.",
+      "checks": ["native-time", "local-console"]
+    },
+    "crash-dumps": {
+      "claim": "A volume can reserve a raw EidolonFS crash area, in place when no retained data owns it; a kernel fault writes a dump there through the storage device directly, and the next boot imports it into /system/crash and clears the area, on both NVMe sector sizes; a dump that cannot be imported is kept, never erased.",
+      "checks": ["efs", "local-console"]
     }
   }
 }

@@ -1,0 +1,56 @@
+#ifndef EIDOLON_SETTINGS_H
+#define EIDOLON_SETTINGS_H
+#include <stddef.h>
+#include <stdint.h>
+
+/* Settings that inherit (plan section 4, milestone 1).
+ *
+ * Keys are typed and declared here with a default, a range or a set of
+ * names, and a description. Relaxations default to the safe value. There
+ * are three levels: system, sandbox and document. The effective value at a
+ * level is the nearest explicit value walking up from it, else the
+ * default; a lower level can always override a higher one (no locking).
+ *
+ * Only the system level has a store today (/system/settings, one
+ * "key=value" line per explicit value); sandboxes and documents wait for
+ * CoW workspaces and per-object identity. Pure and host-tested. */
+enum { SETTINGS_SYSTEM, SETTINGS_SANDBOX, SETTINGS_DOCUMENT, SETTINGS_LEVELS };
+enum { SETTING_BOOL, SETTING_ENUM, SETTING_UINT };
+enum setting_key { SET_KEYBOARD_LAYOUT, SET_LOG_AUTOSAVE, SET_LOG_CONSOLE, SET_LOG_SAVE_BYTES,
+                   SETTINGS_KEYS };
+enum { SETTINGS_TEXT=1024, SETTINGS_VALUE=24 };
+typedef struct {
+    const char *name, *description;
+    unsigned type;
+    uint32_t fallback, min, max;
+    const char *const *names; /* SETTING_ENUM: max+1 names */
+} setting_def;
+typedef struct {
+    uint8_t explicit_value[SETTINGS_LEVELS][SETTINGS_KEYS];
+    uint32_t value[SETTINGS_LEVELS][SETTINGS_KEYS];
+} settings;
+
+const setting_def *setting_def_of(unsigned key);
+/* Key index for a name, or -1. */
+int setting_find(const char *name);
+void settings_init(settings *);
+/* Effective value at a level; *from receives the level it came from, or
+   SETTINGS_LEVELS for the default. */
+uint32_t setting_get(const settings *,unsigned key,unsigned level,unsigned *from);
+/* Parse a value for a key: 1 and *out, or 0 when it is not valid. */
+int setting_parse(unsigned key,const char *text,uint32_t *out);
+/* The value as text (a name, on/off, or decimal), NUL-terminated. */
+void setting_format(unsigned key,uint32_t value,char out[SETTINGS_VALUE]);
+int setting_set(settings *,unsigned level,unsigned key,uint32_t value);
+void setting_unset(settings *,unsigned level,unsigned key);
+/* Store form of one level: its explicit values, in key order. */
+size_t settings_save(const settings *,unsigned level,char *out,size_t cap);
+/* Replace one level from its store form. Lines with an unknown key or an
+   invalid value are skipped and counted in *ignored; returns the number of
+   values loaded, or -1 if the text is not lines of key=value. */
+int settings_load(settings *,unsigned level,const char *text,size_t n,unsigned *ignored);
+/* The lines of a store whose key this build does not know, so a rewrite
+   keeps a newer build's settings. Returns their length, or 0 if they do
+   not fit. */
+size_t settings_unknown(const char *text,size_t n,char *out,size_t cap);
+#endif

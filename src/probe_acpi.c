@@ -22,9 +22,10 @@ static uint32_t table_len(const uint8_t *p, const char *sig, uint32_t minimum) {
     return n>=minimum && n<=65536 && checksum(p,n) ? n : 0;
 }
 
-/* The one checksummed FADT reachable from the ACPI 2.0 RSDP and XSDT, at
-   least 'minimum' bytes long; null when absent, duplicated or invalid. */
-static const uint8_t *acpi_fadt(const efi_system_table *st, uint32_t minimum) {
+/* The one checksummed table with this signature reachable from the ACPI
+   2.0 RSDP and XSDT, at least 'minimum' bytes long; null when absent,
+   duplicated or invalid. */
+static const uint8_t *acpi_table(const efi_system_table *st, const char *sig, uint32_t minimum) {
     static const efi_guid guid = ACPI_20_GUID;
     if (!st || !st->configuration_table || st->configuration_count>1024) return 0;
     const uint8_t *r=0;
@@ -40,14 +41,17 @@ static const uint8_t *acpi_fadt(const efi_system_table *st, uint32_t minimum) {
     const uint8_t *xsdt=(const uint8_t *)le64(r+24);
     const uint32_t length=table_len(xsdt,"XSDT",36);
     if (!length || (length-36)%8) return 0;
-    const uint8_t *fadt=0;
+    const uint8_t *found=0;
     for (uint32_t i=36; i<length; i+=8) {
         const uint8_t *t=(const uint8_t *)le64(xsdt+i);
-        if (!t || !bytes_equal(t,"FACP",4)) continue;
-        if (fadt || !table_len(t,"FACP",minimum)) return 0;
-        fadt=t;
+        if (!t || !bytes_equal(t,sig,4)) continue;
+        if (found || !table_len(t,sig,minimum)) return 0;
+        found=t;
     }
-    return fadt;
+    return found;
+}
+static const uint8_t *acpi_fadt(const efi_system_table *st, uint32_t minimum) {
+    return acpi_table(st,"FACP",minimum);
 }
 
 int probe_8042_advertised(const efi_system_table *st) {
@@ -61,4 +65,44 @@ int acpi_rtc_century(const efi_system_table *st) {
     /* CENTURY has been at offset 108 since ACPI 1.0. */
     const uint8_t *fadt=acpi_fadt(st,109);
     return fadt?fadt[108]:-1;
+}
+
+/* MADT: the local APIC address, the I/O APIC that covers the ISA
+   interrupts, and the ISA interrupt source overrides. Refuse anything
+   malformed: a bad entry length, an override for a non-ISA bus or source,
+   two overrides for one source, or no I/O APIC. */
+int acpi_irq_routing(const efi_system_table *st, eidolon_irq_routing *out) {
+    eidolon_irq_routing r;
+    for (unsigned i=0; i<sizeof(r); ++i) ((uint8_t *)&r)[i]=0;
+    for (unsigned i=0; i<16; ++i) r.isa_gsi[i]=i; /* identity, edge, high */
+    const uint8_t *m=acpi_table(st,"APIC",44);
+    if (!m) return out->status=-1, 0;
+    const uint32_t n=le32(m+4);
+    r.lapic_base=le32(m+36);
+    uint16_t seen=0;
+    for (uint32_t at=44; at<n; ) {
+        if (n-at<2) return out->status=0, 0;
+        const uint8_t type=m[at], len=m[at+1];
+        if (len<2 || len>n-at) return out->status=0, 0;
+        const uint8_t *e=m+at;
+        if (type==1) {
+            if (len<12) return out->status=0, 0;
+            const uint32_t base=le32(e+8);
+            /* Keep the I/O APIC whose range starts lowest: GSI 0 on PCs. */
+            if (!r.ioapic_count || base<r.ioapic_gsi_base) {
+                r.ioapic_id=e[2]; r.ioapic_base=le32(e+4); r.ioapic_gsi_base=base;
+            }
+            ++r.ioapic_count;
+        } else if (type==2) {
+            if (len<10 || e[2]!=0 || e[3]>15 || (seen&(1u<<e[3]))) return out->status=0, 0;
+            seen|=(uint16_t)(1u<<e[3]);
+            r.isa_gsi[e[3]]=le32(e+4);
+            r.isa_flags[e[3]]=(uint16_t)(e[8]|(e[9]<<8));
+        }
+        at+=len;
+    }
+    if (!r.ioapic_count || !r.ioapic_base) return out->status=0, 0;
+    r.status=1;
+    *out=r;
+    return 1;
 }

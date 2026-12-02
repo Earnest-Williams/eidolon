@@ -363,7 +363,8 @@ TIME_SOURCES = src/clock.c src/clock.h src/entropy.c src/entropy.h src/probe_acp
 # Wave 1: the kernel log ring and the local console (framebuffer text and
 # PS/2 keyboard). display.c here also makes the seed record the GOP mode.
 CONSOLE_SOURCES = src/log.c src/log.h src/console.c src/console.h src/display.c src/display.h \
-	src/fb_console.c src/fb_console.h src/console_font.h src/keyboard.c src/keyboard.h src/i8042.h
+	src/fb_console.c src/fb_console.h src/console_font.h src/keyboard.c src/keyboard.h src/i8042.h \
+	src/ioapic.c src/ioapic.h src/settings.c src/settings.h src/crash_policy.h
 TIME_SOURCES += $(CONSOLE_SOURCES)
 $(eval $(call build_efi,efs-edit,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=1))
 $(eval $(call build_efi,efs-reopen,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=0))
@@ -375,8 +376,9 @@ efs: $(foreach v,edit reopen cut discard,$(OUT)/efs-$(v)/BOOTX64.EFI)
 check-efs: efs check-efs-host
 	$(PYTHON) tools/model_efs_commit.py
 	$(PYTHON) tools/check_efs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
-check-efs-host: $(OUT)/host/check_efs $(OUT)/host/efs-recover
+check-efs-host: $(OUT)/host/check_efs $(OUT)/host/efs-recover $(OUT)/host/check_efs_crash
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_efs "$(OUT)/host/efs-namespace.raw" "$(OUT)/host/efs-quarantined.raw" "$(OUT)/host/efs-times.raw"
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_efs_crash
 	$(PYTHON) tools/check_efs_namespace.py "$(OUT)/host/efs-namespace.raw"
 	$(PYTHON) tools/check_efs_times.py "$(OUT)/host/efs-times.raw"
 	$(PYTHON) tools/check_efs_recover.py "$(OUT)/host/efs-recover" "$(OUT)/host/efs-quarantined.raw"
@@ -384,6 +386,9 @@ check-efs-host: $(OUT)/host/check_efs $(OUT)/host/efs-recover
 $(OUT)/host/efs-recover: tools/efs_recover.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Isrc tools/efs_recover.c src/efs.c src/trial_hash.c -o $@
+$(OUT)/host/check_efs_crash: tests/check_efs_crash.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_efs_crash.c src/efs.c src/trial_hash.c -o $@
 $(OUT)/host/check_efs: tests/check_efs.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -Isrc tests/check_efs.c src/efs.c src/trial_hash.c -o $@
@@ -921,17 +926,29 @@ $(OUT)/host/check_log: tests/check_log.c src/log.c src/log.h src/clock.c src/clo
 $(OUT)/host/check_fb_console: tests/check_fb_console.c src/fb_console.c src/fb_console.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_fb_console.c src/fb_console.c -o "$@"
+$(OUT)/host/check_settings: tests/check_settings.c src/settings.c src/settings.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_settings.c src/settings.c -o "$@"
+$(OUT)/host/check_crash_policy: tests/check_crash_policy.c src/crash_policy.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_crash_policy.c -o "$@"
+$(OUT)/host/check_ioapic: tests/check_ioapic.c src/ioapic.c src/ioapic.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_ioapic.c src/ioapic.c -o "$@"
 $(OUT)/host/check_keyboard: tests/check_keyboard.c src/keyboard.c src/keyboard.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_keyboard.c src/keyboard.c -o "$@"
 .PHONY: check-native-time-host check-guest-native-time
-check-native-time-host: $(OUT)/host/check_entropy $(OUT)/host/check_clock $(OUT)/host/check_lifecycle $(OUT)/host/check_log $(OUT)/host/check_fb_console $(OUT)/host/check_keyboard
+check-native-time-host: $(OUT)/host/check_entropy $(OUT)/host/check_clock $(OUT)/host/check_lifecycle $(OUT)/host/check_log $(OUT)/host/check_fb_console $(OUT)/host/check_keyboard $(OUT)/host/check_ioapic $(OUT)/host/check_settings $(OUT)/host/check_crash_policy
 	$(OUT)/host/check_entropy
 	$(OUT)/host/check_clock
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_lifecycle
 	$(OUT)/host/check_log
 	$(OUT)/host/check_fb_console
 	$(OUT)/host/check_keyboard
+	$(OUT)/host/check_ioapic
+	$(OUT)/host/check_settings
+	$(OUT)/host/check_crash_policy
 check-guest-native-time: guest-native-source check-native-time-host
 	$(PYTHON) tools/check_guest_native_time.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 .PHONY: check-guest-local-console

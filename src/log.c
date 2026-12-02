@@ -30,7 +30,9 @@ static void commit(log_state *l) {
     copy(e,&l->open,sizeof(*e));
     const unsigned subsystem=l->open.subsystem, level=l->open.level;
     open_entry(l,subsystem,level);
+    if(l->sink) l->sink(e,l->sink_ctx);
 }
+void log_set_sink(log_state *l,log_sink sink,void *ctx) { l->sink=sink; l->sink_ctx=ctx; }
 
 void log_begin(log_state *l,unsigned subsystem,unsigned level) {
     if(l->depth++) return;

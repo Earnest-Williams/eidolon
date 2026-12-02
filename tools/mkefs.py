@@ -14,6 +14,7 @@ PER_LEAF = 21
 PIN_COUNT = 4
 PIN_STRIDE = BANK + 2
 PIN_SPAN = PIN_COUNT * PIN_STRIDE
+CRASH_BLOCKS = 16
 MAX_ENTRIES = 84
 
 
@@ -51,10 +52,12 @@ def key(name):
     return raw
 
 
-def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pins=False, times=None):
+def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pins=False, times=None,
+         crash=False):
     """times: UTC nanoseconds for a volume with timestamps (feature 16),
     used as every object's created/modified and generation 1's publication
-    time; None for a volume without timestamps."""
+    time; None for a volume without timestamps. crash: reserve the raw
+    crash-dump area (feature 32) just below the pins."""
     if recycle_pins:
         pins = True
     if volume_id is None:
@@ -75,9 +78,9 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
     names |= dirs
     if set(files) & dirs or len(names) > MAX_ENTRIES or not FIRST + 1 < blocks < (1 << 50):
         raise ValueError("file/directory collision, invalid volume size, or too many names")
-    end = blocks - 1 - (PIN_SPAN if pins else 0)
+    end = blocks - 1 - (PIN_SPAN if pins else 0) - (CRASH_BLOCKS if crash else 0)
     if end <= FIRST+1:
-        raise ValueError("volume too small for pin reservation")
+        raise ValueError("volume too small for pin or crash-area reservation")
     cursor, entries, extents = FIRST, [], []
     for name in sorted(names, key=lambda name: (name in align, align.get(name, 0), name)):
         size = files.get(name, 0)
@@ -102,7 +105,8 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
             runs.append(struct.pack("<IIQ", 0, count, cursor))
     leaves = [items[i:i+PER_LEAF] for i in range(0, len(items), PER_LEAF)]
     chunks = {0: block(struct.pack("<8sIIQQQQQQ16s", b"EIDFS002", 2, BLOCK, blocks, 1, 1,
-                                   0, 0, int(pins) | (2 if recycle_pins else 0) | (16 if times is not None else 0),
+                                   0, 0, int(pins) | (2 if recycle_pins else 0) | (16 if times is not None else 0)
+                                   | (32 if crash else 0),
                                    volume_id))}
     root = bytearray(struct.pack("<8sQIIII", b"EFSROOT2", 1, len(leaves), len(items), len(runs),
                                  0x100 if times is not None else 0)
@@ -121,8 +125,8 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
     return chunks, extents
 
 
-def build_image(blocks, files, dirs=(), *, pins=False, recycle_pins=False, times=None):
-    chunks, extents = plan(blocks, {name: len(data) for name, data in files.items()}, dirs, volume_id=bytes(range(16)), pins=pins, recycle_pins=recycle_pins, times=times)
+def build_image(blocks, files, dirs=(), *, pins=False, recycle_pins=False, times=None, crash=False):
+    chunks, extents = plan(blocks, {name: len(data) for name, data in files.items()}, dirs, volume_id=bytes(range(16)), pins=pins, recycle_pins=recycle_pins, times=times, crash=crash)
     image = bytearray(blocks * BLOCK)
     for i, data in chunks.items():
         image[i * BLOCK:(i + 1) * BLOCK] = data
@@ -136,6 +140,7 @@ def main():
     ap.add_argument("image", type=Path)
     ap.add_argument("--pins", action="store_true", help="reserve four write-once pin slots (requires M36 reader)")
     ap.add_argument("--recycle-pins", action="store_true", help="reserve four recyclable slots (requires M37 reader)")
+    ap.add_argument("--crash-area", action="store_true", help="reserve a 64 KiB raw crash-dump area (requires an M101 reader)")
     ap.add_argument("--uuid", type=uuid.UUID, help="volume identity (default: generate a UUID)")
     ap.add_argument("--blocks", type=int, default=4096)
     ap.add_argument("--file", action="append", default=[], metavar="/PATH=SOURCE")
@@ -158,7 +163,7 @@ def main():
             ap.error("expected unique --align /PATH=2M or /PATH=1G")
         align[name] = {"2M": 512, "1G": 262144}[unit]
     try:
-        chunks, extents = plan(args.blocks, {k: p.stat().st_size for k, p in sources.items()}, args.dir, align, args.uuid.bytes if args.uuid else None, pins=args.pins, recycle_pins=args.recycle_pins)
+        chunks, extents = plan(args.blocks, {k: p.stat().st_size for k, p in sources.items()}, args.dir, align, args.uuid.bytes if args.uuid else None, pins=args.pins, recycle_pins=args.recycle_pins, crash=args.crash_area)
         with args.image.open("xb") as image:
             image.truncate(args.blocks * BLOCK)
             for i, data in chunks.items():

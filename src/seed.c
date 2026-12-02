@@ -22,7 +22,7 @@ enum { MAX_ATTEMPTS = 4 };
  * ExitBootServices can retry without using any other firmware service. */
 _Alignas(16) static unsigned char map[128 * 1024];
 /* The initialized pointer also gives the PE linker a base relocation. */
-static eidolon_handoff handoff = { .memory_map = map, .rtc_century = -1, .ps2_8042 = -1 };
+static eidolon_handoff handoff = { .memory_map = map, .rtc_century = -1, .ps2_8042 = -1, .irq = { .status = -1 } };
 
 static _Noreturn void fail(efi_status status) {
     serial_init();
@@ -66,7 +66,12 @@ efi_status efi_main(efi_handle image, efi_system_table *st) {
     /* Only images that run the kernel clock link the ACPI walk; others,
        such as the size-bounded bootfs kernels, report no FADT. */
     handoff.rtc_century = acpi_rtc_century(st);
+#endif
+#if defined(EIDOLON_SEED_ACPI) && defined(EIDOLON_SEED_DISPLAY)
+    /* Console images also take the keyboard flag and interrupt routing;
+       the size-bounded kernels do not link them. */
     handoff.ps2_8042 = probe_8042_advertised(st);
+    (void)acpi_irq_routing(st, &handoff.irq);
 #endif
     for (uint32_t attempt = 1; attempt <= MAX_ATTEMPTS; ++attempt) {
         size_t key;

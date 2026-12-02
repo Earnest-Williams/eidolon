@@ -76,7 +76,33 @@ static unsigned extended(kbd *k,unsigned code,unsigned release,uint8_t *out) {
     }
 }
 
+static unsigned mods(const kbd *k) {
+    return ((k->shift_l||k->shift_r)?KBD_SHIFT:0u)|((k->ctrl_l||k->ctrl_r)?KBD_CTRL:0u)|
+           ((k->alt_l||k->alt_r)?KBD_ALT:0u)|(k->altgr?KBD_ALTGR:0u)|(k->caps?KBD_CAPS:0u);
+}
+static unsigned decode(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]);
 unsigned kbd_feed(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]) {
+    const unsigned extended_key=k->prefix==0xe0 && !k->skip;
+    const unsigned counted=!k->skip && byte!=0xe0 && byte!=0xe1 &&
+        !(extended_key && ((byte&0x7f)==0x2a || (byte&0x7f)==0x36));
+    const unsigned n=decode(k,byte,out);
+    k->has_event=counted;
+    if(counted) {
+        k->event.key=(uint16_t)((byte&0x7fu)|(extended_key?0x100u:0u));
+        k->event.down=!(byte&0x80);
+        k->event.mods=(uint8_t)mods(k);
+        k->event.text_len=0;
+        /* Text is the typed character, without an Alt prefix or controls. */
+        const unsigned alt_prefix=n>1 && out[0]==27 && (k->alt_l||k->alt_r) && !extended_key;
+        const unsigned at=alt_prefix?1:0;
+        if(k->event.down && n>at && n-at<=4 && out[at]>=0x20 && out[at]!=0x7f &&
+           (alt_prefix || out[0]!=27)) {
+            for(unsigned i=at;i<n;i++) k->event.text[k->event.text_len++]=out[i];
+        }
+    }
+    return n;
+}
+static unsigned decode(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]) {
     if(k->skip) { --k->skip; return 0; }
     if(byte==0xe0) { k->prefix=0xe0; return 0; }
     if(byte==0xe1) { k->skip=5; k->prefix=0; return 0; } /* Pause */
@@ -115,4 +141,35 @@ unsigned kbd_feed(kbd *k,uint8_t byte,uint8_t out[KBD_OUT]) {
         else if(cp=='-' || cp=='_') cp=31;
     }
     return n+utf8(cp,out+n);
+}
+
+const char *kbd_key_name(uint16_t key) {
+    static const char *const special[0x59]={
+        [0x01]="escape",[0x0e]="backspace",[0x0f]="tab",[0x1c]="enter",[0x1d]="ctrl",
+        [0x2a]="shift",[0x36]="rshift",[0x38]="alt",[0x39]="space",[0x3a]="capslock",
+        [0x3b]="f1",[0x3c]="f2",[0x3d]="f3",[0x3e]="f4",[0x3f]="f5",[0x40]="f6",
+        [0x41]="f7",[0x42]="f8",[0x43]="f9",[0x44]="f10",[0x45]="numlock",
+        [0x46]="scrolllock",[0x47]="kp7",[0x48]="kp8",[0x49]="kp9",[0x4a]="kpminus",
+        [0x4b]="kp4",[0x4c]="kp5",[0x4d]="kp6",[0x4e]="kpplus",[0x4f]="kp1",[0x50]="kp2",
+        [0x51]="kp3",[0x52]="kp0",[0x53]="kpdot",[0x37]="kpmultiply",[0x56]="iso",
+        [0x57]="f11",[0x58]="f12",
+    };
+    static const char *const ext[0x60]={
+        [0x1c]="kpenter",[0x1d]="rctrl",[0x35]="kpdivide",[0x38]="ralt",[0x47]="home",
+        [0x48]="up",[0x49]="pageup",[0x4b]="left",[0x4d]="right",[0x4f]="end",
+        [0x50]="down",[0x51]="pagedown",[0x52]="insert",[0x53]="delete",[0x5b]="lmeta",
+        [0x5c]="rmeta",[0x5d]="menu",[0x37]="printscreen",
+    };
+    /* Printable keys are named by their US unshifted character. */
+    static char one[0x59][2];
+    if(key&0x100) {
+        const unsigned c=key&0xffu;
+        return c<0x60 && ext[c]?ext[c]:"unknown";
+    }
+    if(key>=0x59) return "unknown";
+    if(special[key]) return special[key];
+    const uint8_t ch=base_us[key];
+    if(ch<0x21 || ch>0x7e) return "unknown";
+    one[key][0]=(char)ch; one[key][1]=0;
+    return one[key];
 }

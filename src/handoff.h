@@ -4,6 +4,17 @@
 #include <stdint.h>
 
 struct trial_options;
+/* Interrupt routing from the ACPI MADT. status: 1 valid, 0 malformed,
+   -1 no MADT (or this image did not look). ISA IRQ n is delivered on GSI
+   isa_gsi[n] with MPS INTI flags isa_flags[n] (0 = bus default: edge,
+   active high). */
+typedef struct {
+    int32_t status;
+    uint32_t lapic_base, ioapic_base, ioapic_gsi_base, ioapic_count;
+    uint8_t ioapic_id;
+    uint32_t isa_gsi[16];
+    uint16_t isa_flags[16];
+} eidolon_irq_routing;
 /* The console GOP framebuffer; bytes is 0 when none was captured. */
 typedef struct {
     uint64_t base, bytes;
@@ -23,6 +34,7 @@ typedef struct {
        does not, -1 if this image did not look. */
     int32_t ps2_8042;
     eidolon_display display;
+    eidolon_irq_routing irq;
 } eidolon_handoff;
 
 /* The handoff's rtc_century, kept by the kernel for later drivers. */

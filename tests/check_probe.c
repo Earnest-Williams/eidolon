@@ -80,7 +80,50 @@ static void acpi_tests(void) {
     rsdp[32]^=1; xsdt[9]^=1; assert(!probe_8042_advertised(&st));
     assert(!probe_8042_advertised(NULL));
 }
+static void madt_tests(void) {
+    uint8_t rsdp[36]={0}, xsdt[44]={0}, madt[96]={0};
+    efi_configuration_table cfg[1]={{{0x8868e871,0xe4f1,0x11d3,{0xbc,0x22,0x00,0x80,0xc7,0x3c,0x88,0x81}},rsdp}};
+    efi_system_table st={.configuration_count=1,.configuration_table=cfg};
+    eidolon_irq_routing r={0};
+    memcpy(rsdp,"RSD PTR ",8); rsdp[15]=2;
+    put(rsdp+20,sizeof rsdp,4); put(rsdp+24,(uintptr_t)xsdt,8);
+    fix(rsdp,20,8); fix(rsdp,36,32);
+    memcpy(xsdt,"XSDT",4); put(xsdt+4,44,4); put(xsdt+36,(uintptr_t)madt,8); fix(xsdt,44,9);
+    /* Local APIC entry, one I/O APIC, and the usual QEMU IRQ0 -> GSI2 and
+       level, active-high IRQ9 overrides. */
+    memcpy(madt,"APIC",4); put(madt+36,0xfee00000,4);
+    uint8_t *e=madt+44;
+    e[0]=0; e[1]=8; e[2]=0; e[3]=0; put(e+4,1,4); e+=8;
+    e[0]=1; e[1]=12; e[2]=7; put(e+4,0xfec00000,4); put(e+8,0,4); e+=12;
+    e[0]=2; e[1]=10; e[2]=0; e[3]=0; put(e+4,2,4); put(e+8,0,2); e+=10;
+    const unsigned good=(unsigned)(e-madt)+10;
+    e[0]=2; e[1]=10; e[2]=0; e[3]=9; put(e+4,9,4); put(e+8,0xd,2);
+    put(madt+4,good,4); fix(madt,good,9);
+    assert(acpi_irq_routing(&st,&r) && r.status==1 && r.lapic_base==0xfee00000 &&
+           r.ioapic_base==0xfec00000 && r.ioapic_id==7 && r.ioapic_count==1 &&
+           r.isa_gsi[0]==2 && r.isa_gsi[1]==1 && r.isa_gsi[4]==4 && r.isa_flags[1]==0 &&
+           r.isa_gsi[9]==9 && r.isa_flags[9]==0xd);
+    /* A duplicate override for one source, a non-ISA bus, a source past 15,
+       an entry running past the table, and no I/O APIC are all refused. */
+    e[3]=0; fix(madt,good,9);
+    assert(!acpi_irq_routing(&st,&r) && r.status==0);
+    e[3]=9; e[2]=1; fix(madt,good,9);
+    assert(!acpi_irq_routing(&st,&r) && r.status==0);
+    e[2]=0; e[3]=16; fix(madt,good,9);
+    assert(!acpi_irq_routing(&st,&r) && r.status==0);
+    e[3]=9; e[1]=11; fix(madt,good,9);
+    assert(!acpi_irq_routing(&st,&r) && r.status==0);
+    e[1]=10; madt[44+8]=3; fix(madt,good,9);   /* the I/O APIC is now a type 3 entry */
+    assert(!acpi_irq_routing(&st,&r) && r.status==0);
+    madt[44+8]=1; fix(madt,good,9);
+    assert(acpi_irq_routing(&st,&r));
+    madt[50]^=1;                                 /* bad checksum: no MADT */
+    assert(!acpi_irq_routing(&st,&r) && r.status==-1);
+    madt[50]^=1;
+    assert(!acpi_irq_routing(NULL,&r) && r.status==-1);
+}
 int main(void) {
-    shell_tests(); acpi_tests();
+    shell_tests(); acpi_tests(); madt_tests();
     puts("PASS: translated keyboard command handling and fail-closed ACPI 8042 discovery");
+    puts("PASS: MADT interrupt routing with overrides; malformed tables refused");
 }

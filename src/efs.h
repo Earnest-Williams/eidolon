@@ -9,7 +9,8 @@ enum { EFS_BLOCK=4096, EFS_PATH=72, EFS_EXTENTS=2048, EFS_LEAVES=4,
        EFS_BANK=1+EFS_LEAVES+EFS_EXTENT_PAGES, EFS_FIRST_DATA=1+2*EFS_BANK };
 enum { EFS_PIN_COUNT=4, EFS_PIN_STRIDE=EFS_BANK+2,
        EFS_PIN_SPAN=EFS_PIN_COUNT*EFS_PIN_STRIDE, EFS_FEATURE_PINS=1, EFS_FEATURE_RECYCLE=2, EFS_FEATURE_NAMESPACE=4,
-       EFS_FEATURE_RANDOM_IDS=8, EFS_FEATURE_TIMES=16 };
+       EFS_FEATURE_RANDOM_IDS=8, EFS_FEATURE_TIMES=16, EFS_FEATURE_CRASH=32,
+       EFS_CRASH_BLOCKS=16 };
 enum { EFS_NS_NONE, EFS_NS_SEQUENTIAL, EFS_NS_RANDOM128 };
 typedef struct { uint8_t bytes[16]; } efs_oid;
 /* Fill all 16 bytes from a trusted, snapshot-independent entropy source.
@@ -98,6 +99,10 @@ typedef struct {
        by the next publication, which overwrites that bank. While set, the
        absence of something (a receipt) does not prove it never committed. */
     unsigned newer_lost;
+    /* The crash area is reserved: the mounted root has the feature, or a
+       superblock that may be newer declares it (its tree damaged). The
+       allocation boundary follows this, never an uncommitted draft. */
+    unsigned crash_reserved;
     efs_device held;
     uint8_t chain[32+EFS_BLOCK];
     efs_dirty dirty[EFS_RAM_PAGES];
@@ -190,6 +195,17 @@ void efs_set_clock(efs *,efs_clock,void *);
 efs_rc efs_times_enable(efs *);
 /* The publication time of a generation (0 = current), 0 when unknown. */
 efs_rc efs_published(const efs *,uint64_t,uint64_t *);
+/* Crash area (EFS_FEATURE_CRASH): EFS_CRASH_BLOCKS raw blocks that the
+   filesystem never allocates, just below the pin area (or below the last
+   superblock without pins). A kernel writes a crash dump there without
+   going through the filesystem, and imports it on the next boot. Enabling
+   is a root-scoped draft with no other change, and is refused when any
+   retained root, pin or lease still owns a block in the area. Older
+   readers refuse the volume. */
+efs_rc efs_crash_enable(efs *);
+/* The published area's first block and count. A recovery-only reservation
+   is not usable and returns EFS_UNSUPPORTED. */
+efs_rc efs_crash_area(const efs *,uint64_t *base,uint64_t *blocks);
 efs_rc efs_rename(efs *,const char *,const char *);
 efs_rc efs_link(efs *,const char *,const char *);
 /* Hook observes the data+metadata durability fence. Returning 0 stops before

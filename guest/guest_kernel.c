@@ -13,6 +13,9 @@
 #include "../src/display.h"
 #include "../src/keyboard.h"
 #include "../src/log.h"
+#include "../src/ioapic.h"
+#include "../src/crash_policy.h"
+#include "../src/settings.h"
 #endif
 #endif
 #ifdef EIDOLON_PKG_CODECS
@@ -137,8 +140,24 @@ static uint64_t gk_tsc(void) {
     __asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));
     return ((uint64_t)hi<<32)|lo;
 }
-static void gk_mirror(uint8_t b) {
+/* Status lines are log entries first. While an entry is open its bytes go
+   to the log, and the sink below renders each committed entry: always
+   during a controller command (it is the command's reply), otherwise only
+   at or above the log.console level. */
+static unsigned klog_console_level=LOG_INFO, klog_command;
+static int gk_capture(uint8_t b) {
+    if(!klog.depth) return 0;
     log_byte(&klog,b);
+    return 1;
+}
+static void gk_sink(const log_entry *e,void *ctx) {
+    (void)ctx;
+    if(!klog_command && e->level<klog_console_level) return;
+    serial_emit(e->text,e->len);
+    if(e->flags&LOG_TRUNCATED) serial_emit(" [truncated]",12);
+    serial_emit("\n",1);
+}
+static void gk_mirror(uint8_t b) {
     console_feed(b);
     /* Output that is not followed by an input wait (a long-running
        program) still reaches the screen, at most about 20 times a second. */
@@ -154,6 +173,44 @@ static void gk_mirror(uint8_t b) {
 #define KLOG_END() ((void)0)
 #endif
 static volatile uint32_t *apic;
+/* Interrupts delivered per vector (64 timer, 65 keyboard, 66 serial):
+   counted by the trap entry for wakes from an idle HLT and here for exits
+   from ring 3. */
+uint64_t gu_irq_counts[3];
+/* A kernel fault runs the crash handler on a stack of its own; a double
+   fault (say, a kernel stack overflow) arrives on another through IST1. */
+static _Alignas(16) uint8_t crash_stack[16384], fault_stack[8192];
+uint8_t *gu_crash_stack_top=crash_stack+sizeof(crash_stack);
+void gu_df(void);
+enum { IRQ_KEYBOARD=65, IRQ_SERIAL=66 };
+#ifdef EIDOLON_GUEST_NATIVE
+static unsigned irq_keyboard_routed, irq_serial_routed, irq_idle;
+static uint64_t irq_exits[3];
+static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply);
+#endif
+#ifndef EIDOLON_GUEST_NATIVE
+_Noreturn void gu_crash(const struct frame *t) {
+    serial_write("\nEIDOLON_KERNEL_FAULT vector="); serial_hex_width(t->vec,2);
+    serial_write(" rip="); serial_hex(t->rip); serial_write("\n");
+    for(;;) __asm__ volatile("cli; hlt");
+}
+#endif
+/* A device interrupt or a spurious one ended a ring-3 slice: service it
+   and let the caller resume the same program. Returns 0 for anything else. */
+static int gk_irq_exit(uint64_t vec) {
+    if(vec==255) return 1;
+#ifdef EIDOLON_GUEST_NATIVE
+    if(vec==IRQ_KEYBOARD || vec==IRQ_SERIAL) {
+        ++irq_exits[vec-64];
+        /* The keyboard byte is read now, so keys reach a capturing program
+           while it runs. Serial bytes stay in the UART until read. */
+        if(vec==IRQ_KEYBOARD) console_service();
+        apic[0xb0/4]=0;
+        return 1;
+    }
+#endif
+    return 0;
+}
 struct frame gu_process;
 uint64_t gu_saved_rsp,gu_old_cr3,gu_new_cr3;
 _Alignas(16) uint8_t gu_kernel_fx[512],gu_user_fx[512];
@@ -170,7 +227,8 @@ _Static_assert(GU_STACK+GU_RUNTIME_STACK+PAGE<=GU_PERSONALITY_CODE &&
 #endif
 void gu_install(const struct table *,const struct table *);
 void gu_resume(struct frame *);
-void gu_gp(void),gu_pf(void),gu_ud(void),gu_default(void),gu_othererr(void),gu_sys(void),gu_irq(void),gu_spurious(void);
+void gu_gp(void),gu_pf(void),gu_ud(void),gu_default(void),gu_othererr(void),gu_sys(void),gu_irq(void),gu_spurious(void),
+     gu_irq_keyboard(void),gu_irq_serial(void);
 
 static void bytes(void *out,const void *in,size_t n) {
 #ifdef EIDOLON_GUEST_NATIVE
@@ -286,12 +344,15 @@ static int platform(void) {
     gdt[5]=(sizeof(task)-1)|((base&0xffffff)<<16)|UINT64_C(0x0000890000000000)|((base&0xff000000)<<32);
     gdt[6]=base>>32;
     task.rsp[0]=(uintptr_t)trap_stack+sizeof(trap_stack);
+    task.ist[0]=(uintptr_t)fault_stack+sizeof(fault_stack);
     task.iomap=sizeof(task);
     for(unsigned i=0;i<256;i++) gate(i,gu_default,0);
     const unsigned errors[]={8,10,11,12,17,21,29,30};
     for(unsigned i=0;i<sizeof(errors)/sizeof(*errors);i++) gate(errors[i],gu_othererr,0);
     gate(6,gu_ud,0); gate(13,gu_gp,0); gate(14,gu_pf,0);
     gate(64,gu_irq,0); gate(128,gu_sys,3); gate(255,gu_spurious,0);
+    gate(IRQ_KEYBOARD,gu_irq_keyboard,0); gate(IRQ_SERIAL,gu_irq_serial,0);
+    gate(8,gu_df,0); idt[8].ist=1;
     struct table gd={sizeof(gdt)-1,(uintptr_t)gdt},id={sizeof(idt)-1,(uintptr_t)idt};
     gu_install(&gd,&id);
     x86_out8(0x21,0xff); x86_out8(0xa1,0xff);
@@ -352,7 +413,8 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
             rc=OC_TIMER;
             break;
         }
-        if(!ticks || gu_process.vec==255) {
+        const int interrupted=gk_irq_exit(gu_process.vec); /* always EOI */
+        if(!ticks || interrupted) {
             if(!ticks) ticks=1;
             bytes(&job,&gu_process,sizeof(job));
             continue;
@@ -384,14 +446,27 @@ static int input_byte(void) {
     if(x86_in8(0x3fd)&1) return x86_in8(0x3f8);
     return -1;
 }
+#ifdef EIDOLON_GUEST_NATIVE
+/* Nothing to read: draw what was printed, then sleep until an interrupt
+   if every input source can raise one, otherwise spin politely. The check
+   and the HLT run with interrupts off, and STI's one-instruction shadow
+   covers the HLT, so an interrupt in between still wakes it. */
+static void input_idle(void) {
+    console_flush();
+    if(irq_idle && !(x86_in8(0x3fd)&1) && !console_input_pending())
+        __asm__ volatile("sti; hlt; cli":::"memory");
+    else __asm__ volatile("pause");
+}
+#endif
 static unsigned serial_input(void) {
     for(;;) {
         const int c=input_byte();
         if(c>=0) return (unsigned)c;
 #ifdef EIDOLON_GUEST_NATIVE
-        console_flush(); /* draw what was printed while we wait */
-#endif
+        input_idle();
+#else
         __asm__ volatile("pause");
+#endif
     }
 }
 
@@ -771,8 +846,9 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
         ticks=apic[0x390/4];
         apic[0x380/4]=0;
         if(gu_process.vec==64) { apic[0xb0/4]=0; expired=1; break; }
+        const int interrupted=gk_irq_exit(gu_process.vec);
         if(!ticks) expired=1;
-        if(!expired && gu_process.vec!=255) break;
+        if(!expired && !interrupted) break;
         if(expired) ticks=1; /* drain only; no software trap is accepted after expiry */
         bytes(&t->frame,&gu_process,sizeof(t->frame));
     }
@@ -856,6 +932,9 @@ static int equals(const char *a,const char *b) {
 static void revoke(void) {
 #ifdef EIDOLON_GUEST_LUAU
     package_source.view=0;
+#endif
+#ifdef EIDOLON_GUEST_NATIVE
+    console_capture(0); /* keys go back to the line editor */
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
     clear(&file_draft,sizeof(file_draft));
@@ -1079,8 +1158,13 @@ static int worker_inner(const gu_health *health) {
             fault("timer"); return 0;
         }
         /* Consume an expired interrupt before allowing another worker. */
+        if(gk_irq_exit(gu_process.vec)) {
+            /* Not a request: do not charge it against the call budget. */
+            --calls;
+            if(!ticks) ticks=1;
+            continue;
+        }
         if(!ticks) { ticks=1; continue; }
-        if(gu_process.vec==255) continue;
 #if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
         /* Deliver an admissible user exception without interpreting its
            opcode or deciding what the trapped registers mean. */
@@ -1202,6 +1286,8 @@ static int worker_inner(const gu_health *health) {
             const uint64_t n=gu_process.rdi;
             if(!health && n<=GU_RANDOM_MAX && ent_fill(&boot_entropy,m->q.bytes,(size_t)n)==ENT_OK)
                 gu_process.rax=1;
+        } else if(op==GU_KEY && !health) {
+            gu_process.rax=key_call(gu_process.rdi,gu_process.rsi,m->q.bytes);
         }
         else if(op==GU_VM_QUERY) {
             uint64_t perm=gu_process.rdx;
@@ -1760,7 +1846,7 @@ static void native_fs_query(uint64_t id) {
 #else
 #define NATIVE_CAP_HELP ""
 #endif
-#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us]" NATIVE_CAP_HELP
+#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | settings | set KEY VALUE | unset KEY | crash [enable / test]" NATIVE_CAP_HELP
 static void serial_dec(uint64_t v,unsigned width) {
     char b[21];
     unsigned n=0;
@@ -1798,6 +1884,340 @@ static void entropy_report(const char *prefix) {
     serial_write(" status="); serial_write(ent_status_name(boot_entropy.status));
     serial_write(" samples="); serial_dec(boot_entropy.samples,1);
 }
+/* GU_KEY for a native program (see guest_abi.h). */
+static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply) {
+    const console_status *c=console_state();
+    if(op==GU_KEY_LAYOUT) return console_layout()==KBD_UK;
+    if(op==GU_KEY_CAPTURE) {
+        console_capture(c->keyboard==CK_READY && arg);
+        return c->keyboard==CK_READY;
+    }
+    if(op!=GU_KEY_NEXT || arg>GU_KEY_WAIT_MAX || !console_captured()) return 0;
+    const uint64_t wait_ns=arg*UINT64_C(1000000);
+    const uint64_t start=boot_clock.calibrated?clk_monotonic_ns(&boot_clock):0;
+    kbd_event e;
+    for(;;) {
+        if(console_event(&e)) break;
+        if(!boot_clock.calibrated || clk_monotonic_ns(&boot_clock)-start>=wait_ns) return 0;
+        console_flush();
+        /* With IRQ1 routed a key wakes the HLT, and a short one-shot of the
+           local APIC timer wakes it to notice the deadline; otherwise poll.
+           Serial input does not end the wait. */
+        if(irq_keyboard_routed) {
+            apic[0x320/4]=64;
+            apic[0x380/4]=2000000;
+            __asm__ volatile("sti; hlt; cli":::"memory");
+            apic[0x380/4]=0;
+            /* Take a tick that expired as it was stopped here, in kernel
+               mode, so it cannot end the program's next slice. */
+            __asm__ volatile("sti; nop; cli":::"memory");
+        } else __asm__ volatile("pause");
+    }
+    gu_key k;
+    clear(&k,sizeof(k));
+    k.key=e.key; k.down=e.down; k.mods=e.mods; k.text_len=e.text_len;
+    bytes(k.text,e.text,sizeof(k.text));
+    const char *name=kbd_key_name(e.key);
+    for(unsigned i=0;name[i] && i<sizeof(k.name)-1;i++) k.name[i]=name[i];
+    _Static_assert(sizeof(k)<=EI_DATA,"key reply fits the mailbox");
+    bytes(reply,&k,sizeof(k));
+    return 1;
+}
+/* MMIO that the firmware memory map does not describe as RAM. */
+static int outside_ram(uint64_t base,uint64_t len) {
+    const eidolon_handoff *h=eidolon_boot_handoff;
+    const uint8_t *map=h->memory_map;
+    for(size_t at=0;at+40<=h->map_bytes;at+=h->descriptor_bytes) {
+        const uint8_t *row=map+at;
+        uint32_t type; uint64_t start,pages;
+        bytes(&type,row,4); bytes(&start,row+8,8); bytes(&pages,row+24,8);
+        if(type==0 || type==11) continue; /* reserved or MMIO */
+        if(pages>(UINT64_MAX-start)/4096) return 0;
+        if(start<base+len && base<start+pages*4096) return 0;
+    }
+    return 1;
+}
+/* F1, first step: route ISA IRQ1 (keyboard) and IRQ4 (COM1) through the
+   I/O APIC that the MADT describes. Without a valid route, input stays
+   polled exactly as before. */
+static void irq_boot(void) {
+    const eidolon_irq_routing *r=&eidolon_boot_handoff->irq;
+    const console_status *c=console_state();
+    const char *why=0;
+    volatile uint32_t *io=0;
+    unsigned entries=0;
+    if(r->status<0) why="no-madt";
+    else if(!r->status) why="malformed-madt";
+    else if(r->lapic_base!=UINT32_C(0xfee00000)) why="local-apic-moved";
+    else if(!r->ioapic_base || (r->ioapic_base&0x3ff) || !outside_ram(r->ioapic_base,0x20))
+        why="ioapic-address";
+    else {
+        io=(volatile uint32_t *)(uintptr_t)r->ioapic_base;
+        entries=ioapic_entries(io);
+        if(entries<16 || ioapic_read(io,0)==UINT32_MAX) why="ioapic-unreadable";
+    }
+    const char *keyboard="none", *serial_reason="";
+    if(!why) {
+        /* Mask every pin first: this kernel polls everything else. */
+        for(unsigned i=0;i<entries;i++) ioapic_write(io,(uint8_t)(0x10+2*i),IOAPIC_MASKED);
+        const uint8_t self=(uint8_t)(apic[0x20/4]>>24);
+        /* Only edge-triggered ISA routes: the kernel-mode wake only sends
+           EOI, so a level-triggered line that stayed asserted until its
+           device was drained would interrupt again at once, forever.
+           Such a source stays polled. */
+        const unsigned serial_level=!ioapic_isa_routable(r->isa_flags[4]);
+        const uint64_t serial=serial_level?0:ioapic_entry(IRQ_SERIAL,r->isa_flags[4],self);
+        if(serial_level) serial_reason=" (level-triggered)";
+        if(serial && ioapic_route(io,r->ioapic_gsi_base,r->isa_gsi[4],serial)) {
+            x86_out8(0x3f8+1,0x01);  /* IER: received data available */
+            x86_out8(0x3f8+4,0x0b);  /* MCR: DTR, RTS and OUT2 (the IRQ gate) */
+            irq_serial_routed=1;
+        }
+        if(c->keyboard==CK_READY) {
+            keyboard="polled"; /* firmware left IRQ1 off; we do not reconfigure */
+            const unsigned key_level=!ioapic_isa_routable(r->isa_flags[1]);
+            if(key_level) keyboard="polled (level-triggered)";
+            const uint64_t key=key_level?0:ioapic_entry(IRQ_KEYBOARD,r->isa_flags[1],self);
+            if(c->keyboard_irq && key && ioapic_route(io,r->ioapic_gsi_base,r->isa_gsi[1],key)) {
+                irq_keyboard_routed=1;
+                keyboard="irq";
+            }
+        }
+        irq_idle=irq_serial_routed && (c->keyboard!=CK_READY || irq_keyboard_routed);
+    }
+    KLOG_BEGIN(LOG_KERNEL,why?LOG_WARN:LOG_INFO);
+    if(why) { serial_write("EIDOLON_INTERRUPTS polled reason="); serial_write(why); }
+    else {
+        serial_write("EIDOLON_INTERRUPTS ioapic="); serial_hex_width(r->ioapic_base,8);
+        serial_write(" entries="); serial_dec(entries,1);
+        serial_write(" keyboard="); serial_write(keyboard);
+        if(irq_keyboard_routed) { serial_write(" gsi="); serial_dec(r->isa_gsi[1],1); }
+        serial_write(irq_serial_routed?" serial=irq gsi=":" serial=polled");
+        if(irq_serial_routed) serial_dec(r->isa_gsi[4],1);
+        else serial_write(serial_reason);
+        serial_write(irq_idle?" idle=hlt":" idle=poll");
+    }
+    serial_write("\n");
+    KLOG_END();
+}
+/* Crash dumps (plan section 13, milestone 3) in the EidolonFS crash area:
+   block 0 is a header, the text follows. The fault path writes them with
+   the storage device directly, never through the filesystem, and the next
+   boot imports them into /system/crash/BOOT and clears the header. */
+enum { CRASH_TEXT=(EFS_CRASH_BLOCKS-1)*EFS_BLOCK };
+static _Alignas(EFS_BLOCK) uint8_t crash_head[EFS_BLOCK], crash_text[CRASH_TEXT];
+static size_t crash_used;
+static uint64_t crash_base;
+static efs_device crash_dev;
+static unsigned crash_ready, crash_holding;
+static const char *maintenance_fenced(void);
+static void crash_put(const char *t,size_t n) {
+    for(size_t i=0;i<n && crash_used<CRASH_TEXT;i++) crash_text[crash_used++]=(uint8_t)t[i];
+}
+static void crash_str(const char *t) { size_t n=0; while(t[n]) ++n; crash_put(t,n); }
+static void crash_hex(const char *label,uint64_t v) {
+    static const char digits[]="0123456789abcdef";
+    char b[16];
+    for(unsigned i=0;i<16;i++) b[i]=digits[(v>>(60-4*i))&15];
+    crash_str(label); crash_put(b,16);
+}
+static void crash_le(uint8_t *p,uint64_t v,unsigned n) {
+    for(unsigned i=0;i<n;i++) p[i]=(uint8_t)(v>>(8*i));
+}
+static uint64_t crash_get(const uint8_t *p,unsigned n) {
+    uint64_t v=0;
+    for(unsigned i=0;i<n;i++) v|=(uint64_t)p[i]<<(8*i);
+    return v;
+}
+_Noreturn void gu_crash(const struct frame *t) {
+    static unsigned entered;
+    /* The fault may have happened inside the framebuffer mapping or
+       log sink. Never reenter either one on the fatal path. */
+    serial_capture=0;
+    serial_mirror=0;
+    if(entered++) {
+        x86_out8(0xcf9,6);
+        for(;;) __asm__ volatile("cli; hlt");
+    }
+    uint64_t cr2,cr3;
+    __asm__ volatile("mov %%cr2,%0; mov %%cr3,%1":"=r"(cr2),"=r"(cr3));
+    crash_used=0;
+    crash_str("EIDOLON_CRASH");
+    crash_hex(" boot=",klog_boot); crash_hex(" vector=",t->vec); crash_hex(" error=",t->error);
+    crash_hex(" rip=",t->rip); crash_hex(" cs=",t->cs); crash_hex(" rflags=",t->flags);
+    crash_hex(" rsp=",t->rsp); crash_hex(" ss=",t->ss); crash_hex(" cr2=",cr2); crash_hex(" cr3=",cr3);
+    crash_str("\nregisters");
+    const uint64_t r[15]={t->rax,t->rbx,t->rcx,t->rdx,t->rbp,t->rsi,t->rdi,t->r8,t->r9,t->r10,
+                          t->r11,t->r12,t->r13,t->r14,t->r15};
+    static const char *const names[15]={" rax="," rbx="," rcx="," rdx="," rbp="," rsi="," rdi=",
+        " r8="," r9="," r10="," r11="," r12="," r13="," r14="," r15="};
+    for(unsigned i=0;i<15;i++) crash_hex(names[i],r[i]);
+    /* The saved RSP is evidence, not proof that its memory is mapped. */
+    crash_hex("\nstack rsp=",t->rsp);
+    crash_str("\nlog\n");
+    char line[LOG_TEXT+256];
+    uint64_t seq=klog.next>32?klog.next-32:1;
+    if(seq<log_first(&klog)) seq=log_first(&klog);
+    for(;seq<klog.next;seq++) {
+        const log_entry *e=log_get(&klog,seq);
+        const size_t n=e && e->len<=LOG_TEXT?log_format(e,klog_boot,line,sizeof(line)):0;
+        crash_put(line,n);
+    }
+    crash_str("end\n");
+    const char *why=crash_holding?"holding-previous-dump":!crash_ready?"no-crash-area":!crash_dev.write || !crash_dev.flush?"read-only":0;
+    if(!why) {
+        clear(crash_head,sizeof(crash_head));
+        bytes(crash_head,"EIDCRSH1",8);
+        crash_le(crash_head+8,klog_boot,8); crash_le(crash_head+16,crash_used,8);
+        crash_le(crash_head+24,gk_wall_ns(&boot_clock),8);
+        crash_le(crash_head+32,efs_crc(crash_text,crash_used),4);
+        crash_le(crash_head+4092,efs_crc(crash_head,4092),4);
+        /* Text first, header last: a torn dump has no valid header. */
+        for(uint64_t b=0;!why && b*EFS_BLOCK<crash_used;b++)
+            if(!crash_dev.write(crash_dev.ctx,crash_base+1+b,crash_text+b*EFS_BLOCK)) why="write";
+        if(!why && !crash_dev.flush(crash_dev.ctx)) why="flush";
+        if(!why && !crash_dev.write(crash_dev.ctx,crash_base,crash_head)) why="write";
+        if(!why && !crash_dev.flush(crash_dev.ctx)) why="flush";
+    }
+    /* Publish before touching slow or unavailable output devices. */
+    serial_write("\n");
+    serial_emit((const char *)crash_text,crash_used);
+    if(why) { serial_write("EIDOLON_CRASH_NOT_SAVED reason="); serial_write(why); }
+    else { serial_write("EIDOLON_CRASH_SAVED bytes="); serial_dec(crash_used,1); }
+    serial_write(" rebooting\n");
+    x86_out8(0xcf9,6);
+    for(;;) __asm__ volatile("cli; hlt");
+}
+/* At boot: find the area, import a saved dump, then clear it. */
+static void crash_boot(void) {
+    uint64_t base=0,blocks=0;
+    char path[32]="/system/crash/";
+    if(efs_crash_area(&fs,&base,&blocks)) {
+        KLOG_BEGIN(LOG_KERNEL,LOG_INFO);
+        serial_write("EIDOLON_CRASH area=none\n");
+        KLOG_END();
+        return;
+    }
+    crash_base=base; crash_dev=fs.dev;
+    crash_ready=crash_dev.write && crash_dev.flush;
+    /* Gather the facts, then let the tested policy decide; only an
+       imported or provably corrupt dump is ever erased. */
+    crash_facts facts={0};
+    uint64_t boot=0,size=0;
+    facts.header_read=crash_dev.read(crash_dev.ctx,base,crash_head);
+    if(facts.header_read) {
+        facts.header_blank=!crash_get(crash_head,8) && !crash_get(crash_head+16,8);
+        boot=crash_get(crash_head+8,8); size=crash_get(crash_head+16,8);
+        facts.header_valid=crash_get(crash_head,8)==crash_get((const uint8_t *)"EIDCRSH1",8) &&
+                           crash_get(crash_head+4092,4)==efs_crc(crash_head,4092) &&
+                           size<=CRASH_TEXT;
+    }
+    if(facts.header_read && !facts.header_blank && facts.header_valid) {
+        facts.payload_read=1;
+        for(uint64_t b=0;facts.payload_read && b*EFS_BLOCK<size;b++)
+            facts.payload_read=crash_dev.read(crash_dev.ctx,base+1+b,crash_text+b*EFS_BLOCK);
+        facts.payload_valid=facts.payload_read &&
+                            crash_get(crash_head+32,4)==efs_crc(crash_text,(size_t)size);
+    }
+    efs_rc rc=EFS_STATE;
+    const char *why=0;
+    if(facts.payload_valid) {
+        static const char digits[]="0123456789abcdef";
+        for(unsigned i=0;i<16;i++) path[14+i]=digits[(boot>>(60-4*i))&15];
+        path[30]=0;
+        if((why=maintenance_fenced())) {}
+        else if((rc=efs_begin(&fs,"/"))) why="draft-unavailable";
+        else {
+            rc=efs_create(&fs,"/system",EFS_DIR);
+            if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,"/system/crash",EFS_DIR);
+            if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,path,EFS_FILE);
+            if(!rc || rc==EFS_EXISTS) rc=efs_replace(&fs,path,crash_text,(size_t)size);
+            if(!rc) rc=efs_commit(&fs,0,0);
+            if(fs.editing) efs_discard(&fs);
+            if(rc) why="not-published";
+        }
+        facts.imported=!why;
+    }
+    const enum crash_state state=crash_assess(&facts);
+    const char *cleared="";
+    if(crash_clear(state)) {
+        if(!crash_ready) cleared=" clear=read-only";
+        else {
+            clear(crash_head,sizeof(crash_head));
+            cleared=crash_dev.write(crash_dev.ctx,base,crash_head) && crash_dev.flush(crash_dev.ctx)?
+                    "":" clear=failed";
+        }
+    }
+    if(state!=CRASH_EMPTY) {
+        KLOG_BEGIN(LOG_KERNEL,LOG_WARN);
+        serial_write("EIDOLON_CRASH_FOUND state="); serial_write(crash_state_name(state));
+        if(facts.payload_valid) {
+            serial_write(" boot="); serial_hex_width(boot,16);
+            serial_write(" bytes="); serial_dec(size,1);
+        }
+        if(state==CRASH_IMPORTED) { serial_write(" path="); serial_write(path); }
+        if(why) {
+            serial_write(" reason="); serial_write(why);
+            serial_write(" rc="); serial_hex_width((unsigned)rc,2);
+            serial_write(" kept=yes");
+        }
+        serial_write(cleared);
+        serial_write("\n");
+        KLOG_END();
+    }
+    KLOG_BEGIN(LOG_KERNEL,LOG_INFO);
+    serial_write("EIDOLON_CRASH area="); serial_dec(base,1);
+    serial_write(" blocks="); serial_dec(blocks,1);
+    /* A dump kept for the next boot is not overwritten by a new fault. */
+    if(state==CRASH_IMPORT_REFUSED || state==CRASH_UNREADABLE) {
+        crash_ready=0; crash_holding=1;
+        serial_write(" state=holding-dump\n");
+    } else serial_write(crash_ready?" state=ready\n":" state=read-only\n");
+    KLOG_END();
+}
+static void crash_command(const char *cmd) {
+    if(equals(cmd,"crash test")) {
+        serial_write("crash test: faulting in the kernel\n");
+        __asm__ volatile("ud2");
+    }
+    if(equals(cmd,"crash enable")) {
+        efs_rc rc=EFS_OK;
+        const char *why=maintenance_fenced();
+        if(!why && (rc=efs_begin(&fs,"/"))) why="draft-unavailable";
+        if(!why) {
+            rc=efs_crash_enable(&fs);
+            if(!rc) rc=efs_commit(&fs,0,0);
+            if(fs.editing) efs_discard(&fs);
+            if(rc) why=rc==EFS_LIMIT?"area-in-use":"not-published";
+        }
+        KLOG_BEGIN(LOG_STORAGE,why?LOG_WARN:LOG_INFO);
+        if(why) {
+            serial_write("EIDOLON_CRASH_AREA_REFUSED "); serial_write(why);
+            serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
+        } else {
+            serial_write("EIDOLON_CRASH_AREA_ENABLED generation=");
+            serial_hex_width(efs_generation(&fs),4); serial_write("\n");
+        }
+        KLOG_END();
+        if(!why) crash_boot();
+        return;
+    }
+    uint64_t base,blocks;
+    if(efs_crash_area(&fs,&base,&blocks)) { serial_write("crash area=none (crash enable)\n"); return; }
+    serial_write("crash area="); serial_dec(base,1); serial_write(" blocks="); serial_dec(blocks,1);
+    serial_write(crash_ready?" state=ready\n":" state=read-only\n");
+}
+static void interrupts_command(void) {
+    serial_write("interrupts keyboard=");
+    serial_write(irq_keyboard_routed?"irq":console_state()->keyboard==CK_READY?"polled":"none");
+    serial_write(irq_serial_routed?" serial=irq":" serial=polled");
+    serial_write(irq_idle?" idle=hlt":" idle=poll");
+    serial_write(" wake_keyboard="); serial_dec(gu_irq_counts[1],1);
+    serial_write(" wake_serial="); serial_dec(gu_irq_counts[2],1);
+    serial_write(" exit_keyboard="); serial_dec(irq_exits[1],1);
+    serial_write(" exit_serial="); serial_dec(irq_exits[2],1);
+    serial_write("\n");
+}
 static void console_boot(void) {
     console_init(eidolon_boot_handoff);
     const console_status *c=console_state();
@@ -1830,6 +2250,8 @@ static void console_boot(void) {
 static void native_time_boot(void) {
     clk_init(&boot_clock,eidolon_rtc_century);
     log_init(&klog,gk_mono,gk_wall_ns,&boot_clock);
+    log_set_sink(&klog,gk_sink,0);
+    serial_capture=gk_capture;
     serial_mirror=gk_mirror;
     KLOG_BEGIN(LOG_CLOCK,boot_clock.calibrated?LOG_INFO:LOG_WARN);
     serial_write("EIDOLON_CLOCK tsc_hz=");
@@ -1961,13 +2383,136 @@ static void stat_command(const char *path) {
     }
     serial_write("\n");
 }
+/* Controller maintenance: why storage cannot take a change now, or 0. */
+static const char *maintenance_fenced(void) {
+    if(worker_draft_pending()) return "worker-draft-pending";
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    if(!b_service_fs_ready()) return "storage-unavailable";
+#endif
+    return 0;
+}
+/* Replace one resident file under /system as its own publication. */
+static const char *system_publish(const char *path,const void *data,size_t n,efs_rc *rc) {
+    if((*rc=efs_begin(&fs,"/"))!=EFS_OK) return "draft-unavailable";
+    *rc=efs_create(&fs,"/system",EFS_DIR);
+    if(!*rc || *rc==EFS_EXISTS) *rc=efs_create(&fs,path,EFS_FILE);
+    if(!*rc || *rc==EFS_EXISTS) *rc=efs_replace(&fs,path,data,n);
+    if(!*rc) *rc=efs_commit(&fs,0,0);
+    if(fs.editing) efs_discard(&fs);
+    return *rc?"not-published":0;
+}
+/* System settings, stored in /system/settings and applied at boot and on
+   every change. A change is applied only once it is published. */
+#define SETTINGS_PATH "/system/settings"
+static settings gk_settings;
+static char settings_text[SETTINGS_TEXT], settings_kept[SETTINGS_TEXT];
+static size_t settings_kept_n; /* lines for keys a newer build knows */
+static void settings_apply(void) {
+    console_set_layout(setting_get(&gk_settings,SET_KEYBOARD_LAYOUT,SETTINGS_SYSTEM,0)?KBD_UK:KBD_US);
+    klog_console_level=setting_get(&gk_settings,SET_LOG_CONSOLE,SETTINGS_SYSTEM,0);
+}
+static void settings_boot(void) {
+    efs_info info;
+    size_t got=0;
+    unsigned ignored=0;
+    int loaded=0;
+    settings_init(&gk_settings);
+    efs_rc rc=efs_stat(&fs,0,0,SETTINGS_PATH,&info);
+    if(rc==EFS_MISSING) rc=EFS_OK;
+    else if(!rc && (info.kind!=EFS_FILE || info.size>sizeof(settings_text))) rc=EFS_FORMAT;
+    else if(!rc) rc=efs_read(&fs,0,SETTINGS_PATH,0,settings_text,(size_t)info.size,&got);
+    if(!rc && got && (loaded=settings_load(&gk_settings,SETTINGS_SYSTEM,settings_text,got,&ignored))<0)
+        rc=EFS_FORMAT;
+    if(!rc) settings_kept_n=settings_unknown(settings_text,got,settings_kept,sizeof(settings_kept));
+    settings_apply();
+    KLOG_BEGIN(LOG_KERNEL,rc || ignored?LOG_WARN:LOG_INFO);
+    if(rc) {
+        /* An unreadable store leaves every key at its default. */
+        serial_write("EIDOLON_SETTINGS defaults reason=unreadable rc=");
+        serial_hex_width((unsigned)rc,2);
+    } else {
+        serial_write("EIDOLON_SETTINGS system="); serial_dec((uint64_t)loaded,1);
+        serial_write(" ignored="); serial_dec(ignored,1);
+    }
+    serial_write("\n");
+    KLOG_END();
+}
+/* Set (value non-null) or clear one system setting: publish, then apply,
+   then record who changed what in the log. Returns 1 when changed. */
+static int setting_store(unsigned key,const char *value) {
+    const setting_def *d=setting_def_of(key);
+    uint32_t v=0;
+    if(value && !setting_parse(key,value,&v)) {
+        serial_write("setting refused: "); serial_write(d->name); serial_write(" cannot be ");
+        serial_write(value); serial_write("\n");
+        return 0;
+    }
+    settings next=gk_settings;
+    if(value) setting_set(&next,SETTINGS_SYSTEM,key,v);
+    else setting_unset(&next,SETTINGS_SYSTEM,key);
+    size_t n=settings_save(&next,SETTINGS_SYSTEM,settings_text,sizeof(settings_text));
+    efs_rc rc=EFS_OK;
+    const char *why=maintenance_fenced();
+    /* Append the kept lines only when proceeding and they fit; a refusal
+       (fenced storage) must not copy anything. */
+    if(!why) {
+        if(!n && setting_def_of(key) && value) why="too-large"; /* known keys did not fit */
+        else if(n+settings_kept_n>sizeof(settings_text)) why="too-large";
+        else for(size_t i=0;i<settings_kept_n;i++) settings_text[n++]=settings_kept[i];
+    }
+    if(!why) why=system_publish(SETTINGS_PATH,settings_text,n,&rc);
+    char was[SETTINGS_VALUE], now[SETTINGS_VALUE];
+    unsigned from;
+    setting_format(key,setting_get(&gk_settings,key,SETTINGS_SYSTEM,&from),was);
+    KLOG_BEGIN(LOG_KERNEL,why?LOG_WARN:LOG_INFO);
+    if(why) {
+        serial_write("EIDOLON_SETTING_REFUSED "); serial_write(d->name); serial_write(" ");
+        serial_write(why); serial_write(" rc="); serial_hex_width((unsigned)rc,2);
+    } else {
+        gk_settings=next;
+        settings_apply();
+        setting_format(key,setting_get(&gk_settings,key,SETTINGS_SYSTEM,0),now);
+        serial_write("EIDOLON_SETTING "); serial_write(d->name); serial_write("="); serial_write(now);
+        serial_write(value?" level=system":" level=default"); serial_write(" was="); serial_write(was);
+        serial_write(" by=controller generation="); serial_hex_width(efs_generation(&fs),4);
+    }
+    serial_write("\n");
+    KLOG_END();
+    return !why;
+}
+static int setting_change(unsigned key,const char *value) { return setting_store(key,value); }
+static void settings_command(const char *cmd) {
+    if(equals(cmd,"settings")) {
+        for(unsigned k=0;k<SETTINGS_KEYS;k++) {
+            const setting_def *d=setting_def_of(k);
+            unsigned from;
+            char v[SETTINGS_VALUE];
+            setting_format(k,setting_get(&gk_settings,k,SETTINGS_SYSTEM,&from),v);
+            serial_write("setting "); serial_write(d->name); serial_write("="); serial_write(v);
+            serial_write(from==SETTINGS_SYSTEM?" level=system":" level=default");
+            serial_write(" -- "); serial_write(d->description); serial_write("\n");
+        }
+        return;
+    }
+    char name[48];
+    const char *p=cmd+(prefix(cmd,"set ")?4:6);
+    unsigned n=0;
+    while(*p && *p!=' ' && n<sizeof(name)-1) name[n++]=*p++;
+    name[n]=0;
+    const int key=setting_find(name);
+    if(key<0) { serial_write("unknown setting "); serial_write(name); serial_write("\n"); return; }
+    if(prefix(cmd,"set ")) {
+        if(*p!=' ' || !p[1]) { serial_write("usage: set KEY VALUE\n"); return; }
+        (void)setting_change((unsigned)key,p+1);
+    } else if(*p) serial_write("usage: unset KEY\n");
+    else (void)setting_change((unsigned)key,0);
+}
 /* Persisted log: newest whole lines, bounded. A save appends entries not
    yet saved this boot; the controller fences it like other maintenance. */
 enum { LOG_SAVE_BYTES=64*1024, LOG_SHOW=20 };
 #define LOG_PATH "/system/log"
 static char log_old[LOG_SAVE_BYTES], log_new[LOG_SAVE_BYTES];
 static uint64_t log_saved_through;
-static int log_autosave;
 static unsigned log_count(const char *s,unsigned fallback) {
     if(!*s) return fallback;
     unsigned n=0;
@@ -2007,22 +2552,12 @@ static void log_save(void) {
     efs_rc rc=EFS_OK;
     size_t old=0, n=0;
     uint64_t last=log_saved_through;
-    if(worker_draft_pending()) why="worker-draft-pending";
-#ifdef EIDOLON_NATIVE_BROKER_FS
-    else if(!b_service_fs_ready()) why="storage-unavailable";
-#endif
+    const size_t bound=setting_get(&gk_settings,SET_LOG_SAVE_BYTES,SETTINGS_SYSTEM,0);
+    if((why=maintenance_fenced())) {}
     else if((old=log_read_saved(&rc)),rc) why="unreadable";
     else if(!(n=log_persist(log_old,old,&klog,log_saved_through,klog_boot,log_new,
-                            sizeof(log_new),&last))) why="empty";
-    else if((rc=efs_begin(&fs,"/"))!=EFS_OK) why="draft-unavailable";
-    else {
-        rc=efs_create(&fs,"/system",EFS_DIR);
-        if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,LOG_PATH,EFS_FILE);
-        if(!rc || rc==EFS_EXISTS) rc=efs_replace(&fs,LOG_PATH,log_new,n);
-        if(!rc) rc=efs_commit(&fs,0,0);
-        if(fs.editing) efs_discard(&fs);
-        if(rc) why="not-published";
-    }
+                            bound<sizeof(log_new)?bound:sizeof(log_new),&last))) why="empty";
+    else why=system_publish(LOG_PATH,log_new,n,&rc);
     KLOG_BEGIN(LOG_LOG,why?LOG_WARN:LOG_INFO);
     if(why) {
         serial_write("EIDOLON_LOG_SAVE_REFUSED "); serial_write(why);
@@ -2054,16 +2589,19 @@ static void log_command(const char *cmd) {
     else if(equals(cmd,"log saved")) log_saved("");
     else if(prefix(cmd,"log saved ")) log_saved(cmd+10);
     else if(equals(cmd,"log autosave on") || equals(cmd,"log autosave off")) {
-        log_autosave=equals(cmd,"log autosave on");
-        serial_write(log_autosave?"log autosave on (saved before reboot)\n":"log autosave off\n");
+        if(setting_change(SET_LOG_AUTOSAVE,equals(cmd,"log autosave on")?"on":"off"))
+            serial_write(equals(cmd,"log autosave on")?"log autosave on (saved before reboot)\n":
+                                                        "log autosave off\n");
     }
     else if(equals(cmd,"log")) log_show("");
     else log_show(cmd+4);
 }
 static void keyboard_command(const char *arg) {
-    if(equals(arg,"uk")) console_set_layout(KBD_UK);
-    else if(equals(arg,"us")) console_set_layout(KBD_US);
-    else if(*arg) { serial_write("usage: keyboard layout uk|us\n"); return; }
+    if(*arg && !equals(arg,"uk") && !equals(arg,"us")) {
+        serial_write("usage: keyboard layout uk|us\n");
+        return;
+    }
+    if(*arg && !setting_change(SET_KEYBOARD_LAYOUT,arg)) return;
     KLOG_BEGIN(LOG_KEYBOARD,LOG_INFO);
     serial_write("keyboard layout="); serial_write(kbd_layout_name(console_layout()));
     serial_write(console_state()->keyboard==CK_READY?" ps2=ready\n":" ps2=unavailable\n");
@@ -2091,6 +2629,12 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #endif
         serial_write("EIDOLON_GUEST_SETUP_FAIL\n"); eidolon_park();
     }
+#ifdef EIDOLON_GUEST_NATIVE
+    /* Settings first, so the log.console level applies to the routing report. */
+    settings_boot();
+    crash_boot();
+    irq_boot();
+#endif
 #if defined(EIDOLON_GUEST_NATIVE) && !defined(EIDOLON_NATIVE_BROKER)
     gk_bind_storage(&fs);
 #endif
@@ -2107,6 +2651,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         if(n==GU_LINE_BYTES) { serial_write("line too long\n"); continue; }
         if(n>=sizeof(cmd)) continue;
 #ifdef EIDOLON_GUEST_NATIVE
+        klog_command=0;
         if(*cmd) {
             /* Commands, not their output, go to the log; output that
                matters is logged where it is printed. */
@@ -2117,6 +2662,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
             log_byte(&klog,'\n');
             KLOG_END();
         }
+        klog_command=1; /* what this command logs is its reply */
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
         /* Package maintenance is still a controller operation. Fence it
@@ -2246,6 +2792,10 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(prefix(cmd,"stat ")) stat_command(cmd+5);
         else if(prefix(cmd,"identity ")) identity_command(cmd+9);
         else if(equals(cmd,"log") || prefix(cmd,"log ")) log_command(cmd);
+        else if(equals(cmd,"interrupts")) interrupts_command();
+        else if(equals(cmd,"crash") || prefix(cmd,"crash ")) crash_command(cmd);
+        else if(equals(cmd,"settings") || prefix(cmd,"set ") || prefix(cmd,"unset "))
+            settings_command(cmd);
         else if(equals(cmd,"keyboard layout")) keyboard_command("");
         else if(prefix(cmd,"keyboard layout ")) keyboard_command(cmd+16);
 #endif
@@ -2255,7 +2805,10 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         } else if(equals(cmd,"reboot")) {
             revoke();
 #ifdef EIDOLON_GUEST_NATIVE
-            if(log_autosave) { log_text(&klog,LOG_KERNEL,LOG_INFO,"reboot requested"); log_save(); }
+            if(setting_get(&gk_settings,SET_LOG_AUTOSAVE,SETTINGS_SYSTEM,0)) {
+                log_text(&klog,LOG_KERNEL,LOG_INFO,"reboot requested");
+                log_save();
+            }
 #endif
             x86_out8(0xcf9,6); eidolon_park();
         }
