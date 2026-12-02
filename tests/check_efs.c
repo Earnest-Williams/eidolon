@@ -1123,6 +1123,106 @@ static void timestamps_namespace(const char *witness) {
     assert(stat_of("/d/e").created==50 && stat_of("/d/e").modified==60 && !stat_of("/d/e").size);
     puts("EFS timestamps: renames and links keep object times; object-bound writes stamp; alias rows carry none; no downgrade PASS");
 }
+static int zero_entropy(void *ctx,uint8_t out[16]) {
+    (void)ctx;
+    memset(out,0,16);
+    return 1;
+}
+static void lineage_recovery(void) {
+    uint8_t legacy[16]={0}, a[16], b[16], c[16], out[16];
+    uint64_t since=9;
+    efs_pin pin;
+    efs_target target;
+    efs_info info;
+    format();
+    put(persist[0]+56,8,EFS_FEATURE_PINS); seal(persist[0]);
+    restart();
+    assert(!efs_lineage(&f,out,&since) && !memcmp(out,legacy,16) && !since);
+    assert(efs_lineage_current(&f,legacy) && !efs_lineage_changed(&f));
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/file",EFS_FILE) && !efs_replace(&f,"/file","x",1) &&
+           !efs_commit(&f,0,0));
+    assert(!efs_pin_current(&f,&pin,0,0) && !efs_target_file(&f,"/file",&target));
+    restart();
+    assert(efs_lineage_current(&f,legacy) && !efs_lineage_changed(&f));
+    assert(!efs_checkpoint(&f));
+    persist[1+f.active*EFS_BANK][200]^=1;
+    restart();
+    assert(efs_namespace_quarantined(&f) && efs_lineage_changed(&f));
+    assert(!efs_lineage_current(&f,legacy) && efs_target_stat(&f,&target,&info)==EFS_STALE);
+    assert(efs_target_file(&f,"/file",&(efs_target){0})==EFS_UNSUPPORTED);
+    assert(!efs_stat(&f,0,0,"/file",&info) && info.size==1 && efs_has_pin(&f,pin.gen));
+    efs_set_entropy(&f,0,0);
+    const unsigned ops=operation;
+    assert(efs_lineage(&f,a,&since)==EFS_UNSUPPORTED);
+    assert(efs_namespace_accept_surviving(&f,0,0)==EFS_UNSUPPORTED &&
+           operation==ops && efs_namespace_quarantined(&f));
+    efs_set_entropy(&f,zero_entropy,0);
+    assert(efs_lineage(&f,a,&since)==EFS_IO && !efs_lineage_current(&f,legacy));
+    efs_set_entropy(&f,host_entropy,0);
+    assert(!efs_lineage(&f,a,&since) && !since && efs_lineage_current(&f,a));
+    restart();
+    assert(!efs_lineage_current(&f,a));
+    assert(!efs_lineage(&f,b,&since) && !since && memcmp(a,b,16));
+    const uint64_t survivor=efs_generation(&f);
+    assert(!efs_namespace_accept_surviving(&f,0,0));
+    restart();
+    assert(!efs_lineage(&f,out,&since) && !memcmp(out,b,16) && since==survivor+1);
+    assert(efs_generation(&f)==since && efs_has_pin(&f,pin.gen));
+    assert(efs_target_stat(&f,&target,&info)==EFS_STALE);
+    assert(!efs_target_file(&f,"/file",&target) && !efs_target_stat(&f,&target,&info));
+
+    /* Lose the first publication of b. A new mount must not revive it. */
+    persist[1+f.active*EFS_BANK][200]^=1;
+    restart();
+    assert(!efs_lineage(&f,c,&since) && !since && memcmp(a,c,16) && memcmp(b,c,16));
+    assert(!efs_namespace_accept_surviving(&f,0,0));
+    assert(!efs_checkpoint(&f));
+    restart();
+    assert(!efs_lineage(&f,out,&since) && !memcmp(out,c,16) && since==survivor+1);
+    assert(efs_target_stat(&f,&target,&info)==EFS_STALE && efs_has_pin(&f,pin.gen));
+
+    unsigned slot=f.active;
+    uint8_t *root=persist[1+slot*EFS_BANK], *super=persist[slot?N-1:0];
+    memcpy(golden,persist,sizeof(golden));
+    for(unsigned n=0;n<5;n++) {
+        memcpy(persist,golden,sizeof(persist));
+        if(n==0) { /* same token, incompatible start */
+            put(root+400,8,survivor+2);
+        } else if(n==1) { /* different token, publication not the start */
+            root[384]^=1;
+        } else if(n==2) { /* valid bank is not allowed to lose the bit */
+            put(root+28,4,EFS_NS_RANDOM128);
+            memset(root+384,0,24);
+            put(super+56,8,EFS_FEATURE_PINS|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS);
+        } else if(n==3) { /* flag without the bit */
+            put(super+56,8,EFS_FEATURE_PINS|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS);
+        } else { /* formerly reserved time field without the time flag */
+            root[376]=1;
+        }
+        seal(root); seal(super);
+        memcpy(volatile_disk,persist,sizeof(persist));
+        const efs_rc rc=efs_mount(&f,dev);
+        if(n<3) assert(rc==EFS_FORMAT);
+        else assert(rc==EFS_OK && efs_generation(&f)==survivor+1 &&
+                    efs_view_may_be_rolled_back(&f));
+    }
+
+    /* Unnamespaced recovery defers the draw on no-op commits, and a touched
+       commit cannot issue even its first write without trusted entropy. */
+    seeded();
+    assert(!efs_checkpoint(&f));
+    persist[1+f.active*EFS_BANK][200]^=1;
+    restart();
+    assert(efs_lineage_changed(&f) && !efs_namespace_quarantined(&f));
+    efs_set_entropy(&f,0,0);
+    assert(!efs_begin(&f,"/") && !efs_commit(&f,0,0) && operation==0);
+    assert(!efs_begin(&f,"/") && !efs_write(&f,"/work/model",0,"z",1));
+    assert(efs_commit(&f,0,0)==EFS_UNSUPPORTED && operation==0 && f.editing);
+    efs_discard(&f);
+    puts("EFS lineage: entropy refusal, distinct recovery draws, durable start, stale targets and retained legacy pin PASS");
+}
+
 int main(int argc,char **argv) {
     assert(argc<=4);
     assert(efs_crc("123456789",9)==0xe3069283u);
@@ -1165,6 +1265,7 @@ int main(int argc,char **argv) {
     malformed();
     fragmentation(); replacements(); compatibility(); reader_lease();
     namespace_recovery(); namespace_aliased_operands();
+    lineage_recovery();
     namespace_capacity(); namespace_rename_bounds(); namespace_accept_surviving(argc>=3?argv[2]:0);
     namespace_accept_legacy_survivor();
     namespace_accept_refuses_sequential();

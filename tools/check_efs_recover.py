@@ -104,6 +104,7 @@ def main() -> int:
         need(
             r.returncode == 0 and "writable" in r.stdout, "acceptance should succeed", r
         )
+        accepted_stdout: str = r.stdout
         need(digest(image) != before, "acceptance did not write the image")
 
         r = run(a.tool, str(image))
@@ -130,6 +131,12 @@ def main() -> int:
             valid: list[dict[str, Any]] = [b for b in report["banks"] if b["valid"]]
             need(len(valid) == 2, "both banks should be valid after acceptance")
             gen: dict[str, Any] = next(b for b in valid if b["generation"] == selected)
+            need(
+                gen.get("lineage_since") == selected and
+                gen.get("lineage") not in (None, "0" * 32) and
+                gen["lineage"] in accepted_stdout,
+                "recovery tool and inspector do not agree on the new lineage",
+            )
             need(
                 "/keep/file" in gen["files"],
                 "surviving file missing from the selected generation",

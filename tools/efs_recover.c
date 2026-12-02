@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/random.h>
 #include <unistd.h>
 
 static efs f; /* large; zero-initialised as efs_mount requires */
@@ -105,6 +106,17 @@ static int report(const char *path) {
     return 3;
 }
 
+static int image_entropy(void *ctx, uint8_t out[16]) {
+    (void)ctx;
+    for (size_t n = 0; n < 16;) {
+        ssize_t got = getrandom(out + n, 16 - n, 0);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) return 0;
+        n += (size_t)got;
+    }
+    return 1;
+}
+
 static int usage(void) {
     fprintf(stderr, "usage: efs-recover [--accept-surviving] IMAGE\n");
     return 1;
@@ -158,6 +170,7 @@ int main(int argc, char **argv) {
         return status;
     }
     const uint64_t before = efs_generation(&f);
+    efs_set_entropy(&f, image_entropy, 0);
     rc = efs_namespace_accept_surviving(&f, 0, 0);
     if (rc) {
         report(path);
@@ -170,6 +183,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "efs-recover: published, but the remount is still not writable\n");
         return 1;
     }
+    uint8_t lineage[16];
+    uint64_t since;
+    if (efs_lineage(&f, lineage, &since)) {
+        fprintf(stderr, "efs-recover: published, but the lineage could not be read\n");
+        return 1;
+    }
+    printf("lineage:    ");
+    for (size_t i = 0; i < sizeof(lineage); i++) printf("%02x", (unsigned)lineage[i]);
+    printf(" since=%llu\n", (unsigned long long)since);
     printf("accepted:   generation %llu republished as %llu; the volume is writable\n",
            (unsigned long long)before, (unsigned long long)efs_generation(&f));
     return 0;

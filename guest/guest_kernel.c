@@ -1754,7 +1754,9 @@ static uint64_t request_id(const char *s) {
 static void native_cap_worker(const char *path,unsigned writable) {
     if(worker_draft_pending()) { serial_write("commit or discard the sealed draft first\n"); return; }
     if(!b_service_fs_ready()) { serial_write("file grant storage unavailable\n"); return; }
-    efs_rc rc=efs_target_file(&fs,path,&file_grant.target);
+    uint8_t lineage[16];
+    efs_rc rc=efs_lineage(&fs,lineage,0);
+    if(!rc) rc=efs_target_file(&fs,path,&file_grant.target);
     if(!rc && writable && (!prefix(path,"/work/") || !fs.dev.write || !fs.dev.flush ||
                            !nf_target_writable(&fs,&file_grant.target)))
         rc=EFS_DENIED;

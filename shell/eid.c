@@ -9,6 +9,7 @@
 #include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -30,6 +31,16 @@ static int write_block(void *c,uint64_t b,const void *p) {
     return pwrite(*(int *)c,p,EFS_BLOCK,(off_t)b*EFS_BLOCK)==EFS_BLOCK;
 }
 static int sync_disk(void *c) { return fsync(*(int *)c)==0; }
+static int host_entropy(void *ctx,uint8_t out[16]) {
+    (void)ctx;
+    for(size_t n=0;n<16;) {
+        ssize_t got=getrandom(out+n,16-n,0);
+        if(got<0 && errno==EINTR) continue;
+        if(got<=0) return 0;
+        n+=(size_t)got;
+    }
+    return 1;
+}
 static int64_t now_ms(void) {
     struct timespec t;
     return clock_gettime(CLOCK_MONOTONIC,&t)?0:(int64_t)t.tv_sec*1000+t.tv_nsec/1000000;
@@ -107,7 +118,10 @@ int main(int argc,char **argv) {
                direct staging right is granted, and only this parent publishes. */
             efs_device dev={&disk,(uint64_t)(st.st_size/EFS_BLOCK),read_block,write_block,sync_disk};
             int err=efs_mount(&fs,dev);
-            if(!err) { es_bind(&svc,&fs); err=es_grant(&svc,owner,scope,0); }
+            if(!err) {
+                efs_set_entropy(&fs,host_entropy,0);
+                es_bind(&svc,&fs); err=es_grant(&svc,owner,scope,0);
+            }
             if(err) fprintf(stderr,"eid: mounting image or granting scope: %s\n",eid_error(err));
             else running=serve(pair[0],!src,&tx,&sealed,scope);
         }

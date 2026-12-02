@@ -4,7 +4,8 @@
 #define LIMIT_SIZE ((uint64_t)UINT32_MAX * EFS_BLOCK)
 enum { HDR=32, RECORD=192, CRC_AT=EFS_BLOCK-4, INDEX_KEY=80,
        WATERMARK=HDR+EFS_LEAVES*INDEX_KEY, PUBLISHED_AT=WATERMARK+24,
-       CREATED_AT=124, MODIFIED_AT=132, TIMED_ROW=140, ROOT_TIMES=0x100 };
+       CREATED_AT=124, MODIFIED_AT=132, TIMED_ROW=140, ROOT_TIMES=0x100,
+       ROOT_LINEAGE=0x200, LINEAGE_AT=384, LINEAGE_SINCE_AT=400 };
 _Static_assert(HDR+EFS_LEAF_ENTRIES*RECORD<=CRC_AT,"leaf entries fit");
 
 static void move(void *to,const void *from,size_t n) {
@@ -209,6 +210,7 @@ static int namespace_sequence(const efs_root *old,const efs_root *newer) {
 static int same_generation(const efs_root *a,const efs_root *b) {
     if(a->namespace_mode!=b->namespace_mode || a->next_object!=b->next_object ||
        a->times!=b->times || a->published!=b->published ||
+       a->lineage_since!=b->lineage_since || !same(a->lineage,b->lineage,16) ||
        !same(a->root_oid.bytes,b->root_oid.bytes,16) ||
        a->n!=b->n || a->nobj!=b->nobj || a->nrun!=b->nrun) return 0;
     for(unsigned i=0;i<a->n;i++) {
@@ -239,9 +241,9 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
     if(digest) zero(digest,32);
     if(!f->dev.read(f->dev.ctx,base,b)) return EFS_IO;
     const unsigned watermark=WATERMARK;
-    /* Low byte: namespace mode. ROOT_TIMES: the tree carries timestamps. */
+    /* The low byte is the namespace mode; high bits mark optional fields. */
     const unsigned word=(unsigned)get(b+28,4);
-    if(!checked(b,"EFSROOT2") || get(b+8,8)!=gen || (word&~(ROOT_TIMES|0xffu)) ||
+    if(!checked(b,"EFSROOT2") || get(b+8,8)!=gen || (word&~(ROOT_TIMES|ROOT_LINEAGE|0xffu)) ||
        (word&0xffu)>EFS_NS_RANDOM128) return EFS_FORMAT;
     unsigned leaves=(unsigned)get(b+16,4), entries=(unsigned)get(b+20,4);
     unsigned nr=(unsigned)get(b+24,4), next=0;
@@ -249,9 +251,25 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
     r->times=(word&ROOT_TIMES)!=0;
     const unsigned random=r->namespace_mode==EFS_NS_RANDOM128;
     const unsigned identity_tail=r->namespace_mode?watermark+8+(random?sizeof(r->root_oid.bytes):0):watermark;
-    const unsigned tail=r->times?PUBLISHED_AT+8:identity_tail;
-    r->published=r->times?get(b+PUBLISHED_AT,8):0;
-    if(r->times && !allzero(b+identity_tail,PUBLISHED_AT-identity_tail)) return EFS_FORMAT;
+    unsigned tail=identity_tail;
+    r->published=0;
+    if(r->times) {
+        if(!allzero(b+tail,PUBLISHED_AT-tail)) return EFS_FORMAT;
+        r->published=get(b+PUBLISHED_AT,8);
+        tail=PUBLISHED_AT+8;
+    }
+    r->incompat&=~(uint64_t)EFS_FEATURE_LINEAGE;
+    zero(r->lineage,sizeof(r->lineage));
+    r->lineage_since=0;
+    if(word&ROOT_LINEAGE) {
+        if(!allzero(b+tail,LINEAGE_AT-tail)) return EFS_FORMAT;
+        move(r->lineage,b+LINEAGE_AT,sizeof(r->lineage));
+        r->lineage_since=get(b+LINEAGE_SINCE_AT,8);
+        if(allzero(r->lineage,sizeof(r->lineage)) || !r->lineage_since ||
+           r->lineage_since>gen) return EFS_FORMAT;
+        r->incompat|=EFS_FEATURE_LINEAGE;
+        tail=LINEAGE_SINCE_AT+8;
+    }
     zero(&r->root_oid,sizeof(r->root_oid));
     if(random) {
         move(r->root_oid.bytes,b+watermark+8,sizeof(r->root_oid.bytes));
@@ -365,7 +383,7 @@ static efs_rc load(efs *f,unsigned slot,efs_super *super) {
     if(!checked(b,"EIDFS002") || !allzero(b+80,CRC_AT-80)) return EFS_FORMAT;
     super->gen=get(b+24,8);
     move(r->id,b+64,16);
-    if((r->incompat & ~(uint64_t)(EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES|EFS_FEATURE_CRASH)) ||
+    if((r->incompat & ~(uint64_t)(EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES|EFS_FEATURE_CRASH|EFS_FEATURE_LINEAGE)) ||
        ((r->incompat&EFS_FEATURE_RANDOM_IDS) && !(r->incompat&EFS_FEATURE_NAMESPACE)) ||
        ((r->incompat&EFS_FEATURE_RECYCLE) && !(r->incompat&EFS_FEATURE_PINS)))
         return EFS_UNSUPPORTED;
@@ -378,9 +396,10 @@ static efs_rc load(efs *f,unsigned slot,efs_super *super) {
         last-=EFS_CRASH_BLOCKS;
     }
     r->compat=get(b+40,8); r->rocompat=get(b+48,8); r->readonly=r->rocompat!=0;
+    const uint64_t incompat=r->incompat;
     efs_rc rc=load_tree(f,r,super->gen,base,last,0);
-    if(!rc && (r->namespace_mode!=namespace_mode(r->incompat) ||
-               r->times!=!!(r->incompat&EFS_FEATURE_TIMES))) {
+    if(!rc && (r->incompat!=incompat || r->namespace_mode!=namespace_mode(incompat) ||
+               r->times!=!!(incompat&EFS_FEATURE_TIMES))) {
         r->gen=0;
         return EFS_FORMAT;
     }
@@ -478,7 +497,7 @@ static void load_pins(efs *f) {
 efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     f->ready=f->editing=f->touched=f->stream.state=0; f->dev=d; zero(&f->diag,sizeof(f->diag));
     f->leased.gen=0; f->entropy=0; f->entropy_ctx=0; f->clock=0; f->clock_ctx=0;
-    f->quarantine=0; f->held=d;
+    f->quarantine=0; f->held=d; f->lineage_state=0;
     if(!d.read || d.blocks<=EFS_FIRST_DATA+1) return EFS_FORMAT;
     /* Only a read-only device can assert durable reads by omitting flush. */
     if(d.write && !d.flush) return EFS_UNSUPPORTED;
@@ -490,12 +509,14 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     if(!a && !b) {
         const efs_root *old=&f->roots[f->roots[0].gen>f->roots[1].gen];
         const efs_root *newer=&f->roots[old==&f->roots[0]];
-        /* Namespace and timestamp features may be gained, never lost. */
+        /* These features may be gained, never lost. */
         const uint64_t grows=EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES|
-                             EFS_FEATURE_CRASH;
+                             EFS_FEATURE_CRASH|EFS_FEATURE_LINEAGE;
         if(!same(old->id,newer->id,16) || ((old->incompat^newer->incompat)&~grows) ||
            (old->times && !newer->times) ||
-           ((old->incompat&~newer->incompat)&EFS_FEATURE_CRASH) ||
+           ((old->incompat&~newer->incompat)&(EFS_FEATURE_CRASH|EFS_FEATURE_LINEAGE)) ||
+           (same(old->lineage,newer->lineage,16) ? old->lineage_since!=newer->lineage_since :
+                                                 newer->lineage_since!=newer->gen) ||
            !namespace_sequence(old,newer)) return EFS_FORMAT;
     }
     if(!a && !b && (f->roots[0].gen==f->roots[1].gen ||
@@ -525,7 +546,7 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
         if(!namespace_recovery && !other->gen) {
             if(!d.read(d.ctx,root_block(alternate),f->buf)) return EFS_IO;
             namespace_recovery=checked(f->buf,"EFSROOT2") &&
-                (get(f->buf+28,4)==EFS_NS_SEQUENTIAL || get(f->buf+28,4)==EFS_NS_RANDOM128) && get(f->buf+8,8)>=active->gen;
+                ((get(f->buf+28,4)&0xffu)==EFS_NS_SEQUENTIAL || (get(f->buf+28,4)&0xffu)==EFS_NS_RANDOM128) && get(f->buf+8,8)>=active->gen;
         }
     }
     /* A valid cached root is not evidence of durability. Fence the device
@@ -554,6 +575,7 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     /* Only the namespace quarantine can be lifted by accepting the
        survivor; pin damage and read-only feature flags are separate. */
     f->quarantine=namespace_recovery && !f->pin_damaged && !policy_readonly && d.write;
+    f->lineage_state=f->newer_lost?1:0;
     f->ready=1; return EFS_OK;
 }
 efs_rc efs_mount(efs *f,efs_device d) { return efs_mount_expected(f,d,0); }
@@ -760,6 +782,35 @@ efs_rc efs_crash_area(const efs *f,uint64_t *base,uint64_t *blocks) {
 }
 int efs_namespace_quarantined(const efs *f) { return f->ready && f->quarantine; }
 int efs_view_may_be_rolled_back(const efs *f) { return f->ready && f->newer_lost; }
+static efs_rc lineage_draw(efs *f) {
+    if(f->lineage_state!=1) return EFS_OK;
+    if(!f->entropy) return EFS_UNSUPPORTED;
+    uint8_t candidate[16]={0};
+    if(!f->entropy(f->entropy_ctx,candidate) || allzero(candidate,sizeof(candidate)) ||
+       same(candidate,f->roots[f->active].lineage,sizeof(candidate))) return EFS_IO;
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++)
+        if(f->archived[i].gen && same(candidate,f->archived[i].lineage,sizeof(candidate)))
+            return EFS_IO;
+    move(f->next_lineage,candidate,sizeof(candidate));
+    f->lineage_state=2;
+    return EFS_OK;
+}
+efs_rc efs_lineage(efs *f,uint8_t out[16],uint64_t *since) {
+    if(!f->ready || !out) return EFS_STATE;
+    efs_rc rc=lineage_draw(f);
+    if(rc) return rc;
+    const efs_root *r=&f->roots[f->active];
+    move(out,f->lineage_state?f->next_lineage:r->lineage,16);
+    if(since) *since=f->lineage_state?0:r->lineage_since;
+    return EFS_OK;
+}
+int efs_lineage_current(const efs *f,const uint8_t lineage[16]) {
+    if(!f->ready || f->lineage_state==1 || !lineage) return 0;
+    return same(lineage,f->lineage_state?f->next_lineage:f->roots[f->active].lineage,16);
+}
+int efs_lineage_changed(const efs *f) {
+    return f->ready && (f->lineage_state || (f->roots[f->active].incompat&EFS_FEATURE_LINEAGE));
+}
 /* Republish the surviving root as the next generation. The commit writes
    the other bank and superblock, replacing the damaged copies, so the next
    mount sees two valid adjacent generations and is writable again.
@@ -777,7 +828,7 @@ efs_rc efs_namespace_accept_surviving(efs *f,efs_prepublished hook,void *arg) {
     if(active->namespace_mode) {
         uint8_t *b=f->buf;
         if(!f->held.read(f->held.ctx,root_block(1-f->active),b)) return EFS_IO;
-        const unsigned mode=(unsigned)get(b+28,4);
+        const unsigned mode=(unsigned)get(b+28,4)&0xffu;
         if(checked(b,"EFSROOT2") && get(b+8,8)>=active->gen &&
            (mode==EFS_NS_SEQUENTIAL || mode==EFS_NS_RANDOM128)) {
             const uint64_t seen=get(b+HDR+EFS_LEAVES*INDEX_KEY,8);
@@ -970,6 +1021,7 @@ static efs_rc read_view(efs *f,unsigned work,uint64_t version,const char *path,u
 efs_rc efs_target_file(const efs *f,const char *path,efs_target *out) {
     if(!out) return EFS_STATE;
     *out=(efs_target){0};
+    if(f->ready && f->lineage_state==1) return EFS_UNSUPPORTED;
     efs_rc rc=path_check(f,0,path);
     if(rc) return rc;
     const efs_root *r=view(f,0,0);
@@ -980,6 +1032,7 @@ efs_rc efs_target_file(const efs *f,const char *path,efs_target *out) {
     if(!o) return EFS_MISSING;
     if(o->kind!=EFS_FILE) return EFS_KIND;
     move(out->volume,r->id,sizeof(out->volume));
+    move(out->lineage,f->lineage_state?f->next_lineage:r->lineage,sizeof(out->lineage));
     out->root=r->root_oid;
     out->object=o->oid;
     out->minimum_generation=r->gen;
@@ -992,6 +1045,7 @@ static efs_rc target_object(const efs *f,const efs_target *target,
     if(!r || efs_namespace_quarantined(f) || r->gen<target->minimum_generation ||
        r->namespace_mode!=EFS_NS_RANDOM128 ||
        !same(r->id,target->volume,sizeof(r->id)) ||
+       !efs_lineage_current(f,target->lineage) ||
        !same(r->root_oid.bytes,target->root.bytes,sizeof(r->root_oid.bytes))) return EFS_STALE;
     for(unsigned i=0;i<r->nobj;i++) {
         const efs_object *o=&r->objects[i];
@@ -1381,7 +1435,13 @@ static int store_tree(efs *f,const efs_root *r,uint64_t base) {
     unsigned leaves=(r->n+EFS_LEAF_ENTRIES-1)/EFS_LEAF_ENTRIES;
     zero(b,EFS_BLOCK); move(b,"EFSROOT2",8);
     put(b+8,8,r->gen); put(b+16,4,leaves); put(b+20,4,r->n); put(b+24,4,r->nrun);
-    put(b+28,4,r->namespace_mode|(r->times?ROOT_TIMES:0));
+    const unsigned flags=(r->times?ROOT_TIMES:0) |
+                         ((r->incompat&EFS_FEATURE_LINEAGE)?ROOT_LINEAGE:0);
+    put(b+28,4,r->namespace_mode|flags);
+    if(flags&ROOT_LINEAGE) {
+        move(b+LINEAGE_AT,r->lineage,sizeof(r->lineage));
+        put(b+LINEAGE_SINCE_AT,8,r->lineage_since);
+    }
     if(r->times) put(b+PUBLISHED_AT,8,r->published);
     if(r->namespace_mode) {
         const unsigned watermark=WATERMARK;
@@ -1532,8 +1592,15 @@ efs_rc efs_commit(efs *f,efs_prepublished hook,void *arg) {
     if(!f->touched) { efs_discard(f); return EFS_OK; }
     if(f->overlay.gen==UINT64_MAX)
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_GENERATION,1,0);
+    efs_rc rc=lineage_draw(f);
+    if(rc) return rc;
     move(&f->pending,&f->overlay,sizeof(f->pending));
     ++f->pending.gen;
+    if(f->lineage_state) {
+        move(f->pending.lineage,f->next_lineage,sizeof(f->pending.lineage));
+        f->pending.lineage_since=f->pending.gen;
+        f->pending.incompat|=EFS_FEATURE_LINEAGE;
+    }
     if(f->pending.times) stamp(f,&f->pending);
     unsigned rank[EFS_ENTRIES], dirty_slot[EFS_RAM_PAGES], ordered[EFS_RAM_PAGES],n=0;
     for(unsigned i=0;i<EFS_ENTRIES;i++) rank[i]=EFS_ENTRIES;
@@ -1590,7 +1657,7 @@ efs_rc efs_commit(efs *f,efs_prepublished hook,void *arg) {
     if(!f->dev.write(f->dev.ctx,super_block(f,slot),b) || !f->dev.flush(f->dev.ctx))
         return unknown(f,EFS_IO,EFS_DIAG_PUBLICATION);
     move(&f->roots[slot],&f->pending,sizeof(f->pending));
-    f->active=slot; f->newer_lost=0;
+    f->active=slot; f->newer_lost=f->lineage_state=0;
     if(f->pending.incompat&EFS_FEATURE_CRASH) f->crash_reserved=1;
     efs_discard(f);
     return EFS_OK;
