@@ -18,13 +18,13 @@ SCOPE = "/work/project"
 LEDGER = "/system/native-fs-receipts"
 
 
-def launch(s):
-    s.command("eid-cap-dir " + SCOPE, LUAU, b"SOURCE CPL3")
+def launch(s, scope=SCOPE):
+    s.command("eid-cap-dir " + scope, LUAU, b"SOURCE CPL3")
     s.command("h=fs.granted()", LUAU)
 
 
-def stage(s, destination="nested/moved"):
-    launch(s)
+def stage(s, destination="nested/moved", scope=SCOPE):
+    launch(s, scope)
     s.command('fs.dir_create(h,"new","created"); fs.dir_replace(h,"old","new bytes")', LUAU)
     s.command(f'fs.dir_rename(h,"nested/start","{destination}")', LUAU)
     s.command(f'fs.dir_replace(h,"{destination}","renamed bytes")', LUAU)
@@ -75,6 +75,7 @@ def exercise(base, code, variables, sector):
             s.command("eid-cap-dir /system", TOP, b"directory grant refused rc=0b")
             s.command("eid-cap-dir " + SCOPE+"/old", TOP, b"directory grant refused rc=06")
             launch(s)
+            s.command(":help", LUAU, b"dir_create, dir_replace, dir_rename, dir_seal")
             s.command('print(fs.dir_read(h,"old"))', LUAU, b"original\r\n")
             s.command('print(pcall(fs.read,"outside"),pcall(fs.begin),journal==nil)',
                       LUAU, b"false\tfalse\ttrue")
@@ -103,12 +104,26 @@ def exercise(base, code, variables, sector):
             s.command('for i=1,8 do fs.dir_create(h,"capacity"..i,"") end', LUAU)
             s.command('assert(not pcall(fs.dir_create,h,"ninth","")); print("bounded")', LUAU, b"bounded\r\n")
             s.command(":quit", TOP, b"no sealed draft")
+            # A caught OOM must not clear publication disqualification
+            # when the REPL continues, including across :reset.
+            launch(s)
+            s.command('fs.dir_create(h,"new","no"); fs.dir_replace(h,"old","no"); fs.dir_seal(h)', LUAU)
+            out = s.command('local ok,e=pcall(function() return string.rep("a",5*1024*1024) end); print(ok,e)',
+                            LUAU, b"cannot publish a draft")
+            require(b"false" in out and b"memory" in out, "the caught allocation failure did not run")
+            s.command(":reset", LUAU)
+            s.command('print(fs.dir_read(fs.granted(),"old"))', LUAU, b"original\r\n")
+            s.command(":quit", TOP, b"REVOKED runtime-error")
+            s.command("commit 7", TOP, b"NOT_PUBLISHED")
+            audit(root,disk,False,2)
             # Apply an earlier operation in RAM and then fail a later
             # operation. The controller must not publish the prefix.
             launch(s)
             s.command('fs.dir_create(h,"new","no"); fs.dir_rename(h,"absent","moved"); fs.dir_seal(h)', LUAU)
             s.command(":quit", TOP, b"DRAFT_READY")
-            s.command("commit 7", TOP, b"NOT_PUBLISHED")
+            out = s.command("commit 7", TOP, b"NOT_PUBLISHED")
+            require(b"edit=02 operation=rename reason=source-or-parent-missing rc=04" in out,
+                    "refusal did not name the failing edit")
             audit(root,disk,False,2)
             s.command("fs-commit-cut-before", TOP, b"armed before publication")
             stage(s)
@@ -135,6 +150,10 @@ def exercise(base, code, variables, sector):
             stage(s,"nested/other")
             s.command("commit 7", TOP, b"EIDOLON_NATIVE_FS_CONFLICT")
             s.command("discard", TOP, b"draft discarded")
+            stage(s, scope="/work/project-other")
+            s.command("commit 7", TOP, b"EIDOLON_NATIVE_FS_CONFLICT")
+            s.command("discard", TOP, b"draft discarded")
+            require(disk.read_bytes() == snapshot, "conflicting retry issued disk writes")
             audit(root,disk,True,3)
         prod = argparse.Namespace(**vars(base), selector="guest-native-source", cpu="max")
         prod_disk = root/"production.raw"
@@ -161,13 +180,53 @@ def exercise(base, code, variables, sector):
             s.command('fs.dir_create(h,"escaped","no"); fs.dir_seal(h)', LUAU)
             s.command(":quit", TOP, b"DRAFT_READY")
             s.command("fs-dir-test-rebind", TOP, b"directory rebound")
-            s.command("commit 8", TOP, b"NOT_PUBLISHED")
+            out = s.command("commit 8", TOP, b"NOT_PUBLISHED")
+            require(b"reason=stale-grant" in out, "replacement did not report a stale grant")
             s.command("receipt 8", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
             gen, files = current(disk)
             require(gen == 4 and SCOPE+"/escaped" not in files and "/work/retired/escaped" not in files,
                     "stale grant retargeted to either the old directory or replacement")
         print(f"M104 directory drafts {sector}: scoped create/rename/replace, both broker cuts, "
               "cold receipt and exact replay, no partial or out-of-scope writes PASS", flush=True)
+
+
+def capacity(base, code, variables, sector, entries=False):
+    args = argparse.Namespace(**vars(base), selector="guest-native-source", cpu="max")
+    with TemporaryDirectory(prefix="eid-m104-space-") as tmp:
+        root = Path(tmp)
+        disk = root/"disk.raw"
+        # 34 ordinary data blocks, 32 occupied. The large batch needs
+        # two data blocks plus one for the ledger; the small batch fits.
+        contents = {SCOPE+"/old": b"original"}
+        if entries:
+            # 83 existing names including directories. The larger batch
+            # occupies the last slot before its receipt can be staged.
+            contents.update({f"/work/f{i}": b"" for i in range(79)})
+        else:
+            contents["/work/ballast"] = b"x"*(31*4096)
+        disk.write_bytes(build_image(64, contents, ["/system"]))
+        with boot(args, code, variables, root/"vm", disk, sector, f"dir-space-{sector}") as s:
+            s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED")
+            snapshot = disk.read_bytes()
+            launch(s)
+            s.command('fs.dir_create(h,"new","created"); fs.dir_replace(h,"old","changed"); fs.dir_seal(h)', LUAU)
+            s.command(":quit", TOP, b"DRAFT_READY")
+            out = s.command("commit 5", TOP, b"NOT_PUBLISHED")
+            reason = b"reason=receipt-unavailable" if entries else b"reason=no-data-space"
+            require(reason in out, "expected batch and receipt together to exceed capacity")
+            require(disk.read_bytes() == snapshot, "capacity refusal changed the disk")
+            s.command("receipt 5", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
+            launch(s)
+            s.command('fs.dir_replace(h,"old","changed"); fs.dir_seal(h)', LUAU)
+            s.command(":quit", TOP, b"DRAFT_READY")
+            s.command("commit 5", TOP, b"PUBLISHED generation=0003")
+            s.command("receipt 5", TOP, b"generation=0003 state=committed")
+        gen, files = current(disk)
+        require(gen==3 and SCOPE+"/new" not in files and LEDGER in files, "wrong capacity boundary")
+        with disk.open("rb") as f:
+            exported=root/"old"
+            export(f, files[SCOPE+"/old"], exported)
+            require(exported.read_bytes()==b"changed", "smaller batch did not publish")
 
 
 if __name__ == "__main__":
@@ -177,5 +236,7 @@ if __name__ == "__main__":
     p.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
     args = p.parse_args()
     code, variables = firmware()
+    capacity(args, code, variables, 4096, entries=True)
     for sector in (512,4096):
+        capacity(args, code, variables, sector)
         exercise(args, code, variables, sector)

@@ -19,6 +19,8 @@ staged in resident memory. `fs.dir_read(dir, name[, offset[, count]])`
 reads the last committed version, not staged changes. The worker can
 close the handle with `fs.close_cap(dir)`, which discards its draft even
 after seal. An unsealed draft or a worker fault is also discarded.
+An allocation failure disqualifies this worker even if Luau catches it
+or the operator uses `:reset`. Exit and launch a fresh worker to publish.
 
 - Every operand is a canonical, nonempty relative name; absolute names,
   empty components, dot/dot-dot, NUL, backslash and unsupported bytes
@@ -35,7 +37,8 @@ after seal. An unsealed draft or a worker fault is also discarded.
   Operations execute in order in one RAM overlay. The resident adds the
   receipt to that same overlay before publishing one root. A refused
   operation, capacity failure or stop before root publication cannot publish
-  a prefix. The receipt binds the grant identity and binding plus the exact
+  a prefix. Edit refusals name the one-based edit and reason; a data-space
+  refusal reports that the batch and receipt could not both fit. The receipt binds the grant identity and binding plus the exact
   ordered operations and payloads. Changing either rename operand, order,
   payload, or grant under a committed ID yields a conflict.
 - On a lost reply, query the original `receipt ID[@LINEAGE]`. Do not invent

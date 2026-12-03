@@ -1972,34 +1972,69 @@ static int native_cap_publish(const native_request *req,efs_prepublished hook) {
     efs_discard(&fs);
     return rc==EFS_OK;
 }
+static efs_rc native_directory_edit(const dir_edit *e) {
+    char path[EFS_PATH],dest[EFS_PATH];
+    if(!dir_child(dir_draft.anchor,e->name,dir_name_length(e->name),path)) return EFS_PATH_ERROR;
+    if(e->op==EI_DIR_CREATE) {
+        efs_rc rc=efs_create(&fs,path,EFS_FILE);
+        return !rc && e->n?efs_replace(&fs,path,e->data,e->n):rc;
+    }
+    efs_rc rc=efs_single_file(&fs,1,path);
+    if(rc) return rc;
+    if(e->op==EI_DIR_REPLACE) return efs_replace(&fs,path,e->data,e->n);
+    if(e->op!=EI_DIR_RENAME || !dir_child(dir_draft.anchor,(const char *)e->data,e->n,dest))
+        return EFS_PATH_ERROR;
+    return efs_rename(&fs,path,dest);
+}
+static const char *directory_edit_reason(efs_rc rc) {
+    switch(rc) {
+    case EFS_MISSING: return "source-or-parent-missing";
+    case EFS_EXISTS: return "name-already-exists";
+    case EFS_KIND: return "not-a-regular-file";
+    case EFS_DENIED: return "denied";
+    case EFS_LIMIT: return "filesystem-limit";
+    case EFS_PATH_ERROR: return "invalid-name";
+    case EFS_IO: return "storage-error";
+    default: return "filesystem-refused";
+    }
+}
 static int native_directory_publish(const native_request *req,efs_prepublished hook) {
     /* Refuse an uncommitted draft if intervening publication could change a
        relative binding. Exact receipt lookup precedes this fence. */
-    if(!fs.dev.write || !fs.dev.flush || efs_generation(&fs)!=dir_draft.target.minimum_generation ||
-       efs_directory_current(&fs,dir_draft.anchor,&dir_draft.target) ||
-       efs_begin(&fs,"/")) return 0;
-    efs_rc rc=EFS_OK;
-    for(unsigned i=0;i<dir_draft.count && !rc;i++) {
-        const dir_edit *e=&dir_draft.edit[i];
-        char path[EFS_PATH],dest[EFS_PATH];
-        if(!dir_child(dir_draft.anchor,e->name,dir_name_length(e->name),path)) {
-            rc=EFS_PATH_ERROR; break;
-        }
-        if(e->op==EI_DIR_CREATE) {
-            rc=efs_create(&fs,path,EFS_FILE);
-            if(!rc && e->n) rc=efs_replace(&fs,path,e->data,e->n);
-        } else {
-            rc=efs_single_file(&fs,1,path);
-            if(rc) break;
-            if(e->op==EI_DIR_REPLACE) rc=efs_replace(&fs,path,e->data,e->n);
-            else if(e->op==EI_DIR_RENAME && dir_child(dir_draft.anchor,(const char *)e->data,e->n,dest))
-                rc=efs_rename(&fs,path,dest);
-            else rc=EFS_PATH_ERROR;
-        }
+    const char *why=0;
+    if(!fs.dev.write || !fs.dev.flush) why="not-writable";
+    else if(efs_directory_current(&fs,dir_draft.anchor,&dir_draft.target)) why="stale-grant";
+    else if(efs_generation(&fs)!=dir_draft.target.minimum_generation) why="stale-generation";
+    else if(efs_begin(&fs,"/")) why="draft-unavailable";
+    if(why) {
+        serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason="); serial_write(why); serial_write("\n");
+        return 0;
     }
-    if(!rc && nf_receipt_stage(&fs,req->lineage,req->id,dir_draft.digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK)
-        rc=efs_commit(&fs,hook,0);
-    else rc=EFS_STATE;
+    for(unsigned i=0;i<dir_draft.count;i++) {
+        const dir_edit *e=&dir_draft.edit[i];
+        efs_rc rc=native_directory_edit(e);
+        if(!rc) continue;
+        efs_discard(&fs);
+        serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED edit="); serial_hex_width(i+1,2);
+        serial_write(" operation="); serial_write(e->op==EI_DIR_CREATE?"create":e->op==EI_DIR_REPLACE?"replace":"rename");
+        serial_write(" reason="); serial_write(directory_edit_reason(rc)); serial_write(" rc=");
+        serial_hex_width((unsigned)rc,2); serial_write("\n");
+        return 0;
+    }
+    const unsigned receipt=nf_receipt_stage(&fs,req->lineage,req->id,dir_draft.digest,gk_wall_ns(&boot_clock));
+    if(receipt!=NF_RECEIPT_OK) {
+        efs_discard(&fs);
+        serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason=receipt-unavailable rc=");
+        serial_hex_width(receipt,2); serial_write("\n");
+        return 0;
+    }
+    const efs_rc rc=efs_commit(&fs,hook,0);
+    /* A capacity refusal is before I/O, unlike an uncertain publication. */
+    if(rc==EFS_LIMIT) {
+        serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason=");
+        serial_write(fs.diag.reason==EFS_DIAG_SPACE?"no-data-space":"filesystem-limit");
+        serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
+    }
     efs_discard(&fs);
     return rc==EFS_OK;
 }
