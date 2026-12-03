@@ -12,4 +12,7 @@ int acpi_rtc_century(const efi_system_table *);
    fills *out (status 1) on success; otherwise sets out->status to -1 when
    there is no MADT or 0 when it is malformed, and returns 0. */
 int acpi_irq_routing(const efi_system_table *, eidolon_irq_routing *);
+/* Capture one validated segment-zero MCFG allocation before EBS. Any
+   absent, malformed or unsupported table clears out->base. */
+int acpi_pci_ecam(const efi_system_table *, eidolon_ecam *);
 #endif
