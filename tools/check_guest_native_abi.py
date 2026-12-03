@@ -21,13 +21,30 @@ def exercise(args, code, variables, sector):
     with tempfile.TemporaryDirectory(prefix="eid54-") as tmp:
         root=Path(tmp)
         disk=root/"state.raw"
-        payloads={"/work/ready":b"seed ready", "/system/private":b"not guest readable"}
+        elf=(args.build_dir/"guest/native-user.elf").read_bytes()
+        payloads={"/work/ready":b"seed ready", "/system/private":b"not guest readable",
+                  "/work/bin/native.elf":elf, "/work/bin/truncated.elf":elf[:64]}
         payloads.update(inbox("1",{"main.luau":b"return 54"},name="health"))
         disk.write_bytes(build_image(192,payloads))
         label=f"m54-{sector}"
         with boot(args,code,variables,root/"exercise",disk,sector,label+"-live") as s:
             s.command("install-checked health 1",TOP,b"EIDOLON_PKG_HEALTH_UNAVAILABLE native ABI fixture")
             s.command("generation",TOP,b"generation 0001")
+            snapshot=disk.read_bytes()
+            entry=int.from_bytes(elf[24:32],"little")
+            for path,reason in (
+                ("/system/private", "path-outside-work"),
+                ("native.elf", "path-outside-work"),
+                ("/work/../system/private", "file-unavailable"),
+                ("/work/bin", "file-unavailable"),
+                ("/work/bin/absent.elf", "file-unavailable"),
+                ("/work/bin/truncated.elf", "unsupported-layout"),
+            ):
+                s.command("elf check "+path,TOP,f"EIDOLON_ELF_REFUSED reason={reason}".encode())
+            for _ in range(2):
+                out=s.command("elf check /work/bin/native.elf",TOP,f"EIDOLON_ELF_LAYOUT entry={entry:016x}".encode())
+                require(b"executed=no" in out and READY not in out, "inspection entered the ELF")
+            require(disk.read_bytes()==snapshot, "ELF inspection changed the filesystem")
             for command, expected in [("syscall-probe",b"fault=06"),
                                       ("fault-probe",b"fault=06"),
                                       ("timer-probe",b"REVOKED timer"),
@@ -53,9 +70,11 @@ def exercise(args, code, variables, sector):
         require(gen==2 and "/work/native-result" in index and "/pkg/health/1/manifest" not in index,
                 "unexpected durable generation or package metadata")
         with boot(args,code,variables,root/"cold",disk,sector,label+"-cold") as s:
+            s.command("elf check /work/bin/native.elf",TOP,b"executed=no")
             s.command("eid",PROMPT,READY)
             s.command("read native-result",PROMPT,b"native persistence\r\n")
             s.command("exit",TOP,b"no sealed draft")
+        print(f"Q35 stored ELF inspection {sector}: scoped committed file, refusal, no launch or writes, cold repeat PASS",flush=True)
         print(f"Q35 native ABI {sector}: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, "
               "fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS",flush=True)
 

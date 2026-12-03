@@ -2490,7 +2490,7 @@ static void workspace_command(const char *cmd) {
 #else
 #define NATIVE_CAP_HELP ""
 #endif
-#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings [reset / sandbox NAME] | set / unset [sandbox NAME] KEY [VALUE] | eid [PROFILE] | crash [enable / test]" NATIVE_CAP_HELP
+#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | elf check PATH | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings [reset / sandbox NAME] | set / unset [sandbox NAME] KEY [VALUE] | eid [PROFILE] | crash [enable / test]" NATIVE_CAP_HELP
 static void serial_dec(uint64_t v,unsigned width) {
     char b[21];
     unsigned n=0;
@@ -3195,6 +3195,51 @@ static void stat_command(const char *path) {
     }
     serial_write("\n");
 }
+/* This is a controller command, not a worker IPC operation. Retain one
+   committed file view for both reads; never expose or run its contents. */
+static int elf_check_read(void *ctx,uint64_t pos,void *out,size_t n) {
+    const uint64_t lease=*(const uint64_t *)ctx;
+    size_t got=0;
+    return efs_lease_read(&fs,lease,pos,out,n,&got)==EFS_OK && got==n;
+}
+static void elf_check_command(const char *path) {
+    if(!prefix(path,"/work/")) {
+        serial_write("EIDOLON_ELF_REFUSED reason=path-outside-work\n");
+        return;
+    }
+    uint64_t lease=0;
+    efs_info file;
+    const efs_rc rc=efs_lease_open(&fs,path,&lease,&file);
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    if(rc==EFS_STATE && efs_generation(&fs) && workspace_snapshot) {
+        serial_write("EIDOLON_ELF_REFUSED reason=workspace-busy resolve the sealed workspace first\n");
+        return;
+    }
+#endif
+    if(rc) {
+        serial_write("EIDOLON_ELF_REFUSED reason=file-unavailable rc=");
+        serial_hex_width((unsigned)rc,2); serial_write("\n");
+        return;
+    }
+    gu_static_elf_info result;
+    const int oversize=file.size>GU_RT_STATIC_ELF_FILE_MAX;
+    const gu_elf_check checked=oversize?GU_ELF_INVALID:
+        gu_rt_inspect_static_read(elf_check_read,&lease,(size_t)file.size,&result);
+    if(efs_lease_close(&fs,lease)!=EFS_OK || checked==GU_ELF_IO) {
+        serial_write("EIDOLON_ELF_REFUSED reason=storage-error\n");
+        return;
+    }
+    if(checked!=GU_ELF_OK) {
+        serial_write(oversize?"EIDOLON_ELF_REFUSED reason=file-too-large\n":
+                              "EIDOLON_ELF_REFUSED reason=unsupported-layout\n");
+        return;
+    }
+    serial_write("EIDOLON_ELF_LAYOUT entry="); serial_hex(result.entry);
+    serial_write(" phdr="); serial_hex(result.phdr);
+    serial_write(" loads="); serial_dec(result.load_segments,1);
+    serial_write(" pages="); serial_dec(result.mapped_pages,1);
+    serial_write(" executed=no\n");
+}
 /* Controller maintenance: why storage cannot take a change now, or 0. */
 static const char *maintenance_fenced(void) {
     if(worker_draft_pending()) return "worker-draft-pending";
@@ -3824,6 +3869,8 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
             KLOG_BEGIN(LOG_STORAGE,LOG_INFO); timestamps_enable(); KLOG_END();
         }
         else if(prefix(cmd,"stat ")) stat_command(cmd+5);
+        else if(equals(cmd,"elf check")) serial_write("usage: elf check /work/PATH\n");
+        else if(prefix(cmd,"elf check ")) elf_check_command(cmd+10);
         else if(prefix(cmd,"identity ")) identity_command(cmd+9);
         else if(equals(cmd,"log") || prefix(cmd,"log ")) log_command(cmd);
         else if(equals(cmd,"interrupts")) interrupts_command();

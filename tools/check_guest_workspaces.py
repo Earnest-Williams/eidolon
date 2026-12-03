@@ -38,7 +38,8 @@ def exercise(base, code, variables, sector):
         root = Path(tmp)
         disk = root/"disk.raw"
         disk.write_bytes(build_image(256, {SCOPE+"/old": b"original", SCOPE+"/nested/start": b"before",
-                                          "/work/outside": b"untouched", "/work/project-other/file": b"sibling"},
+                                          "/work/outside": b"untouched", "/work/project-other/file": b"sibling",
+                                          "/work/native.elf": (base.build_dir/"guest/native-user.elf").read_bytes()},
                                      ["/system"]))
         with boot(prod, code, variables, root/"prod", disk, sector, f"workspace-{sector}") as s:
             s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED")
@@ -63,8 +64,10 @@ def exercise(base, code, variables, sector):
             s.command("fs.dir_seal(h); fs.close_cap(h)", LUAU)
             s.command(":quit", TOP, b"no sealed draft")
             stage(s)
-            require(disk.read_bytes() == snapshot, "sealed workspace wrote to the live disk")
+            s.command("elf check /work/native.elf", TOP, b"EIDOLON_ELF_REFUSED reason=workspace-busy")
+            require(disk.read_bytes() == snapshot, "inspection with a sealed workspace wrote to the live disk")
             s.command("discard", TOP, b"draft discarded")
+            s.command("elf check /work/native.elf", TOP, b"executed=no")
             require(disk.read_bytes() == snapshot, "discard changed disk bytes")
             launch(s)
             s.command('fs.dir_replace(h,"old","no"); fs.dir_seal(h)', LUAU)
@@ -87,6 +90,7 @@ def exercise(base, code, variables, sector):
             # The prior cut resolves without leaking the workspace slot.
             s.command("fs-commit-cut-after", TOP, b"armed after commit")
             stage(s)
+            s.command("elf check /work/native.elf", TOP, b"EIDOLON_ELF_REFUSED reason=workspace-busy")
             out = s.command("commit 7", TOP, b"QUERY_REQUIRED")
             require(b"BROKER_REPLY_LOST" in out and b"EIDOLON_BROKER_SWITCH" in out,
                     "acknowledgement loss did not replace the broker")

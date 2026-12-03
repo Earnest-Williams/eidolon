@@ -137,7 +137,15 @@
       "target": "check-guest-native-bootstrap",
       "expect": {
         "image": "Native ELF validator:.* PASS",
+        "static-elf-inspection": "Native static ELF inspection:.* PASS",
         "memory": "Native memory:.* PASS"
+      }
+    },
+    "native-stored-elf": {
+      "target": "check-guest-native-abi",
+      "expect": {
+        "512": "Q35 stored ELF inspection 512:.*no launch or writes, cold repeat PASS",
+        "4096": "Q35 stored ELF inspection 4096:.*no launch or writes, cold repeat PASS"
       }
     },
     "compat-luau": {
@@ -513,6 +521,10 @@
         "native-loader",
         "native-source"
       ]
+    },
+    "native-stored-elf-inspection": {
+      "claim": "On Q35 the native controller reports the static ELF layout of one committed regular EidolonFS file under /work without launching it or writing to storage.",
+      "checks": ["native-loader", "native-stored-elf"]
     },
     "shared-loader": {
       "claim": "Verified imports, view-keyed caching, and failed-module cleanup.",

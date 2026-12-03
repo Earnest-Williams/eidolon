@@ -30,6 +30,13 @@ A [saved checkpoint](native-workspace-checkpoints.md) can retain one sealed
 batch across reboot without publishing it. Independently writable durable
 workspaces and pre-action restore points remain separate work.
 
+## Native executables stored on disk
+
+[Static ELF inspection](native-static-elf-inspection.md) reuses the native
+loader's bounded layout checks on one committed EidolonFS file under
+`/work/`. This is read-only format validation. Mapping that file and
+launching it as a scoped worker remain separate steps.
+
 ## Recommended next acceptance gates
 
 1. **Build evidence gate met on the reference Debian toolchain.** A GitHub
