@@ -110,3 +110,21 @@ int acpi_irq_routing(const efi_system_table *st, eidolon_irq_routing *out) {
     *out=r;
     return 1;
 }
+
+int acpi_pci_ecam(const efi_system_table *st, eidolon_ecam *out) {
+    enum { MCFG_ALLOC = 44, MCFG_ONE_END = 60 };
+    *out = (eidolon_ecam){0};
+    const uint8_t *m=acpi_table(st,"MCFG",MCFG_ONE_END);
+    if (!m || m[8]!=1 || le32(m+4)!=MCFG_ONE_END ||
+        le64(m+36) || m[MCFG_ALLOC+8] || m[MCFG_ALLOC+9] ||
+        le32(m+MCFG_ALLOC+12)) return 0;
+    const uint64_t base=le64(m+MCFG_ALLOC);
+    const uint8_t first=m[MCFG_ALLOC+10], last=m[MCFG_ALLOC+11];
+    /* Each bus uses exactly 1 MiB. Keep the whole interval under the
+       supported 32-bit physical aperture, including its last page. */
+    const uint64_t end_off=((uint64_t)last+1)<<20;
+    if (!base || (base&0xfffff) || first>last ||
+        base>(UINT64_C(1)<<32)-end_off) return 0;
+    *out = (eidolon_ecam){.base=base,.first=first,.last=last};
+    return 1;
+}

@@ -131,7 +131,7 @@ def validate(payload, name, variant, expected, decoy):
     return records, wire
 
 
-def test(args, case, code, var_template, probe):
+def test(args, case, code, var_template, probe, *, extra=(), layout=None):
     name, variant, expected, decoy = case
     with tempfile.TemporaryDirectory(prefix="eidolon-") as d:
         temp = Path(d)
@@ -155,7 +155,7 @@ def test(args, case, code, var_template, probe):
             "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={code}",
             "-drive", f"if=pflash,format=raw,unit=1,file={vars_image}",
             "-drive", f"if=none,id=boot,format=raw,{boot_medium}",
-            *topology(name, probe),
+            *topology(layout or name, probe), *extra,
         ]
         payload = b""
         process = None

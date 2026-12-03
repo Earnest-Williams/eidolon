@@ -9,7 +9,10 @@ supplies the memory-map handoff; the kernel then probes CPU and buses.
 CPU features are reported through CPUID and, where required, OS-enabled
 state is checked before choosing an optimized path. Feature flags are not
 benchmarks. PCI discovery walks bridges assigned by firmware and matches
-protocol evidence, not merely a bus address or vendor ID. The normal
+protocol evidence, not merely a bus address or vendor ID. On Q35, it can read
+the first PCIe extended capability through [validated ECAM](x64-pcie-ecam.md)
+and falls back to conventional configuration if ACPI or the chipset cannot
+establish the aperture. The normal
 discovery image does not enable every device it finds. VirtIO and NVMe
 data paths run in dedicated images.
 

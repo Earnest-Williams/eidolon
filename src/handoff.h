@@ -23,6 +23,12 @@ typedef struct {
     uint64_t base, bytes;
     uint32_t width, height, stride, format;
 } eidolon_display;
+/* MCFG describes a bus-zero physical base; first/last bound valid buses.
+   This x64 binding only accepts one segment-zero allocation. */
+typedef struct {
+    uint64_t base;
+    uint8_t first, last;
+} eidolon_ecam;
 typedef struct {
     const void *memory_map;
     size_t map_bytes;
@@ -38,6 +44,7 @@ typedef struct {
     int32_t ps2_8042;
     eidolon_display display;
     eidolon_irq_routing irq;
+    eidolon_ecam ecam;
 } eidolon_handoff;
 
 /* The handoff's rtc_century, kept by the kernel for later drivers. */
