@@ -325,6 +325,19 @@
         "forced-baseline": "Native host-defaults: forced glibc fortify and stack protector leave ELF and EFI byte-identical PASS"
       }
     },
+    "native-workspace-checkpoints": {
+      "target": "check-guest-workspace-checkpoints",
+      "expect": {
+        "saved-workspace-512": "M105 saved workspace 512:.*stale refusal PASS",
+        "saved-workspace-4096": "M105 saved workspace 4096:.*stale refusal PASS",
+        "saved-workspace-fences-512": "M105 saved workspace fences 512:.*no RAM twin PASS",
+        "saved-workspace-fences-4096": "M105 saved workspace fences 4096:.*no RAM twin PASS",
+        "saved-workspace-sigkill-512": "M105 saved workspace fences 512:.*SIGKILL and cold root PASS",
+        "saved-workspace-sigkill-4096": "M105 saved workspace fences 4096:.*SIGKILL and cold root PASS",
+        "saved-workspace-refusals-512": "M105 workspace refusals 512:.*no-space save/publish PASS",
+        "saved-workspace-refusals-4096": "M105 workspace refusals 4096:.*no-space save/publish PASS"
+      }
+    },
     "native-workspaces": {
       "target": "check-guest-workspaces",
       "expect": {
@@ -687,6 +700,10 @@
     "native-random-ids": {
       "claim": "A volume can be switched to random 128-bit identities inside Eidolon, and those identities survive reboot and match an independent host reading.",
       "checks": ["native-time"]
+    },
+    "native-workspace-checkpoints": {
+      "claim": "One explicitly saved sealed workspace survives reboot without applying its edits. Publishing consumes the checkpoint with the edits and the original receipt in one root selection. A changed base refuses publication.",
+      "checks": ["native-workspace-checkpoints"]
     },
     "native-workspaces": {
       "claim": "M105 gives a scoped native Luau worker a retained boot-local snapshot with private CoW edits. The live directory changes only through explicit publication; broker loss is resolved by the original receipt.",

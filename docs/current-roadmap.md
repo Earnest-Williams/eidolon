@@ -26,7 +26,9 @@ all edits with their receipt in a single root update.
 
 [M105](native-workspaces-m105.md) adds a boot-local scoped workspace with
 an immutable launch view, private edits and explicit controller publication.
-Durable workspaces and pre-action restore points remain separate work.
+A [saved checkpoint](native-workspace-checkpoints.md) can retain one sealed
+batch across reboot without publishing it. Independently writable durable
+workspaces and pre-action restore points remain separate work.
 
 ## Recommended next acceptance gates
 
@@ -53,8 +55,8 @@ Durable workspaces and pre-action restore points remain separate work.
    throughput is not a basis for real-device codec policy.
 
 Systems not yet on this roadmap (self-hosting, kernel update without a
-reboot, the detachable boot seed, sandbox and document settings, an agent
-interface, USB keyboards, multiprocessor and IOMMU, networking, a
+reboot, the detachable boot seed, broader sandbox and document settings, an
+agent interface, general USB keyboard support, multiprocessor and IOMMU, networking, a
 graphics service, per-object encryption and backup) are
 planned, in dependency order, in the [future systems plan](future-systems-plan.md).
 Its first small items have landed: kernel clocks in
@@ -65,7 +67,11 @@ and a framebuffer text console in [M100](time-logs-console-m100.md), and
 interrupt-driven input, key events for Luau, system settings, log-first
 output and crash dumps in [M101](interrupts-settings-crash-m101.md), and NVMe
 MSI-X, the HPET and driver-proof crash dumps in
-[M102](nvme-irq-hpet-crash-m102.md).
+[M102](nvme-irq-hpet-crash-m102.md). On the tested Q35 profiles the HPET
+cross-checks the TSC; the local APIC timer wakes timed sleeps. The tested
+Q35 configuration also supports [one directly attached USB boot keyboard](x64-usb-boot-keyboard.md)
+without an 8042, and [named sandbox settings](native-sandbox-settings.md)
+can select the worker's keyboard layout without changing its authority.
 
 The purpose and proposed interfaces in the historical notes explain where
-these systems may go. They are not functionality delivered by M94.
+these systems may go. An interface described in a plan is not a shipped feature.

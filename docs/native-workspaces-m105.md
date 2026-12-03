@@ -41,8 +41,9 @@ back to the retained extents. Directories are not staged or renamed here.
 An unsealed exit, grant close, worker failure (including caught OOM),
 controller discard, or resolved publication ends the workspace. A remount
 or uncertain media publication invalidates its snapshot; an old lease ID
-cannot revive it. RAM-only edits are lost on cold restart. No persistent
-scratch space, durable pre-action restore point, concurrent workspaces,
+cannot revive it. RAM-only edits are lost on cold restart. The controller can explicitly
+[save a sealed batch](native-workspace-checkpoints.md) to survive a reboot.
+No persistent scratch space, durable pre-action restore point, concurrent workspaces,
 general Agentmode/Usermode namespace split, or shared memory mapping is
 claimed. Those need separate lifetime, retention and revocation rules.
 
