@@ -583,7 +583,13 @@ int b_service_fs_begin(unsigned op,unsigned cut) {
     recover(vec);
     return 0;
 }
+#if EIDOLON_NATIVE_BROKER_TEST && defined(EIDOLON_NATIVE_BROKER_FS)
+void b_service_fs_fixture_stop(void) {
+    fence_broker();
+}
+#endif
 int b_service_fs_end(unsigned op,unsigned cut) {
+    if(!service_online) return 0;
     if(!efs_generation(fs) || nvme_volume_needs_recovery(&disk)) { fence_broker(); return 0; }
     b_task *task=&slots[active_slot];
     b_message *m=box(task);

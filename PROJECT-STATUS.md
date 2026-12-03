@@ -1,6 +1,6 @@
-# EidolonOS: M103 storage lineage
+# EidolonOS: M104 directory capabilities
 
-**Reference:** 2 December 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
+**Reference:** 3 December 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
 selects supported bindings from discovered hardware, runs a native Luau shell
 in ring 3, and persists explicitly approved changes on EidolonFS over NVMe.
@@ -19,6 +19,11 @@ constrains a later version. That includes:
 A later version may change or drop any of them without compatibility code,
 migration or a feature bit. See
 [no compatibility commitments yet](docs/current-verification.md#no-compatibility-commitments-yet).
+
+**M104:** [Directory capabilities and multi-file drafts](docs/native-directory-drafts-m104.md)
+give native Luau one explicit writable directory. The controller publishes
+the ordered edits and receipt together; the Q35 gate checks both sides of
+publication across broker loss.
 
 ## Read this first
 

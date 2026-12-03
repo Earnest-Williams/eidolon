@@ -864,12 +864,23 @@ static void namespace_object_target(void) {
            !efs_commit(&f,0,0));
     assert(efs_target_file(&f,"/",&target)==EFS_KIND);
     assert(!efs_target_file(&f,"/alpha",&target));
+    efs_target dir;
+    assert(efs_target_directory(&f,"/alpha",&dir)==EFS_KIND);
+    assert(!efs_target_directory(&f,"/scoped",&dir));
+    assert(!efs_directory_current(&f,"/scoped",&dir));
+    invalid=dir; invalid.lineage[0]^=1;
+    assert(efs_directory_current(&f,"/scoped",&invalid)==EFS_STALE);
+    assert(efs_single_file(&f,0,"/scoped")==EFS_KIND);
+    assert(!efs_single_file(&f,0,"/alpha"));
     assert(!efs_target_stat(&f,&target,&info) && info.size==6 && info.kind==EFS_FILE);
     assert(!efs_begin(&f,"/scoped") && efs_target_write(&f,&target,0,"wrong",5)==EFS_DENIED);
     efs_discard(&f);
     assert(!efs_begin(&f,"/") && !efs_rename(&f,"/alpha","/beta") &&
            !efs_link(&f,"/beta","/alias") && !efs_create(&f,"/alpha",EFS_FILE) &&
            !efs_replace(&f,"/alpha","other",5) && !efs_target_replace(&f,&target,"draft!",6));
+    assert(efs_single_file(&f,1,"/beta")==EFS_DENIED);
+    assert(efs_single_file(&f,1,"/alias")==EFS_DENIED);
+    assert(efs_single_file(&f,1,"/absent")==EFS_MISSING);
     assert(!efs_target_read(&f,&target,1,out,4,&got) && got==4 && !memcmp(out,"bcde",4));
     assert(!efs_commit(&f,0,0));
     restart();
@@ -892,6 +903,12 @@ static void namespace_object_target(void) {
     assert(efs_target_read(&f,&target,0,out,sizeof(out),&got)==EFS_STALE && !got);
     assert(!efs_begin(&f,"/") && efs_target_write(&f,&target,0,"wrong",5)==EFS_STALE);
     efs_discard(&f);
+    assert(!efs_directory_current(&f,"/scoped",&dir));
+    assert(!efs_begin(&f,"/") && !efs_rename(&f,"/scoped","/moved-dir") &&
+           !efs_create(&f,"/scoped",EFS_DIR) && !efs_commit(&f,0,0));
+    assert(efs_directory_current(&f,"/scoped",&dir)==EFS_STALE);
+    /* The resident must always check at the stored grant binding. */
+    assert(!efs_directory_current(&f,"/moved-dir",&dir));
     puts("EFS target: path-free reads and writes survive rename, alias and remount; stale after final unlink PASS");
 }
 

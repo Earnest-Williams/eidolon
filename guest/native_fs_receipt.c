@@ -56,6 +56,30 @@ void nf_target_digest(uint8_t digest[32],const efs_target *target,
     copy(record+80,data,n);
     tw_hash(record,80+n,digest);
 }
+void nf_dir_seed(uint8_t digest[32],const efs_target *target,const char *anchor) {
+    uint8_t record[56+EFS_PATH];
+    copy(record,"NFSDIR01",8);
+    copy(record+8,target->volume,16);
+    copy(record+24,target->root.bytes,16);
+    copy(record+40,target->object.bytes,16);
+    size_t n=0;
+    while(anchor[n]) ++n;
+    copy(record+56,anchor,n);
+    tw_hash(record,56+n,digest);
+}
+void nf_dir_digest(uint8_t digest[32],unsigned op,const char *name,const void *data,size_t n) {
+    static uint8_t record[64+EI_PATH+EI_DATA];
+    copy(record,"NFSDOP01",8); copy(record+8,digest,32);
+    /* Stable operation tags for a digest stored on disk, not IPC enum ordinals. */
+    put(record+40,op==EI_DIR_CREATE?1:op==EI_DIR_REPLACE?2:op==EI_DIR_RENAME?3:0);
+    put(record+48,n);
+    size_t len=0;
+    while(name[len]) ++len;
+    put(record+56,len);
+    copy(record+64,name,len);
+    copy(record+64+len,data,n);
+    tw_hash(record,64+len+n,digest);
+}
 int nf_target_writable(const efs *fs,const efs_target *target) {
     /* The resident's receipt ledger must not be writable by a worker,
        even if a controller has made another binding to the same object. */

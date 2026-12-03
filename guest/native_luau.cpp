@@ -264,12 +264,14 @@ int run_fixture(const char* start,const char* end,double* out) {
     return run(start,size_t(reinterpret_cast<uintptr_t>(end)-reinterpret_cast<uintptr_t>(start)),out);
 }
 #else
-void pathname(lua_State* L,ei_request& q) {
+size_t patharg(lua_State* L,int index,char* dest,size_t capacity) {
     size_t n=0;
-    const char* path=luaL_checklstring(L,1,&n);
-    if(!n || n>=sizeof(q.path) || std::memchr(path,0,n)) luaL_error(L,"fs: invalid path");
-    std::memcpy(q.path,path,n);
+    const char* path=luaL_checklstring(L,index,&n);
+    if(!n || n>=capacity || std::memchr(path,0,n)) luaL_error(L,"fs: invalid path");
+    std::memcpy(dest,path,n);
+    return n;
 }
+void pathname(lua_State* L,ei_request& q) { (void)patharg(L,1,q.path,sizeof(q.path)); }
 uint64_t number(lua_State* L,int index,uint64_t fallback,uint64_t max) {
     if(lua_isnoneornil(L,index)) return fallback;
     double n=luaL_checknumber(L,index);
@@ -292,7 +294,8 @@ int fs_op(lua_State* L,unsigned op) {
     ei_request q{};
     ei_reply r{};
     q.op=op;
-    if(op>=EI_CAP_READ && op<=EI_CAP_SEAL) {
+    const bool dir=op>=EI_DIR_READ && op<=EI_DIR_SEAL;
+    if((op>=EI_CAP_READ && op<=EI_CAP_SEAL) || dir) {
         size_t n=0;
         const char* handle=luaL_checklstring(L,1,&n);
         if(n!=sizeof(q.capability)) luaL_error(L,"fs: invalid file capability");
@@ -310,6 +313,21 @@ int fs_op(lua_State* L,unsigned op) {
         q.n=unsigned(n);
         std::memcpy(q.bytes,data,n);
     }
+    if(dir && op!=EI_DIR_SEAL) {
+        (void)patharg(L,2,q.path,sizeof(q.path));
+        if(op==EI_DIR_READ) {
+            q.offset=number(L,3,0,uint64_t(UINT32_MAX)*4096);
+            q.n=unsigned(number(L,4,EI_DATA,EI_DATA));
+        } else if(op==EI_DIR_RENAME) {
+            q.n=unsigned(patharg(L,3,reinterpret_cast<char*>(q.bytes),EI_PATH));
+        } else {
+            size_t n=0;
+            const char* data=luaL_checklstring(L,3,&n);
+            if(n>EI_DATA) luaL_error(L,"fs: write limit");
+            q.n=unsigned(n);
+            std::memcpy(q.bytes,data,n);
+        }
+    }
     if(!en_storage(&q,&r)) {
         input(L).disconnected=true;
         luaL_error(L,"fs: controller connection lost");
@@ -319,7 +337,7 @@ int fs_op(lua_State* L,unsigned op) {
         lua_pushlstring(L,reinterpret_cast<const char*>(&r.value),sizeof(r.value));
         return 1;
     }
-    if(op==EI_READ || op==EI_CAP_READ) {
+    if(op==EI_READ || op==EI_CAP_READ || op==EI_DIR_READ) {
         lua_pushlstring(L,reinterpret_cast<const char*>(r.bytes),r.n);
         return 1;
     }
@@ -470,7 +488,9 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
         {"granted",fs_call<EI_CAP_GRANTED>},{"read_cap",fs_call<EI_CAP_READ>},
         {"stat_cap",fs_call<EI_CAP_STAT>},{"close_cap",fs_call<EI_CAP_CLOSE>},
         {"write_cap",fs_call<EI_CAP_WRITE>},{"write_at_cap",fs_call<EI_CAP_WRITE_AT>},
-        {"seal_cap",fs_call<EI_CAP_SEAL>},{nullptr,nullptr}
+        {"seal_cap",fs_call<EI_CAP_SEAL>},{"dir_read",fs_call<EI_DIR_READ>},
+        {"dir_create",fs_call<EI_DIR_CREATE>},{"dir_replace",fs_call<EI_DIR_REPLACE>},
+        {"dir_rename",fs_call<EI_DIR_RENAME>},{"dir_seal",fs_call<EI_DIR_SEAL>},{nullptr,nullptr}
     };
     if(!health) {
         luaL_register(owner,"fs",ops); lua_pop(owner,1);
