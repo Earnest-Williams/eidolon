@@ -390,7 +390,7 @@
         "host-log": "Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS",
         "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
         "host-sandbox-settings": "Settings sandbox: separate profiles, scoped keys and system lock PASS",
-        "host-ioapic": "check_ioapic: redirection entries and flag decoding PASS",
+        "host-ioapic": "check_ioapic: redirection entries, flag decoding and route bounds PASS",
         "host-key-events": "check_keyboard: key events with modifiers, text and names PASS",
         "host-crash-policy": "Crash policy: dumps are erased only after import or proven corruption PASS",
         "host-hpet": "check_hpet: route choice and tick arithmetic PASS",
