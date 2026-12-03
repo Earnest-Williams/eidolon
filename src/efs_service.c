@@ -63,7 +63,14 @@ static void close_tree(efs_service *s,es_slot *h) {
     h->token=0;
 }
 void es_bind(efs_service *s,efs *disk) {
-    if(s->disk) efs_discard(s->disk);
+    /* Replacement retires our live writer, not a resident draft that
+       was opened independently, possibly after the old mount ended. */
+    if(s->writer) for(unsigned i=0;i<ES_HANDLES;i++) {
+        const es_slot *t=&s->slots[i];
+        if(t->token!=s->writer || t->kind!=TX) continue;
+        if(live_mount(s,t)) efs_discard(s->disk);
+        break;
+    }
     s->disk=disk; s->writer=s->stream=0;
     for(unsigned i=0;i<ES_HANDLES;i++) s->slots[i].token=0;
     for(unsigned i=0;i<ES_SESSIONS;i++) s->sessions[i].owner=0;

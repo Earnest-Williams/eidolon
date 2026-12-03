@@ -21,7 +21,10 @@ struct efs_service {
     es_slot slots[ES_HANDLES];
 };
 /* Zero-initialize service storage once. Rebind retires every handle and session,
- * but preserves the token sequence. Use only on a serially dispatched service. */
+ * but preserves the token sequence. Use only on a serially dispatched service.
+ * A live service writer owns the mount's single draft until it publishes,
+ * aborts, or its mount serial ends. A resident must not discard that draft
+ * and begin a different one behind the service on the same mount. */
 void es_bind(efs_service *,efs *);
 int es_grant(efs_service *,uint64_t,const char *,unsigned);
 void es_disconnect(efs_service *,uint64_t);
