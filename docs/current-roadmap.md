@@ -33,9 +33,9 @@ workspaces and pre-action restore points remain separate work.
 ## Native executables stored on disk
 
 [Static ELF inspection](native-static-elf-inspection.md) reuses the native
-loader's bounded layout checks on an immutable input file. This is format
-validation only; reading the bytes from EidolonFS and entering a scoped
-worker are still separate steps.
+loader's bounded layout checks on one committed EidolonFS file under
+`/work/`. This is read-only format validation. Mapping that file and
+launching it as a scoped worker remain separate steps.
 
 ## Recommended next acceptance gates
 

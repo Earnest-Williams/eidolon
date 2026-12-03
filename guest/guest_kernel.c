@@ -3210,6 +3210,12 @@ static void elf_check_command(const char *path) {
     uint64_t lease=0;
     efs_info file;
     const efs_rc rc=efs_lease_open(&fs,path,&lease,&file);
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    if(rc==EFS_STATE && efs_generation(&fs) && workspace_snapshot) {
+        serial_write("EIDOLON_ELF_REFUSED reason=workspace-busy resolve the sealed workspace first\n");
+        return;
+    }
+#endif
     if(rc) {
         serial_write("EIDOLON_ELF_REFUSED reason=file-unavailable rc=");
         serial_hex_width((unsigned)rc,2); serial_write("\n");

@@ -34,7 +34,9 @@ success or refusal. There is no 4 MiB RAM copy. The limit applies to
 the declared file size, not the amount read. Paths outside `/work/`
 and directories are refused. This command is not exposed to a worker;
 it returns only layout metadata, reads no segment payload and declares
-`executed=no`. It neither publishes nor modifies files.
+`executed=no`. It neither publishes nor modifies files. If a sealed RAM
+workspace is still holding the single read lease, the command reports
+`workspace-busy` and leaves the draft intact.
 
 A valid layout is not authorization. A later launch must retain the
 same verified image bytes instead of reopening a mutable path, account

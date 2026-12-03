@@ -925,7 +925,7 @@ check-guest-directory-drafts: guest-native-source $(OUT)/guest-native-broker-fs-
 	$(PYTHON) tools/check_guest_directory_drafts.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
 .PHONY: check-guest-workspaces
-check-guest-workspaces: guest-native-source $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI
+check-guest-workspaces: guest-native-source $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI $(OUT)/guest/native-user.elf
 	$(PYTHON) tools/check_guest_workspaces.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
 .PHONY: check-guest-workspace-checkpoints
