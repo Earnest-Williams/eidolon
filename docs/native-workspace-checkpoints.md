@@ -26,7 +26,9 @@ controller requires one. `workspace status` reports the checkpoint's ID,
 history and saved generation, even when another RAM draft is sealed.
 Status does not consume either draft. Only a separate `workspace publish` applies
 the edits. `discard` still drops RAM staging only; use `workspace drop`
-to discard the saved checkpoint without applying its edits.
+to discard the saved checkpoint without applying its edits. You can drop a
+damaged checkpoint file, but the command refuses a directory or a multiply
+bound file at the checkpoint path.
 
 The resident stores a bounded, checksummed edit log under
 `/system/native-workspace`, with the original operation ID, lineage,
@@ -59,4 +61,6 @@ failure, and explicit drop after the directory binding becomes stale. It also
 loses acknowledgements at the prepare and root-selection fences during
 both save and drop. The tests compare the recovered status and workspace
 bytes with an independent disk reader and verify that an uncertain save
-leaves no RAM copy that can still publish.
+leaves no RAM copy that can still publish. Capacity refusals write nothing:
+a save that runs out of data blocks keeps the sealed RAM draft, and a
+publish refusal leaves the saved checkpoint available to inspect or drop.

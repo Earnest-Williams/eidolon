@@ -2403,12 +2403,16 @@ static void workspace_save(const native_request *req) {
         workspace_refused("operation-id-unavailable",EFS_STATE); return;
     }
     const size_t n=workspace_encode(req->id);
+    const char *why="not-saved";
     rc=efs_begin(&fs,"/");
     if(!rc) {
         rc=efs_create(&fs,"/system",EFS_DIR);
         if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,WORKSPACE_FILE,EFS_FILE);
         if(!rc) rc=efs_replace(&fs,WORKSPACE_FILE,workspace_record,n);
-        if(!rc) rc=workspace_commit();
+        if(!rc) {
+            rc=workspace_commit();
+            if(rc==EFS_LIMIT && fs.diag.reason==EFS_DIAG_SPACE) why="no-data-space";
+        }
         efs_discard(&fs);
     }
     clear(workspace_record,sizeof(workspace_record));
@@ -2418,7 +2422,7 @@ static void workspace_save(const native_request *req) {
     } else if(!efs_generation(&fs)) {
         revoke(); /* save might have reached disk: do not leave a live twin */
         native_fs_status("EIDOLON_WORKSPACE_SAVE_UNKNOWN use workspace status",req,0);
-    } else workspace_refused("not-saved",rc);
+    } else workspace_refused(why,rc);
 }
 static void workspace_command(const char *cmd) {
     if(!b_service_fs_ready()) { workspace_refused("storage-unavailable",EFS_STATE); return; }
@@ -2431,7 +2435,15 @@ static void workspace_command(const char *cmd) {
     const int status=equals(cmd,"workspace status");
     if(!status && worker_draft_pending()) { workspace_refused("other-draft-pending",EFS_STATE); return; }
     if(equals(cmd,"workspace drop")) {
-        efs_rc rc=efs_begin(&fs,"/");
+        /* A damaged record is droppable, but this command is not a
+           generic unlink for an unexpected namespace binding. */
+        efs_rc rc=efs_single_file(&fs,0,WORKSPACE_FILE);
+        if(rc) {
+            workspace_refused(rc==EFS_KIND?"checkpoint-not-file":
+                              rc==EFS_MISSING?"no-saved-workspace":"checkpoint-unavailable",rc);
+            return;
+        }
+        rc=efs_begin(&fs,"/");
         if(!rc) {
             rc=efs_unlink(&fs,WORKSPACE_FILE);
             if(!rc) rc=workspace_commit();

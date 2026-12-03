@@ -69,6 +69,8 @@ def exercise(base, code, variables, sector):
             s.command("workspace publish 7", TOP, b"checkpoint-unreadable")
             require(corrupted.read_bytes() == bad, "damaged checkpoint allowed a write")
             s.command("receipt 7", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
+            s.command("workspace drop", TOP, b"EIDOLON_WORKSPACE_DROPPED")
+            check_state(root, corrupted, False, 4, False)
         with boot(cuts, code, variables, root/"before", disk, sector, f"workspace-pre-cut-{sector}") as s:
             s.command("workspace status", TOP, b"id=0000000000000007 generation=0003")
             s.command("receipt 7", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
@@ -201,6 +203,61 @@ def uncertain_save_drop(base, code, variables, sector):
               flush=True)
 
 
+def refusal_preserves_state(base, code, variables, sector):
+    prod = argparse.Namespace(**vars(base), selector="guest-native-source", cpu="max")
+    with TemporaryDirectory(prefix="eid-workspace-refusals-") as tmp:
+        root = Path(tmp)
+        wrong_kind = root/"wrong-kind.raw"
+        wrong_kind.write_bytes(build_image(64, {SCOPE+"/old": b"original"}, [CHECKPOINT]))
+        with boot(prod, code, variables, root/"wrong-kind", wrong_kind, sector,
+                  f"workspace-drop-wrong-kind-{sector}") as s:
+            snapshot = wrong_kind.read_bytes()
+            s.command("workspace status", TOP, b"checkpoint-unreadable")
+            s.command("workspace drop", TOP, b"checkpoint-not-file")
+            require(wrong_kind.read_bytes() == snapshot, "drop deleted a directory")
+
+        for free in (2, 3):
+            disk = root/f"free-{free}.raw"
+            # On 64 blocks there are 34 data blocks. The two 4 KiB
+            # replacements plus checkpoint metadata require three blocks
+            # to save; publishing needs three fresh blocks on its own.
+            # Use a smaller batch for the publish-only refusal so that
+            # saving succeeds and consumes one of its three free blocks.
+            payload = 'string.rep("x",4096)' if free == 2 else '"updated"'
+            disk.write_bytes(build_image(64, {
+                SCOPE+"/old": b"original", SCOPE+"/nested/start": b"before",
+                "/work/ballast": b"x"*((32-free)*BLOCK),
+            }, ["/system"]))
+            with boot(prod, code, variables, root/f"free-{free}", disk, sector,
+                      f"workspace-free-{free}-{sector}") as s:
+                s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED")
+                snapshot = disk.read_bytes()
+                launch(s)
+                s.command(f'fs.dir_replace(h,"old",{payload}); fs.dir_replace(h,"nested/start",{payload})', LUAU)
+                s.command("fs.dir_seal(h)", LUAU)
+                s.command(":quit", TOP, b"DRAFT_READY")
+                if free == 2:
+                    for _ in range(2):
+                        s.command("workspace save 7", TOP, b"reason=no-data-space")
+                    s.command("workspace status", TOP, b"no-saved-workspace")
+                    s.command("discard", TOP, b"draft discarded")
+                    require(disk.read_bytes() == snapshot, "refused save changed disk bytes")
+                else:
+                    s.command("workspace save 7", TOP, b"generation=0003")
+                    snapshot = disk.read_bytes()
+                    for _ in range(2):
+                        s.command("workspace publish 7", TOP, b"reason=no-data-space")
+                        s.command("workspace status", TOP, b"EIDOLON_WORKSPACE_PENDING")
+                    require(disk.read_bytes() == snapshot, "refused publish changed saved bytes or live tree")
+                    s.command("workspace drop", TOP, b"EIDOLON_WORKSPACE_DROPPED")
+                    s.command("workspace status", TOP, b"no-saved-workspace")
+                s.command("receipt 7", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
+                launch(s)
+                s.command('print(fs.dir_read(h,"old"),fs.dir_read(h,"nested/start"))', LUAU, b"original\tbefore\r\n")
+                s.command(":quit", TOP, b"no sealed draft")
+        print(f"M105 workspace refusals {sector}: wrong-kind drop, no-space save/publish PASS", flush=True)
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--machine", default="q35")
@@ -211,3 +268,4 @@ if __name__ == "__main__":
     for sector in (512,4096):
         exercise(args, code, variables, sector)
         uncertain_save_drop(args, code, variables, sector)
+        refusal_preserves_state(args, code, variables, sector)
