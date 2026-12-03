@@ -55,7 +55,7 @@ def exercise(args, code, variables, logical):
         prefix=f"m42-{logical}"+("-cut" if args.power_cut else "")
         def check_entry(s, answer):
             s.command("eid",PROMPT,b"EIDOLON_LUAU_READY")
-            s.command(f'print(require("mathlib").answer)',PROMPT,str(answer).encode()+b"\r\n")
+            s.command('print(require("mathlib").answer)',PROMPT,str(answer).encode()+b"\r\n")
             s.command(":quit",TOP,b"no sealed draft")
         with boot(args,code,variables,root/"stage",image,logical,prefix+"-stage") as s:
             s.command("eid",PROMPT,b"EIDOLON_LUAU_READY")

@@ -56,7 +56,7 @@ def exercise(args, code, variables, logical):
         label=f"m51-{logical}-{profile}"
         def use(s,a):
             s.command("eid",PROMPT)
-            s.command(f'assert(require("alpha").private); print(require("alpha").answer,require("beta").answer)',
+            s.command('assert(require("alpha").private); print(require("alpha").answer,require("beta").answer)',
                       PROMPT,f"{a}\t95\r\n".encode())
             s.command('print(require("alpha").read(fs.read))',PROMPT,b"explicit\r\n")
             s.command('local ok,e=pcall(require,"./helper.luau"); assert(not ok); print(e)',PROMPT,b"inside a package")

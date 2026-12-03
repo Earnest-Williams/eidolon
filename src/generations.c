@@ -85,6 +85,7 @@ static bool prove_portable(uint32_t (*multiply)(uint32_t, uint32_t)) {
     return eid_port_run_demo(&host) == EID_PORT_OK && output_index == 5;
 }
 static unsigned locate_profile(unsigned len) {
+    if (len < PROFILE) halt("no-profile");
     unsigned found = len;
     for (unsigned i = 0; i <= len - PROFILE; ++i) {
         unsigned j = 0;
