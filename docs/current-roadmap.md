@@ -2,7 +2,7 @@
 
 [Project status](../PROJECT-STATUS.md) · [Verification](current-verification.md)
 
-| Original item | Evidence through M96 | Remaining boundary |
+| Original item | Evidence (through M107) | Remaining boundary |
 | --- | --- | --- |
 | 1. Make the frame model real | M81 replaced the eight-frame-only core with the seed pool; fragmented scale, bounded ordinary refusal and recovery capacity tested. | Fixed bounded pool; machine-wide scaling/performance and SMP not established. |
 | 2. Put native Luau on it | M82 default on-demand arenas; existing workload parity, release on exit and non-publishing OOM demonstrated. | [Fixed worker backing](native-worker-frame-ownership.md) (image, stack, mailbox, private page tables), decoder scratch and broker slot code are now leased per incarnation. Upper resident paging, trap stacks and supervisor metadata stay kernel-owned; single vCPU only. |
