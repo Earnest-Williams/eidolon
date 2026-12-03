@@ -10,13 +10,7 @@ from tempfile import TemporaryDirectory
 from check_boot import firmware
 from check_guest_worker import TOP, boot
 from check_trial import require
-from mkefs import build_image as _build_image
-
-# This gate starts from a volume on positional IDs and runs `namespace enable`
-# itself; new volumes otherwise start with stable identities.
-def build_image(*args, **kwargs):
-    return _build_image(*args, stable_ids=False, **kwargs)
-
+from mkefs import build_image
 
 PROMPT = b"luau> "
 

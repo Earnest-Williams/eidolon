@@ -31,8 +31,12 @@ published format and names unchanged.
   Since M107, `tools/mkefs.py` formats new volumes with random 128-bit
   identities from the start (the host's `os.urandom`), so `namespace enable`
   is only needed for a volume made with `--positional-ids` or before that
-  default. A fresh volume whose other bank has never been written is not
-  treated as a namespace recovery at mount: nothing was ever prepared there.
+  default. Creating an object on such a volume needs a trusted entropy
+  source, which only the native kernel binds; images without one, and the
+  check fixtures built for them by `mkefs.build_image`, keep positional IDs
+  (`build_image(..., stable_ids=True)` opts in). A fresh volume whose other
+  bank has never been written is not treated as a namespace recovery at
+  mount: nothing was ever prepared there.
   An open read lease retains the object's ID even after both banks rotate.
   Renames, links, content edits and reads do not allocate identities. The
   bounded prototype cannot detect a collision with forgotten history;

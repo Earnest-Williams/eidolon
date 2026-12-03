@@ -62,8 +62,9 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
     time; None for a volume without timestamps. crash: reserve the raw
     crash-dump area (feature 32) just below the pins. stable_ids: give the
     root and every object a random 128-bit identity (features 4 and 8), the
-    default for new volumes; False writes the original positional IDs, for
-    checks of the upgrade path only."""
+    default for volumes made with the command; False writes the original
+    positional IDs. Creating an object on a stable-identity volume needs a
+    trusted entropy source, which only the native kernel binds."""
     if recycle_pins:
         pins = True
     if volume_id is None:
@@ -154,7 +155,10 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
 
 
 def build_image(blocks, files, dirs=(), *, pins=False, recycle_pins=False, times=None, crash=False,
-                stable_ids=True):
+                stable_ids=False):
+    """In-memory image for checks. Positional IDs by default: creating an
+    object on a stable-identity volume needs a trusted entropy source, which
+    only the native kernel binds. Pass stable_ids=True for native images."""
     chunks, extents = plan(blocks, {name: len(data) for name, data in files.items()}, dirs,
                            volume_id=bytes(range(16)), pins=pins, recycle_pins=recycle_pins,
                            times=times, crash=crash, stable_ids=stable_ids)
@@ -178,7 +182,9 @@ def main():
     ap.add_argument("--dir", action="append", default=[], metavar="/PATH")
     ap.add_argument("--align", action="append", default=[], metavar="/PATH={2M,1G}")
     ap.add_argument("--positional-ids", action="store_true",
-                    help="write the original positional object IDs instead of stable random identities")
+                    help="write the original positional object IDs instead of stable random "
+                         "identities (for images without an entropy source, which cannot create "
+                         "objects on a stable-identity volume)")
     args = ap.parse_args()
     sources = {}
     for pair in args.file:

@@ -56,7 +56,7 @@ def exercise(args, code, variables, sector):
             "/work/data.txt": b"granted bytes\n",
             "/system/private": b"not guest readable",
         }
-        disk.write_bytes(build_image(192, payloads))
+        disk.write_bytes(build_image(192, payloads, stable_ids=True))
         label = f"m107-{args.image}-{sector}"
         # (a) a valid program runs with its arguments and starts with the
         # default grant: console output only.
@@ -164,7 +164,7 @@ def exercise(args, code, variables, sector):
                 require(frame_totals(s) == baseline, "the embedded worker changed the baseline")
         # A volume still on positional IDs cannot be pinned: refused by name.
         legacy = root / "legacy.raw"
-        legacy.write_bytes(build_image(192, {"/work/bin/launch.elf": program}, stable_ids=False))
+        legacy.write_bytes(build_image(192, {"/work/bin/launch.elf": program}))
         with boot(args, code, variables, root / "legacy", legacy, sector, label + "-legacy") as s:
             refused(s, "run /work/bin/launch.elf", b"identity-unavailable")
         # (e) the same program runs again after a cold reboot.
