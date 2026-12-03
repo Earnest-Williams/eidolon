@@ -300,32 +300,32 @@ void gu_rt_backing_reclaim(void) {
     active_owner=0;
 }
 #endif
-#ifdef EIDOLON_RT_DEMAND
-int gu_rt_prepare(const uint8_t *elf,size_t size,gu_image_start *start) {
-#else
-int gu_rt_prepare(const uint8_t *elf,size_t size,uint64_t pd[512],uint64_t high[512],uint8_t *stack,gu_image_start *start) {
-    (void)high;
-    if(!pd || !stack) return 0;
+static int segment_read(gu_elf_read reader,void *ctx,const gu_load *l,uint64_t at,void *out,size_t n) {
+    return reader(ctx,l->offset+(at-l->address),out,n);
+}
+#ifndef EIDOLON_RT_DEMAND
+static uint64_t *host_pd;
+#endif
+static int prepare_image(gu_elf_read reader,void *ctx,size_t size,gu_image_start *start) {
+#ifndef EIDOLON_RT_DEMAND
+    if(!host_pd || !stack_base) return GU_PREPARE_PLAN;
 #endif
     gu_elf plan;
-    if(!elf || !start || plan_image(span_read,(void *)elf,size,&plan,0)!=GU_ELF_OK) return 0;
+    if(!start || plan_image(reader,ctx,size,&plan,0)!=GU_ELF_OK) return GU_PREPARE_PLAN;
 #ifdef EIDOLON_RT_DEMAND
     unsigned required=0;
     for(unsigned i=0;i<plan.nload;i++){
         const gu_load *l=&plan.loads[i];
         required+=(unsigned)((align(l->address+l->memory)-(l->address&~(uint64_t)(PAGE-1)))/PAGE);
     }
+    if(!required || required>FP_NATIVE_IMAGE_FRAMES) return GU_PREPARE_PLAN;
     fp_pool *pool=frame_seed_pool();
-    if(!required || required>FP_NATIVE_IMAGE_FRAMES ||
-       !backing_begin(pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES)) return 0;
+    if(!backing_begin(pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES)) return GU_PREPARE_MEMORY;
     control_map(pool,image_leases+required+FP_NATIVE_STACK_FRAMES);
 #else
-    gu_zero_bytes(pt,sizeof(pt));
 #ifdef EIDOLON_RT_REF
     gu_zero_bytes(image,sizeof(image));
 #endif
-    stack_base=stack;
-    for(unsigned i=0;i<PDIRS;i++) pd[((ELF_BASE>>21)&511)+i]=(uintptr_t)pt[i]|P|RW|US;
 #endif
     gu_user_fs=0;
     for(unsigned i=0;i<plan.nload;i++) {
@@ -337,8 +337,11 @@ int gu_rt_prepare(const uint8_t *elf,size_t size,uint64_t pd[512],uint64_t high[
             if(!phys) eidolon_park();
             const uint64_t copy_start=q>v?q:v, file_end=v+l->file;
             const uint64_t copy_end=q+PAGE<file_end?q+PAGE:file_end;
-            if(copy_start<copy_end)
-                gu_copy_bytes(phys+(copy_start-q),elf+l->offset+(copy_start-v),(size_t)(copy_end-copy_start));
+            if(copy_start<copy_end &&
+               !segment_read(reader,ctx,l,copy_start,phys+(copy_start-q),(size_t)(copy_end-copy_start))) {
+                gu_rt_backing_reclaim();
+                return GU_PREPARE_PLAN;
+            }
             image_virtual[image_pages++]=q;
             map(q,phys,(l->flags&2?RW:0)|(l->flags&1?0:NX));
         }
@@ -349,11 +352,20 @@ int gu_rt_prepare(const uint8_t *elf,size_t size,uint64_t pd[512],uint64_t high[
         gu_zero_bytes(image+(first-ELF_BASE),(size_t)(v-first));
         gu_zero_bytes(image+(v+l->file-ELF_BASE),(size_t)(end-v-l->file));
 #endif
-        gu_copy_bytes(image+(v-ELF_BASE),elf+l->offset,(size_t)l->file);
-        for(uint64_t q=first;q<end;q+=PAGE)
-            map(q,image+(q-ELF_BASE),(l->flags&2?RW:0)|(l->flags&1?0:NX));
+        if(l->file && !segment_read(reader,ctx,l,v,image+(v-ELF_BASE),(size_t)l->file))
+            return GU_PREPARE_PLAN;
 #endif
     }
+#ifndef EIDOLON_RT_DEMAND
+    gu_zero_bytes(pt,sizeof(pt));
+    for(unsigned i=0;i<plan.nload;i++) {
+        const gu_load *l=&plan.loads[i];
+        const uint64_t first=l->address&~(uint64_t)(PAGE-1), end=align(l->address+l->memory);
+        for(uint64_t q=first;q<end;q+=PAGE)
+            map(q,image+(q-ELF_BASE),(l->flags&2?RW:0)|(l->flags&1?0:NX));
+    }
+    for(unsigned i=0;i<PDIRS;i++) host_pd[((ELF_BASE>>21)&511)+i]=(uintptr_t)pt[i]|P|RW|US;
+#endif
 #ifdef EIDOLON_RT_DEMAND
     for(unsigned i=0;i<FP_NATIVE_STACK_FRAMES;i++) {
         uint8_t *phys=fp_map(pool,image_leases[image_pages+i]);
@@ -363,7 +375,92 @@ int gu_rt_prepare(const uint8_t *elf,size_t size,uint64_t pd[512],uint64_t high[
     }
 #endif
     *start=plan.start;
+    return GU_PREPARE_OK;
+}
+#ifdef EIDOLON_RT_DEMAND
+int gu_rt_prepare(const uint8_t *elf,size_t size,gu_image_start *start) {
+    return elf && prepare_image(span_read,(void *)elf,size,start)==GU_PREPARE_OK;
+}
+int gu_rt_prepare_read(gu_elf_read reader,void *ctx,size_t size,gu_image_start *start) {
+    return reader && size<=GU_RT_STATIC_ELF_FILE_MAX?prepare_image(reader,ctx,size,start):
+           GU_PREPARE_PLAN;
+}
+#else
+static int prepare_arrays(gu_elf_read reader,void *ctx,size_t size,uint64_t pd[512],uint8_t *stack,
+                                  gu_image_start *start) {
+    if(!pd || !stack) return GU_PREPARE_PLAN;
+    host_pd=pd; stack_base=stack;
+    const int rc=prepare_image(reader,ctx,size,start);
+    host_pd=0;
+    return rc;
+}
+int gu_rt_prepare(const uint8_t *elf,size_t size,uint64_t pd[512],uint64_t high[512],uint8_t *stack,
+                  gu_image_start *start) {
+    (void)high;
+    return elf && prepare_arrays(span_read,(void *)elf,size,pd,stack,start)==GU_PREPARE_OK;
+}
+int gu_rt_prepare_read(gu_elf_read reader,void *ctx,size_t size,uint64_t pd[512],
+                       uint64_t high[512],uint8_t *stack,gu_image_start *start) {
+    (void)high;
+    return reader && size<=GU_RT_STATIC_ELF_FILE_MAX?prepare_arrays(reader,ctx,size,pd,stack,start):
+           GU_PREPARE_PLAN;
+}
+#endif
+static int stack_write(uint64_t va,const uint8_t *src,size_t n) {
+    while(n) {
+        uint8_t *p=user(va,1,0);
+        if(!p) return 0;
+        size_t take=PAGE-(unsigned)(va&(PAGE-1));
+        if(take>n) take=n;
+        gu_copy_bytes(p,src,take);
+        va+=take; src+=take; n-=take;
+    }
     return 1;
+}
+uint64_t gu_rt_startup(const gu_startup_spec *spec,gu_image_start *start) {
+    if(!spec || !start || spec->argc>GU_ARG_COUNT_MAX || spec->ncaps>GU_LAUNCH_CAPS_MAX ||
+       (spec->argc && !spec->args) || (spec->ncaps && !spec->caps)) return 0;
+    uint64_t text=0;
+    for(unsigned i=0;i<spec->argc;i++) {
+        uint64_t n=0;
+        if(!spec->args[i]) return 0;
+        while(spec->args[i][n]) if(++n>GU_ARG_BYTES_MAX) return 0;
+        text+=n+1;
+    }
+    if(text>GU_ARG_TOTAL_MAX) return 0;
+    enum { BLOCK_MAX=sizeof(gu_startup)+(GU_LAUNCH_CAPS_MAX*sizeof(gu_cap))+
+                      ((GU_ARG_COUNT_MAX+1)*sizeof(uint64_t))+GU_ARG_TOTAL_MAX };
+    _Alignas(8) uint8_t block[BLOCK_MAX];
+    const uint64_t caps_at=sizeof(gu_startup);
+    const uint64_t argv_at=caps_at+spec->ncaps*sizeof(gu_cap);
+    const uint64_t text_at=argv_at+(spec->argc+1)*sizeof(uint64_t);
+    const uint64_t total=text_at+text;
+    uint64_t base=(start->stack_top-total)&~(uint64_t)15;
+    if(base<GU_STACK+16) return 0;
+    base-=8;
+    if(base+total>start->stack_top) return 0;
+    gu_startup record;
+    record.version=GU_LAUNCH_VERSION;
+    record.argc=spec->argc;
+    record.argv=base+argv_at;
+    record.time_ms=spec->time_ms;
+    record.memory_bytes=spec->memory_bytes;
+    record.caps=spec->ncaps?base+caps_at:0;
+    record.ncaps=spec->ncaps;
+    gu_copy_bytes(block,&record,sizeof(record));
+    gu_copy_bytes(block+caps_at,spec->caps,spec->ncaps*sizeof(gu_cap));
+    uint64_t *argv=(uint64_t *)(void *)(block+argv_at);
+    uint64_t at=text_at;
+    for(unsigned i=0;i<spec->argc;i++) {
+        uint64_t n=0;
+        while(spec->args[i][n]) n++;
+        argv[i]=base+at;
+        gu_copy_bytes(block+at,spec->args[i],(size_t)n);
+        block[at+n]=0;
+        at+=n+1;
+    }
+    argv[spec->argc]=0;
+    return stack_write(base,block,(size_t)total)?base:0;
 }
 /* This interface knows native permission bits and bounded arenas, not
    syscall numbers, Linux flags, file descriptors or process semantics. */

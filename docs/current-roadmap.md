@@ -34,8 +34,17 @@ workspaces and pre-action restore points remain separate work.
 
 [Static ELF inspection](native-static-elf-inspection.md) reuses the native
 loader's bounded layout checks on one committed EidolonFS file under
-`/work/`. This is read-only format validation. Mapping that file and
-launching it as a scoped worker remain separate steps.
+`/work/`. [M107](native-launch-contract.md) settles the start-up contract and
+loads that file: only the controller launches, with a pinned-and-rechecked
+file, bounded arguments, a time and memory budget, and capability handles
+instead of paths. The default grant is console output, every launch runs in a
+copy-on-write workspace, and each refusal names its own reason. Exit, fault,
+timeout and out-of-memory all return the full frame baseline and leave a
+boot-local receipt.
+
+Still separate: one program starting another, directory, writable-file and
+shared-mapping grants, durable receipts, and a native C library. Mapping the
+file is no longer the missing step; delegation is.
 
 ## Recommended next acceptance gates
 

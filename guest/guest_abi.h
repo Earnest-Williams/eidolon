@@ -11,7 +11,7 @@ enum { GU_SERVICE=1, GU_LINE, GU_OUTPUT, GU_EXIT, GU_BUDGET, GU_HEALTH_INIT, GU_
    entropy bytes. Both return 1, or 0 when the source is unavailable or
    the caller is a package health check, which must not depend on time or
    chance. */
-enum { GU_CLOCK=8, GU_RANDOM, GU_KEY };
+enum { GU_CLOCK=8, GU_RANDOM, GU_KEY, GU_CAP_READ };
 enum { GU_CLOCK_MONOTONIC, GU_CLOCK_WALL, GU_RANDOM_MAX=64 };
 typedef struct { int64_t seconds; uint32_t nanoseconds; } gu_time;
 /* GU_KEY (RDI = GU_KEY_*): CAPTURE (RSI 1 on, 0 off) returns 1 when a

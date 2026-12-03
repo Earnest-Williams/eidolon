@@ -42,6 +42,33 @@ int en_health(gu_health *out) {
     for(size_t i=0;i<sizeof(*out);i++) p[i]=m[i];
     return 1;
 }
+int en_startup(uint64_t record,gu_startup *out) {
+    if(!record || !out) return 0;
+    const unsigned char *src=(const unsigned char *)(uintptr_t)record;
+    volatile unsigned char *dst=(volatile unsigned char *)out;
+    for(size_t i=0;i<sizeof(*out);i++) dst[i]=src[i];
+    return out->version==GU_LAUNCH_VERSION && out->argc<=GU_ARG_COUNT_MAX &&
+           out->ncaps<=GU_LAUNCH_CAPS_MAX && (out->argc || !out->argv) &&
+           (out->ncaps || !out->caps);
+}
+int en_cap(const gu_startup *s,uint64_t kind,uint64_t *handle) {
+    if(!s || !handle || !s->caps || s->ncaps>GU_LAUNCH_CAPS_MAX) return 0;
+    const volatile gu_cap *caps=(const volatile gu_cap *)(uintptr_t)s->caps;
+    for(unsigned i=0;i<s->ncaps;i++)
+        if(caps[i].kind==kind) { *handle=caps[i].handle; return 1; }
+    return 0;
+}
+int en_cap_read(uint64_t handle,uint64_t offset,void *out,size_t n,size_t *got) {
+    if(got) *got=0;
+    if(!handle || !out || !n || n>EI_DATA) return 0;
+    const uint64_t read=en_call(GU_CAP_READ,handle,offset,n);
+    if(!read || read>n) return 0;
+    const volatile unsigned char *m=mailbox->q.bytes;
+    unsigned char *p=out;
+    for(size_t i=0;i<read;i++) p[i]=m[i];
+    if(got) *got=(size_t)read;
+    return 1;
+}
 int en_storage(const ei_request *q,ei_reply *r) {
     if(!q || !r || q->n>EI_DATA) return 0;
     const unsigned char *in=(const unsigned char *)q;
