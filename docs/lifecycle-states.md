@@ -98,11 +98,15 @@ These are carried over from the plan:
   `commit ID@TOKEN` replies include `state=` (committed, failed or unknown), and
   `time=` when a receipt is present.
 - **Conformance tests:** `tests/check_lifecycle.c`, run by
-  `check-native-time-host`, drives every transition with a restart in each
-  state:
+  `check-native-time-host`, drives supported storage transitions across
+  simulated restart and service replacement:
   - bindings across rename and restart;
   - leases, file targets, versions, service epochs and disconnects going
     stale;
+  - replacement aborts its own live draft and revokes its sessions,
+    but leaves a resident draft opened while the service was idle or after
+    remount intact. On the same mount, the resident must end an active
+    service writer through the service before opening another draft;
   - a volume going unavailable after a failed commit and restarting under
     quarantine until the survivor is accepted;
   - a receipted commit cut at every write and flush, under both a lost and
@@ -111,7 +115,14 @@ These are carried over from the plan:
     agreement with the published generation;
   - a receipted commit whose newest tree is then damaged: mount falls
     back, and the missing old-lineage receipt stays unknown after a new
-    publication and cold reboot, even if the same ID and bytes are reused.
+    publication and cold reboot, even if the same ID and bytes are reused;
+  - an unpublished draft and its staged receipt vanish on restart; retired
+    and unreadable ledger entries stay unknown instead of allowing a retry.
+- **Q35 restart check:** the native console stages and seals a draft, then
+  the test stops the VM before publication. A fresh VM on the same image
+  cannot publish that draft. A new approved draft publishes and its
+  receipt and bytes survive another restart. Both NVMe sector sizes run
+  this check in the `native-time` gate.
 
 ## Not done
 

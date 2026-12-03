@@ -536,6 +536,45 @@ def receipts_profile(args: argparse.Namespace, root: Path) -> str:
     return "receipts record staging time; version 1 ledger read and upgraded"
 
 
+
+def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int) -> None:
+    """Stop a VM with a sealed RAM draft and reopen its exact NVMe image."""
+    name = f"lifecycle-{sector}"
+    disk = root / f"{name}.raw"
+    baseline = build_image(224, {"/work/seed": b"seed"})
+    disk.write_bytes(baseline)
+    with vm(args, root, disk, sector, f"{name}-staged") as s:
+        out = write_file(s, "staged", "lost")
+        require(b"true" in out and b"EIDOLON_GUEST_DRAFT_READY" in s.log,
+                f"expected a sealed unpublished draft: {out!r}")
+        require(b"generation 0001" in s.command("generation", TOP),
+                "sealing unexpectedly published a generation")
+    require(disk.read_bytes() == baseline, "stopped VM changed the unpublished image")
+
+    with vm(args, root, disk, sector, f"{name}-cold") as s:
+        status = line_starting(s.command("commit 1", TOP), "EIDOLON_NATIVE_FS")
+        require(status.startswith("EIDOLON_NATIVE_FS_NOT_PUBLISHED"), status)
+        absent = line_starting(s.command("receipt 1", TOP), "EIDOLON_NATIVE_FS")
+        require(absent.startswith("EIDOLON_NATIVE_FS_ABSENT") and
+                fields(absent)["state"] == "failed", absent)
+        require(b"generation 0001" in s.command("generation", TOP),
+                "a refused post-restart commit changed the generation")
+        out = write_file(s, "staged", "fresh")
+        require(b"true" in out, f"fresh draft refused: {out!r}")
+        s.command("commit 1", TOP, b"PUBLISHED generation=0002")
+
+    with vm(args, root, disk, sector, f"{name}-committed") as s:
+        receipt = line_starting(s.command("receipt 1", TOP), "EIDOLON_NATIVE_FS")
+        require(receipt.startswith("EIDOLON_NATIVE_FS_RECEIPT") and
+                fields(receipt)["state"] == "committed" and
+                fields(receipt)["generation"] == "0002", receipt)
+    generation, files = current(disk)
+    require(generation == 2, f"host selected generation {generation}")
+    out_path = root / f"{name}.data"
+    with disk.open("rb") as stream:
+        export(stream, files["/work/staged"], out_path)
+    require(out_path.read_bytes() == b"fresh", "cold image contains the abandoned draft")
+
 def main() -> None:
     p: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--build-dir", type=Path, required=True)
@@ -557,6 +596,12 @@ def main() -> None:
             print(f"Q35 entropy: {entropy.result()} PASS", flush=True)
             print(f"Q35 timestamps: {stamps.result()} PASS", flush=True)
             print(f"Q35 receipts: {receipts.result()} PASS", flush=True)
+            cases = [(sector, pool.submit(lifecycle_restart_profile, args, root, sector))
+                     for sector in (512, 4096)]
+            for sector, job in cases:
+                job.result()
+                print(f"Q35 lifecycle {sector}: sealed work is absent after restart; fresh publication reopens PASS",
+                      flush=True)
             roots: list[str] = list(
                 pool.map(
                     lambda sector: namespace_profile(args, root, sector), (512, 4096)

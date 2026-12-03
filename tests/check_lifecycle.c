@@ -1,7 +1,6 @@
-/* F3 conformance: drive the existing mechanisms through every transition
- * the lifecycle vocabulary names, with a remount ("restart") in each
- * state, and check that the normative mappings in src/lifecycle.h and
- * guest/native_fs_receipt.h report them. */
+/* F3 conformance: exercise the lifecycle transitions implemented by the
+ * storage stack, including remount and service replacement. Device
+ * permanence and other not-yet-reported states are outside this fixture. */
 #define _POSIX_C_SOURCE 200809L
 #include "efs.h"
 #include "efs_service_internal.h"
@@ -388,6 +387,106 @@ static void stale_writer(void) {
     assert(!es_seal(&s,2,current) && !es_publish(&s,2,current,0,0));
     puts("Lifecycle writers: remount releases stale reservation without touching a fresh draft PASS");
 }
+/* Replacement must end a service-owned draft but cannot abort the current
+   mount's independent resident work, even if an old writer token survives. */
+static void rebind_writer(void) {
+    efs_service s={0};
+    es_transaction tx,fresh;
+    es_object old;
+    char data[8];
+    size_t n;
+    for(unsigned mode=0;mode<3;mode++) {
+        format_volume(0);
+        es_bind(&s,&f);
+        assert(!es_grant(&s,7,"/work",0) && !es_begin(&s,7,&tx));
+        assert(!es_open(&s,7,tx,(es_version){0},"/work/a",&old));
+        assert(!es_replace(&s,7,old,"lost",4));
+        if(mode==1) assert(!es_abort(&s,7,tx));
+        if(mode==2) restart();
+        if(mode) {
+            assert(!efs_begin(&f,"/work"));
+            assert(!efs_replace(&f,"/work/a","kept",4));
+        } else {
+            assert(!es_seal(&s,7,tx));
+        }
+        const unsigned before=operation;
+        es_bind(&s,&f);
+        assert(operation==before && !s.writer && !s.stream);
+        assert(es_begin(&s,7,&fresh)==ES_DENIED);
+        assert(es_read(&s,7,old,0,data,sizeof(data),&n)==ES_STALE);
+        assert(es_publish(&s,7,tx,0,0)==ES_STALE);
+        if(mode) {
+            assert(f.editing);
+            assert(!efs_read(&f,1,"/work/a",0,data,sizeof(data),&n) &&
+                   n==4 && !memcmp(data,"kept",4));
+            assert(!efs_commit(&f,0,0));
+        } else {
+            assert(!f.editing);
+        }
+        restart();
+        assert(!efs_read(&f,0,"/work/a",0,data,sizeof(data),&n));
+        if(mode) assert(n==4 && !memcmp(data,"kept",4));
+        else assert(n==5 && !memcmp(data,"alpha",5));
+        assert(!es_grant(&s,7,"/work",0) && !es_begin(&s,7,&fresh));
+        assert(fresh.value!=tx.value && es_abort(&s,7,tx)==ES_STALE && f.editing);
+        assert(!es_abort(&s,7,fresh));
+    }
+    puts("Lifecycle service replacement: retires its own draft and preserves independent drafts PASS");
+}
+
+static void receipt_restart_states(void) {
+    const uint8_t digest[32]={0x77};
+    uint64_t gen,highest,receipt_gen;
+    char data[8];
+    size_t n;
+    format_volume(0);
+    const uint64_t before=efs_generation(&f);
+
+    /* A staged draft and its staged receipt are not published evidence. */
+    stage_receipted(l0,1,digest);
+    assert(f.editing && state_of(l0,1,digest,&highest)==LC_FAILED && highest==0);
+    assert(!efs_read(&f,1,"/work/a",0,data,sizeof(data),&n) &&
+           n==5 && !memcmp(data,"gamma",5));
+    restart();
+    assert(!f.editing && efs_generation(&f)==before);
+    assert(!efs_read(&f,0,"/work/a",0,data,sizeof(data),&n) &&
+           n==5 && !memcmp(data,"alpha",5));
+    assert(state_of(l0,1,digest,&highest)==LC_FAILED && highest==0);
+
+    /* A real ledger rotation, not just a mapping of the RETIRED enum. */
+    for(uint64_t id=1;id<=65;id++) {
+        stage_receipted(l0,id,digest);
+        assert(!efs_commit(&f,0,0));
+    }
+    gen=efs_generation(&f);
+    assert(gen==before+65);
+    for(unsigned boot=0;boot<2;boot++) {
+        restart();
+        assert(efs_generation(&f)==gen);
+        assert(state_of(l0,1,digest,&highest)==LC_UNKNOWN && highest==65);
+        assert(nf_receipt(&f,l0,1,digest,&receipt_gen,&highest,0)==NF_RECEIPT_RETIRED);
+        assert(state_of(l0,2,digest,&highest)==LC_COMMITTED);
+        assert(state_of(l0,66,digest,&highest)==LC_FAILED);
+        assert(!efs_begin(&f,"/work"));
+        assert(nf_receipt_stage(&f,l0,1,digest,0)==NF_RECEIPT_LIMIT);
+        efs_discard(&f);
+    }
+
+    /* A receipt file that cannot be decoded never licenses a retry. */
+    assert(!efs_begin(&f,"/"));
+    assert(!efs_replace(&f,"/system/native-fs-receipts","bad",3));
+    assert(!efs_commit(&f,0,0));
+    restart();
+    assert(efs_generation(&f)==gen+1 && efs_lineage_current(&f,l0));
+    assert(nf_receipt(&f,l0,65,digest,&receipt_gen,&highest,0)==NF_RECEIPT_STORAGE);
+    assert(state_of(l0,65,digest,&highest)==LC_UNKNOWN);
+    const unsigned ops=operation;
+    assert(!efs_begin(&f,"/work"));
+    assert(nf_receipt_stage(&f,l0,65,digest,0)==NF_RECEIPT_STORAGE);
+    efs_discard(&f);
+    assert(operation==ops);
+    puts("Lifecycle cold receipts: drafts do not publish; retired and unreadable outcomes stay unknown PASS");
+}
 int main(void) {
     bindings();
     capabilities();
@@ -398,5 +497,7 @@ int main(void) {
     stale_draft();
     stale_version();
     stale_writer();
+    rebind_writer();
+    receipt_restart_states();
     return 0;
 }
