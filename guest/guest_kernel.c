@@ -2289,9 +2289,9 @@ static size_t workspace_encode(uint64_t id) {
     tw_hash(b,pos,b+pos);
     return pos+WS_HASH;
 }
-/* Only a controller with no in-memory draft calls this. The reader fills
- * the ordinary resident batch temporarily; callers scrub it on all exits. */
-static efs_rc workspace_load(uint64_t *id) {
+/* Inspect without touching the resident batch. Only publish asks to
+ * populate it, after checking there is no other draft to preserve. */
+static efs_rc workspace_load(uint64_t *id,efs_target *t,char anchor[EI_PATH],int stage) {
     efs_info info;
     efs_rc rc=efs_stat(&fs,0,0,WORKSPACE_FILE,&info);
     if(rc) return rc;
@@ -2311,17 +2311,21 @@ static efs_rc workspace_load(uint64_t *id) {
     const uint64_t base=ws_get(b+16,8);
     *id=ws_get(b+8,8);
     if(!*id || *id>UINT64_C(9007199254740991) || !base || base>=UINT64_MAX-1) return EFS_FORMAT;
-    const char *anchor=(const char *)b+88;
-    size_t len=dir_name_length(anchor);
-    if(!len || (!equals(anchor,"/work") && !prefix(anchor,"/work/"))) return EFS_FORMAT;
-    efs_target *t=&dir_draft.target;
+    const char *record_anchor=(const char *)b+88;
+    size_t len=dir_name_length(record_anchor);
+    if(!len || (!equals(record_anchor,"/work") && !prefix(record_anchor,"/work/"))) return EFS_FORMAT;
+    bytes(anchor,record_anchor,len+1);
     t->minimum_generation=base;
     bytes(t->volume,b+24,16); bytes(t->lineage,b+40,16);
     bytes(t->root.bytes,b+56,16); bytes(t->object.bytes,b+72,16);
-    bytes(dir_draft.anchor,anchor,len+1);
-    nf_dir_seed(dir_draft.digest,t,anchor,1);
-    for(unsigned pos=WS_HEADER;pos<end;) {
-        if(end-pos<WS_EDIT || dir_draft.count==DIR_DRAFT_OPS) return EFS_FORMAT;
+    if(stage) {
+        dir_draft.target=*t;
+        bytes(dir_draft.anchor,anchor,len+1);
+        nf_dir_seed(dir_draft.digest,t,anchor,1);
+    }
+    unsigned count=0;
+    for(unsigned pos=WS_HEADER;pos<end;count++) {
+        if(end-pos<WS_EDIT || count==DIR_DRAFT_OPS) return EFS_FORMAT;
         const uint64_t tag=ws_get(b+pos,4), n=ws_get(b+pos+4,4);
         const char *name=(const char *)b+pos+8;
         const char *data=(const char *)b+pos+WS_EDIT;
@@ -2331,21 +2335,25 @@ static efs_rc workspace_load(uint64_t *id) {
            !dir_child(anchor,name,len,child) ||
            (tag==3 && (n>=EI_PATH || !dir_child(anchor,data,(size_t)n,child))))
             return EFS_FORMAT;
-        dir_edit *e=&dir_draft.edit[dir_draft.count++];
-        e->op=tag==1?EI_DIR_CREATE:tag==2?EI_DIR_REPLACE:EI_DIR_RENAME;
-        e->n=(unsigned)n;
-        bytes(e->name,name,len+1); bytes(e->data,data,(size_t)n);
-        nf_dir_digest(dir_draft.digest,e->op,e->name,e->data,e->n);
-        pos+=WS_EDIT+e->n;
+        if(stage) {
+            dir_edit *e=&dir_draft.edit[count];
+            e->op=tag==1?EI_DIR_CREATE:tag==2?EI_DIR_REPLACE:EI_DIR_RENAME;
+            e->n=(unsigned)n;
+            bytes(e->name,name,len+1); bytes(e->data,data,(size_t)n);
+            nf_dir_digest(dir_draft.digest,e->op,e->name,e->data,e->n);
+        }
+        pos+=WS_EDIT+(unsigned)n;
     }
-    dir_draft.sealed=dir_draft.saved=1;
+    if(stage) {
+        dir_draft.count=count;
+        dir_draft.sealed=dir_draft.saved=1;
+    }
     return EFS_OK;
 }
-static int workspace_base_current(unsigned saved) {
-    const efs_target *t=&dir_draft.target;
+static int workspace_base_current(const efs_target *t,const char *anchor,unsigned saved) {
     return t->minimum_generation && t->minimum_generation<UINT64_MAX-1 &&
         efs_generation(&fs)==t->minimum_generation+saved &&
-        efs_directory_current(&fs,dir_draft.anchor,t)==EFS_OK;
+        efs_directory_current(&fs,anchor,t)==EFS_OK;
 }
 static void workspace_refused(const char *reason,efs_rc rc) {
     serial_write("EIDOLON_WORKSPACE_REFUSED reason="); serial_write(reason);
@@ -2381,7 +2389,7 @@ static efs_rc workspace_commit(void) {
 }
 static void workspace_save(const native_request *req) {
     efs_info info;
-    if(!workspace_snapshot || !dir_draft.sealed || !workspace_base_current(0) ||
+    if(!workspace_snapshot || !dir_draft.sealed || !workspace_base_current(&dir_draft.target,dir_draft.anchor,0) ||
        efs_snapshot_stat(&fs,workspace_snapshot,dir_draft.anchor,&info)) {
         workspace_refused("no-current-sealed-workspace",EFS_STALE); return;
     }
@@ -2420,7 +2428,8 @@ static void workspace_command(const char *cmd) {
         if(!native_lineage_required(&req)) workspace_save(&req);
         return;
     }
-    if(worker_draft_pending()) { workspace_refused("other-draft-pending",EFS_STATE); return; }
+    const int status=equals(cmd,"workspace status");
+    if(!status && worker_draft_pending()) { workspace_refused("other-draft-pending",EFS_STATE); return; }
     if(equals(cmd,"workspace drop")) {
         efs_rc rc=efs_begin(&fs,"/");
         if(!rc) {
@@ -2433,25 +2442,27 @@ static void workspace_command(const char *cmd) {
         else workspace_refused("not-dropped",rc);
         return;
     }
-    const int status=equals(cmd,"workspace status");
     if(!status && (!prefix(cmd,"workspace publish ") || !request_parse(cmd+18,&req))) {
         workspace_refused("invalid-command-or-id",EFS_PATH_ERROR); return;
     }
     if(!status && native_lineage_required(&req)) return;
     uint64_t id=0;
-    efs_rc rc=workspace_load(&id);
+    efs_target target={0};
+    char anchor[EI_PATH];
+    efs_rc rc=workspace_load(&id,&target,anchor,!status);
     clear(workspace_record,sizeof(workspace_record));
     if(rc) workspace_refused(rc==EFS_MISSING?"no-saved-workspace":"checkpoint-unreadable",rc);
     else if(status) {
         native_request stored={.id=id};
-        bytes(stored.lineage,dir_draft.target.lineage,16);
-        native_fs_status(workspace_base_current(1)?"EIDOLON_WORKSPACE_PENDING":"EIDOLON_WORKSPACE_STALE",
-                         &stored,dir_draft.target.minimum_generation+1);
-    } else if(req.id!=id || !ws_same(req.lineage,dir_draft.target.lineage,16))
+        bytes(stored.lineage,target.lineage,16);
+        native_fs_status(workspace_base_current(&target,anchor,1)?
+                         "EIDOLON_WORKSPACE_PENDING":"EIDOLON_WORKSPACE_STALE",
+                         &stored,target.minimum_generation+1);
+    } else if(req.id!=id || !ws_same(req.lineage,target.lineage,16))
         workspace_refused("different-operation",EFS_DENIED);
-    else if(!workspace_base_current(1)) workspace_refused("stale-base",EFS_STALE);
+    else if(!workspace_base_current(&target,anchor,1)) workspace_refused("stale-base",EFS_STALE);
     else native_fs_commit_ready(req,0);
-    clear(&dir_draft,sizeof(dir_draft));
+    if(!status) clear(&dir_draft,sizeof(dir_draft));
 }
 #endif
 #ifdef EIDOLON_GUEST_NATIVE

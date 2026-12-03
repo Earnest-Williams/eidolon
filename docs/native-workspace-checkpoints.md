@@ -23,7 +23,8 @@ receipt 7
 The example assumes operation ID 7 is unused in the current storage
 history. Use the same ID and an explicit `@LINEAGE` qualifier when the
 controller requires one. `workspace status` reports the checkpoint's ID,
-history and saved generation. Only a separate `workspace publish` applies
+history and saved generation, even when another RAM draft is sealed.
+Status does not consume either draft. Only a separate `workspace publish` applies
 the edits. `discard` still drops RAM staging only; use `workspace drop`
 to discard the saved checkpoint without applying its edits.
 
