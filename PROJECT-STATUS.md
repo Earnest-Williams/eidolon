@@ -77,8 +77,9 @@ retarget them.
 - NVMe completions by MSI-X, with the filesystem waiting in `HLT`; the
   `storage.interrupts` setting returns to polling, and the same workload
   writes identical bytes both ways on both sector sizes;
-- the HPET: its counter cross-checks the TSC, and timer 0, routed through
-  the I/O APIC, wakes timed sleeps;
+- the HPET counter cross-checks the TSC. Timer 0 can wake timed waits only
+  when it has a non-conflicting I/O APIC route. On the tested QEMU Q35
+  profiles it is unrouted, and the local APIC timer wakes timed waits;
 - crash dumps go through a dedicated NVMe queue pair, resetting the
   controller onto private queues if it is not ready, so a fault inside the
   disk driver still leaves a dump;

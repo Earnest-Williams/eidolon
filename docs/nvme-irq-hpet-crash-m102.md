@@ -79,9 +79,11 @@ space, 1 KiB aligned, else nothing). The kernel then:
 `tsc_ppm` cross-checks the PIT-calibrated TSC over 20 ms of HPET time.
 Under TCG this is timing noise, not a hardware measurement.
 
-Timed sleeps use HPET timer 0 where safely routed; otherwise they use a
-local APIC one-shot. This covers `keyboard.next` timeouts and NVMe
-interrupt waits. In either case, a tick that expires as the timer is
+Timed waits use HPET timer 0 where safely routed; otherwise they use a
+local APIC one-shot. On the tested QEMU Q35 profiles, including
+`pc-q35-7.2`, the native serial report showed `timer0=unrouted` and an
+interrupt trace confirmed that a `keyboard.next` timeout used the local
+APIC timer. The same timer selection covers NVMe interrupt waits. In either case, a tick that expires as the timer is
 stopped is taken in kernel mode, so it cannot end a program's next slice.
 
 ## Crash dumps that survive the disk driver

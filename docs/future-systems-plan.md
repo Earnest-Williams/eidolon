@@ -63,10 +63,12 @@ the native images parse and validate the MADT (refusing malformed tables,
 with host tests) and route ISA IRQ1 and IRQ4 through the I/O APIC, so the
 keyboard and COM1 wake an idle `HLT`; they check that the MADT's local APIC
 address matches the one in use. [M102](nvme-irq-hpet-crash-m102.md) adds the
-HPET (counter cross-checking the TSC, timer 0 routed through the I/O APIC
-for timed sleeps) and NVMe MSI-X: completions wake the CPU, polling stays a
-setting and a fallback, and the same workload writes identical bytes either
-way on both sector sizes. MCFG and PCIe extended configuration space remain
+HPET counter as a TSC cross-check. Its timer 0 can wake timed waits only
+through a non-conflicting I/O APIC input. On the tested QEMU Q35 profiles
+timer 0 is unrouted, so the local APIC timer wakes timed waits. M102 also
+added NVMe MSI-X: completions wake the CPU, polling stays a setting and a
+fallback, and the same workload writes identical bytes either way on both
+sector sizes. MCFG and PCIe extended configuration space remain
 unused. Multiprocessor start-up,
 networking, USB input and efficient storage all need interrupts routed
 properly.
@@ -823,7 +825,8 @@ publication times behind feature bit `0x10`, including in the trial
 kernels. Milestone 3 is delivered by [M100](time-logs-console-m100.md):
 commit receipts record their staging time, and kernel log entries carry
 monotonic and wall time. The wall clock cannot be corrected yet, and UEFI
-time, the HPET and CPUID frequency leaves are unused.
+time and CPUID frequency leaves are unused. The HPET counter cross-checks
+TSC calibration (M102).
 
 **Approach:**
 
