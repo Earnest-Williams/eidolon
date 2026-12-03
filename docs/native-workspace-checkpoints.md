@@ -64,3 +64,10 @@ bytes with an independent disk reader and verify that an uncertain save
 leaves no RAM copy that can still publish. Capacity refusals write nothing:
 a save that runs out of data blocks keeps the sealed RAM draft, and a
 publish refusal leaves the saved checkpoint available to inspect or drop.
+
+A separate cut at each successful fence parks the test guest before it can
+continue or reply. The harness kills QEMU with SIGKILL and cold-boots the same
+disk in the production image. Before root selection the old checkpoint
+state survives; after root selection the new state survives. This tests VM
+process loss after completed NVMe flushes, not physical-media power failure
+or torn writes inside a flush.

@@ -2,6 +2,7 @@
 """Cold reboot and broker-cut checks for one saved, unpublished workspace."""
 import argparse
 import os
+import signal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -123,18 +124,34 @@ def exercise(base, code, variables, sector):
               flush=True)
 
 
-def uncertain_save_drop(base, code, variables, sector):
+def interrupted(s, operation, fence, parked):
+    selected = "selection" if fence == "select" else "prepare"
+    mode = "park" if parked else "lost"
+    s.command(f"fs-workspace-{mode}-{fence}", TOP, b"armed save/drop fence")
+    if parked:
+        marker = f"parked after {selected} fence\r\n".encode()
+        s.command(operation, marker)
+        s.vm.kill()
+        require(s.vm.wait(timeout=5) == -signal.SIGKILL, "QEMU did not exit via SIGKILL")
+    else:
+        status = "SAVE" if operation.startswith("workspace save") else "DROP"
+        out = s.command(operation, TOP, f"EIDOLON_WORKSPACE_{status}_UNKNOWN".encode())
+        require(f"lost {selected} fence acknowledgement".encode() in out, "wrong or missing fence fault")
+
+
+def uncertain_save_drop(base, code, variables, sector, parked=False):
     prod = argparse.Namespace(**vars(base), selector="guest-native-source", cpu="max")
     cuts = argparse.Namespace(**vars(base), selector="guest-native-broker-fs-test", cpu="max")
-    with TemporaryDirectory(prefix="eid-workspace-fences-") as tmp:
+    mode = "kill" if parked else "lost"
+    with TemporaryDirectory(prefix=f"eid-workspace-{mode}-") as tmp:
         root = Path(tmp)
         disk = root/"disk.raw"
         disk.write_bytes(build_image(256, {SCOPE+"/old": b"original", SCOPE+"/nested/start": b"before",
                                           "/work/outside": b"untouched", "/work/project-other/file": b"sibling"},
                                      ["/system"]))
-        with boot(prod, code, variables, root/"base", disk, sector, f"workspace-fence-base-{sector}") as s:
+        with boot(prod, code, variables, root/"base", disk, sector, f"workspace-{mode}-base-{sector}") as s:
             s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED")
-            s.command("fs-workspace-lost-select", TOP, b"unknown command")
+            s.command(f"fs-workspace-{'park' if parked else 'lost'}-select", TOP, b"unknown command")
             check_state(root, disk, False, 2, False)
         initial = disk.read_bytes()
         selected_checkpoint = root/"saved.raw"
@@ -145,22 +162,20 @@ def uncertain_save_drop(base, code, variables, sector):
             generation = 2+saved
             marker = b"EIDOLON_WORKSPACE_PENDING" if saved else b"no-saved-workspace"
             with boot(cuts, code, variables, root/f"save-{fence}", image, sector,
-                      f"workspace-save-{fence}-{sector}") as s:
+                      f"workspace-{mode}-save-{fence}-{sector}") as s:
                 stage(s)
-                s.command(f"fs-workspace-lost-{fence}", TOP, b"armed save/drop fence")
-                out = s.command("workspace save 7", TOP, b"EIDOLON_WORKSPACE_SAVE_UNKNOWN")
-                selection = b"selection" if saved else b"prepare"
-                require(b"lost "+selection+b" fence acknowledgement" in out, "wrong or missing save fault")
+                interrupted(s, "workspace save 7", fence, parked)
                 check_state(root, image, False, generation, saved)
-                # Prove disk lookup is not blocked by a retained RAM twin, and
-                # a plain commit cannot publish the former in-memory batch.
-                s.command("workspace status", TOP, marker)
-                s.command("commit 7", TOP, b"NOT_PUBLISHED")
-                s.command("receipt 7", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
-                launch(s)
-                s.command(":quit", TOP, b"no sealed draft")
+                if not parked:
+                    # Prove disk lookup is not blocked by a retained RAM twin, and
+                    # a plain commit cannot publish the former in-memory batch.
+                    s.command("workspace status", TOP, marker)
+                    s.command("commit 7", TOP, b"NOT_PUBLISHED")
+                    s.command("receipt 7", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
+                    launch(s)
+                    s.command(":quit", TOP, b"no sealed draft")
             with boot(prod, code, variables, root/f"cold-save-{fence}", image, sector,
-                      f"workspace-cold-save-{fence}-{sector}") as s:
+                      f"workspace-{mode}-cold-save-{fence}-{sector}") as s:
                 s.command("workspace status", TOP, marker)
                 s.command("receipt 7", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
                 check_state(root, image, False, generation, saved)
@@ -177,15 +192,14 @@ def uncertain_save_drop(base, code, variables, sector):
             generation = 3+int(not kept)
             marker = b"EIDOLON_WORKSPACE_PENDING" if kept else b"no-saved-workspace"
             with boot(cuts, code, variables, root/f"drop-{fence}", image, sector,
-                      f"workspace-drop-{fence}-{sector}") as s:
-                s.command(f"fs-workspace-lost-{fence}", TOP, b"armed save/drop fence")
-                out = s.command("workspace drop", TOP, b"EIDOLON_WORKSPACE_DROP_UNKNOWN")
-                selection = b"prepare" if kept else b"selection"
-                require(b"lost "+selection+b" fence acknowledgement" in out, "wrong or missing drop fault")
+                      f"workspace-{mode}-drop-{fence}-{sector}") as s:
+                s.command("workspace status", TOP, b"EIDOLON_WORKSPACE_PENDING")
+                interrupted(s, "workspace drop", fence, parked)
                 check_state(root, image, False, generation, kept)
-                s.command("workspace status", TOP, marker)
+                if not parked:
+                    s.command("workspace status", TOP, marker)
             with boot(prod, code, variables, root/f"cold-drop-{fence}", image, sector,
-                      f"workspace-cold-drop-{fence}-{sector}") as s:
+                      f"workspace-{mode}-cold-drop-{fence}-{sector}") as s:
                 s.command("workspace status", TOP, marker)
                 s.command("receipt 7", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
                 check_state(root, image, False, generation, kept)
@@ -199,8 +213,8 @@ def uncertain_save_drop(base, code, variables, sector):
                     # not merely the existence or checksum of the file.
                     s.command("workspace publish 7", TOP, b"PUBLISHED generation=0004")
                     check_state(root, image, True, 4, False)
-        print(f"M105 saved workspace fences {sector}: save/drop acknowledgement loss, cold root and no RAM twin PASS",
-              flush=True)
+        detail = "SIGKILL and cold root" if parked else "lost acknowledgement, cold root and no RAM twin"
+        print(f"M105 saved workspace fences {sector}: save/drop {detail} PASS", flush=True)
 
 
 def refusal_preserves_state(base, code, variables, sector):
@@ -268,4 +282,5 @@ if __name__ == "__main__":
     for sector in (512,4096):
         exercise(args, code, variables, sector)
         uncertain_save_drop(args, code, variables, sector)
+        uncertain_save_drop(args, code, variables, sector, parked=True)
         refusal_preserves_state(args, code, variables, sector)

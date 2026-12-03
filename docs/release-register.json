@@ -331,7 +331,11 @@
         "saved-workspace-512": "M105 saved workspace 512:.*stale refusal PASS",
         "saved-workspace-4096": "M105 saved workspace 4096:.*stale refusal PASS",
         "saved-workspace-fences-512": "M105 saved workspace fences 512:.*no RAM twin PASS",
-        "saved-workspace-fences-4096": "M105 saved workspace fences 4096:.*no RAM twin PASS"
+        "saved-workspace-fences-4096": "M105 saved workspace fences 4096:.*no RAM twin PASS",
+        "saved-workspace-sigkill-512": "M105 saved workspace fences 512:.*SIGKILL and cold root PASS",
+        "saved-workspace-sigkill-4096": "M105 saved workspace fences 4096:.*SIGKILL and cold root PASS",
+        "saved-workspace-refusals-512": "M105 workspace refusals 512:.*no-space save/publish PASS",
+        "saved-workspace-refusals-4096": "M105 workspace refusals 4096:.*no-space save/publish PASS"
       }
     },
     "native-workspaces": {

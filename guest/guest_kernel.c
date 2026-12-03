@@ -2360,11 +2360,18 @@ static void workspace_refused(const char *reason,efs_rc rc) {
     serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
 }
 #if EIDOLON_NATIVE_BROKER_TEST
-static unsigned ws_test_fence, ws_test_flushes;
+static unsigned ws_test_fence, ws_test_flushes, ws_test_park;
 static int (*ws_test_flush_real)(void *);
 static int ws_test_flush(void *ctx) {
     const int ok=ws_test_flush_real(ctx);
     if(!ok || ++ws_test_flushes!=ws_test_fence) return ok;
+    if(ws_test_park) {
+        serial_write(ws_test_fence==1?"EIDOLON_WORKSPACE_FIXTURE parked after prepare fence\n":
+                                     "EIDOLON_WORKSPACE_FIXTURE parked after selection fence\n");
+        /* Nothing can reach the next write or controller reply. The
+           harness kills the whole VM and boots from the same raw disk. */
+        for(;;) __asm__ volatile("cli; hlt":::"memory");
+    }
     serial_write(ws_test_fence==1?"EIDOLON_WORKSPACE_FIXTURE lost prepare fence acknowledgement\n":
                                  "EIDOLON_WORKSPACE_FIXTURE lost selection fence acknowledgement\n");
     return 0;
@@ -2381,7 +2388,7 @@ static efs_rc workspace_commit(void) {
         const efs_rc rc=efs_commit(&fs,0,0);
         fs.dev.flush=ws_test_flush_real;
         ws_test_flush_real=0;
-        ws_test_fence=0;
+        ws_test_fence=ws_test_park=0;
         return rc;
     }
 #endif
@@ -3688,8 +3695,11 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #endif
 #if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST
 #ifdef EIDOLON_NATIVE_BROKER_FS
-        else if(equals(cmd,"fs-workspace-lost-prepare") || equals(cmd,"fs-workspace-lost-select")) {
-            ws_test_fence=equals(cmd,"fs-workspace-lost-prepare")?1:2;
+        else if(equals(cmd,"fs-workspace-lost-prepare") || equals(cmd,"fs-workspace-lost-select") ||
+                equals(cmd,"fs-workspace-park-prepare") || equals(cmd,"fs-workspace-park-select")) {
+            ws_test_park=prefix(cmd,"fs-workspace-park-");
+            ws_test_fence=(equals(cmd,"fs-workspace-lost-prepare") ||
+                           equals(cmd,"fs-workspace-park-prepare"))?1:2;
             serial_write("EIDOLON_WORKSPACE_FIXTURE armed save/drop fence\n");
         }
         else if(equals(cmd,"fs-dir-test-rebind")) {
