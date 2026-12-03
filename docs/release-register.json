@@ -18,6 +18,14 @@
         "4096": "Native console 4096:.* PASS"
       }
     },
+    "pci-ecam": {
+      "target": "check-pci-ecam",
+      "expect": {
+        "host": "PCIe ECAM host: MCFG bounds, nonzero start bus, PCIEXBAR, RAM refusal and masked capability links PASS",
+        "extended": "PCIe ECAM Q35: root-port AER read at 0x100 and downstream storage discovery PASS",
+        "fallback": "PCIe ECAM Q35: duplicate MCFG refused, legacy scan preserved the build plan PASS"
+      }
+    },
     "display-probe": {
       "target": "check-display-probe",
       "expect": {
@@ -346,6 +354,7 @@
         "host-lifecycle-stale-writer": "Lifecycle writers: remount releases stale reservation without touching a fresh draft PASS",
         "host-log": "Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS",
         "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
+        "host-sandbox-settings": "Settings sandbox: separate profiles, scoped keys and system lock PASS",
         "host-ioapic": "check_ioapic: redirection entries and flag decoding PASS",
         "host-key-events": "check_keyboard: key events with modifiers, text and names PASS",
         "host-crash-policy": "Crash policy: dumps are erased only after import or proven corruption PASS",
@@ -369,6 +378,8 @@
         "q35-console": "Q35 console:.* screen matches serial PASS",
         "q35-keys": "Q35 keys: IRQ1 and IRQ4 routed.* key events reach Luau, including while it computes PASS",
         "q35-settings": "Q35 settings:.* unknown keys kept PASS",
+        "q35-sandbox-settings-512": "Q35 sandbox settings 512:.* controller-only publication survives cold boot PASS",
+        "q35-sandbox-settings-4096": "Q35 sandbox settings 4096:.* controller-only publication survives cold boot PASS",
         "q35-crash-512": "Q35 crash dump 512:.* imported and cleared .* PASS",
         "q35-crash-4096": "Q35 crash dump 4096:.* imported and cleared .* PASS",
         "q35-crash-area": "Q35 crash area: refused while data owns the area; enabled in place on a free volume PASS",
@@ -383,6 +394,10 @@
     }
   },
   "claims": {
+    "x64-pci-ecam": {
+      "claim": "On QEMU Q35, x64 boot inventory checks one segment-zero ACPI MCFG window against the enabled 256 MiB host-bridge window and the firmware memory map, reads the PCIe root port’s extended AER header at 0x100, and retains conventional discovery when MCFG is refused.",
+      "checks": ["pci-ecam"]
+    },
     "controller-publishes": {
       "claim": "Controller publishes; workers can only stage or seal.",
       "checks": [
@@ -686,6 +701,10 @@
     "usb-keyboard": {
       "claim": "On x64 Q35, one emulated qemu-xhci controller with a direct USB 2 boot keyboard supplies the native prompt and Luau key events without an 8042. The polled rings wrap under sustained input; unplug stops input and serial still works. This is not a general USB, hotplug or physical-hardware claim.",
       "checks": ["usb-keyboard"]
+    },
+    "sandbox-settings": {
+      "claim": "Controller-named native Luau launch profiles can override keyboard layout without granting authority. The system can lock the key and retained profiles reload after cold boot.",
+      "checks": ["native-time", "local-console"]
     },
     "local-console": {
       "claim": "With a firmware framebuffer and an advertised 8042, the native kernel is usable without the serial line: a text console mirrors the serial output and a PS/2 keyboard (US or UK layout) drives the same line editor.",

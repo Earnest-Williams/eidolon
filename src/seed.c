@@ -73,6 +73,9 @@ efi_status efi_main(efi_handle image, efi_system_table *st) {
     handoff.ps2_8042 = probe_8042_advertised(st);
     (void)acpi_irq_routing(st, &handoff.irq);
 #endif
+#ifdef EIDOLON_SEED_ECAM
+    (void)acpi_pci_ecam(st, &handoff.ecam);
+#endif
     for (uint32_t attempt = 1; attempt <= MAX_ATTEMPTS; ++attempt) {
         size_t key;
         handoff.exit_attempt = attempt;

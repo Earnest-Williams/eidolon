@@ -55,8 +55,8 @@ SECTION_FLAGS = -ffunction-sections -fdata-sections
 define build_efi
 $(OUT)/$(1)/BOOTX64.EFI: $(SOURCES) $(HEADERS) $(TRIAL_HEADERS) $(4) $(6) Makefile
 	mkdir -p $$(@D)
-	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(if $(filter src/probe_acpi.c,$(4)),-DEIDOLON_SEED_ACPI=1) $(if $(filter src/display.c,$(4)),-DEIDOLON_SEED_DISPLAY=1) $(5) -c src/seed.c -o $$(@D)/seed.obj
-	$(CLANG) $(COMMON) -DEIDOLON_BLOCK_TEST_MODE=$(3) $(5) -c src/kernel.c -o $$(@D)/kernel.obj
+	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(if $(filter src/probe_acpi.c,$(4)),-DEIDOLON_SEED_ACPI=1) $(if $(filter src/display.c,$(4)),-DEIDOLON_SEED_DISPLAY=1) $(if $(filter src/pci_ecam.c,$(4)),-DEIDOLON_SEED_ECAM=1) $(5) -c src/seed.c -o $$(@D)/seed.obj
+	$(CLANG) $(COMMON) -DEIDOLON_BLOCK_TEST_MODE=$(3) $(if $(filter src/pci_ecam.c,$(4)),-DEIDOLON_PCI_ECAM=1) $(5) -c src/kernel.c -o $$(@D)/kernel.obj
 	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/serial.c -o $$(@D)/serial.obj
 	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/pci.c -o $$(@D)/pci.obj
 	$(CLANG) $(COMMON) $(filter $(SECTION_FLAGS),$(5)) -c src/cells.c -o $$(@D)/cells.obj
@@ -77,7 +77,18 @@ $(eval $(call build_efi,tune,0,0,src/tune.c $(OUT)/tune_config.h,-DEIDOLON_TUNE_
 $(eval $(call build_efi,cpu-on,0,0,,-DEIDOLON_CPU_FIXTURE=1,src/cpu_avx2.S))
 $(eval $(call build_efi,cpu-off,0,0,,-DEIDOLON_CPU_FIXTURE=2,src/cpu_avx2.S))
 
-$(eval $(call build_efi,boot,0,0))
+ECAM_SOURCES = src/pci_ecam.c src/pci_ecam.h
+$(eval $(call build_efi,boot,0,0,$(ECAM_SOURCES) src/probe_acpi.c))
+
+.PHONY: check-pci-ecam
+check-pci-ecam: $(OUT)/boot/BOOTX64.EFI $(OUT)/host/check_pci_ecam
+	$(OUT)/host/check_pci_ecam
+	$(PYTHON) tools/check_pci_ecam.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+$(OUT)/host/check_pci_ecam: tests/check_pci_ecam.c src/probe_acpi.c src/pci.c $(ECAM_SOURCES) $(HEADERS) Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -Isrc tests/check_pci_ecam.c src/probe_acpi.c src/pci.c src/pci_ecam.c -o "$@"
+
 $(eval $(call build_efi,display-probe,0,0,src/display_probe.c src/display_probe.h src/display.c src/display.h src/uefi_probe.h,-DEIDOLON_DISPLAY_PROBE=1))
 .PHONY: check-display-probe
 check-display-probe: $(OUT)/display-probe/BOOTX64.EFI
@@ -366,7 +377,7 @@ CONSOLE_SOURCES = src/log.c src/log.h src/console.c src/console.h src/display.c 
 	src/fb_console.c src/fb_console.h src/console_font.h src/keyboard.c src/keyboard.h src/i8042.h \
 	src/ioapic.c src/ioapic.h src/settings.c src/settings.h src/crash_policy.h src/hpet.c src/hpet.h
 CONSOLE_SOURCES += src/usb_keyboard.c src/usb_keyboard.h src/usb_boot_keys.c src/usb_boot_keys.h
-TIME_SOURCES += $(CONSOLE_SOURCES)
+TIME_SOURCES += $(CONSOLE_SOURCES) $(ECAM_SOURCES)
 $(eval $(call build_efi,efs-edit,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=1))
 $(eval $(call build_efi,efs-reopen,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=0))
 $(eval $(call build_efi,efs-cut,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=2))

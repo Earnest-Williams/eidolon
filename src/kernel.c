@@ -9,6 +9,12 @@
 #include "cells.h"
 #include "compose.h"
 #include "cpu.h"
+#ifdef EIDOLON_PCI_ECAM
+#include "pci_ecam.h"
+#define PCI_INVENTORY_READ q35_pci_inventory_read32
+#else
+#define PCI_INVENTORY_READ q35_pci_read32
+#endif
 #ifdef EIDOLON_PORTABLE
 void eid_port_x64(void);
 #endif
@@ -40,6 +46,9 @@ static uint64_t read_le(const uint8_t *bytes, unsigned length) {
 typedef struct {
     unsigned functions, selected;
     compose_plan plan;
+#ifdef EIDOLON_PCI_ECAM
+    unsigned extended;
+#endif
 #if EIDOLON_BLOCK_TEST_MODE
     unsigned fixture_found,fixture_nvme;
     pci_function fixture;
@@ -53,6 +62,22 @@ static void serial_bdf(pci_address address) {
     serial_write(".");
     serial_hex_width(address.function, 1);
 }
+
+#ifdef EIDOLON_PCI_ECAM
+static void inspect_extended(const pci_function *f) {
+    uint32_t header;
+    if (!pci_ecam_has_express(f,PCI_INVENTORY_READ) ||
+        !q35_pci_ecam_read32(f->address,0x100,&header) ||
+        !(header&0xffffu) || (header&0xffffu)==0xffffu || !(header&0x000f0000u)) return;
+    serial_write("EIDOLON_PCIE_EXT bdf=");
+    serial_bdf(f->address);
+    serial_write(" offset=0100 cap=");
+    serial_hex_width(header&0xffffu,4);
+    serial_write(" version=");
+    serial_hex_width((header>>16)&15,1);
+    serial_write("\n");
+}
+#endif
 
 static void inspect_function(const pci_function *function, void *context) {
     inventory *result = context;
@@ -77,7 +102,10 @@ static void inspect_function(const pci_function *function, void *context) {
         result->fixture=*function; result->fixture_found=1; result->fixture_nvme=1;
     }
 #endif
-    const pci_cell *cell = select_pci_cell(function, q35_pci_read32);
+#ifdef EIDOLON_PCI_ECAM
+    if (result->extended) inspect_extended(function);
+#endif
+    const pci_cell *cell = select_pci_cell(function, PCI_INVENTORY_READ);
     if (!cell) return;
     ++result->selected;
     compose_note(&result->plan, cell);
@@ -173,7 +201,22 @@ _Noreturn void eidolon_kernel_main(const eidolon_handoff *handoff) {
 #endif
 #endif
     inventory result = {0};
-    pci_enumerate(q35_pci_read32, inspect_function, &result);
+#ifdef EIDOLON_PCI_ECAM
+    result.extended=q35_pci_ecam_start(handoff);
+    if (result.extended) {
+        serial_write("EIDOLON_PCI_CONFIG ecam segment=0000 base=");
+        serial_hex(handoff->ecam.base);
+        serial_write(" buses=");
+        serial_hex_width(handoff->ecam.first,2);
+        serial_write("-");
+        serial_hex_width(handoff->ecam.last,2);
+        serial_write("\n");
+    } else serial_write("EIDOLON_PCI_CONFIG legacy\n");
+#endif
+    pci_enumerate(PCI_INVENTORY_READ, inspect_function, &result);
+#ifdef EIDOLON_PCI_ECAM
+    q35_pci_ecam_stop();
+#endif
     if (!result.selected) serial_write("EIDOLON_CELL_NONE\n");
     compose_emit(&result.plan, serial_write);
     serial_write("EIDOLON_PCI_DONE functions=");
