@@ -91,7 +91,7 @@ static int verify_payload(const object_view *v,size_t size,uint64_t stored,unsig
         rc=read_exact(v,EO_HEADER,packed,(size_t)stored);
         if(!rc) {
             rc=gu_codec(mode,packed,(size_t)stored,raw,size);
-            if(rc) rc=rc==OC_TIMER?EFS_STOP:EFS_FORMAT;
+            if(rc) rc=rc==OC_TIMER?EFS_STOP:rc==OC_MEMORY?EFS_LIMIT:EFS_FORMAT;
         }
     }
 #else

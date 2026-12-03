@@ -8,7 +8,11 @@
         "source-512": "Q35 native source 512:.* PASS",
         "source-4096": "Q35 native source 4096:.* PASS",
         "repl-512": "Q35 native REPL 512:.* PASS",
-        "repl-4096": "Q35 native REPL 4096:.* PASS"
+        "repl-4096": "Q35 native REPL 4096:.* PASS",
+        "worker-lifetimes-512": "Q35 native worker lifetimes 512:.* PASS",
+        "worker-lifetimes-4096": "Q35 native worker lifetimes 4096:.* PASS",
+        "worker-fault-512": "Q35 native fault unwind 512:.* PASS",
+        "worker-fault-4096": "Q35 native fault unwind 4096:.* PASS"
       }
     },
     "native-console": {
@@ -47,6 +51,8 @@
         "objects-4096": "Q35 raw package objects 4096:.* PASS",
         "codecs-512": "Q35 package codecs 512:.* PASS",
         "codecs-4096": "Q35 package codecs 4096:.* PASS",
+        "codec-frames-512": "Q35 native codec frames 512:.* PASS",
+        "codec-frames-4096": "Q35 native codec frames 4096:.* PASS",
         "recode-512": "Q35 object recode 512:.* PASS",
         "recode-4096": "Q35 object recode 4096:.* PASS",
         "inspect-512": "Q35 package inspection 512:.* PASS",
@@ -206,6 +212,8 @@
         "scale": "Frame pool host: 5120 fragmented frames.* PASS",
         "child-admission": "Frame pool host: atomic child admission, untouched recovery, 100 paired cycles and scrubbed reuse PASS",
         "child-capacity": "Frame pool host: worker-sized admission, two peers, NVMe and recovery coexist at capacity PASS",
+        "codec-capacity": "Frame pool host: codec sibling fits twice beside fully backed native worker, broker, NVMe and recovery PASS",
+        "broker-slot-capacity": "Frame pool host: two full native broker slots coexist without borrowing recovery; candidate reuse scrubbed PASS",
         "child-identity": "Frame pool host: child identities skip recovery, stop before wraparound and cannot be reused as roots PASS"
       }
     },
@@ -285,7 +293,9 @@
         "rollover-512": "M93 512: bounded receipt rollover,.* PASS",
         "rollover-4096": "M93 4096: bounded receipt rollover,.* PASS",
         "native-lineage-512": "M103 native lineage 512:.* PASS",
-        "native-lineage-4096": "M103 native lineage 4096:.* PASS"
+        "native-lineage-4096": "M103 native lineage 4096:.* PASS",
+        "broker-frames-512": "Native broker frames 512: RX and leaf lease with each slot; rejected and live swaps scrub the right owner PASS",
+        "broker-frames-4096": "Native broker frames 4096: RX and leaf lease with each slot; rejected and live swaps scrub the right owner PASS"
       }
     },
     "native-broker-parity": {
@@ -596,13 +606,17 @@
       ]
     },
     "frame-child-admission": {
-      "claim": "The resident frame allocator can atomically admit a temporary child account and return its slot after retirement and scrubbing. The child-account path is exercised by the host and allocator fixture, not yet by native workers.",
-      "checks": ["frame-host", "frame-q35", "memory-q35"],
-      "gap": "Luau image and stack frames use the rotating native owner, not a child account. The mailbox, private page tables, and codec/broker fixed backing remain outside this child-account contract; the 100-cycle Q35 runs are allocator fixture cycles."
+      "claim": "The resident frame allocator can atomically admit a temporary child account and return its slot after retirement and scrubbing. Native Luau workers admit their fixed frames through this path and drop the child account on exit.",
+      "checks": ["frame-host", "frame-q35", "memory-q35", "native-source"],
+      "gap": "Broker fixed code and paging remain outside this child-account contract."
     },
     "native-image-frame-backing": {
-      "claim": "Native Luau executable load pages and its user stack use the resident frame allocator and return on tested exits.",
+      "claim": "Native Luau executable pages, stack, two-page mailbox and private page tables use the resident frame allocator and return on tested exits, including 104 sequential worker lifetimes on both Q35 sector sizes.",
       "checks": ["native-source"]
+    },
+    "native-codec-frame-backing": {
+      "claim": "Native object decoding uses a separate bounded child budget for code, stack, input, output and its leaf page table. Successful and refused nested decodes return their frames.",
+      "checks": ["frame-host", "native-packages"]
     },
     "frame-revocation": {
       "claim": "Prototype frame accounting, bounded revocation and modeled DMA quarantine.",

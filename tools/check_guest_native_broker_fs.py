@@ -276,6 +276,62 @@ def lineage_recovery(args, code, variables, sector):
         print(f"M103 native lineage {sector}: identical ID and bytes isolated through recovery and two cold boots PASS", flush=True)
 
 
+
+def backing(args, code, variables, sector):
+    """Observe reservation and teardown while both service slots matter."""
+    def events(out):
+        return [(kind,int(owner,16),int(pages)) for kind,owner,pages in re.findall(
+            rb"EIDOLON_BROKER_FRAMES_(TAKE|RETURN) owner=([0-9a-f]{16}) pages=(\d+)",out)]
+
+    def owner(out):
+        rows=re.findall(rb"owner ([0-9a-f]{16}) broker owned=(\d+) quarantined=(\d+) "
+                        rb"dirty=(\d+) dma=(\d+) loaned=(\d+)",out)
+        require(len(rows)==1 and rows[0][1:]==(b"8",b"0",b"0",b"0",b"0"),
+                f"expected one broker with six data, one RX and one table frame: {out!r}")
+        info=re.search(rb"frames total=(\d+) runs=\d+ free=(\d+) owned=(\d+) "
+                       rb"quarantined=(\d+) dirty=(\d+)",out)
+        require(info is not None, f"frame summary missing: {out!r}")
+        return int(rows[0][0],16),info.groups()
+
+    with tempfile.TemporaryDirectory(prefix="eid-broker-backing-") as tmp:
+        root=Path(tmp)
+        disk=root/"disk.raw"
+        baseline=build_image(192,{"/work/start":b"base"},["/system"])
+        disk.write_bytes(baseline)
+        live=profile(args,"guest-native-broker-fs-test")
+        prod=profile(args,"guest-native-broker-fs")
+        with boot(live,code,variables,root/"live",disk,sector,f"broker-backing-{sector}") as s:
+            current,counts=owner(s.command("memory",TOP))
+            require(events(s.log)==[(b"TAKE",current,8)],"unexpected initial broker backing")
+            issued=current
+            for _ in range(3):
+                out=s.command("fs-broker-test-bad",TOP,b"EIDOLON_BROKER_REJECT kept")
+                got=events(out)
+                require(len(got)==2 and got[0][0]==b"TAKE" and got[0][1]>issued and
+                        got[0][2]==8 and got[1]==(b"RETURN",got[0][1],8),
+                        f"rejected probe must retire only its fresh candidate: {out!r}")
+                issued=got[0][1]
+                require(owner(s.command("memory",TOP))==(current,counts),
+                        "rejected probe changed the live slot or lost frames")
+                # The original service still handles read requests after rejection.
+                s.command("eid",PROMPT,b"SOURCE CPL3")
+                s.command('print(fs.read("start"))',PROMPT,b"base\r\n")
+                s.command(":quit",TOP)
+                out=s.command("fs-broker-test-good",TOP,b"EIDOLON_BROKER_SWITCH image=02")
+                got=events(out)
+                require(len(got)==2 and got[0][0]==b"TAKE" and got[0][1]>issued and
+                        got[0][2]==8 and got[1]==(b"RETURN",current,8),
+                        f"candidate must start before former live slot retires: {out!r}")
+                issued=current=got[0][1]
+                require(owner(s.command("memory",TOP))==(current,counts),
+                        "successful replacement lost frames or retained old slot")
+        require(disk.read_bytes()==baseline,"read-only swaps changed the volume")
+        with boot(prod,code,variables,root/"cold",disk,sector,f"broker-backing-cold-{sector}") as s:
+            s.command("fs-broker-test-bad",TOP,b"unknown command")
+            owner(s.command("memory",TOP))
+        require(disk.read_bytes()==baseline,"cold startup altered the volume")
+    print(f"Native broker frames {sector}: RX and leaf lease with each slot; rejected and live swaps scrub the right owner PASS",flush=True)
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--machine",default="q35")
@@ -284,5 +340,5 @@ if __name__=="__main__":
     args=parser.parse_args()
     code,variables=firmware()
     with ThreadPoolExecutor(2) as pool:
-        for job in [pool.submit(run,args,code,variables,sector) for run in (exercise,fence,ingress,rollover,lineage_recovery) for sector in (512,4096)]:
+        for job in [pool.submit(run,args,code,variables,sector) for run in (exercise,fence,ingress,rollover,lineage_recovery,backing) for sector in (512,4096)]:
             job.result()

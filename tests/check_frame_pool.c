@@ -244,9 +244,9 @@ static void renewal_backing(void) {
     assert(fp_take_many(&pool,11,4,fresh) && fp_take(&pool,30,&held[0]));
     puts("Frame pool host: root renewal rechecks backing and preserves other reservations PASS");
 }
-static fp_run runs[FP_CAPACITY];
+static fp_run runs[FP_INTEGRATED_FRAMES];
 /* Gap in otherwise linear host backing. */
-static _Alignas(FP_BYTES) uint8_t large_bytes[FP_CAPACITY+1][FP_BYTES];
+static _Alignas(FP_BYTES) uint8_t large_bytes[FP_INTEGRATED_FRAMES+1][FP_BYTES];
 static fp_lease whole[FP_CAPACITY];
 static uint8_t *spread(const void *p,unsigned i) {
     (void)p;
@@ -395,6 +395,72 @@ static void incarnation_scale(void) {
            !u.subtree_used && !u.delegated && pool.budget_count==3 && pool.used==3);
     puts("Frame pool host: worker-sized admission, two peers, NVMe and recovery coexist at capacity PASS");
 }
+static void codec_sibling_capacity(void) {
+    enum { native=FP_CAPACITY+FP_NATIVE_FIXED_FRAMES, codec=FP_NATIVE_CODEC_FRAMES,
+           service=FP_NATIVE_BROKER_SLOT_FRAMES, nvme=5, reserve=16 };
+    _Static_assert(native+codec+2*service+nvme+reserve==FP_INTEGRATED_FRAMES,
+                   "integrated test models the exact native reservations");
+    const uint64_t recovery=UINT64_MAX;
+    const fp_budget budgets[]={{1,native,native,0},{2,codec,codec,0},
+                               {3,service,service,0},{4,service,service,0},{5,nvme,nvme,0}};
+    static fp_lease native_lease[native];
+    fp_lease scratch[codec], a[service], b[service], io[nvme], undo[reserve], extra={0};
+    uint64_t worker=0, decoder=0;
+    assert(fp_init_spans(&pool,runs,FP_INTEGRATED_FRAMES,FP_INTEGRATED_FRAMES,
+                         spread,0,reserve,recovery) && fp_configure(&pool,budgets,5) &&
+           fp_take_many(&pool,3,service,a) && fp_take_many(&pool,4,service,b) &&
+           fp_take_many(&pool,5,nvme,io) &&
+           fp_open_incarnation(&pool,1,native,native,FP_NATIVE_FIXED_FRAMES,&worker,native_lease) &&
+           fp_take_many(&pool,worker,FP_CAPACITY,native_lease+FP_NATIVE_FIXED_FRAMES));
+    assert(!fp_take(&pool,worker,&extra) && !extra.serial);
+    for(unsigned round=0;round<2;round++) {
+        const uint64_t old=decoder;
+        assert(fp_open_incarnation(&pool,2,codec,codec,codec,&decoder,scratch) && decoder>old &&
+               !fp_take(&pool,decoder,&extra) && !extra.serial);
+        uint8_t *page=fp_map(&pool,scratch[0]);
+        assert(page && !page[0]);
+        page[0]=0x6a;
+        assert(fp_unmapped(&pool,scratch[0]));
+        if(!round) assert(fp_take_many(&pool,recovery,reserve,undo));
+        for(unsigned j=0;j<codec;j++) assert(fp_retire(&pool,scratch[j]));
+        assert(fp_scrub_many(&pool,decoder,scratch,codec) && fp_close_budget(&pool,decoder) &&
+               fp_drop_incarnation(&pool,decoder));
+        fp_usage u;
+        assert(fp_usage_read(&pool,worker,&u) && u.owned==native &&
+               fp_usage_read(&pool,2,&u) && u.reserve==codec && !u.subtree_used);
+    }
+    puts("Frame pool host: codec sibling fits twice beside fully backed native worker, broker, NVMe and recovery PASS");
+}
+
+static void broker_slot_capacity(void) {
+    enum { max=FP_NATIVE_BROKER_SLOT_FRAMES, spare=16, n=2*max+spare };
+    const uint64_t active=3,candidate=4,recovery=UINT64_MAX;
+    const fp_budget roots[]={{active,max,max,0},{candidate,max,max,0}};
+    fp_lease a[max], b[max], keep[spare];
+    assert(fp_init_spans(&pool,runs,n,n,spread,0,spare,recovery) &&
+           fp_configure(&pool,roots,2));
+    assert(fp_take_many(&pool,active,max,a) &&
+           fp_take_many(&pool,candidate,max,b));
+    /* The largest supported RX copies and both PTE pages fit without
+       taking a recovery frame or using the old slot's charges. */
+    assert(a[max-1].index<b[0].index && b[max-1].index==2*max-1);
+    assert(fp_take_many(&pool,recovery,spare,keep) && keep[0].index==2*max);
+    uint8_t *old=fp_physical(&pool,a[max-1].index);
+    old[0]=0x42;
+    for(unsigned i=0;i<max;i++) {
+        uint8_t *bytes=fp_map(&pool,b[i]);
+        assert(bytes);
+        bytes[FP_BYTES-1]=0x39;
+        assert(fp_unmapped(&pool,b[i]) && fp_retire(&pool,b[i]));
+    }
+    assert(fp_scrub_many(&pool,candidate,b,max) && fp_close_budget(&pool,candidate));
+    assert(fp_renew_root(&pool,candidate,5) && fp_take_many(&pool,5,max,b));
+    for(unsigned i=0;i<max;i++)
+        assert(!fp_physical(&pool,b[i].index)[FP_BYTES-1]);
+    fp_usage u;
+    assert(old[0]==0x42 && fp_usage_read(&pool,active,&u) && u.owned==max);
+    puts("Frame pool host: two full native broker slots coexist without borrowing recovery; candidate reuse scrubbed PASS");
+}
 static void summary(void) {
     fp_init(&pool,pool_bytes);
     fp_summary s;
@@ -475,6 +541,8 @@ int main(void) {
     renewal_backing();
     incarnation_admission();
     incarnation_scale();
+    codec_sibling_capacity();
+    broker_slot_capacity();
     incarnation_ids();
     scale();
     return 0;

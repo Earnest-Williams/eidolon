@@ -55,14 +55,27 @@ checks capacity and ancestors' limits/reservations before mutating ownership.
 Normal allocation may not consume the 16 recovery frames.
 
 The default native arenas are demand backed: 16 MiB for compiler memory
-and 4 MiB for the VM. Retirement verifies end of CPU access and scrubs
-recycled backing. In the single-vCPU profiles, restoring the host's CR3
-and clearing guest mappings precedes the return of a lease. The design does
-not establish a multicore TLB revocation or IOMMU DMA boundary. Fixed image
-staging, stacks, mailboxes and page tables are not anonymous arena leases.
-Broker task leases and NVMe pages do share the seed pool with Lua in the
-combined images. Separate identities prevent a new worker or broker
-incarnation from inheriting stale grants.
+and 4 MiB for the VM. Native worker executable and data pages, user stack,
+mailbox and the private CR3 hierarchy are leased to a fresh child account
+at admission. In the single-vCPU profiles, restoring host CR3 and clearing
+guest mappings precedes scrubbing and returning a lease. Teardown drops the
+drained child, not merely its physical pages. The [fixed backing
+note](native-worker-frame-ownership.md) describes the scope and evidence.
+
+Native broker task leases and NVMe pages share the seed pool with Luau in
+the combined images. Each live broker slot owns six stack/mailbox frames,
+its RX copy (up to four frames, currently one) and its high-window leaf
+page table. The two slots have separate budgets so a candidate can run
+its probe without retiring the current broker. Rejecting a probe returns
+only the candidate's frames; accepting it returns the old slot's frames.
+A return follows restoration of the host CR3, removal of the slot's leaf
+and mappings, and a scrub. The slot's frames have no DMA grants. Immutable
+linked-in image bytes, the common broker CR3 and upper tables, CPU context,
+trap stacks and filesystem staging remain supervisor-owned. Native codec
+jobs lease their scratch and a leaf table through a separate child
+reservation, within the resident paging hierarchy. This is a
+single-vCPU mapping boundary, not alias-wide W^X or a multicore revocation
+claim.
 
 See [seed allocator](seed-allocator-m81.md),
 [native arena cutover](luau-seed-ownership-m82.md),
