@@ -613,6 +613,12 @@ def sandbox_settings_profile(args: argparse.Namespace, root: Path, sector: int) 
         s.command(":quit", TOP)
 
     with vm(args, root, disk, f"sandbox-settings-{sector}", sector=sector) as s:
+        before_unset = disk.read_bytes()
+        for profile in ("absent", "beta"):
+            reply = s.command(f"unset sandbox {profile} keyboard.layout", TOP,
+                              f"profile={profile} keyboard.layout=us level=default".encode())
+            require(b"by=controller generation=" not in reply, "absent override was published")
+        require(disk.read_bytes() == before_unset, "unsetting absent overrides wrote to disk")
         s.command("settings sandbox alpha", TOP, b"profile=alpha keyboard.layout=us level=default")
         s.command("set sandbox alpha keyboard.layout uk", TOP,
                   b"profile=alpha keyboard.layout=uk level=sandbox by=controller")
@@ -652,6 +658,7 @@ def sandbox_settings_profile(args: argparse.Namespace, root: Path, sector: int) 
     # New QEMU process: the system lock persists, and removing it
     # reveals both separate profile values from the original boot.
     with vm(args, root, disk, f"sandbox-settings-cold-{sector}", sector=sector) as s:
+        s.command("stat /system/sandbox.absent", TOP, b"stat /system/sandbox.absent refused rc=04")
         s.command("settings sandbox beta", TOP, b"profile=beta keyboard.layout=uk level=system locked=system")
         launch_layout(s, "eid beta", "uk")
         s.command("unset keyboard.layout_locked", TOP, b"keyboard.layout_locked=off")
@@ -663,6 +670,7 @@ def sandbox_settings_profile(args: argparse.Namespace, root: Path, sector: int) 
         launch_layout(s, "eid beta", "uk")
         s.command("settings", TOP, b"storage.interrupts=on level=default")
     _, files = current(disk)
+    require("/system/sandbox.absent" not in files, "absent profile exists after cold boot")
     with disk.open("rb") as stream:
         for i, (path, expected) in enumerate((
             ("/system/sandbox.alpha", b"keyboard.layout=uk\n"),

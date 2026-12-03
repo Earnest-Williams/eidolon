@@ -2909,6 +2909,16 @@ static void sandbox_settings_command(const char *cmd) {
     size_t got;
     efs_rc rc=sandbox_settings_read(name,&layer,&got);
     if(rc) { sandbox_settings_refused(name,"profile-unreadable",rc); return; }
+    if(!set) {
+        unsigned from;
+        (void)setting_for_sandbox(&gk_settings,&layer,(unsigned)key,&from);
+        /* Inherited already: don't create an empty profile or publish a
+           rewrite of an existing profile merely to remove an absent key. */
+        if(from!=SETTINGS_SANDBOX) {
+            sandbox_settings_print(name,&layer,0);
+            return;
+        }
+    }
     const size_t kept=settings_unknown(settings_text,got,sandbox_kept,sizeof(sandbox_kept));
     if(set) (void)setting_set(&layer,SETTINGS_SANDBOX,(unsigned)key,v);
     else setting_unset(&layer,SETTINGS_SANDBOX,(unsigned)key);
