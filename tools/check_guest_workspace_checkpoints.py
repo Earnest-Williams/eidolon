@@ -11,6 +11,7 @@ from check_guest_worker import TOP, boot
 from check_guest_workspaces import launch, stage
 from check_guest_packages import current
 from check_trial import require
+from inspect_efs import export
 from mkefs import BLOCK, build_image
 
 CHECKPOINT = "/system/native-workspace"
@@ -112,6 +113,86 @@ def exercise(base, code, variables, sector):
               flush=True)
 
 
+def uncertain_save_drop(base, code, variables, sector):
+    prod = argparse.Namespace(**vars(base), selector="guest-native-source", cpu="max")
+    cuts = argparse.Namespace(**vars(base), selector="guest-native-broker-fs-test", cpu="max")
+    with TemporaryDirectory(prefix="eid-workspace-fences-") as tmp:
+        root = Path(tmp)
+        disk = root/"disk.raw"
+        disk.write_bytes(build_image(256, {SCOPE+"/old": b"original", SCOPE+"/nested/start": b"before",
+                                          "/work/outside": b"untouched", "/work/project-other/file": b"sibling"},
+                                     ["/system"]))
+        with boot(prod, code, variables, root/"base", disk, sector, f"workspace-fence-base-{sector}") as s:
+            s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED")
+            s.command("fs-workspace-lost-select", TOP, b"unknown command")
+            check_state(root, disk, False, 2, False)
+        initial = disk.read_bytes()
+        selected_checkpoint = root/"saved.raw"
+        for fence in ("prepare", "select"):
+            saved = fence == "select"
+            image = root/f"save-{fence}.raw"
+            image.write_bytes(initial)
+            generation = 2+saved
+            marker = b"EIDOLON_WORKSPACE_PENDING" if saved else b"no-saved-workspace"
+            with boot(cuts, code, variables, root/f"save-{fence}", image, sector,
+                      f"workspace-save-{fence}-{sector}") as s:
+                stage(s)
+                s.command(f"fs-workspace-lost-{fence}", TOP, b"armed save/drop fence")
+                out = s.command("workspace save 7", TOP, b"EIDOLON_WORKSPACE_SAVE_UNKNOWN")
+                selection = b"selection" if saved else b"prepare"
+                require(b"lost "+selection+b" fence acknowledgement" in out, "wrong or missing save fault")
+                check_state(root, image, False, generation, saved)
+                # Prove disk lookup is not blocked by a retained RAM twin, and
+                # a plain commit cannot publish the former in-memory batch.
+                s.command("workspace status", TOP, marker)
+                s.command("commit 7", TOP, b"NOT_PUBLISHED")
+                s.command("receipt 7", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
+                launch(s)
+                s.command(":quit", TOP, b"no sealed draft")
+            with boot(prod, code, variables, root/f"cold-save-{fence}", image, sector,
+                      f"workspace-cold-save-{fence}-{sector}") as s:
+                s.command("workspace status", TOP, marker)
+                s.command("receipt 7", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
+                check_state(root, image, False, generation, saved)
+            if saved:
+                selected_checkpoint.write_bytes(image.read_bytes())
+        _, files = current(selected_checkpoint)
+        original = root/"original-record"
+        with selected_checkpoint.open("rb") as f:
+            export(f, files[CHECKPOINT], original)
+        for fence in ("prepare", "select"):
+            kept = fence == "prepare"
+            image = root/f"drop-{fence}.raw"
+            image.write_bytes(selected_checkpoint.read_bytes())
+            generation = 3+int(not kept)
+            marker = b"EIDOLON_WORKSPACE_PENDING" if kept else b"no-saved-workspace"
+            with boot(cuts, code, variables, root/f"drop-{fence}", image, sector,
+                      f"workspace-drop-{fence}-{sector}") as s:
+                s.command(f"fs-workspace-lost-{fence}", TOP, b"armed save/drop fence")
+                out = s.command("workspace drop", TOP, b"EIDOLON_WORKSPACE_DROP_UNKNOWN")
+                selection = b"prepare" if kept else b"selection"
+                require(b"lost "+selection+b" fence acknowledgement" in out, "wrong or missing drop fault")
+                check_state(root, image, False, generation, kept)
+                s.command("workspace status", TOP, marker)
+            with boot(prod, code, variables, root/f"cold-drop-{fence}", image, sector,
+                      f"workspace-cold-drop-{fence}-{sector}") as s:
+                s.command("workspace status", TOP, marker)
+                s.command("receipt 7", TOP, b"EIDOLON_NATIVE_FS_ABSENT")
+                check_state(root, image, False, generation, kept)
+                if kept:
+                    _, files = current(image)
+                    retained = root/"retained-record"
+                    with image.open("rb") as f:
+                        export(f, files[CHECKPOINT], retained)
+                    require(retained.read_bytes() == original.read_bytes(), "interrupted drop altered saved bytes")
+                    # Validate every staged edit from the unknown-save record,
+                    # not merely the existence or checksum of the file.
+                    s.command("workspace publish 7", TOP, b"PUBLISHED generation=0004")
+                    check_state(root, image, True, 4, False)
+        print(f"M105 saved workspace fences {sector}: save/drop acknowledgement loss, cold root and no RAM twin PASS",
+              flush=True)
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--machine", default="q35")
@@ -121,3 +202,4 @@ if __name__ == "__main__":
     code, variables = firmware()
     for sector in (512,4096):
         exercise(args, code, variables, sector)
+        uncertain_save_drop(args, code, variables, sector)

@@ -54,4 +54,8 @@ the usual eight-edit, 4 KiB-per-edit workspace bound.
 
 `make check-guest-workspace-checkpoints` checks both Q35 NVMe sector sizes,
 cold checkpoint recovery, a wrong operation ID, both sides of a broker
-failure, and explicit drop after the directory binding becomes stale.
+failure, and explicit drop after the directory binding becomes stale. It also
+loses acknowledgements at the prepare and root-selection fences during
+both save and drop. The tests compare the recovered status and workspace
+bytes with an independent disk reader and verify that an uncertain save
+leaves no RAM copy that can still publish.

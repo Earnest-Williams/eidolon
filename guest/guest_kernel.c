@@ -2351,6 +2351,34 @@ static void workspace_refused(const char *reason,efs_rc rc) {
     serial_write("EIDOLON_WORKSPACE_REFUSED reason="); serial_write(reason);
     serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
 }
+#if EIDOLON_NATIVE_BROKER_TEST
+static unsigned ws_test_fence, ws_test_flushes;
+static int (*ws_test_flush_real)(void *);
+static int ws_test_flush(void *ctx) {
+    const int ok=ws_test_flush_real(ctx);
+    if(!ok || ++ws_test_flushes!=ws_test_fence) return ok;
+    serial_write(ws_test_fence==1?"EIDOLON_WORKSPACE_FIXTURE lost prepare fence acknowledgement\n":
+                                 "EIDOLON_WORKSPACE_FIXTURE lost selection fence acknowledgement\n");
+    return 0;
+}
+#endif
+static efs_rc workspace_commit(void) {
+#if EIDOLON_NATIVE_BROKER_TEST
+    if(ws_test_fence && fs.dev.flush) {
+        /* Let the actual NVMe fence finish, then lose its acknowledgement.
+           Fence 1 prepares the tree; fence 2 has selected it on disk. */
+        ws_test_flush_real=fs.dev.flush;
+        ws_test_flushes=0;
+        fs.dev.flush=ws_test_flush;
+        const efs_rc rc=efs_commit(&fs,0,0);
+        fs.dev.flush=ws_test_flush_real;
+        ws_test_flush_real=0;
+        ws_test_fence=0;
+        return rc;
+    }
+#endif
+    return efs_commit(&fs,0,0);
+}
 static void workspace_save(const native_request *req) {
     efs_info info;
     if(!workspace_snapshot || !dir_draft.sealed || !workspace_base_current(0) ||
@@ -2372,7 +2400,7 @@ static void workspace_save(const native_request *req) {
         rc=efs_create(&fs,"/system",EFS_DIR);
         if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,WORKSPACE_FILE,EFS_FILE);
         if(!rc) rc=efs_replace(&fs,WORKSPACE_FILE,workspace_record,n);
-        if(!rc) rc=efs_commit(&fs,0,0);
+        if(!rc) rc=workspace_commit();
         efs_discard(&fs);
     }
     clear(workspace_record,sizeof(workspace_record));
@@ -2397,7 +2425,7 @@ static void workspace_command(const char *cmd) {
         efs_rc rc=efs_begin(&fs,"/");
         if(!rc) {
             rc=efs_unlink(&fs,WORKSPACE_FILE);
-            if(!rc) rc=efs_commit(&fs,0,0);
+            if(!rc) rc=workspace_commit();
             efs_discard(&fs);
         }
         if(!rc) serial_write("EIDOLON_WORKSPACE_DROPPED\n");
@@ -3637,6 +3665,10 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #endif
 #if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST
 #ifdef EIDOLON_NATIVE_BROKER_FS
+        else if(equals(cmd,"fs-workspace-lost-prepare") || equals(cmd,"fs-workspace-lost-select")) {
+            ws_test_fence=equals(cmd,"fs-workspace-lost-prepare")?1:2;
+            serial_write("EIDOLON_WORKSPACE_FIXTURE armed save/drop fence\n");
+        }
         else if(equals(cmd,"fs-dir-test-rebind")) {
             /* Independently publish a replacement binding while the trusted
                controller is retaining a sealed, memory-only directory log. */

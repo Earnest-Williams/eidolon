@@ -329,7 +329,9 @@
       "target": "check-guest-workspace-checkpoints",
       "expect": {
         "saved-workspace-512": "M105 saved workspace 512:.*stale refusal PASS",
-        "saved-workspace-4096": "M105 saved workspace 4096:.*stale refusal PASS"
+        "saved-workspace-4096": "M105 saved workspace 4096:.*stale refusal PASS",
+        "saved-workspace-fences-512": "M105 saved workspace fences 512:.*no RAM twin PASS",
+        "saved-workspace-fences-4096": "M105 saved workspace fences 4096:.*no RAM twin PASS"
       }
     },
     "native-workspaces": {
