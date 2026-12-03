@@ -19,7 +19,13 @@ static uint64_t get(const unsigned char *p,unsigned n) {
 static void put(unsigned char *p,unsigned n,uint64_t value) {
     for(unsigned i=0;i<n;i++) p[i]=(unsigned char)(value>>(i*8));
 }
+static void reject_inspection(const unsigned char *bytes,size_t n) {
+    gu_static_elf_info result={1,2,3,4};
+    assert(!gu_rt_inspect_static(bytes,n,&result));
+    assert(result.entry==1 && result.phdr==2 && result.load_segments==3 && result.mapped_pages==4);
+}
 static void reject(const unsigned char *bytes,size_t n) {
+    reject_inspection(bytes,n);
     assert(!gu_rt_prepare(bytes,n,pd,0,stack,&image));
     assert(!memcmp(pd,previous,sizeof pd));
     assert(!memcmp(&image,&old,sizeof image));
@@ -86,11 +92,21 @@ int main(int argc,char **argv) {
     FILE *f=fopen(argv[1],"rb");
     assert(f && fseek(f,0,SEEK_END)==0);
     long length=ftell(f);
-    assert(length>0 && length<GU_RT_IMAGE_MAX && fseek(f,0,SEEK_SET)==0);
+    assert(length>0 && length<=GU_RT_STATIC_ELF_FILE_MAX && fseek(f,0,SEEK_SET)==0);
     size_t size=(size_t)length;
     unsigned char *good=malloc(size),*work=malloc(size);
     assert(good && work && fread(good,1,size,f)==size && fclose(f)==0);
+    /* This fixture is linked by the build and read from a real file; the
+       inspection API does not map it or change the startup stack. */
+    gu_static_elf_info info;
+    for(unsigned i=0;i<512;i++) pd[i]=previous[i]=i+23;
+    memset(stack,0xa5,sizeof stack);
+    assert(gu_rt_inspect_static(good,size,&info));
+    assert(!memcmp(pd,previous,sizeof pd));
+    for(size_t i=0;i<sizeof stack;i++) assert(stack[i]==0xa5);
+    assert(!gu_rt_inspect_static(good,size,0));
     assert(gu_rt_prepare(good,size,pd,0,stack,&image));
+    assert(info.entry==image.entry && info.phdr==image.phdr);
     memcpy(previous,pd,sizeof pd);
     old=image;
     for(size_t n=0;n<64;n++) reject(good,n);
@@ -99,14 +115,42 @@ int main(int argc,char **argv) {
     assert(!gu_rt_prepare(good,size,pd,0,0,&image));
     assert(!gu_rt_prepare(good,size,pd,0,stack,0));
     size_t ph=(size_t)get(good+32,8), count=(size_t)get(good+56,2), text=0,data=0,sp=0;
+    unsigned loads=0,pages=0;
     for(size_t at=ph;at<ph+56*count;at+=56) {
         if(get(good+at,4)==1) {
             if(get(good+at+4,4)==5) text=at;
             if(get(good+at+4,4)==6) data=at;
+            uint64_t start=get(good+at+16,8), extent=get(good+at+40,8);
+            for(uint64_t page=start/4096;page<=(start+extent-1)/4096;page++) ++pages;
+            ++loads;
         }
         if(get(good+at,4)==0x6474e551) sp=at;
     }
     assert(text && data && sp);
+    assert(info.load_segments==loads && info.mapped_pages==pages);
+    assert(ph+56*count>64 && ph+56*count<=size);
+    reject_inspection(good,ph+56*count-1);
+    /* Unsupported stored ABI metadata does not change the embedded policy. */
+    memcpy(work,good,size);
+    work[8]=1;
+    reject_inspection(work,size);
+    memcpy(work,good,size);
+    put(work+sp+40,8,4096);
+    reject_inspection(work,size);
+    /* Add an unsupported note to an otherwise admitted header table. */
+    memcpy(work,good,size);
+    assert(ph+56*(count+1)<=size);
+    memset(work+ph+56*count,0,56);
+    put(work+ph+56*count,4,4);
+    put(work+56,2,count+1);
+    reject_inspection(work,size);
+    /* A real backing buffer establishes the exact inclusive input limit. */
+    unsigned char *large=calloc(GU_RT_STATIC_ELF_FILE_MAX+1u,1);
+    assert(large);
+    memcpy(large,good,size);
+    assert(gu_rt_inspect_static(large,GU_RT_STATIC_ELF_FILE_MAX,&info));
+    reject_inspection(large,GU_RT_STATIC_ELF_FILE_MAX+1u);
+    free(large);
     field(work,good,size,32,8,0);
     field(work,good,size,32,8,ph+1);
     field(work,good,size,32,8,UINT64_MAX);
@@ -133,5 +177,6 @@ int main(int argc,char **argv) {
     split_map();
     puts("Native memory: exact byte counts, file/data/slack reset and cross-arena remap with neighbor canaries PASS");
     free(work); free(good);
+    puts("Native static ELF inspection: linked file, exact admission bound and no mapping side effects PASS");
     puts("Native ELF validator: header/range/entry/stack validation and unchanged state on refusal PASS");
 }

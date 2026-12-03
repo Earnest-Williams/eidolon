@@ -137,6 +137,7 @@
       "target": "check-guest-native-bootstrap",
       "expect": {
         "image": "Native ELF validator:.* PASS",
+        "static-elf-inspection": "Native static ELF inspection:.* PASS",
         "memory": "Native memory:.* PASS"
       }
     },

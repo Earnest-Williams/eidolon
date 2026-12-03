@@ -24,6 +24,16 @@ enum { GU_PERM_WRITE=1, GU_PERM_EXEC=2 };
 #define GU_NATIVE_MAP_BATCH (2u*1024*1024)
 #define GU_NATIVE_MAP_BUDGET (GU_RT_WINDOW_END-GU_ANON_LOW)
 typedef struct { uint64_t entry,phdr,phentsize,phnum,stack_top; } gu_image_start;
+/* File admission is distinct from the virtual image window. A successful
+   inspection describes a layout, not authority to execute its bytes. */
+#define GU_RT_STATIC_ELF_FILE_MAX (4u*1024*1024)
+typedef struct {
+    uint64_t entry,phdr;
+    unsigned load_segments,mapped_pages;
+} gu_static_elf_info;
+/* Inspect an immutable byte span without mapping or running it. On refusal,
+   leave the caller's result unchanged. */
+int gu_rt_inspect_static(const uint8_t *,size_t,gu_static_elf_info *);
 enum { GU_EVENT_STARTUP=1, GU_EVENT_EXCEPTION=2 };
 typedef struct {
     struct frame trapped;
