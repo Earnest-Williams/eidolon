@@ -81,9 +81,9 @@ def exercise(args, code, variables, sector):
             s.command("eid",PROMPT,READY)
             s.command("read native-result",PROMPT,b"native persistence\r\n")
             s.command("exit",TOP,b"no sealed draft")
-        print(f"Q35 stored ELF inspection {sector}: scoped committed file, refusal, no launch or writes, cold repeat PASS",flush=True)
             if args.demand:
                 require_image_release(s.log,args.image_pages,1)
+        print(f"Q35 stored ELF inspection {sector}: scoped committed file, refusal, no launch or writes, cold repeat PASS",flush=True)
         if args.demand:
             print(f"Q35 native fault unwind {sector}: CPL3 faults, APIC timeout and runtime error return all frames PASS",
                   flush=True)
