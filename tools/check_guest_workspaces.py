@@ -105,6 +105,16 @@ def exercise(base, code, variables, sector):
             s.command(":quit", TOP, b"DRAFT_READY")
             s.command("commit 8", TOP, b"PUBLISHED generation=0004")
             s.command("receipt 8", TOP, b"generation=0004 state=committed")
+            saved = disk.read_bytes()
+            # An identical edit log over generation 4 is not generation 3's
+            # request. Querying the original ID still returns its receipt.
+            launch(s)
+            s.command('fs.dir_replace(h,"old","published in production"); fs.dir_seal(h)', LUAU)
+            s.command(":quit", TOP, b"DRAFT_READY")
+            s.command("commit 8", TOP, b"EIDOLON_NATIVE_FS_CONFLICT")
+            s.command("discard", TOP, b"draft discarded")
+            s.command("receipt 8", TOP, b"generation=0004 state=committed")
+            require(disk.read_bytes() == saved, "different-base request changed the disk")
             launch(s)
             s.command('print(fs.dir_read(h,"old"))', LUAU, b"published in production\r\n")
             s.command(":quit", TOP, b"no sealed draft")

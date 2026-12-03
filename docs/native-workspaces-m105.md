@@ -23,13 +23,16 @@ to publish or `discard` to drop it. After a lost reply use `receipt ID`
 learn whether the original one succeeded. As in M104, the commit selects
 all edits and the receipt in one filesystem root update. A changed live
 generation or directory binding blocks any new publication from the old
-base. M104's `eid-cap-dir` command still reads the committed view.
+base. Reusing an operation ID with the same edits on a different base
+reports a conflict; querying that ID still returns its original receipt.
+M104's `eid-cap-dir` command still reads the committed view.
 
 The workspace keeps an immutable, mount-local root reference in the
 resident reader-lease slot. Capturing it copies bounded root metadata,
-not file data and not a disk pin. The allocator conservatively retains the
-root's extents while referenced, including outside the visible directory.
-The worker accesses only single-binding files under its granted directory.
+not file data and not a disk pin. The allocator retains only the
+extents of readable, single-binding files under the granted directory.
+Other bindings remain in the snapshot metadata to check name kinds and alias
+counts, but their old payloads need not remain alive.
 The resident keeps at most eight edits of at most 4 KiB each. Creates and
 whole-file replacements supply private bytes; renames move a name without
 copying its base payload. Reads resolve the staged name first, then fall

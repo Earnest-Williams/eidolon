@@ -1211,7 +1211,7 @@ static void dispatch_directory(const ei_request *q,ei_reply *a) {
     if(!dir_draft.count) {
         dir_draft.target=file_grant.target;
         bytes(dir_draft.anchor,file_grant.anchor,dir_name_length(file_grant.anchor)+1);
-        nf_dir_seed(dir_draft.digest,&dir_draft.target,dir_draft.anchor);
+        nf_dir_seed(dir_draft.digest,&dir_draft.target,dir_draft.anchor,workspace_snapshot!=0);
     }
     dir_edit *e=&dir_draft.edit[dir_draft.count++];
     e->op=q->op; e->n=q->n;

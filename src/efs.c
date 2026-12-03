@@ -1178,7 +1178,25 @@ efs_rc efs_snapshot_open(efs *f,const char *path,uint64_t *serial) {
         if(!o) return EFS_MISSING;
         if(o->kind!=EFS_DIR) return EFS_KIND;
     }
-    move(&f->leased,root,sizeof(*root));
+    efs_root *held=&f->leased;
+    move(held,root,sizeof(*root));
+    /* Keep all bindings to check name kind and alias count, but retain
+       payload extents only for files this snapshot can actually read. */
+    held->nrun=0;
+    for(unsigned i=0;i<held->nobj;i++) {
+        efs_object *o=&held->objects[i];
+        const efs_object *from=&root->objects[i];
+        unsigned readable=0;
+        if(o->kind==EFS_FILE && binding_count(root,o->id)==1)
+            for(unsigned j=0;j<root->n;j++) {
+                const efs_binding *b=&root->bindings[j];
+                if(b->object==o->id) { readable=within(path,b->path); break; }
+            }
+        o->first=held->nrun;
+        o->nr=readable?from->nr:0;
+        if(o->nr) move(held->runs+o->first,root->runs+from->first,o->nr*sizeof(efs_run));
+        held->nrun+=o->nr;
+    }
     move(f->lease_scope,path,pathlen(path)+1);
     *serial=++f->lease_serial;
     return EFS_OK;

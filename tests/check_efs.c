@@ -256,7 +256,8 @@ static void directory_snapshot(void) {
     size_t got=0;
     seeded();
     assert(!efs_begin(&f,"/") && !efs_create(&f,"/work-other",EFS_DIR) &&
-           !efs_create(&f,"/work-other/private",EFS_FILE) && !efs_commit(&f,0,0));
+           !efs_create(&f,"/work-other/private",EFS_FILE) &&
+           !efs_replace(&f,"/work-other/private",body,sizeof(body)) && !efs_commit(&f,0,0));
     const uint64_t base=efs_generation(&f);
     const unsigned before=operation;
     assert(!efs_snapshot_open(&f,"/work",&token) && token && operation==before);
@@ -267,6 +268,7 @@ static void directory_snapshot(void) {
     assert(efs_lease_open(&f,"/work/model",&next,&info)==EFS_STATE);
     /* Rotate the original root out, then continuously allocate/reclaim
        blocks. The live view changes; the base bytes remain readable. */
+    assert(!efs_begin(&f,"/") && !efs_unlink(&f,"/work-other/private") && !efs_commit(&f,0,0));
     for(unsigned i=0;i<8;i++) {
         memset(scratch,(int)i,sizeof(scratch));
         assert(!efs_begin(&f,"/work") &&
@@ -277,7 +279,12 @@ static void directory_snapshot(void) {
     assert(!efs_read(&f,0,"/work/model",0,scratch,1,&got) && got==1 && scratch[0]==7);
     assert(!efs_snapshot_read(&f,token,"/work/model",0,scratch,sizeof(body),&got) &&
            got==sizeof(body) && !memcmp(scratch,body,got));
+    /* Only the two live versions and three held base pages are occupied.
+       The out-of-scope file's old three pages are already allocatable. */
+    const unsigned ordinary=(unsigned)(f.data_end-EFS_FIRST_DATA);
+    assert(efs_has_free_data_blocks(&f,ordinary-9) && !efs_has_free_data_blocks(&f,ordinary-8));
     assert(!efs_lease_close(&f,token));
+    assert(efs_has_free_data_blocks(&f,ordinary-6) && !efs_has_free_data_blocks(&f,ordinary-5));
     assert(efs_snapshot_read(&f,token,"/work/model",0,scratch,1,&got)==EFS_STALE && !got);
     assert(!efs_lease_open(&f,"/work/model",&next,&info) && next!=token);
     assert(efs_snapshot_stat(&f,next,"/work/model",&info)==EFS_STALE);
