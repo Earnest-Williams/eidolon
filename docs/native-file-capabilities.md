@@ -72,8 +72,10 @@ is a conflict. Existing receipt retention and high-water rules still apply.
 There is no disk-format change or durable capability grant.
 
 Plain `eid` remains the legacy path-based compatibility workflow.
-Create, directory traversal, general multi-operation writable drafts,
-delegation and durable grants are not part of this interface.
+This single-file interface has no creation or directory operations. For
+scoped creation, renaming and multi-file publication, see
+[M104 directory grants](native-directory-drafts-m104.md). Neither grant
+is delegable or durable.
 
 Run `make check-efs-host check-guest-file-capabilities`. Host tests cover
 identity-bound reads and writes across renamed and rebound paths,

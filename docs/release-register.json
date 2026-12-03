@@ -444,7 +444,7 @@
       ]
     },
     "namespace-object-bindings": {
-      "claim": "The opt-in prototype maintains volume-local object identity across rename, same-directory file aliases and committed views without exposing namespace commands to workers.",
+      "claim": "The opt-in prototype maintains volume-local object identity across rename, same-directory file aliases and committed views.",
       "checks": ["efs"]
     },
     "reader-retention": {
