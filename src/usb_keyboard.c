@@ -66,14 +66,17 @@ static int pop(struct trb *r) {
     return 1;
 }
 static unsigned kind(const struct trb *t) { return (t->ctl>>10)&63u; }
-static int completion(unsigned type,uint64_t target,struct trb *r) {
-    const uint64_t start=stamp();
-    for(unsigned i=0;i<2000000 && stamp()-start<UINT64_C(1200000000);i++) {
+static int wait_event(struct trb *r,uint64_t start,unsigned *polls) {
+    while(*polls<2000000 && stamp()-start<UINT64_C(1200000000)) {
+        ++*polls;
         if(!pop(r)) { __asm__ volatile("pause"); continue; }
-        if(kind(r)==34) continue; /* asynchronous port status change */
-        return kind(r)==type && r->ptr==target && (r->status>>24)==1;
+        if(kind(r)!=34) return 1; /* skip asynchronous port status changes */
     }
     return 0;
+}
+static int completion(unsigned type,uint64_t target,struct trb *r) {
+    unsigned polls=0;
+    return wait_event(r,stamp(),&polls) && kind(r)==type && r->ptr==target && (r->status>>24)==1;
 }
 static int command(unsigned type,unsigned slot,uint64_t p,unsigned *assigned) {
     if(hc.ci>=RING-1) return 0;
@@ -86,11 +89,14 @@ static int command(unsigned type,unsigned slot,uint64_t p,unsigned *assigned) {
     if(assigned) *assigned=id;
     return !slot || id==slot;
 }
+static int ep0_event(const struct trb *r) {
+    return kind(r)==32 && r->ctl>>24==hc.slot && ((r->ctl>>16)&31u)==1 &&
+           !(r->ctl&(1u<<2)); /* raw TRB pointer, not Event Data */
+}
 static int control_done(unsigned i) {
     struct trb r;
     wr(hc.door+4*hc.slot,1);
-    return completion(32,pa(&control[i]),&r) && !(r.status&0xffffff) &&
-           r.ctl>>24==hc.slot && ((r.ctl>>16)&31u)==1;
+    return completion(32,pa(&control[i]),&r) && !(r.status&0xffffff) && ep0_event(&r);
 }
 static int no_data(unsigned type,unsigned request,unsigned value,unsigned index) {
     if(hc.ti>RING-3) return 0;
@@ -100,14 +106,29 @@ static int no_data(unsigned type,unsigned request,unsigned value,unsigned index)
     trb(&control[i],setup,8,1u|(2u<<10)|(1u<<6));
     return control_done(i+1);
 }
+/* Control reads can finish on a short packet. With ISP on the Data Stage
+   TRB, its event gives the residual, but only the subsequent successful
+   Status Stage proves the whole control transfer finished. */
 static int descriptor(unsigned type,unsigned n) {
-    if(!n || n>sizeof(data) || hc.ti>RING-4) return 0;
+    if(!n || n>sizeof(data) || hc.ti>RING-4) return -1;
     const unsigned i=hc.ti; hc.ti+=3;
     const uint64_t setup=UINT64_C(0x680)|((uint64_t)type<<24)|((uint64_t)n<<48);
     trb(&control[i+2],0,0,1u|(4u<<10)|(1u<<5));
     trb(&control[i+1],pa(data),n,1u|(3u<<10)|(1u<<16)|(1u<<2));
     trb(&control[i],setup,8,1u|(2u<<10)|(1u<<6)|(3u<<16));
-    return control_done(i+2);
+    wr(hc.door+4*hc.slot,1);
+    const uint64_t start=stamp();
+    struct trb r;
+    unsigned polls=0,actual=n;
+    if(!wait_event(&r,start,&polls) || !ep0_event(&r)) return -1;
+    if(r.ptr==pa(&control[i+1])) {
+        const unsigned remaining=r.status&0xffffff;
+        if(r.status>>24!=13 || !remaining || remaining>n) return -1;
+        actual-=remaining;
+        if(!wait_event(&r,start,&polls) || !ep0_event(&r)) return -1;
+    }
+    if(r.ptr!=pa(&control[i+2]) || r.status!=(1u<<24)) return -1;
+    return (int)actual;
 }
 static unsigned le16(const volatile uint8_t *p) { return p[0]|((unsigned)p[1]<<8); }
 static void endpoint(uint32_t *ep,uint64_t ring,unsigned packet,unsigned type) {
@@ -131,23 +152,29 @@ static int bind_keyboard(unsigned port,unsigned speed) {
     endpoint(ep,pa(control),mps,4); ep[4]=8;
     barrier();
     phase="address"; if(!command(11,slot,pa(dma.input),0)) return -1;
-    phase="device-header"; if(!descriptor(1,8)) return -1;
-    if(data[0]!=18 || data[1]!=1) goto skip;
+    phase="device-header"; int received=descriptor(1,8);
+    if(received<0) return -1;
+    if(received<8 || data[0]!=18 || data[1]!=1) goto skip;
     if(data[7]!=mps) {
         const unsigned n=data[7];
         if(speed!=1 || (n!=16 && n!=32 && n!=64)) goto skip;
         dma.input[1]=2; endpoint(ep,pa(control),n,4); barrier();
         if(!command(13,slot,pa(dma.input),0)) return -1;
     }
-    phase="device"; if(!descriptor(1,18)) return -1;
-    if(data[0]!=18 || data[1]!=1 || data[17]!=1) goto skip;
-    phase="configuration-header"; if(!descriptor(2,9)) return -1;
-    if(data[0]!=9 || data[1]!=2) goto skip;
+    /* Fetch a complete device descriptor in a bounded read. A standard
+       18-byte reply to 64 bytes is valid, not a stalled transaction. */
+    phase="device"; received=descriptor(1,64);
+    if(received<0) return -1;
+    if(received!=18 || data[0]!=18 || data[1]!=1 || data[17]!=1) goto skip;
+    phase="configuration-header"; received=descriptor(2,9);
+    if(received<0) return -1;
+    if(received<9 || data[0]!=9 || data[1]!=2) goto skip;
     const unsigned n=le16(data+2);
     if(n<9 || n>sizeof(data)) goto skip;
-    phase="configuration"; if(!descriptor(2,n)) return -1;
+    phase="configuration"; received=descriptor(2,n);
+    if(received<0) return -1;
     usb_boot_ep r;
-    if(!usb_boot_recipe(data,n,speed,&r)) goto skip;
+    if((unsigned)received!=n || !usb_boot_recipe(data,(unsigned)received,speed,&r)) goto skip;
     hc.dci=(r.address&15)*2+1;
     clear_words(dma.input+hc.stride*2,(sizeof(dma.input)/4)-hc.stride*2);
     dma.input[1]=1u|(UINT32_C(1)<<hc.dci);

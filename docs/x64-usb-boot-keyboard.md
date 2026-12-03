@@ -10,8 +10,10 @@ The driver takes control after firmware exit, sizes BAR0 with address decoding
 and bus mastering off, refuses addresses overlapping RAM, and resets the host.
 The BAR may be above 4 GiB; the kernel uses its temporary supervisor-only MMIO
 window with strict uncached memory. No user-accessible mapping is installed.
-Only the bounded single-interface HID boot keyboard configuration binds. The
-driver negotiates Boot Protocol, arms one interrupt-IN transfer at a time,
+Short descriptor replies are accepted after successful control status. The
+driver uses only the actual transferred bytes, and never accepts a truncated
+required header or configuration. Only the bounded single-interface HID boot
+keyboard configuration binds. The driver negotiates Boot Protocol, arms one interrupt-IN transfer at a time,
 and verifies completion identity before reusing its report page. The class
 driver gives the existing console decoder key transitions, not text or a new
 input language. Layout changes affect both sources; modifier state belongs

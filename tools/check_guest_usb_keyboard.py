@@ -62,7 +62,9 @@ def profile(args, root):
     run.qmp_pipe = True
     run.echo = True
     board = ("-device","qemu-xhci,id=xhci,bus=pcie.0,addr=0x08")
-    run.qemu_extra = [*board,"-device","usb-kbd,id=keyboard,bus=xhci.0"]
+    trace=root/"usb.trace"
+    run.qemu_extra = [*board,"-device","usb-kbd,id=keyboard,bus=xhci.0",
+                      "-trace",f"enable=usb_desc_device,file={trace}"]
     with boot(run,code,variables,root/"keyboard",image,512,"usb-keyboard") as s:
         require(b"EIDOLON_USB_KEYBOARD ready transport=poll" in s.log and
                 b"EIDOLON_KEYBOARD ps2 ready" not in s.log,"not a USB-only keyboard boot")
@@ -103,6 +105,9 @@ def profile(args, root):
             q.run("device_del",id="keyboard")
             s.wait(b"EIDOLON_USB_KEYBOARD stopped")
             s.command("time",TOP,b"time ")
+    # Prove the device actually returned fewer bytes than requested.
+    require("query device, len 64, ret 18" in trace.read_text(),
+            "the boot path did not receive a standard short device descriptor")
     # A directly attached HID mouse is not a boot keyboard; it cannot bind.
     run.qemu_extra=[*board,"-device","usb-mouse,bus=xhci.0"]
     with boot(run,code,variables,root/"mouse",image,512,"usb-mouse-refused") as s:
