@@ -636,6 +636,7 @@ int health_check(lua_State* L,const gu_health& check) {
     auto& state=input(L);
     if(state.timed_out) say("eid health: execution deadline exceeded\n");
     else if(state.output_failed) say("eid health: output budget exceeded\n");
+    else if(allocation_failed) say("eid health: allocation failed\n");
     else if(rc) {
         say("eid health: ");
         size_t n=0;
@@ -643,7 +644,7 @@ int health_check(lua_State* L,const gu_health& check) {
         if(!msg || n>4096 || !en_write(msg,n)) say("module or check failed");
         say("\n");
     }
-    return rc || state.timed_out || state.output_failed || state.disconnected;
+    return rc || state.timed_out || state.output_failed || state.disconnected || allocation_failed;
 }
 
 /* Assemble one independent draft. No command is compiled while receiving it.
