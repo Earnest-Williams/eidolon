@@ -50,18 +50,21 @@ def exercise(args, code, variables, sector):
         program = (args.build_dir / "guest/launch-user.elf").read_bytes()
         payloads = {
             "/work/bin/launch.elf": program,
+            "/work/bin/launch-safe.elf": program,
             "/work/bin/truncated.elf": program[:64],
             "/work/bin/malformed.elf": b"not an ELF at all" * 8,
             "/work/data.txt": b"granted bytes\n",
             "/system/private": b"not guest readable",
         }
         disk.write_bytes(build_image(192, payloads))
-        label = f"m107-{sector}"
+        label = f"m107-{args.image}-{sector}"
         # (a) a valid program runs with its arguments and starts with the
         # default grant: console output only.
         with boot(args, code, variables, root / "live", disk, sector, label + "-live") as s:
+            # New volumes start with stable identities, so a pin needs no
+            # preparation and enabling them again publishes nothing.
+            s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED already")
             baseline = frame_totals(s)
-            snapshot = disk.read_bytes()
             ended(s, "run /work/bin/launch.elf alpha beta", 3, "exit",
                   (b"LAUNCH ARGS 3 /work/bin/launch.elf alpha beta",
                    b"LAUNCH TIME 2000 MEMORY 1048576",
@@ -74,15 +77,19 @@ def exercise(args, code, variables, sector):
             ended(s, "run --grant clock,file:/work/data.txt /work/bin/launch.elf", 1, "exit",
                   (b"LAUNCH ARGS 1 /work/bin/launch.elf",
                    b"LAUNCH CAPS console clock file",
-                   b"LAUNCH CLOCK OK", b"LAUNCH FILE granted bytes"))
+                   b"LAUNCH CLOCK OK", b"LAUNCH FILE granted bytes. EOF\r\n"))
             require(frame_totals(s) == baseline, "a granted launch leaked worker frames")
             # (b) the resident, not the program, refuses an ungranted capability.
-            ended(s, "run /work/bin/launch.elf force-clock force-input force-storage", 4, "exit",
+            ended(s, "run /work/bin/launch.elf force-clock force-input force-key force-storage", 5, "exit",
                   (b"LAUNCH FORCE CLOCK REFUSED", b"LAUNCH FORCE INPUT REFUSED",
-                   b"LAUNCH FORCE STORAGE DENIED",
+                   b"LAUNCH FORCE KEY REFUSED", b"LAUNCH FORCE STORAGE DENIED",
                    b"EIDOLON_LAUNCH_DENIED op=clock capability=clock",
                    b"EIDOLON_LAUNCH_DENIED op=input capability=input",
+                   b"EIDOLON_LAUNCH_DENIED op=key capability=input",
                    b"EIDOLON_LAUNCH_DENIED op=service capability=path"))
+            # Resident lines never share a row with the program's text.
+            require(b"REFUSEDEIDOLON" not in s.log and b"DENIEDEIDOLON" not in s.log,
+                    "a resident log line ran into program output")
             require(frame_totals(s) == baseline, "a denied capability leaked worker frames")
             refused(s, "run --grant file:/system/private /work/bin/launch.elf",
                     b"capability-not-granted")
@@ -97,52 +104,80 @@ def exercise(args, code, variables, sector):
             refused(s, "run --memory 41943041 /work/bin/launch.elf", b"over-budget")
             refused(s, "run --time 60001 /work/bin/launch.elf", b"over-budget")
             refused(s, "run --time soon /work/bin/launch.elf", b"invalid-option")
+            refused(s, "run --time 0 /work/bin/launch.elf", b"invalid-option")
             # (c) a truncated or malformed file is never mapped or entered.
             refused(s, "run /work/bin/truncated.elf", b"unsupported-layout")
             refused(s, "run /work/bin/malformed.elf", b"unsupported-layout")
             refused(s, "run /work/bin/absent.elf", b"file-unavailable")
-            # A file that changes between the check and the load is refused,
-            # and the rebind itself is a real publication.
-            before = generation(s)
-            s.command("launch-cut-rebind", TOP)
-            out = refused(s, "run /work/bin/launch.elf", b"changed-since-check")
-            require(b"EIDOLON_LAUNCH_FIXTURE rebound" in out, "the rebind fixture did not publish")
-            require(b"LAUNCH ARGS" not in out, "a changed file was entered")
-            require(generation(s) > before, "the changed file was not a new generation")
+            # The fault fixtures exist only in the dedicated test image; the
+            # default image runs every other case.
+            if args.fixtures:
+                # A file that changes between the check and the load is refused,
+                # and the rebind itself is a real publication.
+                before = generation(s)
+                s.command("launch-cut-rebind", TOP)
+                out = refused(s, "run /work/bin/launch.elf", b"changed-since-check")
+                require(b"EIDOLON_LAUNCH_FIXTURE rebound" in out, "the rebind fixture did not publish")
+                require(b"LAUNCH ARGS" not in out, "a changed file was entered")
+                require(generation(s) > before, "the changed file was not a new generation")
+                s.command("launch-cut-read", TOP, b"EIDOLON_LAUNCH_FIXTURE armed segment read failure")
+                ended(s, "run /work/bin/launch-safe.elf", 0, "storage-error")
+                require(frame_totals(s) == baseline, "partial segment read leaked worker frames")
+                ended(s, "run /work/bin/launch-safe.elf recovery", 2, "exit")
+                require(frame_totals(s) == baseline, "post-I/O recovery launch leaked frames")
             snapshot = disk.read_bytes()
             # Every refusal above left the image, stack, mailbox and page
             # tables back at the resident baseline, and never ran the file.
             require(frame_totals(s) == baseline, "a refused launch took frames")
             # (d) exit, fault, timeout and memory exhaustion all return every
             # frame: the receipt names each cause.
-            ended(s, "run --time 100 /work/bin/launch.elf spin", 0, "timeout")
+            ended(s, "run --time 100 /work/bin/launch-safe.elf spin", 0, "timeout")
             require(frame_totals(s) == baseline, "a timeout leaked worker frames")
-            ended(s, "run /work/bin/launch.elf fault", 0, "fault",
+            ended(s, "run /work/bin/launch-safe.elf fault", 0, "fault",
                   (b"EIDOLON_GUEST_REVOKED fault=06",))
             require(frame_totals(s) == baseline, "a fault leaked worker frames")
-            ended(s, "run --memory 0 /work/bin/launch.elf", 1, "exit", (b"LAUNCH MAP DENIED",))
+            # The memory budget refuses a map; the program sees the failure
+            # and carries on, and the receipt counts the refusals.
+            ended(s, "run --memory 0 /work/bin/launch-safe.elf", 1, "exit",
+                  (b"LAUNCH MAP DENIED", b"maps-denied=1"))
             require(frame_totals(s) == baseline, "a memory-limited launch leaked worker frames")
-            ended(s, "run /work/bin/launch.elf oom", 7, "exit")
+            ended(s, "run /work/bin/launch-safe.elf oom", 7, "exit",
+                  (b"LAUNCH OOM MAPPED 256 THEN REFUSED REFUND OK", b"LAUNCH MAP DENIED",
+                   b"maps-denied=2"))
             require(frame_totals(s) == baseline, "an exhausted map budget leaked worker frames")
             receipts = s.command("launch receipts", TOP)
-            for cause in (b"reason=exit", b"reason=timeout", b"reason=fault"):
+            for cause in (b"reason=timeout", b"reason=fault", b"reason=exit maps-denied=2"):
                 require(cause in receipts, f"receipts missing {cause!r}: {receipts!r}")
+            s.command("run --grant input --memory 8192 /work/bin/launch-safe.elf input-oom", b"eid-c> ")
+            out = s.command("next", TOP)
+            require(b"LAUNCH BUDGET AFTER INPUT KEPT" in out and b"status=2 reason=exit" in out,
+                    f"an input line refreshed the launch memory budget: {out!r}")
+            require(frame_totals(s) == baseline, "an input launch leaked worker frames")
+            # Waiting for input does not outlive the time budget.
+            ended(s, "run --grant input --time 300 /work/bin/launch-safe.elf input-oom", 0, "timeout")
+            require(frame_totals(s) == baseline, "a timed-out input wait leaked worker frames")
             # Nothing a program did reached storage: no publication, no draft.
             require(disk.read_bytes() == snapshot, "a launch wrote to the filesystem")
-            s.command("eid", PROGRAM, b"EIDOLON_NATIVE_ABI CPL3")
-            s.command("exit", TOP, b"no sealed draft")
-            require(frame_totals(s) == baseline, "the embedded worker changed the baseline")
+            if args.fixtures:  # the test image embeds the ABI probe, not Luau
+                s.command("eid", PROGRAM, b"EIDOLON_NATIVE_ABI CPL3")
+                s.command("exit", TOP, b"no sealed draft")
+                require(frame_totals(s) == baseline, "the embedded worker changed the baseline")
+        # A volume still on positional IDs cannot be pinned: refused by name.
+        legacy = root / "legacy.raw"
+        legacy.write_bytes(build_image(192, {"/work/bin/launch.elf": program}, stable_ids=False))
+        with boot(args, code, variables, root / "legacy", legacy, sector, label + "-legacy") as s:
+            refused(s, "run /work/bin/launch.elf", b"identity-unavailable")
         # (e) the same program runs again after a cold reboot.
         with boot(args, code, variables, root / "cold", disk, sector, label + "-cold") as s:
             baseline = frame_totals(s)
             require(b"EIDOLON_LAUNCH_RECEIPTS none" in s.command("launch receipts", TOP),
                     "a receipt survived a cold reboot")
-            ended(s, "run --grant clock /work/bin/launch.elf again", 2, "exit",
-                  (b"LAUNCH ARGS 2 /work/bin/launch.elf again", b"LAUNCH CLOCK OK"))
+            ended(s, "run --grant clock /work/bin/launch-safe.elf again", 2, "exit",
+                  (b"LAUNCH ARGS 2 /work/bin/launch-safe.elf again", b"LAUNCH CLOCK OK"))
             require(frame_totals(s) == baseline, "a cold launch leaked worker frames")
             refused(s, "run /work/bin/truncated.elf", b"unsupported-layout")
             require(frame_totals(s) == baseline, "a cold refusal took frames")
-        print(f"Q35 stored launch {sector}: pinned file, arguments, budgets and capability "
+        print(f"Q35 stored launch {args.image} {sector}: pinned file, arguments, budgets and capability "
               "handles, refusal reasons and full frame return PASS", flush=True)
 
 
@@ -151,8 +186,11 @@ def main():
     p.add_argument("--machine", required=True)
     p.add_argument("--build-dir", type=Path, required=True)
     p.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
+    p.add_argument("--image", default="guest-native-launch",
+                   help="guest-native-launch (with fault fixtures) or guest-native-source")
     args = p.parse_args()
-    args.selector = "guest-native-launch"
+    args.selector = args.image
+    args.fixtures = args.image == "guest-native-launch"
     args.cpu = "max"
     elf = args.build_dir / "guest/launch-user.elf"
     require(image_load_pages(elf) <= 1024, "the launch fixture does not fit the image allowance")

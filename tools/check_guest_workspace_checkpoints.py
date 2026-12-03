@@ -13,7 +13,13 @@ from check_guest_workspaces import launch, stage
 from check_guest_packages import current
 from check_trial import require
 from inspect_efs import export
-from mkefs import BLOCK, build_image
+from mkefs import BLOCK, build_image as _build_image
+
+# This gate starts from a volume on positional IDs and runs `namespace enable`
+# itself; new volumes otherwise start with stable identities.
+def build_image(*args, **kwargs):
+    return _build_image(*args, stable_ids=False, **kwargs)
+
 
 CHECKPOINT = "/system/native-workspace"
 

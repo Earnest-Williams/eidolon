@@ -306,12 +306,14 @@ static int segment_read(gu_elf_read reader,void *ctx,const gu_load *l,uint64_t a
 #ifndef EIDOLON_RT_DEMAND
 static uint64_t *host_pd;
 #endif
-static int prepare_image(gu_elf_read reader,void *ctx,size_t size,gu_image_start *start) {
+static int prepare_image(gu_elf_read reader,void *ctx,size_t size,gu_image_start *start,int stored) {
 #ifndef EIDOLON_RT_DEMAND
     if(!host_pd || !stack_base) return GU_PREPARE_PLAN;
 #endif
     gu_elf plan;
-    if(!start || plan_image(reader,ctx,size,&plan,0)!=GU_ELF_OK) return GU_PREPARE_PLAN;
+    if(!start) return GU_PREPARE_PLAN;
+    const gu_elf_check checked=plan_image(reader,ctx,size,&plan,stored);
+    if(checked!=GU_ELF_OK) return checked==GU_ELF_IO?GU_PREPARE_IO:GU_PREPARE_PLAN;
 #ifdef EIDOLON_RT_DEMAND
     unsigned required=0;
     for(unsigned i=0;i<plan.nload;i++){
@@ -322,6 +324,7 @@ static int prepare_image(gu_elf_read reader,void *ctx,size_t size,gu_image_start
     fp_pool *pool=frame_seed_pool();
     if(!backing_begin(pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES)) return GU_PREPARE_MEMORY;
     control_map(pool,image_leases+required+FP_NATIVE_STACK_FRAMES);
+    int read_failed=0;
 #else
 #ifdef EIDOLON_RT_REF
     gu_zero_bytes(image,sizeof(image));
@@ -335,13 +338,13 @@ static int prepare_image(gu_elf_read reader,void *ctx,size_t size,gu_image_start
         for(uint64_t q=first;q<end;q+=PAGE) {
             uint8_t *phys=fp_map(pool,image_leases[image_pages]);
             if(!phys) eidolon_park();
+            gu_zero_bytes(phys,PAGE);
             const uint64_t copy_start=q>v?q:v, file_end=v+l->file;
             const uint64_t copy_end=q+PAGE<file_end?q+PAGE:file_end;
-            if(copy_start<copy_end &&
-               !segment_read(reader,ctx,l,copy_start,phys+(copy_start-q),(size_t)(copy_end-copy_start))) {
-                gu_rt_backing_reclaim();
-                return GU_PREPARE_PLAN;
-            }
+            if(!read_failed && copy_start<copy_end &&
+               !segment_read(reader,ctx,l,copy_start,phys+(copy_start-q),
+                             (size_t)(copy_end-copy_start)))
+                read_failed=1;
             image_virtual[image_pages++]=q;
             map(q,phys,(l->flags&2?RW:0)|(l->flags&1?0:NX));
         }
@@ -353,7 +356,7 @@ static int prepare_image(gu_elf_read reader,void *ctx,size_t size,gu_image_start
         gu_zero_bytes(image+(v+l->file-ELF_BASE),(size_t)(end-v-l->file));
 #endif
         if(l->file && !segment_read(reader,ctx,l,v,image+(v-ELF_BASE),(size_t)l->file))
-            return GU_PREPARE_PLAN;
+            return GU_PREPARE_IO;
 #endif
     }
 #ifndef EIDOLON_RT_DEMAND
@@ -373,36 +376,40 @@ static int prepare_image(gu_elf_read reader,void *ctx,size_t size,gu_image_start
         stack_pt[stack_slot(GU_STACK)+i]=(uintptr_t)phys|P|US|RW|NX;
         ++stack_pages;
     }
+    if(read_failed) {
+        gu_rt_backing_reclaim();
+        return GU_PREPARE_IO;
+    }
 #endif
     *start=plan.start;
     return GU_PREPARE_OK;
 }
 #ifdef EIDOLON_RT_DEMAND
 int gu_rt_prepare(const uint8_t *elf,size_t size,gu_image_start *start) {
-    return elf && prepare_image(span_read,(void *)elf,size,start)==GU_PREPARE_OK;
+    return elf && prepare_image(span_read,(void *)elf,size,start,0)==GU_PREPARE_OK;
 }
 int gu_rt_prepare_read(gu_elf_read reader,void *ctx,size_t size,gu_image_start *start) {
-    return reader && size<=GU_RT_STATIC_ELF_FILE_MAX?prepare_image(reader,ctx,size,start):
+    return reader && size<=GU_RT_STATIC_ELF_FILE_MAX?prepare_image(reader,ctx,size,start,1):
            GU_PREPARE_PLAN;
 }
 #else
 static int prepare_arrays(gu_elf_read reader,void *ctx,size_t size,uint64_t pd[512],uint8_t *stack,
-                                  gu_image_start *start) {
+                                  gu_image_start *start,int stored) {
     if(!pd || !stack) return GU_PREPARE_PLAN;
     host_pd=pd; stack_base=stack;
-    const int rc=prepare_image(reader,ctx,size,start);
+    const int rc=prepare_image(reader,ctx,size,start,stored);
     host_pd=0;
     return rc;
 }
 int gu_rt_prepare(const uint8_t *elf,size_t size,uint64_t pd[512],uint64_t high[512],uint8_t *stack,
                   gu_image_start *start) {
     (void)high;
-    return elf && prepare_arrays(span_read,(void *)elf,size,pd,stack,start)==GU_PREPARE_OK;
+    return elf && prepare_arrays(span_read,(void *)elf,size,pd,stack,start,0)==GU_PREPARE_OK;
 }
 int gu_rt_prepare_read(gu_elf_read reader,void *ctx,size_t size,uint64_t pd[512],
                        uint64_t high[512],uint8_t *stack,gu_image_start *start) {
     (void)high;
-    return reader && size<=GU_RT_STATIC_ELF_FILE_MAX?prepare_arrays(reader,ctx,size,pd,stack,start):
+    return reader && size<=GU_RT_STATIC_ELF_FILE_MAX?prepare_arrays(reader,ctx,size,pd,stack,start,1):
            GU_PREPARE_PLAN;
 }
 #endif

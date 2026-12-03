@@ -16,6 +16,9 @@ PIN_STRIDE = BANK + 2
 PIN_SPAN = PIN_COUNT * PIN_STRIDE
 CRASH_BLOCKS = 16
 MAX_ENTRIES = 84
+WATERMARK = 32 + 4 * 80  # root header plus the four leaf index keys
+FEATURE_NAMESPACE, FEATURE_RANDOM_IDS = 4, 8
+NS_RANDOM128 = 2
 
 
 def crc_table():
@@ -53,11 +56,14 @@ def key(name):
 
 
 def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pins=False, times=None,
-         crash=False):
+         crash=False, stable_ids=True):
     """times: UTC nanoseconds for a volume with timestamps (feature 16),
     used as every object's created/modified and generation 1's publication
     time; None for a volume without timestamps. crash: reserve the raw
-    crash-dump area (feature 32) just below the pins."""
+    crash-dump area (feature 32) just below the pins. stable_ids: give the
+    root and every object a random 128-bit identity (features 4 and 8), the
+    default for new volumes; False writes the original positional IDs, for
+    checks of the upgrade path only."""
     if recycle_pins:
         pins = True
     if volume_id is None:
@@ -95,23 +101,45 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
             extents.append((name, cursor, count, size))
             cursor += count
     entries.sort()
+    # Positional IDs: an object's ID is 2 + its row; the root is 1.
+    ids = {name: 2 + i for i, (name, *_rest) in enumerate(entries)}
+    oids = set()
+
+    def fresh_oid():
+        while True:
+            oid = os.urandom(16)
+            if any(oid) and oid not in oids:
+                oids.add(oid)
+                return oid
+
+    root_oid = fresh_oid() if stable_ids else None
     runs, items = [], []
     for name, size, kind, count, cursor in entries:
-        row = struct.pack("<72sQIII", name, size, kind, bool(count), len(runs)).ljust(124, b"\0")
+        row = struct.pack("<72sQIII", name, size, kind, bool(count), len(runs))
+        if stable_ids:
+            parent_name = name.rsplit(b"/", 1)[0]
+            parent = ids[parent_name] if parent_name else 1
+            row += struct.pack("<QQ", ids[name], parent) + fresh_oid()
+        row = row.ljust(124, b"\0")
         if times is not None:
             row += struct.pack("<QQ", times, times)
         items.append(row.ljust(192, b"\0"))
         if count:
             runs.append(struct.pack("<IIQ", 0, count, cursor))
     leaves = [items[i:i+PER_LEAF] for i in range(0, len(items), PER_LEAF)]
+    features = (int(pins) | (2 if recycle_pins else 0) | (16 if times is not None else 0)
+                | (32 if crash else 0)
+                | (FEATURE_NAMESPACE | FEATURE_RANDOM_IDS if stable_ids else 0))
     chunks = {0: block(struct.pack("<8sIIQQQQQQ16s", b"EIDFS002", 2, BLOCK, blocks, 1, 1,
-                                   0, 0, int(pins) | (2 if recycle_pins else 0) | (16 if times is not None else 0)
-                                   | (32 if crash else 0),
-                                   volume_id))}
+                                   0, 0, features, volume_id))}
     root = bytearray(struct.pack("<8sQIIII", b"EFSROOT2", 1, len(leaves), len(items), len(runs),
-                                 0x100 if times is not None else 0)
+                                 (0x100 if times is not None else 0)
+                                 | (NS_RANDOM128 if stable_ids else 0))
                      + b"".join(row[0][:72] + struct.pack("<Q", i + 2)
                                 for i, row in enumerate(leaves)))
+    if stable_ids:
+        root = root.ljust(WATERMARK, b"\0")
+        root += struct.pack("<Q", 2 + len(items)) + root_oid
     if times is not None:
         root = root.ljust(384, b"\0")
         struct.pack_into("<Q", root, 376, times)
@@ -125,8 +153,11 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
     return chunks, extents
 
 
-def build_image(blocks, files, dirs=(), *, pins=False, recycle_pins=False, times=None, crash=False):
-    chunks, extents = plan(blocks, {name: len(data) for name, data in files.items()}, dirs, volume_id=bytes(range(16)), pins=pins, recycle_pins=recycle_pins, times=times, crash=crash)
+def build_image(blocks, files, dirs=(), *, pins=False, recycle_pins=False, times=None, crash=False,
+                stable_ids=True):
+    chunks, extents = plan(blocks, {name: len(data) for name, data in files.items()}, dirs,
+                           volume_id=bytes(range(16)), pins=pins, recycle_pins=recycle_pins,
+                           times=times, crash=crash, stable_ids=stable_ids)
     image = bytearray(blocks * BLOCK)
     for i, data in chunks.items():
         image[i * BLOCK:(i + 1) * BLOCK] = data
@@ -146,6 +177,8 @@ def main():
     ap.add_argument("--file", action="append", default=[], metavar="/PATH=SOURCE")
     ap.add_argument("--dir", action="append", default=[], metavar="/PATH")
     ap.add_argument("--align", action="append", default=[], metavar="/PATH={2M,1G}")
+    ap.add_argument("--positional-ids", action="store_true",
+                    help="write the original positional object IDs instead of stable random identities")
     args = ap.parse_args()
     sources = {}
     for pair in args.file:
@@ -163,7 +196,7 @@ def main():
             ap.error("expected unique --align /PATH=2M or /PATH=1G")
         align[name] = {"2M": 512, "1G": 262144}[unit]
     try:
-        chunks, extents = plan(args.blocks, {k: p.stat().st_size for k, p in sources.items()}, args.dir, align, args.uuid.bytes if args.uuid else None, pins=args.pins, recycle_pins=args.recycle_pins, crash=args.crash_area)
+        chunks, extents = plan(args.blocks, {k: p.stat().st_size for k, p in sources.items()}, args.dir, align, args.uuid.bytes if args.uuid else None, pins=args.pins, recycle_pins=args.recycle_pins, crash=args.crash_area, stable_ids=not args.positional_ids)
         with args.image.open("xb") as image:
             image.truncate(args.blocks * BLOCK)
             for i, data in chunks.items():

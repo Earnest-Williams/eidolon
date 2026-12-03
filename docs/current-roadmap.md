@@ -37,10 +37,14 @@ loader's bounded layout checks on one committed EidolonFS file under
 `/work/`. [M107](native-launch-contract.md) settles the start-up contract and
 loads that file: only the controller launches, with a pinned-and-rechecked
 file, bounded arguments, a time and memory budget, and capability handles
-instead of paths. The default grant is console output, every launch runs in a
-copy-on-write workspace, and each refusal names its own reason. Exit, fault,
-timeout and out-of-memory all return the full frame baseline and leave a
-boot-local receipt.
+instead of namespace authority. The default grant is console output. Each
+launch uses private leased frames and an immutable executable view, not a
+writable filesystem workspace. The memory budget limits live memory, and a
+map past it fails without ending the program; the time budget also bounds
+input waits. Exit, fault, timeout and out-of-memory restore the full
+frame baseline and leave a boot-local receipt. File grants read the live
+object by identity; pinning them like the executable is follow-up work for
+concurrent launches or delegated grants.
 
 Still separate: one program starting another, directory, writable-file and
 shared-mapping grants, durable receipts, and a native C library. Mapping the

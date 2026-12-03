@@ -28,6 +28,11 @@ published format and names unchanged.
   Since [M98](native-time-entropy-m98.md) the native kernel binds its
   health-tested RDSEED or RDRAND source after every mount, and the trusted
   `namespace enable` console command activates the mode inside Eidolon.
+  Since M107, `tools/mkefs.py` formats new volumes with random 128-bit
+  identities from the start (the host's `os.urandom`), so `namespace enable`
+  is only needed for a volume made with `--positional-ids` or before that
+  default. A fresh volume whose other bank has never been written is not
+  treated as a namespace recovery at mount: nothing was ever prepared there.
   An open read lease retains the object's ID even after both banks rotate.
   Renames, links, content edits and reads do not allocate identities. The
   bounded prototype cannot detect a collision with forgotten history;

@@ -546,7 +546,7 @@
       "checks": ["native-loader", "native-stored-elf"]
     },
     "native-stored-launch": {
-      "claim": "M107: on Q35 the native controller runs one committed EidolonFS file under /work with bounded arguments, a time and memory budget and capability handles instead of paths. The default grant is console output, every launch runs in a copy-on-write workspace, a file that changed after its pin is refused, and exit, fault, timeout and memory exhaustion each return every leased frame on both NVMe sector sizes and after a cold reboot.",
+      "claim": "M107: on Q35 the default native image's controller runs one committed EidolonFS file under /work with bounded arguments, a time and memory budget and capability handles instead of namespace authority. The default grant is console output, launches have private leased memory and an immutable executable view without writable filesystem authority, changed pins are refused, the memory budget limits live memory without ending the program, input waits end at the deadline, and exit, fault and timeout return every leased frame on both NVMe sector sizes and after a cold reboot.",
       "checks": ["native-loader", "native-stored-elf", "native-launch"]
     },
     "shared-loader": {

@@ -547,6 +547,19 @@ static int input_byte(void) {
     if(x86_in8(0x3fd)&1) return x86_in8(0x3f8);
     return -1;
 }
+/* A launch's deadline while it waits for input (0: none). A wait for a line
+   or a key ends when it passes, so blocking input cannot outlive the time
+   budget; the worker then reports the timeout. */
+enum { INPUT_EXPIRED=0x100 };
+#ifdef EIDOLON_GUEST_NATIVE
+static uint64_t input_deadline_ns;
+static int input_expired(void) {
+    return input_deadline_ns && boot_clock.calibrated &&
+           clk_monotonic_ns(&boot_clock)>=input_deadline_ns;
+}
+#else
+static int input_expired(void) { return 0; }
+#endif
 #ifdef EIDOLON_GUEST_NATIVE
 /* Nothing to read: draw what was printed, then sleep until an interrupt
    if every input source can raise one, otherwise spin politely. The check
@@ -555,7 +568,8 @@ static int input_byte(void) {
 static void input_idle(void) {
     console_flush();
     if(irq_idle && !(x86_in8(0x3fd)&1) && !console_input_pending()) {
-        if(console_usb_keyboard()) timed_sleep();
+        /* A pending deadline needs a timed wake to be noticed. */
+        if(console_usb_keyboard() || input_deadline_ns) timed_sleep();
         else __asm__ volatile("sti; hlt; cli":::"memory");
     }
     else __asm__ volatile("pause");
@@ -565,6 +579,7 @@ static unsigned serial_input(void) {
     for(;;) {
         const int c=input_byte();
         if(c>=0) return (unsigned)c;
+        if(input_expired()) return INPUT_EXPIRED;
 #ifdef EIDOLON_GUEST_NATIVE
         input_idle();
 #else
@@ -717,6 +732,7 @@ static unsigned edit_line(char *b,unsigned cap,const char *prompt,int *skip_lf) 
     serial_write("\033[s");
     for(;;) {
         int c=(int)serial_input();
+        if(c==INPUT_EXPIRED) { serial_write("\n"); b[0]=0; return GU_LINE_REJECTED(cap); }
         if(*skip_lf) { *skip_lf=0; if(c=='\n') continue; }
         if(c==27) {
             (void)serial_put_checked('\a');
@@ -812,6 +828,7 @@ static unsigned line(char *b,unsigned cap,int echo,int literal,const char *promp
     int long_line=0;
     while(1) {
         unsigned c=serial_input();
+        if(c==INPUT_EXPIRED) { serial_write("\n"); b[0]=0; return GU_LINE_REJECTED(cap); }
         if(skip_lf) { skip_lf=0; if(c=='\n') continue; }
         if(c=='\r' || c=='\n') {
             skip_lf=c=='\r';
@@ -1104,8 +1121,18 @@ static void workspace_close(void) {
     workspace_snapshot=0;
 }
 #endif
+/* A worker's last output byte was not a newline. Resident lines that
+   follow (denials, revocations, exits) must start on their own row, so a
+   program's text never fuses with an EIDOLON_* line a reader parses. */
+static int worker_mid_line;
+static void worker_line_end(void) {
+    if(worker_mid_line) { serial_write("\n"); worker_mid_line=0; }
+}
 #if defined(EIDOLON_GUEST_NATIVE) && defined(EIDOLON_LAUNCH) && defined(EIDOLON_RT_DEMAND)
 #define EIDOLON_LAUNCH_RESIDENT 1
+#if EIDOLON_LAUNCH_TEST
+static unsigned launch_fixture_payload_fail,launch_payload_reads;
+#endif
 _Static_assert(GU_LAUNCH_CAPS_MAX>=4+GU_LAUNCH_FILES_MAX,"capability table fits every grant");
 _Static_assert(GU_LAUNCH_MEMORY_MAX==GU_NATIVE_MAP_BUDGET,"launch memory cap is the anonymous window");
 typedef struct {
@@ -1122,9 +1149,14 @@ typedef struct {
     unsigned nfiles;
     unsigned status;
     const char *reason;
+    uint64_t maps_denied; /* maps the memory budget refused; not fatal */
 } launch_state;
 static launch_state launch;
-typedef struct { uint64_t serial; unsigned status, generation; const char *reason; } launch_receipt;
+typedef struct {
+    uint64_t serial, maps_denied;
+    unsigned status, generation;
+    const char *reason;
+} launch_receipt;
 static launch_receipt launch_receipts[GU_LAUNCH_RECEIPTS];
 static uint64_t launch_serial;
 static int launch_allowed(uint64_t kind) {
@@ -1132,6 +1164,7 @@ static int launch_allowed(uint64_t kind) {
 }
 #define LAUNCH_ALLOWED(kind) launch_allowed(kind)
 static void launch_denied(const char *what,const char *capability) {
+    worker_line_end();
     KLOG_BEGIN(LOG_KERNEL,LOG_WARN);
     serial_write("EIDOLON_LAUNCH_DENIED op="); serial_write(what);
     serial_write(" capability="); serial_write(capability); serial_write("\n");
@@ -1143,23 +1176,30 @@ static uint64_t launch_read(uint64_t handle,uint64_t offset,uint64_t n,gu_mail *
         if(launch.files[i].handle!=handle) continue;
         size_t got=0;
         if(efs_target_read(&fs,&launch.files[i].target,offset,m->q.bytes,(size_t)n,&got)!=EFS_OK) return 0;
-        return got;
+        /* Success and length are separate, so a read at the end of the
+           file (0 bytes) is not mistaken for a refusal. */
+        m->q.n=(unsigned)got;
+        return 1;
     }
     launch_denied("read","file");
     return 0;
 }
 static int launch_storage_session(void) { return !launch.active; }
+static int elf_check_read(void *,uint64_t,void *,size_t);
+static int launch_payload_reader(void *ctx,uint64_t offset,void *out,size_t n) {
+#if EIDOLON_LAUNCH_TEST
+    if(launch_fixture_payload_fail && ++launch_payload_reads==3) {
+        launch_fixture_payload_fail=0;
+        return 0;
+    }
+#endif
+    return elf_check_read(ctx,offset,out,n);
+}
 #else
 #define LAUNCH_ALLOWED(kind) 1
 #define launch_storage_session() 1
 #endif
 #ifdef EIDOLON_GUEST_LUAU
-static uint64_t map_budget_limit(void) {
-#ifdef EIDOLON_LAUNCH_RESIDENT
-    if(launch.active) return launch.memory_bytes;
-#endif
-    return GU_NATIVE_MAP_BUDGET;
-}
 static int resident_prepare(gu_image_start *image) {
 #ifdef EIDOLON_LAUNCH_RESIDENT
     if(launch.active) return gu_rt_prepare_read(launch.read,launch.ctx,launch.size,image);
@@ -1194,13 +1234,26 @@ static void revoke(void) {
 #endif
     es_disconnect(&svc,owner); tx.value=0; sealed=0;
 }
+static inline int launch_expired(void) {
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    return launch.active && launch.deadline_ns && boot_clock.calibrated &&
+           clk_monotonic_ns(&boot_clock)>=launch.deadline_ns;
+#else
+    return 0;
+#endif
+}
 static void fault(const char *reason) {
+    worker_line_end();
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    if(launch.active) launch.reason=reason;
+#endif
     revoke();
     KLOG_BEGIN(LOG_KERNEL,LOG_WARN);
     serial_write("EIDOLON_GUEST_REVOKED "); serial_write(reason); serial_write("\n");
     KLOG_END();
 }
 static void done(void) {
+    worker_line_end();
     if((tx.value && sealed)
 #ifdef EIDOLON_NATIVE_BROKER_FS
        || file_draft.sealed || dir_draft.sealed
@@ -1524,7 +1577,8 @@ static int worker_inner(const gu_health *health) {
     gu_image_start image;
     const int prepared=resident_prepare(&image);
     if(prepared!=GU_PREPARE_OK) {
-        fault(prepared==GU_PREPARE_MEMORY?"out-of-memory":"runtime-image");
+        fault(prepared==GU_PREPARE_MEMORY?"out-of-memory":
+              prepared==GU_PREPARE_IO?"storage-error":"runtime-image");
         return 0;
     }
 #ifdef EIDOLON_GUEST_NATIVE
@@ -1564,7 +1618,7 @@ static int worker_inner(const gu_health *health) {
 #endif
     unsigned budget=GU_CONSOLE_BYTES;
 #ifdef EIDOLON_GUEST_NATIVE
-    uint64_t map_budget=map_budget_limit();
+    uint64_t map_budget=GU_NATIVE_MAP_BUDGET; /* the embedded runtime's per-input work */
 #endif
     unsigned ticks=TICKS;
     unsigned calls=0;
@@ -1578,21 +1632,22 @@ static int worker_inner(const gu_health *health) {
         gu_resume(&gu_process,worker_cr3);
         ticks=apic[0x390/4];
         apic[0x380/4]=0;
-#ifdef EIDOLON_LAUNCH_RESIDENT
-        if(launch.active && launch.deadline_ns && boot_clock.calibrated &&
-           clk_monotonic_ns(&boot_clock)>=launch.deadline_ns) { fault("timeout"); return 0; }
-#endif
+        /* Acknowledge whatever interrupt ended the slice before any exit:
+           leaving the timer or a device vector in service would block the
+           NVMe completions the next launch waits for. */
         if(gu_process.vec==64) {
             apic[0xb0/4]=0;
-            fault("timer"); return 0;
+            fault(launch_expired()?"timeout":"timer"); return 0;
         }
         /* Consume an expired interrupt before allowing another worker. */
         if(gk_irq_exit(gu_process.vec)) {
+            if(launch_expired()) { fault("timeout"); return 0; }
             /* Not a request: do not charge it against the call budget. */
             --calls;
             if(!ticks) ticks=1;
             continue;
         }
+        if(launch_expired()) { fault("timeout"); return 0; }
         if(!ticks) { ticks=1; continue; }
 #if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
         /* Deliver an admissible user exception without interpreting its
@@ -1661,6 +1716,7 @@ static int worker_inner(const gu_health *health) {
                     fault("stack-overflow"); return 0;
                 }
             }
+            worker_line_end();
             revoke();
 #ifdef EIDOLON_LAUNCH_RESIDENT
             if(launch.active) launch.reason="trap";
@@ -1704,10 +1760,20 @@ static int worker_inner(const gu_health *health) {
             package_source.view=0;
 #endif
             const int paste=op==GU_PASTE_LINE;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+            input_deadline_ns=launch.active?launch.deadline_ns:0;
+#endif
             gu_process.rax=line((char *)m->q.bytes,paste?EI_DATA:GU_LINE_BYTES,console_echo,paste,paste?0:line_prompt(gu_process.rdi));
+#ifdef EIDOLON_LAUNCH_RESIDENT
+            input_deadline_ns=0;
+#endif
+            worker_mid_line=0; /* the editor ends the input row itself */
+            if(launch_expired()) { fault("timeout"); return 0; }
             ticks=TICKS; calls=0; budget=GU_CONSOLE_BYTES;
 #ifdef EIDOLON_GUEST_NATIVE
-            map_budget=map_budget_limit();
+            /* Fresh per-input work for the embedded runtime. A launch is
+               limited by live memory instead, which input cannot reset. */
+            map_budget=GU_NATIVE_MAP_BUDGET;
 #endif
         }
 #ifdef EIDOLON_GUEST_LUAU
@@ -1749,13 +1815,41 @@ static int worker_inner(const gu_health *health) {
             if(!health && n<=GU_RANDOM_MAX && ent_fill(&boot_entropy,m->q.bytes,(size_t)n)==ENT_OK)
                 gu_process.rax=1;
         } else if(op==GU_KEY && !health) {
+#ifdef EIDOLON_LAUNCH_RESIDENT
+            if(!LAUNCH_ALLOWED(GU_CAP_INPUT)) {
+                launch_denied("key","input");
+                continue;
+            }
+#endif
+#ifdef EIDOLON_LAUNCH_RESIDENT
+            input_deadline_ns=launch.active?launch.deadline_ns:0;
+#endif
             gu_process.rax=key_call(gu_process.rdi,gu_process.rsi,m->q.bytes);
+#ifdef EIDOLON_LAUNCH_RESIDENT
+            input_deadline_ns=0;
+#endif
+            if(launch_expired()) { fault("timeout"); return 0; }
         }
         else if(op==GU_VM_QUERY) {
             uint64_t perm=gu_process.rdx;
             gu_process.rax=perm<=3 && gu_rt_span(gu_process.rdi,gu_process.rsi,(unsigned)perm);
         } else if(op==GU_VM_MAP) {
             const uint64_t n=gu_process.rsi;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+            if(launch.active) {
+                /* A launch's budget limits live anonymous memory: an unmap
+                   gives its pages back. Past it a map fails and the
+                   program carries on; only failed admission ends a run. */
+                unsigned live=0, peak=0;
+                uint32_t touched=0;
+                gu_rt_backing_stats(&live,&peak,&touched);
+                const uint64_t live_bytes=(uint64_t)live*4096u;
+                const int fits=n<=launch.memory_bytes && live_bytes<=launch.memory_bytes-n;
+                if(!fits) ++launch.maps_denied;
+                else if(n<=GU_NATIVE_MAP_BATCH && gu_rt_pages(GU_VM_MAP,gu_process.rdi,n))
+                    gu_process.rax=1;
+            } else
+#endif
             if(n<=GU_NATIVE_MAP_BATCH && n<=map_budget && gu_rt_pages(GU_VM_MAP,gu_process.rdi,n)) {
                 map_budget-=n;
                 gu_process.rax=1;
@@ -1769,12 +1863,17 @@ static int worker_inner(const gu_health *health) {
             unsigned n=m->q.n;
             if(n>EI_DATA || n>budget) { fault("output-limit"); return 0; }
 #ifdef EIDOLON_LAUNCH_RESIDENT
-            if(!LAUNCH_ALLOWED(GU_CAP_CONSOLE)) { launch_denied("output","console"); continue; }
+            if(!LAUNCH_ALLOWED(GU_CAP_CONSOLE)) {
+                launch_denied("output","console");
+                gu_process.rax=1; /* GU_OUTPUT reports failure as nonzero */
+                continue;
+            }
 #endif
             budget-=n;
             for(unsigned i=0;i<n;i++) {
                 unsigned c=m->q.bytes[i];
                 if(!serial_put_checked(c=='\n'||c=='\t'||(c>=32 && c<127)?(uint8_t)c:(uint8_t)'?')) { gu_process.rax=1; break; }
+                worker_mid_line=c!='\n';
             }
 #ifdef EIDOLON_LAUNCH_RESIDENT
         } else if(op==GU_CAP_READ) {
@@ -2793,7 +2892,12 @@ static void workspace_command(const char *cmd) {
 #else
 #define NATIVE_CAP_HELP ""
 #endif
-#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | elf check PATH | run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...] | launch receipts | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings [reset / sandbox NAME] | set / unset [sandbox NAME] KEY [VALUE] | eid [PROFILE] | crash [enable / test]" NATIVE_CAP_HELP
+#ifdef EIDOLON_LAUNCH_RESIDENT
+#define NATIVE_RUN_HELP " | run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...] | launch receipts"
+#else
+#define NATIVE_RUN_HELP ""
+#endif
+#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | elf check PATH" NATIVE_RUN_HELP " | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings [reset / sandbox NAME] | set / unset [sandbox NAME] KEY [VALUE] | eid [PROFILE] | crash [enable / test]" NATIVE_CAP_HELP
 static void serial_dec(uint64_t v,unsigned width) {
     char b[21];
     unsigned n=0;
@@ -2869,6 +2973,7 @@ static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply) {
     for(;;) {
         if(console_event(&e)) break;
         if(!boot_clock.calibrated || clk_monotonic_ns(&boot_clock)-start>=wait_ns) return 0;
+        if(input_expired()) return 0;
         console_flush();
         /* With IRQ1 routed a key wakes the HLT, and a short one-shot of the
            local APIC timer wakes it to notice the deadline; otherwise poll.
@@ -3582,8 +3687,8 @@ static int launch_changed(const launch_pin *pin,const char *path) {
 static const char *launch_end_name(const char *why) {
     if(!why) return "exit";
     if(equals(why,"timer") || equals(why,"timeout")) return "timeout";
-    if(equals(why,"out-of-memory") || equals(why,"runtime-image") || equals(why,"exit-status"))
-        return why;
+    if(equals(why,"out-of-memory") || equals(why,"runtime-image") ||
+       equals(why,"storage-error") || equals(why,"exit-status")) return why;
     return "fault";
 }
 static int launch_decimal(const char *s,unsigned n,uint64_t *out) {
@@ -3604,11 +3709,15 @@ static void launch_report(uint64_t generation) {
     r->status=launch.status;
     r->generation=(unsigned)generation;
     r->reason=name;
+    r->maps_denied=launch.maps_denied;
     KLOG_BEGIN(LOG_RECEIPTS,LOG_INFO);
     serial_write("EIDOLON_LAUNCH_END status="); serial_dec(launch.status,1);
     serial_write(" reason="); serial_write(name);
     if(launch.reason && equals(name,"fault")) {
         serial_write(" detail="); serial_write(launch.reason);
+    }
+    if(launch.maps_denied) {
+        serial_write(" maps-denied="); serial_dec(launch.maps_denied,1);
     }
     serial_write(" generation="); serial_hex_width(generation,4);
     serial_write(" receipt="); serial_dec(r->serial,1);
@@ -3623,6 +3732,9 @@ static void launch_receipts_command(void) {
         serial_write("EIDOLON_LAUNCH_RECEIPT serial="); serial_dec(r->serial,1);
         serial_write(" status="); serial_dec(r->status,1);
         serial_write(" reason="); serial_write(r->reason);
+        if(r->maps_denied) {
+            serial_write(" maps-denied="); serial_dec(r->maps_denied,1);
+        }
         serial_write(" generation="); serial_hex_width(r->generation,4);
         serial_write("\n");
     }
@@ -3681,6 +3793,8 @@ static void run_command(const char *cmd) {
                 const uint64_t limit=launch_is(p,n,"--time")?GU_LAUNCH_TIME_MAX_MS:
                                                               GU_LAUNCH_MEMORY_MAX;
                 if(!launch_decimal(value,vn,&parsed)) { launch_refused("invalid-option"); return; }
+                /* Every launch has a finite, positive deadline. */
+                if(launch_is(p,n,"--time") && !parsed) { launch_refused("invalid-option"); return; }
                 if(parsed>limit) { launch_refused("over-budget"); return; }
                 if(launch_is(p,n,"--time")) time_ms=parsed; else memory=parsed;
             } else { launch_usage(); return; }
@@ -3705,6 +3819,7 @@ static void run_command(const char *cmd) {
     }
     if(!have_path) { launch_usage(); return; }
     if(!prefix(path,"/work/")) { launch_refused("path-outside-work"); return; }
+    if(!boot_clock.calibrated) { launch_refused("time-source-unavailable"); return; }
     if(worker_draft_pending()) { launch_refused("worker-draft-pending"); return; }
     uint64_t lease=0;
     efs_info file;
@@ -3720,9 +3835,13 @@ static void run_command(const char *cmd) {
     }
     launch_pin pin;
     pin.generation=efs_generation(&fs);
-    if(efs_target_file(&fs,path,&pin.target)!=EFS_OK) {
+    const efs_rc pinned=efs_target_file(&fs,path,&pin.target);
+    if(pinned!=EFS_OK) {
         (void)efs_lease_close(&fs,lease);
-        launch_refused("file-unavailable");
+        /* A pin needs stable object identities: a volume still on
+           sequential identities cannot be pinned, which is not the same
+           as the file being absent. */
+        launch_refused(pinned==EFS_UNSUPPORTED?"identity-unavailable":"file-unavailable");
         return;
     }
     gu_static_elf_info layout;
@@ -3770,7 +3889,10 @@ static void run_command(const char *cmd) {
         if(granted&order[i]) launch.caps[launch.ncaps++]=(gu_cap){order[i],0};
     for(unsigned i=0;i<launch.nfiles;i++)
         launch.caps[launch.ncaps++]=(gu_cap){GU_CAP_FILE_READ,launch.files[i].handle};
-    launch.read=elf_check_read;
+#if EIDOLON_LAUNCH_TEST
+    launch_payload_reads=0;
+#endif
+    launch.read=launch_payload_reader;
     launch.ctx=&lease;
     launch.size=(size_t)file.size;
     launch.args=argv;
@@ -3780,8 +3902,15 @@ static void run_command(const char *cmd) {
     launch.granted=granted|(launch.nfiles?GU_CAP_FILE_READ:0);
     launch.status=0;
     launch.reason=0;
-    launch.deadline_ns=time_ms && boot_clock.calibrated?
-        clk_monotonic_ns(&boot_clock)+time_ms*UINT64_C(1000000):0;
+    launch.maps_denied=0;
+    const uint64_t now_ns=clk_monotonic_ns(&boot_clock);
+    const uint64_t interval_ns=time_ms*UINT64_C(1000000);
+    if(interval_ns>UINT64_MAX-now_ns) {
+        (void)efs_lease_close(&fs,lease);
+        launch_refused("time-budget-unavailable");
+        return;
+    }
+    launch.deadline_ns=now_ns+interval_ns;
     launch.active=1;
     const uint64_t generation=pin.generation;
     KLOG_BEGIN(LOG_KERNEL,LOG_INFO);
@@ -3795,6 +3924,7 @@ static void run_command(const char *cmd) {
     worker(0);
     launch.active=0;
     const int closed=(efs_lease_close(&fs,lease)!=EFS_OK);
+    if(closed && !launch.reason) launch.reason="storage-error";
     launch_report(generation);
     if(closed) {
         KLOG_BEGIN(LOG_STORAGE,LOG_WARN);
@@ -4446,6 +4576,10 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"launch-cut-rebind")) {
             launch_fixture_rebind=1;
             serial_write("EIDOLON_LAUNCH_FIXTURE armed rebind after check\n");
+        }
+        else if(equals(cmd,"launch-cut-read")) {
+            launch_fixture_payload_fail=1;
+            serial_write("EIDOLON_LAUNCH_FIXTURE armed segment read failure\n");
         }
 #endif
 #endif

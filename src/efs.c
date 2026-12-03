@@ -556,6 +556,16 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
         move(f->lost_lineage,lost->lineage,sizeof(f->lost_lineage));
     if(suspect) {
         namespace_recovery=active->namespace_mode || other->namespace_hint;
+        /* A blank superblock may be a lost publication, so it still counts.
+           But when the other bank's root block is blank as well, nothing
+           was ever prepared there either: a fresh volume that starts with
+           stable identities has no newer watermark to protect. */
+        if(namespace_recovery && !f->newer_lost) {
+            if(!d.read(d.ctx,root_block(alternate),f->buf)) return EFS_IO;
+            int blank=1;
+            for(unsigned i=0;i<EFS_BLOCK && blank;i++) blank=f->buf[i]==0;
+            if(blank) namespace_recovery=0;
+        }
         if(!namespace_recovery && !other->gen) {
             if(!d.read(d.ctx,root_block(alternate),f->buf)) return EFS_IO;
             namespace_recovery=checked(f->buf,"EFSROOT2") &&

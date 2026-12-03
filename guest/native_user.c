@@ -61,8 +61,9 @@ int en_cap(const gu_startup *s,uint64_t kind,uint64_t *handle) {
 int en_cap_read(uint64_t handle,uint64_t offset,void *out,size_t n,size_t *got) {
     if(got) *got=0;
     if(!handle || !out || !n || n>EI_DATA) return 0;
-    const uint64_t read=en_call(GU_CAP_READ,handle,offset,n);
-    if(!read || read>n) return 0;
+    if(!en_call(GU_CAP_READ,handle,offset,n)) return 0;
+    const uint64_t read=mailbox->q.n;
+    if(read>n) return 0;
     const volatile unsigned char *m=mailbox->q.bytes;
     unsigned char *p=out;
     for(size_t i=0;i<read;i++) p[i]=m[i];

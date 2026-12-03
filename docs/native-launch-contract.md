@@ -19,8 +19,8 @@ work.
 | --- | --- |
 | `version` | `1`; any other value is a refusal in the program, not a fallback |
 | `argc`, `argv` | bounded argument count and the address of `argc` pointers, `argv[argc]` zero |
-| `time_ms` | wall time this launch may run, enforced by the resident |
-| `memory_bytes` | anonymous memory this launch may map, cumulative |
+| `time_ms` | wall time this launch may run, enforced by the resident; always positive |
+| `memory_bytes` | anonymous memory this launch may have mapped at once; a map past it fails and the program continues |
 | `caps`, `ncaps` | address of a `gu_cap` table; each entry is `{kind, handle}` |
 
 There is no environment block, no auxiliary vector, no interpreter and no
@@ -28,23 +28,36 @@ path. Registers are otherwise the zeroed frame the native loader already
 establishes.
 
 **Handles, not paths.** The capability kinds are console output, console
-input, the monotonic and wall clock, conditioned entropy, and read access to
-one file. A file handle is a resident object binding resolved once at grant
-time; `GU_CAP_READ` serves bytes from it and never resolves a name. A
-`GU_SERVICE` request — the path-based storage call the embedded images use —
-is refused for a launched program, because a path is not authority.
+input (including key events), the monotonic and wall clock, conditioned entropy,
+and read access to one file. A file handle is a resident object binding resolved
+once at grant time; `GU_CAP_READ` serves bytes from it and never resolves a name.
+It reports success and the byte count separately, so a read at the end of the
+file succeeds with zero bytes instead of looking like a refusal.
+The pathname in `argv[0]` is an inert label, not a namespace grant.
+
+A file grant names an object, not a frozen copy of its bytes. Each read finds
+that object by identity in the current committed root: a rename keeps the
+grant, and a file deleted and recreated is a new object, so the old grant
+reads as stale and is refused instead of reaching the new file. The bytes
+cannot change during a launch: the controller is blocked until the program
+ends, and a launched program has no storage session, so nothing can publish
+while it runs. Concurrent launches or delegated grants will need grants
+pinned like the executable, which needs more than the filesystem's single
+read lease; that is recorded as follow-up work. A `GU_SERVICE`
+request — the path-based storage call the embedded images use — is refused for
+a launched program, because a path is not authority.
 
 **The default grant is console output only.** `--grant` adds to it:
 `console`, `input`, `clock`, `random`, and `file:/work/PATH`.
 Console output cannot be removed, so a launch cannot become silently
 unobservable.
 
-**Every launch runs inside a copy-on-write workspace.** The image is copied
-from the pinned file into frames the worker leases from a fresh allocation;
-writable segments, BSS, the stack and the anonymous window are private
-zero-filled frames. A program therefore never maps a storage extent, and a
-write can never reach a file. Only the controller publishes, and a launch
-publishes nothing itself.
+**Every launch has private leased memory and an immutable executable view.**
+The image is copied from the pinned file into frames the worker leases from
+one fresh allocation; writable segments, BSS, stack and anonymous mappings
+are private zero-filled frames. No writable filesystem capability is issued.
+A full M105-style writable copy-on-write filesystem workspace is *not* created
+for this read-only launch profile; such workspaces remain separate work.
 
 **Bounded budgets.** At most 8 arguments including `argv[0]`, at most 64
 bytes each and 256 bytes in total. Time defaults to 2000 ms and is capped at
@@ -87,11 +100,14 @@ run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]
 | `path-outside-work` | the path is not under `/work/` |
 | `path-too-long` | the path exceeds the argument bound |
 | `file-unavailable` | no such file, or not a regular file |
+| `identity-unavailable` | the volume is still on positional IDs (new volumes start with stable identities; run `namespace enable` on an older one), or its lineage is not yet published |
 | `unsupported-layout` | the bounded planner refused the layout |
 | `file-too-large` | the declared size exceeds the 4 MiB admission bound |
 | `changed-since-check` | generation, identity or lineage moved after the check |
 | `over-budget` | an argument, the image, the time or the memory bound |
-| `invalid-option` | an option value that does not parse |
+| `invalid-option` | an option value that does not parse, or `--time 0` |
+| `time-source-unavailable` | the monotonic clock is not calibrated, so no deadline can be enforced |
+| `time-budget-unavailable` | the deadline would overflow the monotonic clock |
 | `capability-not-granted` | an unknown grant, or a file grant outside `/work/` |
 | `worker-draft-pending` | a sealed draft must be resolved first |
 | `storage-unavailable` | the filesystem is not ready |
@@ -106,7 +122,27 @@ resident logs `EIDOLON_LAUNCH_DENIED op=… capability=…`.
 `EIDOLON_LAUNCH_BEGIN` reports the path, `argc`, image pages, handle count
 and generation. `EIDOLON_LAUNCH_END` reports the status, the end cause, the
 generation and a receipt serial. The end causes are `exit` (the program's own
-bounded status), `fault`, `timeout`, `out-of-memory` and `runtime-image`.
+bounded status), `fault`, `timeout`, `out-of-memory`, `storage-error` and
+`runtime-image`.
+
+**The memory budget limits live memory, and is not a kill switch.** A map
+that would take the program's mapped anonymous memory past `memory_bytes`
+fails and the program decides what to do; unmapping gives the pages back, so
+a long-running program that allocates and frees is not worn down. Reading
+input does not reset it. The end line and receipt record how many maps the
+budget refused as `maps-denied=N`. `out-of-memory` is the resident's own
+failure to back the launch, such as frames running out while loading.
+`storage-error` is a payload read failing part-way.
+
+**`--time` must be positive.** Every launch runs with a finite deadline,
+including while it waits for a line or a key: a wait ends when the deadline
+passes and the launch ends as `timeout`. `--time 0` is refused as
+`invalid-option`, and a launch is refused as
+`time-source-unavailable` when the monotonic clock is not calibrated.
+
+**Resident lines start on their own row.** When a program's output does not
+end in a newline, the resident ends that line before writing a denial,
+revocation or exit line, so no `EIDOLON_*` line shares a row with program text.
 
 Every path — exit, fault, timeout, out-of-memory, an admission refusal and a
 decoded processor fault — returns the image, stack, mailbox and page-table
@@ -127,7 +163,12 @@ page for page, that a refusal at the header, the table or either payload
 changes no page table, and that the start-up record, its handle table and its
 strings land inside the program's stack within the argument contract.
 
-The Q35 gate runs on both 512-byte and 4 KiB NVMe namespaces:
+`run` is part of the default native image (`guest-native-source`, and the
+identical `guest-native-broker-fs`); `guest-native-launch` adds the fault
+fixtures. The Q35 gate runs both images on both 512-byte and 4 KiB NVMe
+namespaces; the fixture-only cases run on the test image. A complete
+release claim requires a passing Q35 run; syntax-only or host-only checks do
+not establish that result:
 
 - a valid program runs with its arguments and the default console-only grant,
   and an explicit `--grant` adds exactly the named authority;
@@ -137,8 +178,15 @@ The Q35 gate runs on both 512-byte and 4 KiB NVMe namespaces:
 - truncated, malformed and changed-after-check files are refused without
   being entered, and the rebind that proves the last case is a real new
   generation;
-- exit, fault, timeout and an exhausted memory budget each return the full
-  frame baseline, and no launch wrote to the filesystem;
+- exit, processor fault and timeout each return the full frame baseline, with
+  no filesystem writes;
+- a map past the memory budget fails, the program carries on and exits
+  normally, `maps-denied` records the refusals, unmapping makes room again,
+  and reading input does not reset the budget; `--time 0` is refused, and an
+  unanswered input wait ends as `timeout`;
+- no resident line runs into program output;
+- an injected segment read failure recovers to the baseline and permits a
+  subsequent valid launch;
 - the same program runs again after a cold reboot, where the receipt ring is
   empty.
 

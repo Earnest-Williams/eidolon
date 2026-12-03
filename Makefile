@@ -707,9 +707,10 @@ $(OUT)/host/check_native_launch: tests/check_native_launch.c guest/runtime.c $(G
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -DEIDOLON_GUEST_NATIVE=1 tests/check_native_launch.c guest/runtime.c -o "$@"
 .PHONY: check-guest-launch
-check-guest-launch: $(OUT)/guest-native-launch/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/host/check_native_launch
+check-guest-launch: $(OUT)/guest-native-launch/BOOTX64.EFI $(OUT)/guest-native-source/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/host/check_native_launch
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_native_launch
 	$(PYTHON) tools/check_guest_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+	$(PYTHON) tools/check_guest_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)" --image guest-native-source
 
 # M55: Luau VM as a genuinely native ELF; fixtures are compiled on the host.
 M55_MUSL = $(OUT)/musl-1.2.6
@@ -928,11 +929,11 @@ check-guest-native-journal: guest-native-journal $(OUT)/guest-native-journal-tes
 # M91: ordinary staged filesystem protocol on the restartable broker.
 # M94: brokered storage is the default native source image, with direct
 # storage available only through its explicit fallback target.
-$(eval $(call build_native_broker,guest-native-source,0,-DEIDOLON_NATIVE_BROKER_FS=1,guest/native_fs_receipt.c guest/native_fs_receipt.h,$(GUEST_PKG_TEST)))
+$(eval $(call build_native_broker,guest-native-source,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1,guest/native_fs_receipt.c guest/native_fs_receipt.h,$(GUEST_PKG_TEST)))
 # Keep M91's named comparison image using exactly the same build recipe.
-$(eval $(call build_native_broker,guest-native-broker-fs,0,-DEIDOLON_NATIVE_BROKER_FS=1,guest/native_fs_receipt.c guest/native_fs_receipt.h,$(GUEST_PKG_TEST)))
-$(eval $(call build_native_broker,guest-native-broker-fs-test,1,-DEIDOLON_NATIVE_BROKER_FS=1,guest/native_fs_receipt.c guest/native_fs_receipt.h))
-$(eval $(call build_native_broker,guest-native-broker-fs-fence,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_BROKER_FLUSH_FIXTURE=2,guest/native_fs_receipt.c guest/native_fs_receipt.h))
+$(eval $(call build_native_broker,guest-native-broker-fs,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1,guest/native_fs_receipt.c guest/native_fs_receipt.h,$(GUEST_PKG_TEST)))
+$(eval $(call build_native_broker,guest-native-broker-fs-test,1,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1,guest/native_fs_receipt.c guest/native_fs_receipt.h))
+$(eval $(call build_native_broker,guest-native-broker-fs-fence,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_BROKER_FLUSH_FIXTURE=2,guest/native_fs_receipt.c guest/native_fs_receipt.h))
 .PHONY: guest-native-broker-fs check-guest-native-broker-fs
 guest-native-broker-fs: $(OUT)/guest-native-broker-fs/BOOTX64.EFI
 check-guest-native-broker-fs: guest-native-broker-fs $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI $(OUT)/guest-native-broker-fs-fence/BOOTX64.EFI

@@ -49,7 +49,10 @@ boot = cast(
     check_guest_worker.boot,
 )
 require = cast(Callable[[bool, str], None], check_trial.require)
-build_image = cast(Callable[..., bytes], mkefs.build_image)
+# This gate starts from a volume on positional IDs and runs `namespace enable`
+# itself; new volumes otherwise start with stable identities.
+def build_image(*args: Any, **kwargs: Any) -> bytes:
+    return cast(Callable[..., bytes], mkefs.build_image)(*args, stable_ids=False, **kwargs)
 inbox = cast(Callable[..., dict[str, bytes]], check_guest_packages.inbox)
 current = cast(
     Callable[[Path], tuple[int, dict[str, dict[str, Any]]]],

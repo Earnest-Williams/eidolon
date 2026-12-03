@@ -43,11 +43,13 @@ static void probe_file(uint64_t handle) {
         for(size_t i=0;i<got;i++) if(text[i]=='\n' || text[i]=='\r') text[i]='.';
         text[got]=0;
         say(text);
+        /* Reading at the end succeeds with no bytes; it is not a refusal. */
+        size_t more=1;
+        char probe[8];
+        say(en_cap_read(handle,got,probe,sizeof(probe),&more) && !more?" EOF":" EOF-REFUSED");
     } else say("DENIED");
 }
-_Noreturn void en_entry(void) {
-    uint64_t record;
-    __asm__ volatile("movq %%rdi,%0":"=r"(record));
+_Noreturn void en_entry(uint64_t record) {
     gu_startup startup;
     if(!en_startup(record,&startup)) { say("LAUNCH STARTUP REFUSED\n"); en_exit(10); }
     const volatile uint64_t *argv=(const volatile uint64_t *)(uintptr_t)startup.argv;
@@ -92,16 +94,51 @@ _Noreturn void en_entry(void) {
         if(!arg) continue;
         if(same(arg,"fault")) __asm__ volatile("ud2");
         if(same(arg,"spin")) for(;;) __asm__ volatile("pause");
-        if(same(arg,"oom")) status=7;
+        if(same(arg,"input-oom")) {
+            /* The budget covers the whole run: reading a line must not
+               refresh it, unlike the embedded runtime's per-input work. */
+            uint64_t mapped=0;
+            while(mapped<=GU_LAUNCH_MEMORY_MAX/EN_PAGE &&
+                  en_map(GU_ANON_LOW+mapped*EN_PAGE,EN_PAGE)) ++mapped;
+            char line[GU_LINE_BYTES];
+            (void)en_line(line,GU_PROMPT_C);
+            say("\nLAUNCH BUDGET AFTER INPUT ");
+            say(en_map(GU_ANON_LOW+mapped*EN_PAGE,EN_PAGE)?"REFRESHED":"KEPT");
+        }
+        if(same(arg,"oom")) {
+            /* Map until the budget refuses, then keep running: a refused
+               map is an ordinary failure, not the end of the program. */
+            uint64_t mapped=0;
+            while(mapped<=GU_LAUNCH_MEMORY_MAX/EN_PAGE &&
+                  en_map(GU_ANON_LOW+mapped*EN_PAGE,EN_PAGE)) ++mapped;
+            say("\nLAUNCH OOM MAPPED ");
+            number(mapped);
+            say(" THEN REFUSED");
+            /* The budget is live memory: an unmap makes room again. */
+            if(mapped) {
+                const uint64_t last=GU_ANON_LOW+(mapped-1)*EN_PAGE;
+                en_unmap((void *)(uintptr_t)last,EN_PAGE);
+                say(en_map(last,EN_PAGE)?" REFUND OK":" REFUND REFUSED");
+            }
+            status=7;
+        }
         if(same(arg,"force-clock")) {
             gu_time now;
+            /* Call first: the resident logs a denial on its own line. */
+            const int ok=en_clock(GU_CLOCK_MONOTONIC,&now);
             say("\nLAUNCH FORCE CLOCK ");
-            say(en_clock(GU_CLOCK_MONOTONIC,&now)?"ALLOWED":"REFUSED");
+            say(ok?"ALLOWED":"REFUSED");
         }
         if(same(arg,"force-input")) {
             char line[GU_LINE_BYTES];
+            const int ok=en_line(line,GU_PROMPT_C)>=0;
             say("\nLAUNCH FORCE INPUT ");
-            say(en_line(line,GU_PROMPT_C)>=0?"ALLOWED":"REFUSED");
+            say(ok?"ALLOWED":"REFUSED");
+        }
+        if(same(arg,"force-key")) {
+            const int ok=en_key_capture(1);
+            say("\nLAUNCH FORCE KEY ");
+            say(ok?"ALLOWED":"REFUSED");
         }
         if(same(arg,"force-storage")) {
             ei_request q;
@@ -111,8 +148,9 @@ _Noreturn void en_entry(void) {
             q.op=EI_STAT;
             const char *path="/work/native.elf";
             for(unsigned j=0;j<EI_PATH && path[j];j++) q.path[j]=path[j];
+            const int denied=en_storage(&q,&r) && r.rc==11;
             say("\nLAUNCH FORCE STORAGE ");
-            say(en_storage(&q,&r) && r.rc==11?"DENIED":"UNEXPECTED");
+            say(denied?"DENIED":"UNEXPECTED");
         }
     }
     probe_memory();
