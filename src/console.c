@@ -5,11 +5,13 @@
 #include "keyboard.h"
 #include "x86_io.h"
 #include "i8042.h"
+#include "usb_keyboard.h"
 
 static console_status status;
 static eidolon_display screen;
 static fbc term;
-static kbd keys;
+static kbd keys, usb_keys;
+static usb_boot_keys usb_report;
 enum { TEXT_QUEUE=64, EVENT_QUEUE=64 };
 static uint8_t text[TEXT_QUEUE];
 static unsigned text_head, text_n;
@@ -20,7 +22,7 @@ static uint32_t fg, bg;
 
 void console_init(const eidolon_handoff *h) {
     status=(console_status){0};
-    kbd_init(&keys,KBD_US);
+    kbd_init(&keys,KBD_US); kbd_init(&usb_keys,KBD_US);
     status.keyboard=h->ps2_8042<0?CK_NOT_PROBED:!h->ps2_8042?CK_NOT_ADVERTISED:
                     i8042_ready_config(&status.keyboard_config)?CK_READY:CK_REFUSED;
     status.keyboard_irq=status.keyboard==CK_READY && (status.keyboard_config&1);
@@ -113,25 +115,44 @@ void console_flush(void) {
     if(flags&0x200) __asm__ volatile("sti":::"memory");
 }
 
-void console_service(void) {
-    if(status.keyboard!=CK_READY) return;
-    for(unsigned reads=0;reads<32;reads++) {
-        const uint8_t v=x86_in8(0x64);
-        if(v==0xff || !(v&1)) return;
-        const uint8_t code=x86_in8(0x60);
-        if(v&0xe0) continue; /* AUX (mouse), timeout or parity */
-        uint8_t out[KBD_OUT];
-        const unsigned n=kbd_feed(&keys,code,out);
-        if(capture) {
-            /* A full queue drops the newest event; a program that does not
-               read keys loses keys, never the kernel's memory. */
-            if(keys.has_event && event_n<EVENT_QUEUE)
-                events[(event_head+event_n++)%EVENT_QUEUE]=keys.event;
-            continue;
-        }
-        /* Keep whole key sequences: drop one that does not fit. */
-        if(text_n+n>TEXT_QUEUE) continue;
+static void enqueue(kbd *decoder,uint8_t code) {
+    uint8_t out[KBD_OUT];
+    const unsigned n=kbd_feed(decoder,code,out);
+    if(capture) {
+        /* A full queue drops the newest event, never kernel memory. */
+        if(decoder->has_event && event_n<EVENT_QUEUE)
+            events[(event_head+event_n++)%EVENT_QUEUE]=decoder->event;
+    } else if(text_n+n<=TEXT_QUEUE) {
         for(unsigned i=0;i<n;i++) text[(text_head+text_n++)%TEXT_QUEUE]=out[i];
+    }
+}
+static void usb_enqueue(void *ctx,uint16_t key,int down) {
+    kbd *decoder=ctx;
+    if(key&0x100u) enqueue(decoder,0xe0);
+    enqueue(decoder,(key&0x7fu)|(down?0:0x80));
+}
+unsigned console_usb_init(int (*outside_ram)(uint64_t,uint64_t)) {
+    return usb_keyboard_init(outside_ram);
+}
+int console_usb_keyboard(void) { return usb_keyboard_active(); }
+int console_keyboard_ready(void) { return status.keyboard==CK_READY || console_usb_keyboard(); }
+
+void console_service(void) {
+    /* PS/2 and USB track physical modifiers separately, but share layout
+       and the consumer queues. Never let one source consume the other. */
+    if(status.keyboard==CK_READY)
+        for(unsigned reads=0;reads<32;reads++) {
+            const uint8_t v=x86_in8(0x64);
+            if(v==0xff || !(v&1)) break;
+            const uint8_t code=x86_in8(0x60);
+            if(!(v&0xe0)) enqueue(&keys,code); /* AUX, timeout or parity */
+        }
+    for(unsigned i=0;i<8;i++) {
+        uint8_t report[USB_BOOT_REPORT]={0};
+        const int rc=usb_keyboard_poll(report);
+        if(!rc) break;
+        (void)usb_boot_update(&usb_report,report,usb_enqueue,&usb_keys);
+        if(rc<0) break;
     }
 }
 
@@ -163,5 +184,13 @@ int console_event(kbd_event *out) {
     return 1;
 }
 
-void console_set_layout(unsigned layout) { keys.layout=layout==KBD_UK?KBD_UK:KBD_US; }
+static void select_layout(kbd *decoder,unsigned layout) {
+    const unsigned right_alt=decoder->alt_r || decoder->altgr;
+    decoder->layout=layout==KBD_UK?KBD_UK:KBD_US;
+    decoder->alt_r=right_alt && decoder->layout==KBD_US;
+    decoder->altgr=right_alt && decoder->layout==KBD_UK;
+}
+void console_set_layout(unsigned layout) {
+    select_layout(&keys,layout); select_layout(&usb_keys,layout);
+}
 unsigned console_layout(void) { return keys.layout; }

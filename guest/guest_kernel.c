@@ -12,6 +12,7 @@
 #include "../src/console.h"
 #include "../src/display.h"
 #include "../src/keyboard.h"
+#include "../src/usb_keyboard.h"
 #include "../src/log.h"
 #include "../src/ioapic.h"
 #include "../src/crash_policy.h"
@@ -192,6 +193,7 @@ static uint64_t irq_exits[5];
 static hpet_state hpet;
 static unsigned hpet_ready, hpet_stalled;
 static uint64_t gk_tsc(void);
+static void timed_sleep(void);
 /* The main counter moves within about 1 ms (TSC time, or a bounded spin
    before calibration). */
 static int hpet_advances(void) {
@@ -472,8 +474,10 @@ static int input_byte(void) {
    covers the HLT, so an interrupt in between still wakes it. */
 static void input_idle(void) {
     console_flush();
-    if(irq_idle && !(x86_in8(0x3fd)&1) && !console_input_pending())
-        __asm__ volatile("sti; hlt; cli":::"memory");
+    if(irq_idle && !(x86_in8(0x3fd)&1) && !console_input_pending()) {
+        if(console_usb_keyboard()) timed_sleep();
+        else __asm__ volatile("sti; hlt; cli":::"memory");
+    }
     else __asm__ volatile("pause");
 }
 #endif
@@ -2036,11 +2040,11 @@ static void storage_interrupts(unsigned on) {
 }
 /* GU_KEY for a native program (see guest_abi.h). */
 static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply) {
-    const console_status *c=console_state();
     if(op==GU_KEY_LAYOUT) return console_layout()==KBD_UK;
     if(op==GU_KEY_CAPTURE) {
-        console_capture(c->keyboard==CK_READY && arg);
-        return c->keyboard==CK_READY;
+        const int ready=console_keyboard_ready();
+        console_capture(ready && arg);
+        return ready;
     }
     if(op!=GU_KEY_NEXT || arg>GU_KEY_WAIT_MAX || !console_captured()) return 0;
     const uint64_t wait_ns=arg*UINT64_C(1000000);
@@ -2053,7 +2057,7 @@ static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply) {
         /* With IRQ1 routed a key wakes the HLT, and a short one-shot of the
            local APIC timer wakes it to notice the deadline; otherwise poll.
            Serial input does not end the wait. */
-        if(irq_keyboard_routed) timed_sleep();
+        if(irq_keyboard_routed || console_usb_keyboard()) timed_sleep();
         else __asm__ volatile("pause");
     }
     gu_key k;
@@ -2508,6 +2512,7 @@ static void interrupts_command(void) {
 }
 static void console_boot(void) {
     console_init(eidolon_boot_handoff);
+    const unsigned usb=console_usb_init(outside_ram);
     const console_status *c=console_state();
     /* Lines printed before the screen existed are already in the log. */
     for(uint64_t seq=log_first(&klog);seq<klog.next;seq++) {
@@ -2534,6 +2539,12 @@ static void console_boot(void) {
     if(c->keyboard==CK_READY) serial_write(kbd_layout_name(console_layout()));
     serial_write("\n");
     KLOG_END();
+    if(usb!=USB_KEY_NONE) {
+        KLOG_BEGIN(LOG_KEYBOARD,usb==USB_KEY_READY?LOG_INFO:LOG_WARN);
+        serial_write(usb==USB_KEY_READY?"EIDOLON_USB_KEYBOARD ready transport=poll\n":
+                     usb==USB_KEY_QUARANTINED?"EIDOLON_USB_KEYBOARD quarantined\n":"EIDOLON_USB_KEYBOARD refused\n");
+        KLOG_END();
+    }
 }
 static void native_time_boot(void) {
     clk_init(&boot_clock,eidolon_rtc_century);
@@ -2934,7 +2945,8 @@ static void keyboard_command(const char *arg) {
     if(*arg && !setting_change(SET_KEYBOARD_LAYOUT,arg)) return;
     KLOG_BEGIN(LOG_KEYBOARD,LOG_INFO);
     serial_write("keyboard layout="); serial_write(kbd_layout_name(console_layout()));
-    serial_write(console_state()->keyboard==CK_READY?" ps2=ready\n":" ps2=unavailable\n");
+    serial_write(console_state()->keyboard==CK_READY?" ps2=ready":" ps2=unavailable");
+    serial_write(console_usb_keyboard()?" usb=ready\n":"\n");
     KLOG_END();
 }
 static void identity_command(const char *path) {

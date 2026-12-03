@@ -355,6 +355,13 @@
         "host-keyboard": "check_keyboard: set 1 decoding, US and UK layouts PASS"
       }
     },
+    "usb-keyboard": {
+      "target": "check-guest-usb-keyboard",
+      "expect": {
+        "host": "USB boot keyboard host: report transitions, rollover refusal and malformed descriptors PASS",
+        "q35": "Q35 USB boot keyboard: prompt, UK layout, Luau events, ring wrap, disconnect and serial fallback PASS"
+      }
+    },
     "local-console": {
       "target": "check-guest-local-console",
       "expect": {
@@ -675,6 +682,10 @@
     "kernel-log": {
       "claim": "The native kernel's status lines are log entries first: a ring of timed, sequenced entries with a boot identifier, rendered to serial and screen by level, and saved on request (or before reboot) to a bounded /system/log that the host reader agrees with.",
       "checks": ["native-time", "local-console"]
+    },
+    "usb-keyboard": {
+      "claim": "On x64 Q35, one emulated qemu-xhci controller with a direct USB 2 boot keyboard supplies the native prompt and Luau key events without an 8042. The polled rings wrap under sustained input; unplug stops input and serial still works. This is not a general USB, hotplug or physical-hardware claim.",
+      "checks": ["usb-keyboard"]
     },
     "local-console": {
       "claim": "With a firmware framebuffer and an advertised 8042, the native kernel is usable without the serial line: a text console mirrors the serial output and a PS/2 keyboard (US or UK layout) drives the same line editor.",
