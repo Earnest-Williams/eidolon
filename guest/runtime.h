@@ -32,12 +32,19 @@ typedef struct {
 } gu_event;
 extern uint64_t gu_user_fs,gu_kernel_fs;
 /* Load a bounded included ELF and build a userspace startup stack. */
+#ifdef EIDOLON_RT_DEMAND
+int gu_rt_prepare(const uint8_t *,size_t,gu_image_start *);
+#else
 int gu_rt_prepare(const uint8_t *,size_t,uint64_t [512],uint64_t [512],uint8_t *,gu_image_start *);
+#endif
 int gu_rt_span(uint64_t,uint64_t,unsigned);
 int gu_rt_pages(unsigned,uint64_t,uint64_t);
 #ifdef EIDOLON_RT_DEMAND
 unsigned gu_rt_image_frames(void);
 unsigned gu_rt_stack_frames(void);
+unsigned gu_rt_control_frames(void);
+uint64_t gu_rt_cr3(void);
+void gu_rt_mail_copy(void *,unsigned write);
 uint64_t gu_rt_backing_owner(void);
 void gu_rt_backing_reclaim(void);
 void gu_rt_backing_stats(unsigned *,unsigned *,uint32_t *);

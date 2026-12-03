@@ -62,10 +62,14 @@ _Static_assert(sizeof(struct tss)==104 && offsetof(struct tss,rsp)==4,"TSS ABI")
 static _Alignas(16) struct tss task;
 static _Alignas(16) struct gate idt[256];
 static _Alignas(16) uint64_t gdt[7];
-static _Alignas(PAGE) uint64_t pml4[512],pdpt[512],low[4][512],up[512],pages[512];
-static _Alignas(PAGE) uint8_t mail[2*PAGE],trap_stack[4*PAGE];
-#ifdef EIDOLON_RT_DEMAND
-#define user_stack ((uint8_t *)0)
+static _Alignas(PAGE) uint64_t pml4[512],pdpt[512],low[4][512],up[512];
+static _Alignas(PAGE) uint8_t trap_stack[4*PAGE];
+#ifndef EIDOLON_RT_DEMAND
+static _Alignas(PAGE) uint64_t pages[512];
+static _Alignas(PAGE) uint8_t mail[2*PAGE];
+#endif
+#if defined(EIDOLON_RT_DEMAND)
+/* Native user stacks are owned by the active worker. */
 #elif defined(EIDOLON_GUEST_LUAU)
 static _Alignas(PAGE) uint8_t user_stack[GU_RUNTIME_STACK];
 #else
@@ -230,7 +234,7 @@ static int gk_irq_exit(uint64_t vec) {
     return 0;
 }
 struct frame gu_process;
-uint64_t gu_saved_rsp,gu_old_cr3,gu_new_cr3;
+uint64_t gu_saved_rsp,gu_old_cr3;
 _Alignas(16) uint8_t gu_kernel_fx[512],gu_user_fx[512];
 extern const uint8_t gu_blob_start[],gu_blob_end[];
 #if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
@@ -244,7 +248,7 @@ _Static_assert(GU_STACK+GU_RUNTIME_STACK+PAGE<=GU_PERSONALITY_CODE &&
                "personality code, event and stack mapping bounds");
 #endif
 void gu_install(const struct table *,const struct table *);
-void gu_resume(struct frame *);
+void gu_resume(struct frame *,uint64_t cr3);
 void gu_gp(void),gu_pf(void),gu_ud(void),gu_default(void),gu_othererr(void),gu_sys(void),gu_irq(void),gu_spurious(void),
      gu_irq_keyboard(void),gu_irq_serial(void),gu_irq_nvme(void),gu_irq_hpet(void);
 
@@ -280,9 +284,11 @@ static void gate(unsigned n,void (*fn)(void),unsigned dpl) {
     uint64_t addr=(uintptr_t)fn;
     idt[n]=(struct gate){(uint16_t)addr,8,0,(uint8_t)(0x8e|(dpl<<5)),(uint16_t)(addr>>16),(uint32_t)(addr>>32),0};
 }
+#ifndef EIDOLON_RT_DEMAND
 static void map_user(uint64_t virt,const uint8_t *phys,unsigned n,uint64_t flags) {
     for(unsigned i=0;i<n;i++) pages[((virt>>12)&511)+i]=(uintptr_t)(phys+i*PAGE)|P|US|flags;
 }
+#endif
 #ifdef EIDOLON_GUEST_LUAU
 extern const uint8_t __ImageBase[];
 static unsigned peek(const uint8_t *p,unsigned n) {
@@ -337,6 +343,7 @@ static int platform(void) {
         for(unsigned i=0;i<512;i++) low[g][i]=((uint64_t)g<<30)|((uint64_t)i<<21)|P|RW|LARGE;
     }
     pdpt[4]=(uintptr_t)up|P|RW|US;
+#ifndef EIDOLON_RT_DEMAND
     up[1]=(uintptr_t)pages|P|RW|US;
 #ifndef EIDOLON_GUEST_LUAU
     map_user(GU_CODE,code,(unsigned)((image+PAGE-1)/PAGE),0);
@@ -352,10 +359,8 @@ static int platform(void) {
 #endif
 #endif
     map_user(GU_MAIL,mail,2,RW|NX);
-#ifndef EIDOLON_RT_DEMAND
     map_user(GU_STACK,user_stack,sizeof(user_stack)/PAGE,RW|NX);
 #endif
-    gu_new_cr3=(uintptr_t)pml4;
     gdt[1]=UINT64_C(0x00af9a000000ffff); gdt[2]=UINT64_C(0x00cf92000000ffff);
     gdt[3]=UINT64_C(0x00cff2000000ffff); gdt[4]=UINT64_C(0x00affa000000ffff);
     uint64_t base=(uintptr_t)&task;
@@ -402,8 +407,8 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
     codec_map(OC_IN,codec_in,(unsigned)((n+PAGE-1)/PAGE),NX);
     codec_map(OC_OUT,codec_out,(unsigned)((want+PAGE-1)/PAGE),RW|NX);
 
-    /* Called from the resident side, with the Luau caller already stopped.
-       Disable its low user mappings and replace its high PTE table entirely. */
+    /* Use the resident codec/broker tables, not a native caller's private
+       CR3. On compatibility builds, hide the shared low user subtree. */
     uint64_t caller_low=pdpt[1],caller_high=up[1],caller_fs=gu_user_fs;
     pdpt[1]&=~(uint64_t)US; /* includes native image and arenas */
     up[1]=(uintptr_t)codec_pt|P|RW|US;
@@ -425,7 +430,7 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
     apic[0x320/4]=64;
     for(;;) {
         apic[0x380/4]=ticks;
-        gu_resume(&job);
+        gu_resume(&job,(uintptr_t)pml4);
         ticks=apic[0x390/4]; apic[0x380/4]=0;
         if(gu_process.vec==64) {
             apic[0xb0/4]=0;
@@ -861,7 +866,7 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
     int expired=0;
     for(;;) {
         apic[0x380/4]=ticks;
-        gu_resume(&t->frame);
+        gu_resume(&t->frame,(uintptr_t)pml4);
         ticks=apic[0x390/4];
         apic[0x380/4]=0;
         if(gu_process.vec==64) { apic[0xb0/4]=0; expired=1; break; }
@@ -1120,6 +1125,10 @@ static int worker_draft_pending(void) {
 #endif
         ;
 }
+#ifdef EIDOLON_RT_DEMAND
+/* A resident copy, never mapped in a worker. There is only one runner. */
+static gu_mail mail_snapshot;
+#endif
 static int worker_inner(const gu_health *health) {
     if(worker_draft_pending()) { serial_write("commit or discard the sealed draft first\n"); return 0; }
     if(!health) {
@@ -1131,8 +1140,8 @@ static int worker_inner(const gu_health *health) {
 #endif
         if(es_grant(&svc,owner,"/work",0)) { serial_write("worker unavailable\n"); return 0; }
     }
-    clear(mail,sizeof(mail));
 #ifndef EIDOLON_RT_DEMAND
+    clear(mail,sizeof(mail));
     clear(user_stack,sizeof(user_stack));
 #endif
     clear(&gu_process,sizeof(gu_process));
@@ -1146,7 +1155,11 @@ static int worker_inner(const gu_health *health) {
     unsigned nview=0, invalid_views=0;
     package_source.view=0;
     gu_image_start image;
+#ifdef EIDOLON_RT_DEMAND
+    if(!gu_rt_prepare(gu_blob_start,(uintptr_t)gu_blob_end-(uintptr_t)gu_blob_start,&image)) {
+#else
     if(!gu_rt_prepare(gu_blob_start,(uintptr_t)gu_blob_end-(uintptr_t)gu_blob_start,low[1],pages,user_stack,&image)) {
+#endif
         fault("runtime-image"); return 0;
     }
 #ifdef EIDOLON_GUEST_NATIVE
@@ -1168,7 +1181,14 @@ static int worker_inner(const gu_health *health) {
     enum { TICKS=8000000, CALLS=EI_MAX_REQUESTS };
 #endif
     gu_process.cs=0x23; gu_process.ss=0x1b; gu_process.flags=0x202;
+#ifdef EIDOLON_RT_DEMAND
+    gu_mail *m=&mail_snapshot;
+    const uint64_t worker_cr3=gu_rt_cr3();
+    unsigned mail_pending=0;
+#else
     gu_mail *m=(gu_mail *)(void *)mail;
+    const uint64_t worker_cr3=(uintptr_t)pml4;
+#endif
     unsigned budget=GU_CONSOLE_BYTES;
 #ifdef EIDOLON_GUEST_NATIVE
     uint64_t map_budget=GU_NATIVE_MAP_BUDGET;
@@ -1179,7 +1199,10 @@ static int worker_inner(const gu_health *health) {
         if(calls++>=CALLS) { fault("request-limit"); return 0; }
         apic[0x320/4]=64;
         apic[0x380/4]=ticks;
-        gu_resume(&gu_process);
+#ifdef EIDOLON_RT_DEMAND
+        if(mail_pending) { gu_rt_mail_copy(m,1); mail_pending=0; }
+#endif
+        gu_resume(&gu_process,worker_cr3);
         ticks=apic[0x390/4];
         apic[0x380/4]=0;
         if(gu_process.vec==64) {
@@ -1272,6 +1295,13 @@ static int worker_inner(const gu_health *health) {
             return 0;
         }
         uint64_t op=gu_process.rax;
+#ifdef EIDOLON_RT_DEMAND
+        if(op==GU_LINE || op==GU_PASTE_LINE || op==GU_HEALTH_INIT || op==GU_CLOCK ||
+           op==GU_RANDOM || op==GU_KEY || op==GU_OUTPUT || op==GU_SERVICE) {
+            gu_rt_mail_copy(m,0);
+            mail_pending=1;
+        }
+#endif
         gu_process.rax=0;
         if(op==GU_LINE
 #if defined(EIDOLON_GUEST_LUAU) && defined(EIDOLON_GUEST_NATIVE)
@@ -1496,6 +1526,8 @@ static int worker(const gu_health *health) {
     uint32_t touched;
     uint64_t incarnation=gu_rt_backing_owner();
     unsigned image_frames=gu_rt_image_frames(), stack_frames=gu_rt_stack_frames();
+    unsigned control_frames=gu_rt_control_frames();
+    clear(&mail_snapshot,sizeof(mail_snapshot));
     gu_rt_backing_stats(&live,&peak,&touched);
     gu_rt_backing_reclaim();
     gu_rt_backing_stats(&left,&peak,&touched);
@@ -1526,7 +1558,16 @@ static int worker(const gu_health *health) {
         serial_hex(incarnation);
         serial_write("\n");
     }
-    if(left || gu_rt_image_frames() || gu_rt_stack_frames()) eidolon_park();
+    if(control_frames) {
+        serial_write("EIDOLON_CONTROL_FRAMES_RELEASE before=");
+        serial_hex(control_frames);
+        serial_write(" after=");
+        serial_hex(gu_rt_control_frames());
+        serial_write(" owner=");
+        serial_hex(incarnation);
+        serial_write("\n");
+    }
+    if(left || gu_rt_image_frames() || gu_rt_stack_frames() || gu_rt_control_frames() || gu_rt_cr3()) eidolon_park();
 #endif
     return result;
 }

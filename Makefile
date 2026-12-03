@@ -666,6 +666,10 @@ $(OUT)/guest/native-user.elf: guest/native_user.c guest/native_user.h guest/nati
 $(OUT)/guest/native-blob.obj: guest/worker_blob.S $(OUT)/guest/native-user.elf Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DGU_FLAT_FILE=\"$(OUT)/guest/native-user.elf\" -c "$<" -o "$@"
 $(eval $(call build_efi,guest-native-abi,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 $(if $(filter 1,$(GUEST_RT_REFERENCE)),-DEIDOLON_RT_REF=1)))
+# Exercise actual CPL3 exceptions and timer expiry with the native worker
+# ownership hierarchy without adding test syscalls to the default image.
+NATIVE_ABI_FRAME_SOURCES = guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h
+$(eval $(call build_efi,guest-native-abi-demand,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(NATIVE_ABI_FRAME_SOURCES) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1))
 .PHONY: guest-native-abi check-guest-native-abi
 guest-native-abi: $(OUT)/guest-native-abi/BOOTX64.EFI
 check-guest-native-abi: guest-native-abi
@@ -760,8 +764,9 @@ $(eval $(call build_efi,guest-native-direct,0,1,$(filter-out src/efs_fixture.c,$
 .PHONY: guest-native-source guest-native-direct check-guest-native-source
 guest-native-source: $(OUT)/guest-native-source/BOOTX64.EFI
 guest-native-direct: $(OUT)/guest-native-direct/BOOTX64.EFI
-check-guest-native-source: guest-native-source
+check-guest-native-source: guest-native-source $(OUT)/guest-native-abi-demand/BOOTX64.EFI
 	$(PYTHON) tools/check_guest_native_source.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+	$(PYTHON) tools/check_guest_native_abi.py --demand --machine "$(MACHINE)" --build-dir "$(OUT)"
 
 .PHONY: check-guest-native-console
 check-guest-native-console: guest-native-source

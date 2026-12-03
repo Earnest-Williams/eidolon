@@ -55,14 +55,17 @@ checks capacity and ancestors' limits/reservations before mutating ownership.
 Normal allocation may not consume the 16 recovery frames.
 
 The default native arenas are demand backed: 16 MiB for compiler memory
-and 4 MiB for the VM. Retirement verifies end of CPU access and scrubs
-recycled backing. In the single-vCPU profiles, restoring the host's CR3
-and clearing guest mappings precedes the return of a lease. The design does
-not establish a multicore TLB revocation or IOMMU DMA boundary. Fixed image
-staging, stacks, mailboxes and page tables are not anonymous arena leases.
-Broker task leases and NVMe pages do share the seed pool with Lua in the
-combined images. Separate identities prevent a new worker or broker
-incarnation from inheriting stale grants.
+and 4 MiB for the VM. Native worker executable and data pages, user stack,
+mailbox and the private CR3 hierarchy are leased to a fresh child account
+at admission. In the single-vCPU profiles, restoring host CR3 and clearing
+guest mappings precedes scrubbing and returning a lease. Teardown drops the
+drained child, not merely its physical pages. The [fixed backing
+note](native-worker-frame-ownership.md) describes the scope and evidence.
+
+Broker task leases and NVMe pages share the seed pool with Luau in the
+combined images. Broker/codec resident paging and fixed backing are separate
+from the native worker; the codec's storage remains static. Neither
+multicore TLB revocation nor an IOMMU DMA boundary is established.
 
 See [seed allocator](seed-allocator-m81.md),
 [native arena cutover](luau-seed-ownership-m82.md),

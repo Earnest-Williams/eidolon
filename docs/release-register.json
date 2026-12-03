@@ -8,7 +8,11 @@
         "source-512": "Q35 native source 512:.* PASS",
         "source-4096": "Q35 native source 4096:.* PASS",
         "repl-512": "Q35 native REPL 512:.* PASS",
-        "repl-4096": "Q35 native REPL 4096:.* PASS"
+        "repl-4096": "Q35 native REPL 4096:.* PASS",
+        "worker-lifetimes-512": "Q35 native worker lifetimes 512:.* PASS",
+        "worker-lifetimes-4096": "Q35 native worker lifetimes 4096:.* PASS",
+        "worker-fault-512": "Q35 native fault unwind 512:.* PASS",
+        "worker-fault-4096": "Q35 native fault unwind 4096:.* PASS"
       }
     },
     "native-console": {
@@ -535,12 +539,12 @@
       ]
     },
     "frame-child-admission": {
-      "claim": "The resident frame allocator can atomically admit a temporary child account and return its slot after retirement and scrubbing. The child-account path is exercised by the host and allocator fixture, not yet by native workers.",
-      "checks": ["frame-host", "frame-q35", "memory-q35"],
-      "gap": "Luau image and stack frames use the rotating native owner, not a child account. The mailbox, private page tables, and codec/broker fixed backing remain outside this child-account contract; the 100-cycle Q35 runs are allocator fixture cycles."
+      "claim": "The resident frame allocator can atomically admit a temporary child account and return its slot after retirement and scrubbing. Native Luau workers admit their fixed frames through this path and drop the child account on exit.",
+      "checks": ["frame-host", "frame-q35", "memory-q35", "native-source"],
+      "gap": "Codec and broker fixed backing remain outside this child-account contract."
     },
     "native-image-frame-backing": {
-      "claim": "Native Luau executable load pages and its user stack use the resident frame allocator and return on tested exits.",
+      "claim": "Native Luau executable pages, stack, two-page mailbox and private page tables use the resident frame allocator and return on tested exits, including 104 sequential worker lifetimes on both Q35 sector sizes.",
       "checks": ["native-source"]
     },
     "frame-revocation": {
