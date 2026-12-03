@@ -8,6 +8,7 @@ static const setting_def defs[SETTINGS_KEYS]={
     [SET_LOG_CONSOLE]={"log.console","lowest log level shown on serial and screen",SETTING_ENUM,1,0,3,levels},
     [SET_LOG_SAVE_BYTES]={"log.save_bytes","bound on /system/log in bytes",SETTING_UINT,65536,4096,65536,0},
     [SET_STORAGE_INTERRUPTS]={"storage.interrupts","NVMe completions by MSI-X interrupt (off: polled)",SETTING_BOOL,1,0,1,0},
+    [SET_KEYBOARD_LAYOUT_LOCKED]={"keyboard.layout_locked","force the system keyboard layout in all sandboxes",SETTING_BOOL,0,0,1,0},
 };
 
 const setting_def *setting_def_of(unsigned key) { return key<SETTINGS_KEYS?&defs[key]:0; }
@@ -37,6 +38,29 @@ uint32_t setting_get(const settings *s,unsigned key,unsigned level,unsigned *fro
     }
     if(from) *from=SETTINGS_LEVELS;
     return defs[key].fallback;
+}
+
+int setting_sandbox_allowed(unsigned key) { return key==SET_KEYBOARD_LAYOUT; }
+int setting_sandbox_locked(const settings *system,unsigned key) {
+    return key==SET_KEYBOARD_LAYOUT &&
+           setting_get(system,SET_KEYBOARD_LAYOUT_LOCKED,SETTINGS_SYSTEM,0)!=0;
+}
+uint32_t setting_for_sandbox(const settings *system,const settings *profile,unsigned key,unsigned *from) {
+    if(profile && setting_sandbox_allowed(key) && !setting_sandbox_locked(system,key) &&
+       profile->explicit_value[SETTINGS_SANDBOX][key]) {
+        if(from) *from=SETTINGS_SANDBOX;
+        return profile->value[SETTINGS_SANDBOX][key];
+    }
+    return setting_get(system,key,SETTINGS_SYSTEM,from);
+}
+int settings_sandbox_name_valid(const char *name) {
+    unsigned n=0;
+    for(;name[n];n++) {
+        const char c=name[n];
+        if(n==SETTINGS_SANDBOX_NAME ||
+           !((c>='a' && c<='z') || (c>='0' && c<='9') || (n && c=='-'))) return 0;
+    }
+    return n!=0 && name[n-1]!='-';
 }
 
 static int parse_n(unsigned key,const char *t,size_t n,uint32_t *out) {
@@ -110,7 +134,7 @@ size_t settings_save(const settings *s,unsigned level,char *out,size_t cap) {
     return at;
 }
 
-int settings_load(settings *s,unsigned level,const char *text,size_t n,unsigned *ignored) {
+static int load_level(settings *s,unsigned level,const char *text,size_t n,unsigned *ignored,int scoped) {
     *ignored=0;
     if(level>=SETTINGS_LEVELS || n>SETTINGS_TEXT) return -1;
     if(n && text[n-1]!='\n') return -1;
@@ -124,12 +148,20 @@ int settings_load(settings *s,unsigned level,const char *text,size_t n,unsigned 
         if(eq==n) return -1;
         const int key=find_n(text+at,eq-at);
         uint32_t v;
-        if(key<0 || !parse_n((unsigned)key,text+eq+1,end-eq-1,&v)) ++*ignored;
+        if(key<0 || (scoped && !setting_sandbox_allowed((unsigned)key)) ||
+           !parse_n((unsigned)key,text+eq+1,end-eq-1,&v)) ++*ignored;
         else { setting_set(&fresh,level,(unsigned)key,v); ++loaded; }
         at=end+1;
     }
     *s=fresh;
     return loaded;
+}
+
+int settings_load(settings *s,unsigned level,const char *text,size_t n,unsigned *ignored) {
+    return load_level(s,level,text,n,ignored,0);
+}
+int settings_load_sandbox(settings *s,const char *text,size_t n,unsigned *ignored) {
+    return load_level(s,SETTINGS_SANDBOX,text,n,ignored,1);
 }
 
 size_t settings_unknown(const char *text,size_t n,char *out,size_t cap) {
