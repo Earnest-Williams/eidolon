@@ -2,6 +2,7 @@
 #include "console_invisible.h"
 #ifdef EIDOLON_NATIVE_BROKER_FS
 #include "native_fs_receipt.h"
+#include "../src/hash.h"
 #endif
 #include "runtime.h"
 #ifdef EIDOLON_GUEST_NATIVE
@@ -98,6 +99,7 @@ static struct {
 } file_draft;
 _Static_assert((int)EI_PATH==(int)EFS_PATH,"directory operand bounds");
 enum { DIR_DRAFT_OPS=8 };
+#define WORKSPACE_FILE "/system/native-workspace"
 typedef struct {
     unsigned op,n;
     char name[EI_PATH];
@@ -106,7 +108,7 @@ typedef struct {
 static struct {
     efs_target target;
     char anchor[EFS_PATH];
-    unsigned count,sealed;
+    unsigned count,sealed,saved;
     dir_edit edit[DIR_DRAFT_OPS];
     uint8_t digest[32];
 } dir_draft;
@@ -2090,7 +2092,8 @@ static int native_directory_publish(const native_request *req,efs_prepublished h
     else if(efs_directory_current(&fs,dir_draft.anchor,&dir_draft.target)) why="stale-grant";
     else if(workspace_snapshot && efs_snapshot_stat(&fs,workspace_snapshot,dir_draft.anchor,&snapshot))
         why="stale-workspace";
-    else if(efs_generation(&fs)!=dir_draft.target.minimum_generation) why="stale-generation";
+    else if(efs_generation(&fs)!=dir_draft.target.minimum_generation+dir_draft.saved)
+        why="stale-generation";
     else if(efs_begin(&fs,"/")) why="draft-unavailable";
     if(why) {
         serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason="); serial_write(why); serial_write("\n");
@@ -2105,6 +2108,12 @@ static int native_directory_publish(const native_request *req,efs_prepublished h
         serial_write(" operation="); serial_write(e->op==EI_DIR_CREATE?"create":e->op==EI_DIR_REPLACE?"replace":"rename");
         serial_write(" reason="); serial_write(directory_edit_reason(rc)); serial_write(" rc=");
         serial_hex_width((unsigned)rc,2); serial_write("\n");
+        return 0;
+    }
+    /* Consume the checkpoint in the same root as its edits and receipt. */
+    if(dir_draft.saved && efs_unlink(&fs,WORKSPACE_FILE)) {
+        efs_discard(&fs);
+        serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason=checkpoint-unavailable\n");
         return 0;
     }
     const unsigned receipt=nf_receipt_stage(&fs,req->lineage,req->id,dir_draft.digest,gk_wall_ns(&boot_clock));
@@ -2136,10 +2145,7 @@ static int native_lineage_required(const native_request *req) {
     }
     return 1;
 }
-static void native_fs_commit(native_request req,int automatic) {
-    if(!b_service_fs_ready()) {
-        native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED storage unavailable",&req,0); return;
-    }
+static void native_fs_commit_ready(native_request req,int automatic) {
     if(!automatic && native_lineage_required(&req)) return;
     const int directory=dir_draft.sealed;
     const int capable=file_draft.sealed;
@@ -2177,6 +2183,17 @@ static void native_fs_commit(native_request req,int automatic) {
         native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED no authorized sealed draft or storage unavailable",&req,0);
         return;
     }
+    if(!dir_draft.saved) {
+        /* Do not let another draft take the checkpoint's receipt ID.
+           Lookup/replay above stays available without altering the disk. */
+        efs_info checkpoint;
+        const efs_rc stored=efs_stat(&fs,0,0,WORKSPACE_FILE,&checkpoint);
+        if(stored!=EFS_MISSING) {
+            native_fs_status(stored?"EIDOLON_NATIVE_FS_NOT_PUBLISHED checkpoint unavailable":
+                                     "EIDOLON_NATIVE_FS_NOT_PUBLISHED saved workspace pending",&req,0);
+            return;
+        }
+    }
     if(automatic) req.id=highest+1;
     unsigned cut=0;
     efs_prepublished hook=0;
@@ -2200,6 +2217,12 @@ static void native_fs_commit(native_request req,int automatic) {
         serial_hex_width(efs_generation(&fs),4);
         serial_write(" id="); serial_hex(req.id); native_lineage_suffix(req.lineage);
     }
+}
+static void native_fs_commit(native_request req,int automatic) {
+    if(!b_service_fs_ready()) {
+        native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED storage unavailable",&req,0); return;
+    }
+    native_fs_commit_ready(req,automatic);
 }
 static void native_fs_query(const native_request *req) {
     uint64_t generation,highest,time;
@@ -2226,10 +2249,186 @@ static void native_fs_command(const char *cmd) {
     if(commit) native_fs_commit(req,0);
     else native_fs_query(&req);
 }
+/* A sealed checkpoint is one controller-owned file. Its compact wire form
+ * contains no pointers, native padding, capabilities, or user-supplied path
+ * authority beyond the recorded anchor and canonical relative operands. */
+enum { WS_HEADER=160, WS_EDIT=8+EI_PATH, WS_HASH=32,
+       WS_MAX=WS_HEADER+DIR_DRAFT_OPS*(WS_EDIT+EI_DATA)+WS_HASH };
+static uint8_t workspace_record[WS_MAX];
+static void ws_put(uint8_t *p,unsigned n,uint64_t v) {
+    for(unsigned i=0;i<n;i++) p[i]=(uint8_t)(v>>(i*8));
+}
+static uint64_t ws_get(const uint8_t *p,unsigned n) {
+    uint64_t v=0;
+    for(unsigned i=0;i<n;i++) v|=(uint64_t)p[i]<<(8*i);
+    return v;
+}
+static int ws_same(const uint8_t *p,const uint8_t *q,size_t n) {
+    for(size_t i=0;i<n;i++) if(p[i]!=q[i]) return 0;
+    return 1;
+}
+static size_t workspace_encode(uint64_t id) {
+    uint8_t *b=workspace_record;
+    const efs_target *t=&dir_draft.target;
+    clear(b,WS_MAX);
+    bytes(b,"EIDWSP01",8);
+    ws_put(b+8,8,id); ws_put(b+16,8,t->minimum_generation);
+    bytes(b+24,t->volume,16); bytes(b+40,t->lineage,16);
+    bytes(b+56,t->root.bytes,16); bytes(b+72,t->object.bytes,16);
+    bytes(b+88,dir_draft.anchor,dir_name_length(dir_draft.anchor)+1);
+    /* Anchor occupies 72 bytes: count is implied by the exact size. */
+    unsigned pos=WS_HEADER;
+    for(unsigned i=0;i<dir_draft.count;i++) {
+        const dir_edit *e=&dir_draft.edit[i];
+        ws_put(b+pos,4,e->op==EI_DIR_CREATE?1:e->op==EI_DIR_REPLACE?2:3);
+        ws_put(b+pos+4,4,e->n);
+        bytes(b+pos+8,e->name,dir_name_length(e->name)+1);
+        bytes(b+pos+WS_EDIT,e->data,e->n);
+        pos+=WS_EDIT+e->n;
+    }
+    tw_hash(b,pos,b+pos);
+    return pos+WS_HASH;
+}
+/* Only a controller with no in-memory draft calls this. The reader fills
+ * the ordinary resident batch temporarily; callers scrub it on all exits. */
+static efs_rc workspace_load(uint64_t *id) {
+    efs_info info;
+    efs_rc rc=efs_stat(&fs,0,0,WORKSPACE_FILE,&info);
+    if(rc) return rc;
+    if(info.kind!=EFS_FILE || info.size<WS_HEADER+WS_EDIT+WS_HASH || info.size>WS_MAX)
+        return EFS_FORMAT;
+    rc=efs_single_file(&fs,0,WORKSPACE_FILE);
+    if(rc) return rc;
+    uint8_t *b=workspace_record;
+    size_t got=0;
+    rc=efs_read(&fs,0,WORKSPACE_FILE,0,b,(size_t)info.size,&got);
+    if(rc) return rc;
+    if(got!=info.size || !ws_same(b,(const uint8_t *)"EIDWSP01",8)) return EFS_FORMAT;
+    uint8_t digest[32];
+    const unsigned end=(unsigned)got-WS_HASH;
+    tw_hash(b,end,digest);
+    if(!ws_same(digest,b+end,sizeof(digest))) return EFS_FORMAT;
+    const uint64_t base=ws_get(b+16,8);
+    *id=ws_get(b+8,8);
+    if(!*id || *id>UINT64_C(9007199254740991) || !base || base>=UINT64_MAX-1) return EFS_FORMAT;
+    const char *anchor=(const char *)b+88;
+    size_t len=dir_name_length(anchor);
+    if(!len || (!equals(anchor,"/work") && !prefix(anchor,"/work/"))) return EFS_FORMAT;
+    efs_target *t=&dir_draft.target;
+    t->minimum_generation=base;
+    bytes(t->volume,b+24,16); bytes(t->lineage,b+40,16);
+    bytes(t->root.bytes,b+56,16); bytes(t->object.bytes,b+72,16);
+    bytes(dir_draft.anchor,anchor,len+1);
+    nf_dir_seed(dir_draft.digest,t,anchor,1);
+    for(unsigned pos=WS_HEADER;pos<end;) {
+        if(end-pos<WS_EDIT || dir_draft.count==DIR_DRAFT_OPS) return EFS_FORMAT;
+        const uint64_t tag=ws_get(b+pos,4), n=ws_get(b+pos+4,4);
+        const char *name=(const char *)b+pos+8;
+        const char *data=(const char *)b+pos+WS_EDIT;
+        char child[EFS_PATH];
+        len=dir_name_length(name);
+        if(tag<1 || tag>3 || n>EI_DATA || n>end-pos-WS_EDIT ||
+           !dir_child(anchor,name,len,child) ||
+           (tag==3 && (n>=EI_PATH || !dir_child(anchor,data,(size_t)n,child))))
+            return EFS_FORMAT;
+        dir_edit *e=&dir_draft.edit[dir_draft.count++];
+        e->op=tag==1?EI_DIR_CREATE:tag==2?EI_DIR_REPLACE:EI_DIR_RENAME;
+        e->n=(unsigned)n;
+        bytes(e->name,name,len+1); bytes(e->data,data,(size_t)n);
+        nf_dir_digest(dir_draft.digest,e->op,e->name,e->data,e->n);
+        pos+=WS_EDIT+e->n;
+    }
+    dir_draft.sealed=dir_draft.saved=1;
+    return EFS_OK;
+}
+static int workspace_base_current(unsigned saved) {
+    const efs_target *t=&dir_draft.target;
+    return t->minimum_generation && t->minimum_generation<UINT64_MAX-1 &&
+        efs_generation(&fs)==t->minimum_generation+saved &&
+        efs_directory_current(&fs,dir_draft.anchor,t)==EFS_OK;
+}
+static void workspace_refused(const char *reason,efs_rc rc) {
+    serial_write("EIDOLON_WORKSPACE_REFUSED reason="); serial_write(reason);
+    serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
+}
+static void workspace_save(const native_request *req) {
+    efs_info info;
+    if(!workspace_snapshot || !dir_draft.sealed || !workspace_base_current(0) ||
+       efs_snapshot_stat(&fs,workspace_snapshot,dir_draft.anchor,&info)) {
+        workspace_refused("no-current-sealed-workspace",EFS_STALE); return;
+    }
+    if(!efs_lineage_current(&fs,req->lineage)) { native_lineage_stale(req); return; }
+    efs_rc rc=efs_stat(&fs,0,0,WORKSPACE_FILE,&info);
+    if(rc!=EFS_MISSING) {
+        workspace_refused(rc?"checkpoint-unavailable":"checkpoint-exists",rc?rc:EFS_EXISTS); return;
+    }
+    uint64_t gen,highest,time;
+    if(nf_receipt(&fs,req->lineage,req->id,dir_draft.digest,&gen,&highest,&time)!=NF_RECEIPT_ABSENT) {
+        workspace_refused("operation-id-unavailable",EFS_STATE); return;
+    }
+    const size_t n=workspace_encode(req->id);
+    rc=efs_begin(&fs,"/");
+    if(!rc) {
+        rc=efs_create(&fs,"/system",EFS_DIR);
+        if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,WORKSPACE_FILE,EFS_FILE);
+        if(!rc) rc=efs_replace(&fs,WORKSPACE_FILE,workspace_record,n);
+        if(!rc) rc=efs_commit(&fs,0,0);
+        efs_discard(&fs);
+    }
+    clear(workspace_record,sizeof(workspace_record));
+    if(!rc) {
+        revoke();
+        native_fs_status("EIDOLON_WORKSPACE_SAVED",req,efs_generation(&fs));
+    } else if(!efs_generation(&fs)) {
+        revoke(); /* save might have reached disk: do not leave a live twin */
+        native_fs_status("EIDOLON_WORKSPACE_SAVE_UNKNOWN use workspace status",req,0);
+    } else workspace_refused("not-saved",rc);
+}
+static void workspace_command(const char *cmd) {
+    if(!b_service_fs_ready()) { workspace_refused("storage-unavailable",EFS_STATE); return; }
+    native_request req;
+    if(prefix(cmd,"workspace save ")) {
+        if(!request_parse(cmd+15,&req)) { workspace_refused("invalid-id",EFS_PATH_ERROR); return; }
+        if(!native_lineage_required(&req)) workspace_save(&req);
+        return;
+    }
+    if(worker_draft_pending()) { workspace_refused("other-draft-pending",EFS_STATE); return; }
+    if(equals(cmd,"workspace drop")) {
+        efs_rc rc=efs_begin(&fs,"/");
+        if(!rc) {
+            rc=efs_unlink(&fs,WORKSPACE_FILE);
+            if(!rc) rc=efs_commit(&fs,0,0);
+            efs_discard(&fs);
+        }
+        if(!rc) serial_write("EIDOLON_WORKSPACE_DROPPED\n");
+        else if(!efs_generation(&fs)) serial_write("EIDOLON_WORKSPACE_DROP_UNKNOWN use workspace status\n");
+        else workspace_refused("not-dropped",rc);
+        return;
+    }
+    const int status=equals(cmd,"workspace status");
+    if(!status && (!prefix(cmd,"workspace publish ") || !request_parse(cmd+18,&req))) {
+        workspace_refused("invalid-command-or-id",EFS_PATH_ERROR); return;
+    }
+    if(!status && native_lineage_required(&req)) return;
+    uint64_t id=0;
+    efs_rc rc=workspace_load(&id);
+    clear(workspace_record,sizeof(workspace_record));
+    if(rc) workspace_refused(rc==EFS_MISSING?"no-saved-workspace":"checkpoint-unreadable",rc);
+    else if(status) {
+        native_request stored={.id=id};
+        bytes(stored.lineage,dir_draft.target.lineage,16);
+        native_fs_status(workspace_base_current(1)?"EIDOLON_WORKSPACE_PENDING":"EIDOLON_WORKSPACE_STALE",
+                         &stored,dir_draft.target.minimum_generation+1);
+    } else if(req.id!=id || !ws_same(req.lineage,dir_draft.target.lineage,16))
+        workspace_refused("different-operation",EFS_DENIED);
+    else if(!workspace_base_current(1)) workspace_refused("stale-base",EFS_STALE);
+    else native_fs_commit_ready(req,0);
+    clear(&dir_draft,sizeof(dir_draft));
+}
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
 #ifdef EIDOLON_NATIVE_BROKER_FS
-#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH | eid-cap-dir PATH | eid-workspace PATH | lineage | commit ID[@LINEAGE] | receipt ID[@LINEAGE]"
+#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH | eid-cap-dir PATH | eid-workspace PATH | workspace status / save ID[@LINEAGE] / publish ID[@LINEAGE] / drop | lineage | commit ID[@LINEAGE] | receipt ID[@LINEAGE]"
 #else
 #define NATIVE_CAP_HELP ""
 #endif
@@ -3434,6 +3633,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(prefix(cmd,"eid-cap-rw ")) native_cap_worker(cmd+11,1);
         else if(prefix(cmd,"eid-cap-dir ")) native_dir_worker(cmd+12,0);
         else if(prefix(cmd,"eid-workspace ")) native_dir_worker(cmd+14,1);
+        else if(prefix(cmd,"workspace ")) workspace_command(cmd);
 #endif
 #if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST
 #ifdef EIDOLON_NATIVE_BROKER_FS

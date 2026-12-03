@@ -26,7 +26,9 @@ all edits with their receipt in a single root update.
 
 [M105](native-workspaces-m105.md) adds a boot-local scoped workspace with
 an immutable launch view, private edits and explicit controller publication.
-Durable workspaces and pre-action restore points remain separate work.
+A [saved checkpoint](native-workspace-checkpoints.md) can retain one sealed
+batch across reboot without publishing it. Independently writable durable
+workspaces and pre-action restore points remain separate work.
 
 ## Recommended next acceptance gates
 
