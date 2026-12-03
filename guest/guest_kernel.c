@@ -110,6 +110,7 @@ static struct {
     dir_edit edit[DIR_DRAFT_OPS];
     uint8_t digest[32];
 } dir_draft;
+static uint64_t workspace_snapshot; /* resident-only lease, never a worker handle */
 static uint8_t draft_digest[32];
 enum { NATIVE_FS_COMMIT=0x100 };
 #endif
@@ -967,6 +968,12 @@ static int equals(const char *a,const char *b) {
     while(*a && *a==*b) { ++a; ++b; }
     return *a==*b;
 }
+#ifdef EIDOLON_NATIVE_BROKER_FS
+static void workspace_close(void) {
+    if(workspace_snapshot) (void)efs_lease_close(&fs,workspace_snapshot);
+    workspace_snapshot=0;
+}
+#endif
 static void revoke(void) {
 #ifdef EIDOLON_GUEST_LUAU
     package_source.view=0;
@@ -975,6 +982,7 @@ static void revoke(void) {
     console_capture(0); /* keys go back to the line editor */
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
+    workspace_close();
     clear(&file_draft,sizeof(file_draft));
     clear(&dir_draft,sizeof(dir_draft));
 #endif
@@ -1104,10 +1112,76 @@ static int dir_child(const char *anchor,const char *name,size_t len,char out[EFS
 static int cap_request(unsigned op) {
     return (op>=EI_CAP_GRANTED && op<=EI_CAP_SEAL) || (op>=EI_DIR_READ && op<=EI_DIR_SEAL);
 }
+/* Resolve the private name backwards through the bounded edit log. A
+ * rename moves a name, not the underlying bytes. Only create/replace records
+ * own payloads, and unchanged bytes are read directly from the snapshot. */
+static efs_rc workspace_lookup(const char *name,char path[EFS_PATH],
+                               const dir_edit **payload,efs_info *info) {
+    *payload=0;
+    for(unsigned i=dir_draft.count;i;i--) {
+        const dir_edit *e=&dir_draft.edit[i-1];
+        if(e->op==EI_DIR_RENAME) {
+            if(equals(name,(const char *)e->data)) name=e->name;
+            else if(equals(name,e->name)) return EFS_MISSING;
+        } else if(equals(name,e->name)) {
+            *payload=e;
+            *info=(efs_info){.size=e->n,.kind=EFS_FILE};
+            return EFS_OK;
+        }
+    }
+    if(!dir_child(file_grant.anchor,name,dir_name_length(name),path)) return EFS_PATH_ERROR;
+    return efs_snapshot_stat(&fs,workspace_snapshot,path,info);
+}
+static efs_rc workspace_edit(const ei_request *q,const char *child) {
+    const dir_edit *payload;
+    efs_info info;
+    char path[EFS_PATH],dest[EI_PATH];
+    efs_rc rc=workspace_lookup(q->path,path,&payload,&info);
+    if(q->op==EI_DIR_CREATE) {
+        if(rc!=EFS_MISSING) return rc?rc:EFS_EXISTS;
+    } else {
+        if(rc) return rc;
+        if(info.kind!=EFS_FILE) return EFS_KIND;
+        if(q->op==EI_DIR_REPLACE) return EFS_OK;
+        bytes(dest,q->bytes,q->n); dest[q->n]=0;
+        if(equals(q->path,dest)) return EFS_OK;
+        rc=workspace_lookup(dest,path,&payload,&info);
+        if(rc!=EFS_MISSING) return rc?rc:EFS_EXISTS;
+    }
+    /* The log never mutates directories. An immutable directory at the
+       destination's parent is therefore also a directory in the overlay. */
+    size_t n=dir_name_length(child);
+    while(n && child[n-1]!='/') --n;
+    if(n<=1) return EFS_PATH_ERROR;
+    bytes(path,child,n-1); path[n-1]=0;
+    rc=efs_snapshot_stat(&fs,workspace_snapshot,path,&info);
+    return rc?rc:info.kind!=EFS_DIR?EFS_KIND:EFS_OK;
+}
+static void workspace_read(const ei_request *q,ei_reply *a) {
+    const dir_edit *payload;
+    efs_info info;
+    char path[EFS_PATH];
+    a->rc=workspace_lookup(q->path,path,&payload,&info);
+    if(a->rc) return;
+    if(info.kind!=EFS_FILE) { a->rc=ES_KIND; return; }
+    size_t got=0;
+    if(!payload) a->rc=efs_snapshot_read(&fs,workspace_snapshot,path,q->offset,a->bytes,q->n,&got);
+    else if(q->offset<payload->n) {
+        got=payload->n-q->offset;
+        if(got>q->n) got=q->n;
+        bytes(a->bytes,payload->data+(size_t)q->offset,got);
+    }
+    if(!a->rc) a->n=(unsigned)got;
+}
 static void dispatch_directory(const ei_request *q,ei_reply *a) {
     if(q->op<EI_DIR_READ || q->op>EI_DIR_SEAL) return;
     a->rc=efs_directory_current(&fs,file_grant.anchor,&file_grant.target);
     if(a->rc) return;
+    if(workspace_snapshot) {
+        efs_info anchor;
+        a->rc=efs_snapshot_stat(&fs,workspace_snapshot,file_grant.anchor,&anchor);
+        if(a->rc) return;
+    }
     a->rc=ES_DENIED;
     if(q->op==EI_DIR_SEAL) {
         if(!dir_draft.count || dir_draft.sealed) return;
@@ -1117,6 +1191,7 @@ static void dispatch_directory(const ei_request *q,ei_reply *a) {
     const size_t len=dir_name_length(q->path);
     if(!dir_child(file_grant.anchor,q->path,len,child)) { a->rc=ES_PATH; return; }
     if(q->op==EI_DIR_READ) {
+        if(workspace_snapshot) { workspace_read(q,a); return; }
         size_t got=0;
         a->rc=efs_single_file(&fs,0,child);
         if(!a->rc) a->rc=efs_read(&fs,0,child,q->offset,a->bytes,q->n,&got);
@@ -1129,6 +1204,10 @@ static void dispatch_directory(const ei_request *q,ei_reply *a) {
         a->rc=ES_PATH; return;
     }
     if(dir_draft.count==DIR_DRAFT_OPS) { a->rc=ES_LIMIT; return; }
+    if(workspace_snapshot) {
+        a->rc=workspace_edit(q,child);
+        if(a->rc) return;
+    }
     if(!dir_draft.count) {
         dir_draft.target=file_grant.target;
         bytes(dir_draft.anchor,file_grant.anchor,dir_name_length(file_grant.anchor)+1);
@@ -1149,6 +1228,7 @@ static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
     if(q->capability!=file_grant.session) return;
     if(q->op==EI_CAP_CLOSE) {
         file_grant.session=0;
+        workspace_close();
         clear(&file_draft,sizeof(file_draft));
         clear(&dir_draft,sizeof(dir_draft));
         a->rc=ES_OK;
@@ -1885,7 +1965,7 @@ static void native_cap_worker(const char *path,unsigned writable) {
     worker(0);
     clear(&file_grant,sizeof(file_grant));
 }
-static void native_dir_worker(const char *path) {
+static void native_dir_worker(const char *path,unsigned workspace) {
     if(worker_draft_pending()) { serial_write("commit or discard the sealed draft first\n"); return; }
     if(!b_service_fs_ready()) { serial_write("directory grant storage unavailable\n"); return; }
     uint8_t lineage[16];
@@ -1893,6 +1973,7 @@ static void native_dir_worker(const char *path) {
     if(!rc && ((!equals(path,"/work") && !prefix(path,"/work/")) ||
                !fs.dev.write || !fs.dev.flush)) rc=EFS_DENIED;
     if(!rc) rc=efs_target_directory(&fs,path,&file_grant.target);
+    if(!rc && workspace) rc=efs_snapshot_open(&fs,path,&workspace_snapshot);
     if(rc) {
         serial_write("directory grant refused rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
         return;
@@ -1900,6 +1981,8 @@ static void native_dir_worker(const char *path) {
     bytes(file_grant.anchor,path,dir_name_length(path)+1);
     file_grant.restricted=1; file_grant.directory=1;
     worker(0);
+    /* Also cover setup failures before there was a worker to revoke. */
+    if(!dir_draft.sealed) workspace_close();
     clear(&file_grant,sizeof(file_grant));
 }
 static void serial_utc(int64_t);
@@ -2002,8 +2085,11 @@ static int native_directory_publish(const native_request *req,efs_prepublished h
     /* Refuse an uncommitted draft if intervening publication could change a
        relative binding. Exact receipt lookup precedes this fence. */
     const char *why=0;
+    efs_info snapshot;
     if(!fs.dev.write || !fs.dev.flush) why="not-writable";
     else if(efs_directory_current(&fs,dir_draft.anchor,&dir_draft.target)) why="stale-grant";
+    else if(workspace_snapshot && efs_snapshot_stat(&fs,workspace_snapshot,dir_draft.anchor,&snapshot))
+        why="stale-workspace";
     else if(efs_generation(&fs)!=dir_draft.target.minimum_generation) why="stale-generation";
     else if(efs_begin(&fs,"/")) why="draft-unavailable";
     if(why) {
@@ -2143,7 +2229,7 @@ static void native_fs_command(const char *cmd) {
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
 #ifdef EIDOLON_NATIVE_BROKER_FS
-#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH | eid-cap-dir PATH | lineage | commit ID[@LINEAGE] | receipt ID[@LINEAGE]"
+#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH | eid-cap-dir PATH | eid-workspace PATH | lineage | commit ID[@LINEAGE] | receipt ID[@LINEAGE]"
 #else
 #define NATIVE_CAP_HELP ""
 #endif
@@ -3346,7 +3432,8 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #ifdef EIDOLON_NATIVE_BROKER_FS
         else if(prefix(cmd,"eid-cap ")) native_cap_worker(cmd+8,0);
         else if(prefix(cmd,"eid-cap-rw ")) native_cap_worker(cmd+11,1);
-        else if(prefix(cmd,"eid-cap-dir ")) native_dir_worker(cmd+12);
+        else if(prefix(cmd,"eid-cap-dir ")) native_dir_worker(cmd+12,0);
+        else if(prefix(cmd,"eid-workspace ")) native_dir_worker(cmd+14,1);
 #endif
 #if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST
 #ifdef EIDOLON_NATIVE_BROKER_FS

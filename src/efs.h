@@ -87,6 +87,7 @@ typedef struct {
     efs_root roots[2], overlay, pending, archived[EFS_PIN_COUNT];
     /* In-memory retention for one committed file, not a durable pin. */
     efs_root leased;
+    char lease_scope[EFS_PATH]; /* nonempty only for a directory snapshot */
     uint64_t lease_serial;
     uint64_t mount_serial; /* lifetime of this zero-initialized efs object */
     uint64_t data_end;
@@ -142,6 +143,12 @@ efs_rc efs_read_version(efs *,uint64_t,const char *,uint64_t,void *,size_t,size_
 efs_rc efs_lease_open(efs *,const char *,uint64_t *,efs_info *);
 efs_rc efs_lease_read(efs *,uint64_t,uint64_t,void *,size_t,size_t *);
 efs_rc efs_lease_close(efs *,uint64_t);
+/* Trusted resident only. A single boot-local immutable directory view shares
+   the file lease slot. No payload is copied; extents stay reserved until
+   close, remount or uncertain publication. These calls never use live names. */
+efs_rc efs_snapshot_open(efs *,const char *,uint64_t *);
+efs_rc efs_snapshot_stat(const efs *,uint64_t,const char *,efs_info *);
+efs_rc efs_snapshot_read(efs *,uint64_t,const char *,uint64_t,void *,size_t,size_t *);
 efs_rc efs_resize(efs *,const char *,uint64_t);
 efs_rc efs_replace(efs *,const char *,const void *,size_t);
 int efs_has_pin(const efs *,uint64_t);

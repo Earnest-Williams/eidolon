@@ -250,6 +250,49 @@ static void reader_lease(void) {
     restart();
     printf("EFS read lease: normal and contiguous allocators, root rotation, close/remount/fault invalidation PASS\n");
 }
+static void directory_snapshot(void) {
+    uint64_t token=0,next=0;
+    efs_info info;
+    size_t got=0;
+    seeded();
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/work-other",EFS_DIR) &&
+           !efs_create(&f,"/work-other/private",EFS_FILE) && !efs_commit(&f,0,0));
+    const uint64_t base=efs_generation(&f);
+    const unsigned before=operation;
+    assert(!efs_snapshot_open(&f,"/work",&token) && token && operation==before);
+    assert(!efs_snapshot_stat(&f,token,"/work",&info) && info.kind==EFS_DIR);
+    assert(efs_snapshot_stat(&f,token,"/work-other/private",&info)==EFS_PATH_ERROR);
+    assert(efs_snapshot_stat(&f,token,"/work/../work-other/private",&info)==EFS_PATH_ERROR);
+    assert(efs_lease_read(&f,token,0,scratch,1,&got)==EFS_STALE && !got);
+    assert(efs_lease_open(&f,"/work/model",&next,&info)==EFS_STATE);
+    /* Rotate the original root out, then continuously allocate/reclaim
+       blocks. The live view changes; the base bytes remain readable. */
+    for(unsigned i=0;i<8;i++) {
+        memset(scratch,(int)i,sizeof(scratch));
+        assert(!efs_begin(&f,"/work") &&
+               !efs_replace(&f,"/work/model",scratch,sizeof(body)) &&
+               !efs_commit(&f,0,0));
+    }
+    assert(efs_read_version(&f,base,"/work/model",0,scratch,1,&got)==EFS_STALE);
+    assert(!efs_read(&f,0,"/work/model",0,scratch,1,&got) && got==1 && scratch[0]==7);
+    assert(!efs_snapshot_read(&f,token,"/work/model",0,scratch,sizeof(body),&got) &&
+           got==sizeof(body) && !memcmp(scratch,body,got));
+    assert(!efs_lease_close(&f,token));
+    assert(efs_snapshot_read(&f,token,"/work/model",0,scratch,1,&got)==EFS_STALE && !got);
+    assert(!efs_lease_open(&f,"/work/model",&next,&info) && next!=token);
+    assert(efs_snapshot_stat(&f,next,"/work/model",&info)==EFS_STALE);
+    assert(efs_lease_close(&f,token)==EFS_STALE && !efs_lease_close(&f,next));
+    assert(!efs_snapshot_open(&f,"/work",&next) && next!=token);
+    restart();
+    assert(efs_snapshot_stat(&f,next,"/work/model",&info)==EFS_STALE);
+    assert(!efs_snapshot_open(&f,"/work",&token) && token!=next);
+    assert(!efs_begin(&f,"/work") && !efs_replace(&f,"/work/model","x",1));
+    fail_at=1;
+    assert(efs_commit(&f,0,0)==EFS_IO);
+    assert(efs_snapshot_read(&f,token,"/work/model",0,scratch,1,&got)==EFS_STALE && !got);
+    restart();
+    puts("EFS directory snapshot: scoped retention across rotation, lease isolation, close and remount PASS");
+}
 static void warm_recovery(unsigned publication) {
     unsigned cuts=0;
     for(unsigned mode=0;mode<3;mode++) {
@@ -1290,7 +1333,7 @@ int main(int argc,char **argv) {
     }
     memcpy(persist,golden,sizeof(golden)); restart();
     malformed();
-    fragmentation(); replacements(); compatibility(); reader_lease();
+    fragmentation(); replacements(); compatibility(); reader_lease(); directory_snapshot();
     namespace_recovery(); namespace_aliased_operands();
     lineage_recovery();
     namespace_capacity(); namespace_rename_bounds(); namespace_accept_surviving(argc>=3?argv[2]:0);
