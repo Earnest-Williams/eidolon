@@ -482,7 +482,7 @@ check-eid-qemu: eid $(OUT)/efs-shell-read/BOOTX64.EFI
 	$(PYTHON) tools/check_eid.py --eid "$(OUT)/host/eid" --qemu-machine "$(MACHINE)" --build-dir "$(OUT)"
 
 # M39: isolated serial guest worker, native NVMe controller, no guest VM yet.
-GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h src/lifecycle.h
+GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h guest/launch.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h src/lifecycle.h
 GUEST_ELF_LINK ?= ld.lld
 $(OUT)/guest/worker.bin: guest/user_entry.c guest/worker.ld $(GUEST_HEADERS) Makefile
 	mkdir -p $(@D)
@@ -693,6 +693,24 @@ $(OUT)/host/check_native_loader: tests/check_native_loader.c guest/runtime.c $(G
 .PHONY: check-guest-native-bootstrap
 check-guest-native-bootstrap: $(OUT)/guest/native-user.elf $(OUT)/host/check_native_loader
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_native_loader $(OUT)/guest/native-user.elf
+
+# M107: a static ELF stored in EidolonFS runs under the start-up contract.
+# The program is not embedded: it is read from the pinned file at run time.
+$(OUT)/guest/launch-user.elf: guest/native_launch.c guest/native_user.c guest/native_user.h guest/native_jump.S guest/native_user.ld $(GUEST_HEADERS) Makefile
+	mkdir -p $(@D)
+	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c guest/native_launch.c -o $(@D)/launch-entry.o
+	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c guest/native_user.c -o $(@D)/launch-runtime.o
+	$(CLANG) --target=x86_64-none-elf -c guest/native_jump.S -o $(@D)/launch-jump.o
+	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/launch-entry.o $(@D)/launch-runtime.o $(@D)/launch-jump.o -o "$@"
+$(eval $(call build_efi,guest-native-launch,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(NATIVE_ABI_FRAME_SOURCES) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_LAUNCH_TEST=1))
+$(OUT)/host/check_native_launch: tests/check_native_launch.c guest/runtime.c $(GUEST_HEADERS) Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -DEIDOLON_GUEST_NATIVE=1 tests/check_native_launch.c guest/runtime.c -o "$@"
+.PHONY: check-guest-launch
+check-guest-launch: $(OUT)/guest-native-launch/BOOTX64.EFI $(OUT)/guest-native-source/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/host/check_native_launch
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_native_launch
+	$(PYTHON) tools/check_guest_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+	$(PYTHON) tools/check_guest_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)" --image guest-native-source
 
 # M55: Luau VM as a genuinely native ELF; fixtures are compiled on the host.
 M55_MUSL = $(OUT)/musl-1.2.6
@@ -911,11 +929,11 @@ check-guest-native-journal: guest-native-journal $(OUT)/guest-native-journal-tes
 # M91: ordinary staged filesystem protocol on the restartable broker.
 # M94: brokered storage is the default native source image, with direct
 # storage available only through its explicit fallback target.
-$(eval $(call build_native_broker,guest-native-source,0,-DEIDOLON_NATIVE_BROKER_FS=1,guest/native_fs_receipt.c guest/native_fs_receipt.h,$(GUEST_PKG_TEST)))
+$(eval $(call build_native_broker,guest-native-source,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1,guest/native_fs_receipt.c guest/native_fs_receipt.h,$(GUEST_PKG_TEST)))
 # Keep M91's named comparison image using exactly the same build recipe.
-$(eval $(call build_native_broker,guest-native-broker-fs,0,-DEIDOLON_NATIVE_BROKER_FS=1,guest/native_fs_receipt.c guest/native_fs_receipt.h,$(GUEST_PKG_TEST)))
-$(eval $(call build_native_broker,guest-native-broker-fs-test,1,-DEIDOLON_NATIVE_BROKER_FS=1,guest/native_fs_receipt.c guest/native_fs_receipt.h))
-$(eval $(call build_native_broker,guest-native-broker-fs-fence,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_BROKER_FLUSH_FIXTURE=2,guest/native_fs_receipt.c guest/native_fs_receipt.h))
+$(eval $(call build_native_broker,guest-native-broker-fs,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1,guest/native_fs_receipt.c guest/native_fs_receipt.h,$(GUEST_PKG_TEST)))
+$(eval $(call build_native_broker,guest-native-broker-fs-test,1,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1,guest/native_fs_receipt.c guest/native_fs_receipt.h))
+$(eval $(call build_native_broker,guest-native-broker-fs-fence,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_BROKER_FLUSH_FIXTURE=2,guest/native_fs_receipt.c guest/native_fs_receipt.h))
 .PHONY: guest-native-broker-fs check-guest-native-broker-fs
 guest-native-broker-fs: $(OUT)/guest-native-broker-fs/BOOTX64.EFI
 check-guest-native-broker-fs: guest-native-broker-fs $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI $(OUT)/guest-native-broker-fs-fence/BOOTX64.EFI

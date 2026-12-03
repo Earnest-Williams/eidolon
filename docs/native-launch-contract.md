@@ -1,0 +1,199 @@
+# M107: a stored program runs under an explicit start-up contract
+
+[M106](native-static-elf-inspection.md) checked the layout of one committed
+EidolonFS file. This milestone loads that file and runs it, so every
+decision the launch needs is settled here once instead of at each call site.
+
+## The contract
+
+**Only the controller launches.** `run` exists in the resident command
+table, next to `elf check`. No worker holds a launch request: the native ABI
+has no operation that starts a program, and a launched program receives no
+path, no namespace and no way to name another file. Spawning stays separate
+work.
+
+**A program gets exactly six words of start-up state.** At entry `rsp` and
+`RDI` name one `gu_startup` record on the program's own stack:
+
+| Field | Meaning |
+| --- | --- |
+| `version` | `1`; any other value is a refusal in the program, not a fallback |
+| `argc`, `argv` | bounded argument count and the address of `argc` pointers, `argv[argc]` zero |
+| `time_ms` | wall time this launch may run, enforced by the resident; always positive |
+| `memory_bytes` | anonymous memory this launch may have mapped at once; a map past it fails and the program continues |
+| `caps`, `ncaps` | address of a `gu_cap` table; each entry is `{kind, handle}` |
+
+There is no environment block, no auxiliary vector, no interpreter and no
+path. Registers are otherwise the zeroed frame the native loader already
+establishes.
+
+**Handles, not paths.** The capability kinds are console output, console
+input (including key events), the monotonic and wall clock, conditioned entropy,
+and read access to one file. A file handle is a resident object binding resolved
+once at grant time; `GU_CAP_READ` serves bytes from it and never resolves a name.
+It reports success and the byte count separately, so a read at the end of the
+file succeeds with zero bytes instead of looking like a refusal.
+The pathname in `argv[0]` is an inert label, not a namespace grant.
+
+A file grant names an object, not a frozen copy of its bytes. Each read finds
+that object by identity in the current committed root: a rename keeps the
+grant, and a file deleted and recreated is a new object, so the old grant
+reads as stale and is refused instead of reaching the new file. The bytes
+cannot change during a launch: the controller is blocked until the program
+ends, and a launched program has no storage session, so nothing can publish
+while it runs. Concurrent launches or delegated grants will need grants
+pinned like the executable, which needs more than the filesystem's single
+read lease; that is recorded as follow-up work. A `GU_SERVICE`
+request — the path-based storage call the embedded images use — is refused for
+a launched program, because a path is not authority.
+
+**The default grant is console output only.** `--grant` adds to it:
+`console`, `input`, `clock`, `random`, and `file:/work/PATH`.
+Console output cannot be removed, so a launch cannot become silently
+unobservable.
+
+**Every launch has private leased memory and an immutable executable view.**
+The image is copied from the pinned file into frames the worker leases from
+one fresh allocation; writable segments, BSS, stack and anonymous mappings
+are private zero-filled frames. No writable filesystem capability is issued.
+A full M105-style writable copy-on-write filesystem workspace is *not* created
+for this read-only launch profile; such workspaces remain separate work.
+
+**Bounded budgets.** At most 8 arguments including `argv[0]`, at most 64
+bytes each and 256 bytes in total. Time defaults to 2000 ms and is capped at
+60000 ms. Anonymous memory defaults to 1 MiB and is capped at 40 MiB, which
+is the whole anonymous window. An image may declare at most 1024 pages, the
+established worker image allowance. At most two file grants and eight
+handles fit in one launch.
+
+## Pin, check, load
+
+1. The path must be under `/work/`.
+2. The resident opens one immutable file lease. The committed object's
+   generation, object identity, root identity and storage lineage are
+   recorded — this is the pin.
+3. The layout is checked through that lease with the same bounded planner
+   M106 uses, reading only the ELF header and program-header table.
+4. The pin is verified again immediately before the load. A generation,
+   identity or lineage that changed since the check is a refusal; the
+   launched bytes are never a file the controller did not check.
+5. The same lease feeds the loader. `gu_rt_prepare_read` reads program-header
+   payload straight into the worker's private image frames page by page, so
+   there is no 4 MiB resident copy, and the frames hold the checked bytes.
+6. The start-up record is built in the program's stack from the contract
+   above. Nothing is shared with the resident afterwards.
+
+A read that stops early, a plan that does not parse, and a refused pin all
+leave the image window unmapped: a refusal changes no page table and consumes
+no frame.
+
+## The command
+
+```text
+run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]
+```
+
+`argv[0]` is the path as typed. Each refusal path has its own logged reason:
+
+| Reason | Cause |
+| --- | --- |
+| `path-outside-work` | the path is not under `/work/` |
+| `path-too-long` | the path exceeds the argument bound |
+| `file-unavailable` | no such file, or not a regular file |
+| `identity-unavailable` | the volume is still on positional IDs (new volumes start with stable identities; run `namespace enable` on an older one), or its lineage is not yet published |
+| `unsupported-layout` | the bounded planner refused the layout |
+| `file-too-large` | the declared size exceeds the 4 MiB admission bound |
+| `changed-since-check` | generation, identity or lineage moved after the check |
+| `over-budget` | an argument, the image, the time or the memory bound |
+| `invalid-option` | an option value that does not parse, or `--time 0` |
+| `time-source-unavailable` | the monotonic clock is not calibrated, so no deadline can be enforced |
+| `time-budget-unavailable` | the deadline would overflow the monotonic clock |
+| `capability-not-granted` | an unknown grant, or a file grant outside `/work/` |
+| `worker-draft-pending` | a sealed draft must be resolved first |
+| `storage-unavailable` | the filesystem is not ready |
+| `workspace-busy` | a sealed RAM workspace holds the read lease |
+
+A program that reaches for an ungranted capability is refused by the
+resident, not by its own bookkeeping: the call reports failure and the
+resident logs `EIDOLON_LAUNCH_DENIED op=… capability=…`.
+
+## Exit, accounting and receipts
+
+`EIDOLON_LAUNCH_BEGIN` reports the path, `argc`, image pages, handle count
+and generation. `EIDOLON_LAUNCH_END` reports the status, the end cause, the
+generation and a receipt serial. The end causes are `exit` (the program's own
+bounded status), `fault`, `timeout`, `out-of-memory`, `storage-error` and
+`runtime-image`.
+
+**The memory budget limits live memory, and is not a kill switch.** A map
+that would take the program's mapped anonymous memory past `memory_bytes`
+fails and the program decides what to do; unmapping gives the pages back, so
+a long-running program that allocates and frees is not worn down. Reading
+input does not reset it. The end line and receipt record how many maps the
+budget refused as `maps-denied=N`. `out-of-memory` is the resident's own
+failure to back the launch, such as frames running out while loading.
+`storage-error` is a payload read failing part-way.
+
+**`--time` must be positive.** Every launch runs with a finite deadline,
+including while it waits for a line or a key: a wait ends when the deadline
+passes and the launch ends as `timeout`. `--time 0` is refused as
+`invalid-option`, and a launch is refused as
+`time-source-unavailable` when the monotonic clock is not calibrated.
+
+**Resident lines start on their own row.** When a program's output does not
+end in a newline, the resident ends that line before writing a denial,
+revocation or exit line, so no `EIDOLON_*` line shares a row with program text.
+
+Every path — exit, fault, timeout, out-of-memory, an admission refusal and a
+decoded processor fault — returns the image, stack, mailbox and page-table
+frames to the resident baseline before the end line is printed, as #32's
+lease rules require. `launch receipts` prints the bounded boot-local ring of
+the last four receipts. A receipt is not durable: the boot-local ring is
+empty after a cold restart, and a launch writes no filesystem record.
+
+## Verify
+
+```sh
+make check-guest-launch
+```
+
+The host test builds its own fixture, so it needs neither a linker nor a
+target compiler: it proves that the pinned-file frames equal the span load
+page for page, that a refusal at the header, the table or either payload
+changes no page table, and that the start-up record, its handle table and its
+strings land inside the program's stack within the argument contract.
+
+`run` is part of the default native image (`guest-native-source`, and the
+identical `guest-native-broker-fs`); `guest-native-launch` adds the fault
+fixtures. The Q35 gate runs both images on both 512-byte and 4 KiB NVMe
+namespaces; the fixture-only cases run on the test image. A complete
+release claim requires a passing Q35 run; syntax-only or host-only checks do
+not establish that result:
+
+- a valid program runs with its arguments and the default console-only grant,
+  and an explicit `--grant` adds exactly the named authority;
+- an ungranted clock, input, storage or file request is refused, and an
+  ungranted file, an unknown grant and a grant outside `/work/` are refused by
+  the controller;
+- truncated, malformed and changed-after-check files are refused without
+  being entered, and the rebind that proves the last case is a real new
+  generation;
+- exit, processor fault and timeout each return the full frame baseline, with
+  no filesystem writes;
+- a map past the memory budget fails, the program carries on and exits
+  normally, `maps-denied` records the refusals, unmapping makes room again,
+  and reading input does not reset the budget; `--time 0` is refused, and an
+  unanswered input wait ends as `timeout`;
+- no resident line runs into program output;
+- an injected segment read failure recovers to the baseline and permits a
+  subsequent valid launch;
+- the same program runs again after a cold reboot, where the receipt ring is
+  empty.
+
+## Not claimed
+
+No program starts another; no launch receives a directory, a writable file, a
+namespace or shared memory; grants are boot-local and cannot be delegated;
+the retry and reboot behaviour of a partially written program file is not a
+new durability claim. Durable launch receipts, spawning, a native C library
+and a POSIX personality remain separate work, in that order.

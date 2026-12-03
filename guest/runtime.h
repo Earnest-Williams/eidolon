@@ -2,6 +2,7 @@
 #define EID_GUEST_RUNTIME_H
 #include <stdint.h>
 #include <stddef.h>
+#include "launch.h"
 struct frame {
     uint64_t rax,rbx,rcx,rdx,rbp,rsi,rdi,r8,r9,r10,r11,r12,r13,r14,r15;
     uint64_t vec,error,rip,cs,flags,rsp,ss;
@@ -52,6 +53,20 @@ int gu_rt_prepare(const uint8_t *,size_t,gu_image_start *);
 #else
 int gu_rt_prepare(const uint8_t *,size_t,uint64_t [512],uint64_t [512],uint8_t *,gu_image_start *);
 #endif
+enum { GU_PREPARE_OK, GU_PREPARE_PLAN, GU_PREPARE_MEMORY, GU_PREPARE_IO };
+#ifdef EIDOLON_RT_DEMAND
+int gu_rt_prepare_read(gu_elf_read,void *,size_t,gu_image_start *);
+#else
+int gu_rt_prepare_read(gu_elf_read,void *,size_t,uint64_t [512],uint64_t [512],uint8_t *,gu_image_start *);
+#endif
+typedef struct {
+    const char *const *args;
+    unsigned argc;
+    uint64_t time_ms, memory_bytes;
+    const gu_cap *caps;
+    unsigned ncaps;
+} gu_startup_spec;
+uint64_t gu_rt_startup(const gu_startup_spec *,gu_image_start *);
 int gu_rt_span(uint64_t,uint64_t,unsigned);
 int gu_rt_pages(unsigned,uint64_t,uint64_t);
 #ifdef EIDOLON_RT_DEMAND
