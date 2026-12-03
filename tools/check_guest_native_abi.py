@@ -9,6 +9,7 @@ import tempfile
 
 from check_boot import firmware
 from check_guest_packages import current, inbox
+from check_guest_native_source import frame_totals, image_load_pages, require_image_release
 from check_guest_worker import TOP, boot
 from check_trial import require
 from mkefs import build_image
@@ -26,7 +27,7 @@ def exercise(args, code, variables, sector):
                   "/work/bin/native.elf":elf, "/work/bin/truncated.elf":elf[:64]}
         payloads.update(inbox("1",{"main.luau":b"return 54"},name="health"))
         disk.write_bytes(build_image(192,payloads))
-        label=f"m54-{sector}"
+        label=f"m54-{sector}"+("-leased" if args.demand else "")
         with boot(args,code,variables,root/"exercise",disk,sector,label+"-live") as s:
             s.command("install-checked health 1",TOP,b"EIDOLON_PKG_HEALTH_UNAVAILABLE native ABI fixture")
             s.command("generation",TOP,b"generation 0001")
@@ -45,6 +46,7 @@ def exercise(args, code, variables, sector):
                 out=s.command("elf check /work/bin/native.elf",TOP,f"EIDOLON_ELF_LAYOUT entry={entry:016x}".encode())
                 require(b"executed=no" in out and READY not in out, "inspection entered the ELF")
             require(disk.read_bytes()==snapshot, "ELF inspection changed the filesystem")
+            baseline=frame_totals(s) if args.demand else None
             for command, expected in [("syscall-probe",b"fault=06"),
                                       ("fault-probe",b"fault=06"),
                                       ("timer-probe",b"REVOKED timer"),
@@ -52,6 +54,8 @@ def exercise(args, code, variables, sector):
                 s.command("eid",PROMPT,READY)
                 s.command("save failed",PROMPT,b"sealed; commit at the controller")
                 s.command(command,TOP,expected)
+                if args.demand:
+                    require(frame_totals(s)==baseline,f"{command}: worker backing survived revocation")
                 s.command("commit",TOP,b"EIDOLON_GUEST_NOT_PUBLISHED")
             s.command("eid",PROMPT,READY)
             s.command("read /system/private",PROMPT,b"DENIED")
@@ -64,6 +68,9 @@ def exercise(args, code, variables, sector):
             s.command("map-probe",PROMPT,b"map budget reset")
             s.command("save native persistence",PROMPT,b"sealed; commit at the controller")
             s.command("exit",TOP,b"DRAFT_READY")
+            if args.demand:
+                require(frame_totals(s)==baseline,"successful worker leaked backing")
+                require_image_release(s.log,args.image_pages,5)
             s.command("generation",TOP,b"generation 0001")
             s.command("commit",TOP,b"EIDOLON_GUEST_PUBLISHED generation=0002")
         gen,index=current(disk)
@@ -75,6 +82,11 @@ def exercise(args, code, variables, sector):
             s.command("read native-result",PROMPT,b"native persistence\r\n")
             s.command("exit",TOP,b"no sealed draft")
         print(f"Q35 stored ELF inspection {sector}: scoped committed file, refusal, no launch or writes, cold repeat PASS",flush=True)
+            if args.demand:
+                require_image_release(s.log,args.image_pages,1)
+        if args.demand:
+            print(f"Q35 native fault unwind {sector}: CPL3 faults, APIC timeout and runtime error return all frames PASS",
+                  flush=True)
         print(f"Q35 native ABI {sector}: CPL3, image reset, bounded RW/NX pages and per-input work, nonlocal recovery, no Linux syscall handling, "
               "fault/timeout revocation, checked install refusal, scoped writes and cold reopen PASS",flush=True)
 
@@ -84,15 +96,17 @@ def main():
     p.add_argument("--machine",required=True)
     p.add_argument("--build-dir",type=Path,required=True)
     p.add_argument("--qemu",default=os.environ.get("QEMU","qemu-system-x86_64"))
+    p.add_argument("--demand",action="store_true",help="verify the leased worker ABI image")
     args=p.parse_args()
-    args.selector="guest-native-abi"
+    args.selector="guest-native-abi-demand" if args.demand else "guest-native-abi"
     elf=args.build_dir/"guest/native-user.elf"
+    args.image_pages=image_load_pages(elf)
     headers=subprocess.check_output(["readelf","-lW",str(elf)],text=True)
     require(not any(word in headers for word in ("INTERP","DYNAMIC","TLS","RWE")),
             "unexpected loader dependency or executable writable segment")
     require(not subprocess.check_output(["nm","-u",str(elf)],text=True).strip(),
             "native ELF has unresolved symbols")
-    kernel=subprocess.check_output(["nm",str(args.build_dir/"guest-native-abi/guest_kernel.obj")],text=True)
+    kernel=subprocess.check_output(["nm",str(args.build_dir/args.selector/"guest_kernel.obj")],text=True)
     require("gu_personality_blob" not in kernel,"native kernel linked a Linux personality")
     print("Freestanding native ELF: no dynamic interpreter, TLS, unresolved imports or personality reference PASS",flush=True)
     code,variables=firmware()

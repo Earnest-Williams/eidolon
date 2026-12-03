@@ -38,7 +38,7 @@ def test(args, code, variables, sector):
             out = s.command('print(journal.append(h,7,"alpha"))', PROMPT, b"retry\tnil")
             require(b"EIDOLON_BROKER_COMMITTED_REPLY_LOST" in out and
                     b"EIDOLON_BROKER_SWITCH image=01 epoch=0002" in out and
-                    b"EIDOLON_BROKER_FRAMES_RETURN owner=8000000000000003 pages=6" in out,
+                    b"EIDOLON_BROKER_FRAMES_RETURN owner=8000000000000003 pages=8" in out,
                     "broker was not replaced and its old pages returned")
             s.command("print(state.value,journal.query(7))", PROMPT, b"739\tok\t7\r\n")
             s.command("print(journal.read(h))", PROMPT, b"stale\tnil")

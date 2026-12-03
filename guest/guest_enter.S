@@ -16,9 +16,10 @@ gu_install:
     ltr %ax
     retq
 
-/* Windows x64 kernel call with RCX = supervisor address of frame. */
+/* Windows x64: RCX = supervisor frame address, RDX = worker CR3. */
 .globl gu_resume
 gu_resume:
+    movq %rdx,%r11
     pushq %rbp
     pushq %rbx
     pushq %rsi
@@ -45,8 +46,7 @@ gu_resume:
     wrmsr
     movq %r10,%rcx
 #endif
-    movq gu_new_cr3(%rip),%rax
-    movq %rax,%cr3
+    movq %r11,%cr3
     movq %rcx,%rsp
     popq %rax
     popq %rbx

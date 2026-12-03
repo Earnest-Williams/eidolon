@@ -18,6 +18,7 @@ from mkefs import build_image
 
 PROMPT=b"luau> "
 READY=b"EIDOLON_NATIVE_LUAU SOURCE CPL3 interpreter only"
+FIRST_CHILD=1<<62
 
 
 def image_load_pages(path):
@@ -33,12 +34,53 @@ def image_load_pages(path):
 def require_image_release(log, pages, lifetimes):
     rows=re.findall(rb"EIDOLON_IMAGE_FRAMES_RELEASE before=([0-9a-f]+) after=([0-9a-f]+) owner=([0-9a-f]+)",log)
     require([tuple(int(v,16) for v in row) for row in rows]==
-            [(pages,0,owner) for owner in range(1,lifetimes+1)],
+            [(pages,0,owner) for owner in range(FIRST_CHILD,FIRST_CHILD+lifetimes)],
             f"native executable frames not fully returned: {rows!r}")
     stacks=re.findall(rb"EIDOLON_STACK_FRAMES_RELEASE before=([0-9a-f]+) after=([0-9a-f]+) owner=([0-9a-f]+)",log)
     require([tuple(int(v,16) for v in row) for row in stacks]==
-            [(256,0,owner) for owner in range(1,lifetimes+1)],
+            [(256,0,owner) for owner in range(FIRST_CHILD,FIRST_CHILD+lifetimes)],
             f"native stack frames not fully returned: {stacks!r}")
+
+
+    controls=re.findall(rb"EIDOLON_CONTROL_FRAMES_RELEASE before=([0-9a-f]+) after=([0-9a-f]+) owner=([0-9a-f]+)",log)
+    require([tuple(int(v,16) for v in row) for row in controls]==
+            [(34,0,owner) for owner in range(FIRST_CHILD,FIRST_CHILD+lifetimes)],
+            f"native mailbox or page tables not fully returned: {controls!r}")
+
+
+def frame_totals(s):
+    msg=s.command("memory",TOP,b"frames total=")
+    row=re.search(rb"frames total=(\d+) runs=\d+ free=(\d+) owned=(\d+) quarantined=(\d+) "
+                  rb"dirty=(\d+) dma=(\d+) loaned=(\d+) owners=(\d+)\r?\n",msg)
+    require(row is not None,f"missing or invalid frame statistics: {msg!r}")
+    return tuple(int(v) for v in row.groups())
+
+
+def worker_lifetimes(args, code, variables, sector):
+    with tempfile.TemporaryDirectory(prefix="eid-native-lifetimes-") as tmp:
+        root=Path(tmp)
+        disk=root/"state.raw"
+        original=build_image(224,{"/work/input":b"x"*4095+b"Z"})
+        disk.write_bytes(original)
+        laps=104
+        with boot(args,code,variables,root/"live",disk,sector,f"m56-{sector}-lifetimes") as s:
+            baseline=frame_totals(s)
+            total,free,owned,quarantine,dirty,dma,loaned,_=baseline
+            require(total==free+owned and quarantine==dirty==loaned==0 and dma==5,
+                    f"unexpected resident baseline: {baseline}")
+            for i in range(laps):
+                s.command("eid",PROMPT,READY)
+                if i%26==0:
+                    # An entire 4096-byte request/reply crosses the mailbox
+                    # page boundary; the terminal byte is on the other page.
+                    s.command('local d=fs.read("input",0,4096); assert(#d==4096 and d:sub(-1)=="Z"); print("cross-page")',
+                              PROMPT,b"cross-page")
+                s.command(":quit",TOP,b"no sealed draft")
+                require(frame_totals(s)==baseline,f"fixed or dynamic frame leak after worker {i+1}")
+            require_image_release(s.log,args.image_pages,laps)
+        require(disk.read_bytes()==original,"lifetime checks wrote unexpected bytes")
+        print(f"Q35 native worker lifetimes {sector}: {laps} complete launches, cross-page mailbox, all frames returned PASS",
+              flush=True)
 
 
 def exercise(args, code, variables, sector):
@@ -56,6 +98,7 @@ def exercise(args, code, variables, sector):
         result=str(tag+7).encode()+b"\r\n"
         label=f"m56-{sector}"+("-demand" if args.selector=="guest-native-demand" else "")
         with boot(args,code,variables,root/"live",disk,sector,label+"-live") as s:
+            baseline=frame_totals(s)
             s.command("eid",PROMPT,READY)
             s.command(expr,PROMPT,result)
             s.command(":run example.luau",PROMPT,b"25\r\n")
@@ -69,35 +112,40 @@ def exercise(args, code, variables, sector):
             s.command(":run compiler-error.luau",PROMPT,b"continue statement")
             s.command(expr,PROMPT,result)
             s.command(":quit",TOP,b"REVOKED runtime-error")
+            require(frame_totals(s)==baseline,"revoked worker leaked frames")
             s.command("commit",TOP,b"NOT_PUBLISHED")
             s.command("generation",TOP,b"generation 0001")
 
             s.command("eid",PROMPT,READY)
             s.command(":run /system/private.luau",PROMPT,b"stored source not run")
             s.command(":quit",TOP,b"REVOKED runtime-error")
+            require(frame_totals(s)==baseline,"revoked worker leaked frames")
             s.command("eid",PROMPT,READY)
             s.command('fs.begin(); fs.write("failed","deadline"); fs.seal()',PROMPT)
             s.command("pcall(function() while true do end end)",PROMPT,b"native Luau deadline")
             s.command(":quit",TOP,b"REVOKED runtime-error")
+            require(frame_totals(s)==baseline,"revoked worker leaked frames")
             s.command("commit",TOP,b"NOT_PUBLISHED")
             s.command("eid",PROMPT,READY)
             s.command('fs.begin(); fs.write("failed","oom"); fs.seal()',PROMPT)
             s.command(':eval return #string.rep("a",5*1024*1024)',PROMPT,b"not enough memory")
             s.command(expr,PROMPT,result)
             s.command(":quit",TOP,b"REVOKED runtime-error")
+            require(frame_totals(s)==baseline,"revoked worker leaked frames")
             s.command("commit",TOP,b"NOT_PUBLISHED")
             s.command("generation",TOP,b"generation 0001")
             s.command("eid",PROMPT,READY)
             s.command(f'fs.begin(); fs.write("authored.luau", "return {tag+7}"); fs.seal()',
                       PROMPT)
             s.command(":quit",TOP,b"DRAFT_READY")
+            require(frame_totals(s)==baseline,"successful worker leaked frames")
             s.command("generation",TOP,b"generation 0001")
             s.command("commit",TOP,b"PUBLISHED generation=0002")
             rows=re.findall(rb"EIDOLON_BACKING_RELEASE before=([0-9a-f]+) peak=([0-9a-f]+) "
                             rb"after=([0-9a-f]+) extents=[0-9a-f]+ owner=([0-9a-f]+)",s.log)
             require(len(rows)==5 and all(int(before,16)>0 and int(after,16)==0 and
                                        int(owner,16)==i for i,(before,peak,after,owner)
-                                       in enumerate(rows,1)), "worker leases not drained and renewed")
+                                       in enumerate(rows,FIRST_CHILD)), "worker leases not drained and renewed")
             require_image_release(s.log,args.image_pages,5)
         gen,index=current(disk)
         require(gen==2 and "/work/authored.luau" in index and "/work/failed" not in index,
@@ -107,7 +155,7 @@ def exercise(args, code, variables, sector):
             s.command(":run authored.luau",PROMPT,result)
             s.command(":quit",TOP,b"no sealed draft")
             require_image_release(s.log,args.image_pages,1)
-        print(f"Native executable backing {sector}: {args.image_pages} image and 256 stack pages returned in each of 6 lifetimes",flush=True)
+        print(f"Native fixed backing {sector}: {args.image_pages} image, 256 stack and 34 control pages returned in each of 6 lifetimes",flush=True)
         print(f"Q35 native source {sector}: typed Luau, stored source, compiler unwind,"
               " deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS",flush=True)
 
@@ -190,14 +238,17 @@ def main():
     require(" luau_compile" in syms and " nl_good" not in syms,"compiler missing or fixture embedded")
     kernel=subprocess.check_output(["nm",str(args.build_dir/args.selector/"guest_kernel.obj")],text=True)
     require("gu_personality_blob" not in kernel,"Linux personality linked")
-    require(not re.search(r"(?m)\s[bBdD] user_stack$",kernel),"static native user stack still linked")
+    require(not re.search(r"(?m)\s[bBdD] (?:user_stack|mail|pages)$",kernel),
+            "static native worker stack, mailbox or high table still linked")
     runtime=subprocess.check_output(["nm",str(args.build_dir/args.selector/"runtime.obj")],text=True)
     require("anon_low" not in runtime and "anon_high" not in runtime and
-            not re.search(r"(?m)\s[bBdD] image$",runtime) and " U fp_take_many" in runtime,"native source has eager arenas or no seed allocation")
+            not re.search(r"(?m)\s[bBdD] image$",runtime) and " U fp_open_incarnation" in runtime and
+            " U fp_take_many" in runtime,"native source has eager arenas or no seed allocation")
     print("Native source ELF: compiler and unwind records, no imports, syscall, TLS or personality PASS",flush=True)
     code,variables=firmware()
     with ThreadPoolExecutor(max_workers=2) as pool:
-        for check in (exercise,shell):
+        checks=(exercise,shell) if args.broker_fs or args.demand else (exercise,shell,worker_lifetimes)
+        for check in checks:
             for job in [pool.submit(check,args,code,variables,w) for w in (512,4096)]:
                 job.result()
 
