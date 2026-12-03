@@ -580,7 +580,7 @@ Eval eval(lua_State* L,const char* source,size_t n,bool expression=false,bool al
     char* program=nullptr;
     bool expr_more=false;
     try {
-        if(expression) {
+        if(expression && n<=EI_SOURCE) {
             static char prefixed[EI_SOURCE+7];
             std::memcpy(prefixed,"return ",7);
             std::memcpy(prefixed+7,source,n);

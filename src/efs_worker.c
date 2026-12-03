@@ -6,7 +6,7 @@ static int name_terminated(const char *p) {
 }
 ew_reply ew_dispatch(efs_service *s,uint64_t owner,const ew_request *q) {
     ew_reply a={.rc=ES_STATE};
-    if(!q || q->n>EW_PAYLOAD || (q->op!=EW_PUSH && q->n)) return a;
+    if(!s->disk || !q || q->n>EW_PAYLOAD || (q->op!=EW_PUSH && q->n)) return a;
     s->disk->diag=(efs_diag){0};
     es_transaction t={q->txn};
     es_object o={q->object};

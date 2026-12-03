@@ -3,6 +3,8 @@
 #include "serial.h"
 #ifdef EIDOLON_NVME_FRAME_LEASES
 #include "../guest/frame_seed.h"
+#endif
+#if defined(EIDOLON_NVME_FRAME_LEASES) || defined(EIDOLON_GUEST_NATIVE)
 #include "../guest/byte_ops.h"
 #endif
 #ifdef EIDOLON_NATIVE_FS
@@ -645,7 +647,14 @@ void nvme_fixture(const pci_function *f,const struct trial_options *o) {
     if (bar<0x80000000u || bar>UINT64_C(0x00007fffffffe000) || (bar&0x1fffu)) {
         serial_write("EIDOLON_NVME_FAIL pci bar="); serial_hex(bar); serial_write("\n"); return;
     }
-#ifdef EIDOLON_NVME_FRAME_LEASES
+#if defined(NVME_EXTRAS)
+    /* native_ctrl and the mounted volume are used for the rest of the boot
+       (status, MSI-X control, crash dumps), so they must not live in this
+       call's frame even though the shell loop never returns here today. */
+    static struct ctrl c;
+    gu_zero_bytes(&c,sizeof(c));
+    c.bar=(uintptr_t)bar; c.address=a; c.state=CTRL_RECOVERING;
+#elif defined(EIDOLON_NVME_FRAME_LEASES)
     struct ctrl c;
     gu_zero_bytes(&c,sizeof(c));
     c.bar=(uintptr_t)bar; c.address=a; c.state=CTRL_RECOVERING;
@@ -659,7 +668,11 @@ void nvme_fixture(const pci_function *f,const struct trial_options *o) {
     uint16_t command=(uint16_t)q35_pci_read32(a,4);
     q35_pci_write_command(a,command|0x406u);
 #ifdef EIDOLON_NATIVE_FS
+#ifdef NVME_EXTRAS
+    static struct volume v;
+#else
     struct volume v;
+#endif
 #ifdef NVME_EXTRAS
     c.msix=msix_up(&c);
 #endif

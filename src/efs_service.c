@@ -12,7 +12,7 @@ static void name(char *out,const char *p) {
 }
 static int within(const char *p,const char *root) {
     if(!length(p) || p[0]!='/') return 0;
-    if(!root[1]) return 1;
+    if(root[0] && !root[1]) return 1;
     unsigned i=0;
     while(root[i] && root[i]==p[i]) ++i;
     return !root[i] && (!p[i] || p[i]=='/');

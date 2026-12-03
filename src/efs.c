@@ -75,7 +75,7 @@ static int order(const char *a,const char *b) {
     return 0;
 }
 static int within(const char *root,const char *p) {
-    if(!root[1]) return 1;
+    if(root[0] && !root[1]) return 1;
     unsigned i=0;
     while(root[i] && root[i]==p[i]) ++i;
     return !root[i] && (!p[i] || p[i]=='/');
@@ -634,7 +634,9 @@ int efs_entry(const efs *f,unsigned work,unsigned index,efs_entry_info *out) {
     for(unsigned i=0;i<r->n;i++) {
         const efs_binding *b=&r->bindings[i];
         if((!work || within(f->scope,b->path)) && !index--) {
-            const efs_object *obj=&r->objects[object_slot(r,b->object)];
+            const unsigned slot=object_slot(r,b->object);
+            if(slot==EFS_ENTRIES) return 0;
+            const efs_object *obj=&r->objects[slot];
             move(out->path,b->path,EFS_PATH); out->size=obj->size; out->kind=obj->kind; out->nr=obj->nr;
             return 1;
         }
@@ -704,6 +706,7 @@ efs_rc efs_unlink(efs *f,const char *path) {
     uint64_t id=r->bindings[at].object;
     if(f->stream.state && f->stream.object==id) return EFS_STATE;
     unsigned slot=object_slot(r,id);
+    if(slot==EFS_ENTRIES) return EFS_STATE;
     if(r->objects[slot].kind==EFS_DIR)
         for(unsigned i=0;i<r->n;i++)
             if(r->bindings[i].parent==id) return EFS_STATE;
@@ -883,7 +886,9 @@ efs_rc efs_link(efs *f,const char *from,const char *to) {
     uint64_t parent=binding_parent(r,to,leaf_offset(to,len)), id=r->bindings[src].object;
     if(!parent) return EFS_MISSING;
     if(parent!=r->bindings[src].parent) return EFS_DENIED;
-    if(r->objects[object_slot(r,id)].kind!=EFS_FILE) return EFS_KIND;
+    const unsigned slot=object_slot(r,id);
+    if(slot==EFS_ENTRIES) return EFS_STATE;
+    if(r->objects[slot].kind!=EFS_FILE) return EFS_KIND;
     if(r->n==EFS_ENTRIES) return diagnostic(f,EFS_LIMIT,EFS_DIAG_ENTRIES,r->n+1,r->n);
     insert_binding(r,at,to,len,parent,id);
     f->touched=1; return EFS_OK;
@@ -1341,7 +1346,8 @@ static efs_rc replace_object(efs *f,efs_object *a,const void *data,size_t n) {
         f->replaced[f->nreplaced++]=a->id;
     }
     const uint8_t *p=data;
-    for(unsigned i=0,j=0;n;i++) if(!f->dirty[i].used) {
+    /* 'available' above counted enough free pages; still stop at the end. */
+    for(unsigned i=0,j=0;n && i<EFS_RAM_PAGES;i++) if(!f->dirty[i].used) {
         size_t take=n<EFS_BLOCK?n:EFS_BLOCK;
         f->dirty[i].used=1; f->dirty[i].page=j++;
         f->dirty[i].object=a->id;
@@ -1349,6 +1355,7 @@ static efs_rc replace_object(efs *f,efs_object *a,const void *data,size_t n) {
         if(take<EFS_BLOCK) zero(f->pages[i]+take,EFS_BLOCK-take);
         n-=take; p+=take;
     }
+    if(n) return EFS_STATE;
     f->touched=1; return EFS_OK;
 }
 efs_rc efs_replace(efs *f,const char *path,const void *data,size_t n) {

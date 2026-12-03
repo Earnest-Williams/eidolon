@@ -78,6 +78,10 @@ bytes, and generation counts. Its companion journal test checks the
 append-only API, not the ordinary draft path. Broader hardware port and host
 experiments are documented with their own commands.
 
+Checks that guard against malformed firmware, devices and on-disk data, and
+the review findings left unchanged, are listed in
+[defensive bounds](defensive-bounds.md).
+
 ## No compatibility commitments yet
 
 Eidolon has no released or milestone builds that anything depends on. The

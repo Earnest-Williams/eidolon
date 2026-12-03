@@ -92,7 +92,7 @@ int setting_parse(unsigned key,const char *text,uint32_t *out) {
 void setting_format(unsigned key,uint32_t value,char out[SETTINGS_VALUE]) {
     const setting_def *d=setting_def_of(key);
     const char *name=!d?"?":d->type==SETTING_BOOL?(value?"on":"off"):
-                     d->type==SETTING_ENUM?(value<=d->max?d->names[value]:"?"):0;
+                     d->type==SETTING_ENUM?(value>=d->min && value<=d->max?d->names[value]:"?"):0;
     if(name) {
         size_t i=0;
         for(;name[i] && i<SETTINGS_VALUE-1;i++) out[i]=name[i];
