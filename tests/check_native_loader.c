@@ -19,6 +19,19 @@ static uint64_t get(const unsigned char *p,unsigned n) {
 static void put(unsigned char *p,unsigned n,uint64_t value) {
     for(unsigned i=0;i<n;i++) p[i]=(unsigned char)(value>>(i*8));
 }
+typedef struct {
+    const unsigned char *data;
+    size_t size;
+    unsigned reads, fail_at;
+} inspect_source;
+static int inspect_read(void *ctx,uint64_t offset,void *out,size_t n) {
+    inspect_source *src=ctx;
+    if(++src->reads==src->fail_at) return 0;
+    assert(offset<=src->size && n<=src->size-offset);
+    assert(src->reads<=2 && n<=32*56);
+    memcpy(out,src->data+offset,n);
+    return 1;
+}
 static void reject_inspection(const unsigned char *bytes,size_t n) {
     gu_static_elf_info result={1,2,3,4};
     assert(!gu_rt_inspect_static(bytes,n,&result));
@@ -102,6 +115,21 @@ int main(int argc,char **argv) {
     for(unsigned i=0;i<512;i++) pd[i]=previous[i]=i+23;
     memset(stack,0xa5,sizeof stack);
     assert(gu_rt_inspect_static(good,size,&info));
+    gu_static_elf_info streamed;
+    inspect_source src={good,size,0,0};
+    assert(gu_rt_inspect_static_read(inspect_read,&src,size,&streamed)==GU_ELF_OK);
+    assert(src.reads==2 && streamed.entry==info.entry && streamed.phdr==info.phdr &&
+           streamed.load_segments==info.load_segments && streamed.mapped_pages==info.mapped_pages);
+    for(unsigned fail=1;fail<=2;fail++) {
+        src=(inspect_source){good,size,0,fail};
+        streamed=(gu_static_elf_info){1,2,3,4};
+        assert(gu_rt_inspect_static_read(inspect_read,&src,size,&streamed)==GU_ELF_IO);
+        assert(src.reads==fail && streamed.entry==1 && streamed.phdr==2 &&
+               streamed.load_segments==3 && streamed.mapped_pages==4);
+    }
+    src=(inspect_source){good,size,0,0};
+    assert(gu_rt_inspect_static_read(inspect_read,&src,GU_RT_STATIC_ELF_FILE_MAX+1u,&streamed)==GU_ELF_INVALID);
+    assert(!src.reads);
     assert(!memcmp(pd,previous,sizeof pd));
     for(size_t i=0;i<sizeof stack;i++) assert(stack[i]==0xa5);
     assert(!gu_rt_inspect_static(good,size,0));

@@ -33,6 +33,11 @@ typedef struct {
 } gu_static_elf_info;
 /* Inspect an immutable byte span without mapping or running it. On refusal,
    leave the caller's result unchanged. */
+/* Reads must copy exactly n bytes or fail; use one immutable source for
+   the whole call. No payload reads, mappings or admission decision. */
+typedef int (*gu_elf_read)(void *,uint64_t,void *,size_t);
+typedef enum { GU_ELF_INVALID, GU_ELF_IO, GU_ELF_OK } gu_elf_check;
+gu_elf_check gu_rt_inspect_static_read(gu_elf_read,void *,size_t,gu_static_elf_info *);
 int gu_rt_inspect_static(const uint8_t *,size_t,gu_static_elf_info *);
 enum { GU_EVENT_STARTUP=1, GU_EVENT_EXCEPTION=2 };
 typedef struct {

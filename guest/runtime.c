@@ -95,64 +95,76 @@ enum { ELF_HEADER=64, ELF_PHENT=56, ELF_SEGMENTS=32, ELF_LOAD=1,
 typedef struct { uint64_t offset, address, file, memory; unsigned flags; } gu_load;
 typedef struct { gu_image_start start; gu_load loads[ELF_SEGMENTS]; unsigned nload; } gu_elf;
 
-/* Validate the bounded image description before touching any mappings. */
-static int plan_image(const uint8_t *elf,size_t size,gu_elf *plan,int stored) {
-    if(!elf || size<ELF_HEADER || le(elf,8)!=UINT64_C(0x00010102464c457f) ||
+/* Input is a fixed byte span or one immutable reader. The planner needs
+   only the ELF header and bounded program-header table, not segment bytes. */
+static int span_read(void *ctx,uint64_t offset,void *out,size_t n) {
+    gu_copy_bytes(out,(const uint8_t *)ctx+offset,n);
+    return 1;
+}
+static gu_elf_check plan_image(gu_elf_read reader,void *ctx,size_t size,gu_elf *plan,int stored) {
+    uint8_t elf[ELF_HEADER], table[ELF_SEGMENTS*ELF_PHENT];
+    if(!reader || size<ELF_HEADER) return GU_ELF_INVALID;
+    if(!reader(ctx,0,elf,sizeof(elf))) return GU_ELF_IO;
+    if(le(elf,8)!=UINT64_C(0x00010102464c457f) ||
        le(elf+16,2)!=2 || le(elf+18,2)!=62 || le(elf+20,4)!=1 || le(elf+52,2)!=ELF_HEADER ||
-       le(elf+54,2)!=ELF_PHENT) return 0;
+       le(elf+54,2)!=ELF_PHENT) return GU_ELF_INVALID;
     /* The disk profile has no extra ABI version, flags or loader services.
        Embedded images keep their existing native/compatibility contracts. */
-    if(stored && (elf[8] || le(elf+48,4))) return 0;
+    if(stored && (elf[8] || le(elf+48,4))) return GU_ELF_INVALID;
     uint64_t entry=le(elf+24,8), off=le(elf+32,8), n=le(elf+56,2), phdr=0;
-    if(!n || n>ELF_SEGMENTS || off<ELF_HEADER || off%8 || off>size || n*ELF_PHENT>size-off) return 0;
+    if(!n || n>ELF_SEGMENTS || off<ELF_HEADER || off%8 || off>size || n*ELF_PHENT>size-off)
+        return GU_ELF_INVALID;
+    if(!reader(ctx,off,table,(size_t)n*ELF_PHENT)) return GU_ELF_IO;
     int executable=0;
     unsigned stack_headers=0;
     plan->nload=0;
     for(unsigned i=0;i<n;i++) {
-        const uint8_t *p=elf+off+i*ELF_PHENT;
+        const uint8_t *p=table+i*ELF_PHENT;
         unsigned type=(unsigned)le(p,4),flags=(unsigned)le(p+4,4);
-        if(type==ELF_DYNAMIC || type==ELF_INTERP) return 0;
+        if(type==ELF_DYNAMIC || type==ELF_INTERP) return GU_ELF_INVALID;
         if(type==ELF_GNU_STACK) {
-            if(flags!=6 || stack_headers++) return 0;
-            if(stored && (le(p+32,8) || le(p+40,8))) return 0;
+            if(flags!=6 || stack_headers++) return GU_ELF_INVALID;
+            if(stored && (le(p+32,8) || le(p+40,8))) return GU_ELF_INVALID;
             continue;
         }
 #ifdef EIDOLON_GUEST_NATIVE
-        if(type==ELF_TLS) return 0;
+        if(type==ELF_TLS) return GU_ELF_INVALID;
 #endif
         if(type!=ELF_LOAD) {
-            if(stored) return 0;
+            if(stored) return GU_ELF_INVALID;
             continue;
         }
         uint64_t a=le(p+8,8),v=le(p+16,8),file=le(p+32,8),mem=le(p+40,8);
         if(!(flags&4) || flags>7 || (flags&3)==3 || !mem || file>mem || a>size || file>size-a ||
            v<ELF_BASE || v>=ELF_BASE+ELF_MAX || mem>ELF_BASE+ELF_MAX-v ||
-           ((a^v)&(PAGE-1)) || le(p+48,8)!=PAGE) return 0;
+           ((a^v)&(PAGE-1)) || le(p+48,8)!=PAGE) return GU_ELF_INVALID;
         for(unsigned j=0;j<plan->nload;j++) {
             const gu_load *other=&plan->loads[j];
             if((v&~(uint64_t)(PAGE-1))<align(other->address+other->memory) &&
-               (other->address&~(uint64_t)(PAGE-1))<align(v+mem)) return 0;
+               (other->address&~(uint64_t)(PAGE-1))<align(v+mem)) return GU_ELF_INVALID;
         }
         plan->loads[plan->nload++]=(gu_load){a,v,file,mem,flags};
         if((flags&1) && entry>=v && entry-v<file) executable=1;
         if(a<=off && off-a<=file && n*ELF_PHENT<=file-(off-a)) {
-            if(phdr || (flags&2)) return 0;
+            if(phdr || (flags&2)) return GU_ELF_INVALID;
             phdr=v+off-a;
         }
     }
 #ifdef EIDOLON_GUEST_NATIVE
-    if(stack_headers!=1) return 0;
+    if(stack_headers!=1) return GU_ELF_INVALID;
 #else
-    if(stored && stack_headers!=1) return 0;
+    if(stored && stack_headers!=1) return GU_ELF_INVALID;
 #endif
-    if(!phdr || !executable) return 0;
+    if(!phdr || !executable) return GU_ELF_INVALID;
     plan->start=(gu_image_start){entry,phdr,ELF_PHENT,n,USTACK_TOP};
-    return 1;
+    return GU_ELF_OK;
 }
 
-int gu_rt_inspect_static(const uint8_t *elf,size_t size,gu_static_elf_info *info) {
+gu_elf_check gu_rt_inspect_static_read(gu_elf_read reader,void *ctx,size_t size,gu_static_elf_info *info) {
     gu_elf plan;
-    if(!info || size>GU_RT_STATIC_ELF_FILE_MAX || !plan_image(elf,size,&plan,1)) return 0;
+    if(!info || size>GU_RT_STATIC_ELF_FILE_MAX) return GU_ELF_INVALID;
+    gu_elf_check rc=plan_image(reader,ctx,size,&plan,1);
+    if(rc!=GU_ELF_OK) return rc;
     unsigned pages=0;
     for(unsigned i=0;i<plan.nload;i++) {
         const gu_load *l=&plan.loads[i];
@@ -160,7 +172,11 @@ int gu_rt_inspect_static(const uint8_t *elf,size_t size,gu_static_elf_info *info
         pages+=(unsigned)((align(l->address+l->memory)-first)/PAGE);
     }
     *info=(gu_static_elf_info){plan.start.entry,plan.start.phdr,plan.nload,pages};
-    return 1;
+    return GU_ELF_OK;
+}
+
+int gu_rt_inspect_static(const uint8_t *elf,size_t size,gu_static_elf_info *info) {
+    return elf && gu_rt_inspect_static_read(span_read,(void *)elf,size,info)==GU_ELF_OK;
 }
 
 #ifdef EIDOLON_RT_DEMAND
@@ -216,7 +232,7 @@ void gu_rt_backing_reclaim(void) {
 #endif
 int gu_rt_prepare(const uint8_t *elf,size_t size,uint64_t pd[512],uint64_t high[512],uint8_t *stack,gu_image_start *start) {
     gu_elf plan;
-    if(!pd || !start || !plan_image(elf,size,&plan,0)) return 0;
+    if(!elf || !pd || !start || plan_image(span_read,(void *)elf,size,&plan,0)!=GU_ELF_OK) return 0;
 #ifndef EIDOLON_RT_DEMAND
     (void)high;
     if(!stack) return 0;

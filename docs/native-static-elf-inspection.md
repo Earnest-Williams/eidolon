@@ -21,13 +21,26 @@ must be inside file-backed executable bytes. Section headers are not used
 to build mappings. Interpreters, dynamic linking, TLS, PIE, and other
 program-header services are not supported.
 
-The next slice should read one explicitly selected regular file from an
-immutable EidolonFS view under a size budget. Inspection and any later
-execution must refer to the same bytes rather than re-opening a mutable
-path. A valid layout is not authorization: frame accounting, page sealing,
-the startup ABI, and capability grants still belong to the controller.
-This change does not add a disk loader or claim that arbitrary native ELF
-files can run.
+The native controller can now inspect an explicitly selected committed
+regular file:
+
+```text
+elf check /work/bin/native.elf
+```
+
+The resident opens one immutable file lease, reads the 64-byte ELF header
+and at most 1,792 bytes of program headers, then closes the lease on
+success or refusal. There is no 4 MiB RAM copy. The limit applies to
+the declared file size, not the amount read. Paths outside `/work/`
+and directories are refused. This command is not exposed to a worker;
+it returns only layout metadata, reads no segment payload and declares
+`executed=no`. It neither publishes nor modifies files.
+
+A valid layout is not authorization. A later launch must retain the
+same verified image bytes instead of reopening a mutable path, account
+for and seal the mapped pages, and use an explicit startup capability
+profile. This change does not add a disk loader or claim that arbitrary
+native ELF files can run.
 
 ```sh
 make check-guest-native-bootstrap
@@ -36,3 +49,7 @@ make check-guest-native-bootstrap
 The existing ASan/UBSan gate reads a freshly linked native ELF from disk,
 checks the new summary against the established mapping fixture, and verifies
 the refusal and size-bound cases without executing an input file.
+
+`make check-guest-native-abi` also boots Q35 at both NVMe sector sizes,
+inspects the linked file from EidolonFS, checks refused paths, proves
+inspection did not launch it or change the disk, and repeats after reboot.
