@@ -68,8 +68,9 @@ through a non-conflicting I/O APIC input. On the tested QEMU Q35 profiles
 timer 0 is unrouted, so the local APIC timer wakes timed waits. M102 also
 added NVMe MSI-X: completions wake the CPU, polling stays a setting and a
 fallback, and the same workload writes identical bytes either way on both
-sector sizes. MCFG and PCIe extended configuration space remain
-unused. Multiprocessor start-up,
+sector sizes. MCFG-described PCIe extended configuration space is read on
+Q35 when the chipset's enabled window agrees with the table
+([ECAM](x64-pcie-ecam.md)). Multiprocessor start-up,
 networking, USB input and efficient storage all need interrupts routed
 properly.
 
@@ -230,10 +231,13 @@ RimWorld's launcher, from this publisher, and needs these capabilities".
 
 1. **Specification (M):** the native program interface (start-up
    capabilities, object handles instead of paths, budgets, spawning) and
-   the personality interface it presents to compatibility layers.
-2. **Loading from storage (M):** a static ELF program stored in EidolonFS,
-   checked as above, runs with arguments and granted capabilities, and is
-   refused everything else.
+   the personality interface it presents to compatibility layers. The
+   start-up half is delivered in [M107](native-launch-contract.md);
+   spawning and the personality interface remain.
+2. **Loading from storage (M), delivered in [M106](native-static-elf-inspection.md)
+   and [M107](native-launch-contract.md):** a static ELF program stored in
+   EidolonFS, checked as above, runs with arguments and granted capabilities,
+   and is refused everything else.
 3. **Spawning (M):** one program starts another in a new sandbox with a
    subset of its own capabilities, and the parent sees the child's exit.
 4. **Native C library (M):** a small libc over the native interface;
@@ -356,8 +360,8 @@ wave 0.
 | Wave | Items | Why this order |
 | --- | --- | --- |
 | 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations ([single-file grants](native-file-capabilities.md) landed); writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
-| 1 | F1 interrupts (MADT, I/O APIC and legacy routing in [M101](interrupts-settings-crash-m101.md); HPET and NVMe MSI-X in [M102](nvme-irq-hpet-crash-m102.md); MCFG open); ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
-| 2 | **Settings that inherit** (model and system store in M101); **agent interface** v1 (local); ~~**crash dumps**~~ (M101); F2 execution model (loading from storage, spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
+| 1 | F1 interrupts (MADT, I/O APIC and legacy routing in [M101](interrupts-settings-crash-m101.md); HPET and NVMe MSI-X in [M102](nvme-irq-hpet-crash-m102.md); MCFG and [ECAM](x64-pcie-ecam.md) on Q35); ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
+| 2 | **Settings that inherit** (model and system store in M101; [named sandbox profiles](native-sandbox-settings.md)); **agent interface** v1 (local); ~~**crash dumps**~~ (M101); F2 execution model (~~loading from storage~~ in [M107](native-launch-contract.md); spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
 | 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
 | 4 | **Self-hosting**; graphics service; real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff; per-sandbox images and branching. | The long programmes, built on everything above. |
 
@@ -768,8 +772,10 @@ already has a minimal polled PS/2 driver. It checks the ACPI FADT for an
 8042 controller, accepts only a controller firmware left enabled in
 translated Set 1 mode, never reconfigures it, and reads an unshifted
 alphabet plus Return, Backspace and Escape to drive a five-command probe
-shell. USB keyboards work only in the separate AArch64 experiment, which
-handles boot-protocol HID reports after xHCI enumeration. The console line
+shell. The AArch64 experiment handles boot-protocol HID reports after xHCI
+enumeration, and the x64 native console now does the same for one keyboard
+on QEMU's xHCI ([USB boot keyboard](x64-usb-boot-keyboard.md)); real
+controllers are not yet qualified. The console line
 editor (PR #2) handles UTF-8, highlighting and editing for serial input.
 
 **Approach:**
@@ -798,8 +804,9 @@ editor (PR #2) handles UTF-8, highlighting and editing for serial input.
    correctly; selected by a console command until settings exist.
 3. **Key events for Luau (S), delivered in M101:** a test program receives
    key events, including while it computes.
-4. **USB HID on x64 (M):** xHCI and a boot-protocol keyboard on Q35, then
-   on your machine.
+4. **USB HID on x64 (M):** xHCI and a boot-protocol keyboard on Q35
+   (delivered for QEMU's xHCI, [polled](x64-usb-boot-keyboard.md)), then on
+   your machine.
 
 **Depends on:** F1 for interrupt-driven input (polling works first);
 settings for layouts; graphics phase 1 to see output without serial.

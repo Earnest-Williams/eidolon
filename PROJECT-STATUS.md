@@ -1,4 +1,4 @@
-# EidolonOS: M105 copy-on-write workspaces
+# EidolonOS: M107 stored programs
 
 **Reference:** 3 December 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
@@ -19,6 +19,25 @@ constrains a later version. That includes:
 A later version may change or drop any of them without compatibility code,
 migration or a feature bit. See
 [no compatibility commitments yet](docs/current-verification.md#no-compatibility-commitments-yet).
+
+**M107:** [A stored program runs under an explicit start-up contract](docs/native-launch-contract.md).
+The default native console's `run` command starts a committed static ELF from
+`/work` in a fresh leased worker. The program gets bounded arguments, a time
+budget that also bounds input waits, a live-memory budget, and capability
+handles instead of paths; console output is the only default grant. Every
+refusal is named, every end leaves a boot-local receipt, and all frames
+return. `mkefs` now formats new volumes with stable 128-bit identities.
+
+**M106:** [Static ELF from storage: validation first](docs/native-static-elf-inspection.md)
+checks the layout of one committed file through a read lease, without
+mapping or running it.
+
+Also since M105: [PCIe extended configuration (ECAM)](docs/x64-pcie-ecam.md) on
+Q35, a polled [USB boot keyboard](docs/x64-usb-boot-keyboard.md) on QEMU's
+xHCI, [named sandbox settings](docs/native-sandbox-settings.md), fixed native
+worker backing leased per incarnation
+([frame ownership](docs/native-worker-frame-ownership.md)), and
+[defensive bounds](docs/defensive-bounds.md) from code review.
 
 **M105:** [Boot-local copy-on-write workspaces](docs/native-workspaces-m105.md)
 give a directory-granted Luau worker a retained pre-action view and private
