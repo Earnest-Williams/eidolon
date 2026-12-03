@@ -104,8 +104,37 @@ static void aperture_tests(void) {
     h.map_bytes=sizeof(map); h.descriptor_bytes=24; assert(!pci_ecam_usable(&h,MCH,base|1));
 }
 
+static uint32_t config[64];
+static unsigned config_reads;
+static uint32_t fake_config(pci_address a, uint8_t at) {
+    assert(a.bus==0 && a.slot==6 && a.function==0 && !(at&3));
+    assert(++config_reads<=6);
+    return config[at/4];
+}
+
+static void capability_tests(void) {
+    pci_function root_port={.address={0,6,0},.header_type=1};
+    config[4/4]=1u<<20;
+    config[0x34/4]=0x43; /* Head rounds to 0x40. */
+    config[0x40/4]=0xff01; /* Next rounds to 0xfc, still inside standard space. */
+    config[0xfc/4]=0x0010; /* PCIe standard capability. */
+    assert(pci_ecam_has_express(&root_port,fake_config) && config_reads==4);
+
+    config_reads=0; config[0xfc/4]=0x4101; /* Misaligned links alias the same cycle. */
+    assert(!pci_ecam_has_express(&root_port,fake_config) && config_reads==4);
+    config_reads=0; config[0xfc/4]=0x3f01; /* Below valid capability space. */
+    assert(!pci_ecam_has_express(&root_port,fake_config) && config_reads==4);
+    config_reads=0; config[0x34/4]=0x3f; /* Invalid head must not be read. */
+    assert(!pci_ecam_has_express(&root_port,fake_config) && config_reads==2);
+    config_reads=0; config[4/4]=0;
+    assert(!pci_ecam_has_express(&root_port,fake_config) && config_reads==1);
+    root_port.header_type=2; config_reads=0;
+    assert(!pci_ecam_has_express(&root_port,fake_config) && !config_reads);
+}
+
 int main(void) {
     table_tests();
     aperture_tests();
-    puts("PCIe ECAM host: MCFG bounds, nonzero start bus, PCIEXBAR and RAM refusal PASS");
+    capability_tests();
+    puts("PCIe ECAM host: MCFG bounds, nonzero start bus, PCIEXBAR, RAM refusal and masked capability links PASS");
 }

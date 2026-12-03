@@ -21,7 +21,7 @@
     "pci-ecam": {
       "target": "check-pci-ecam",
       "expect": {
-        "host": "PCIe ECAM host: MCFG bounds, nonzero start bus, PCIEXBAR and RAM refusal PASS",
+        "host": "PCIe ECAM host: MCFG bounds, nonzero start bus, PCIEXBAR, RAM refusal and masked capability links PASS",
         "extended": "PCIe ECAM Q35: root-port AER read at 0x100 and downstream storage discovery PASS",
         "fallback": "PCIe ECAM Q35: duplicate MCFG refused, legacy scan preserved the build plan PASS"
       }

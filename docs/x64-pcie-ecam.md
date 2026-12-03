@@ -30,7 +30,9 @@ also reports a valid first extended-capability header at offset 0x100.
 
 Run `make MACHINE=pc-q35-7.2 check-pci-ecam`. Host checks include a
 nonzero first bus, end-of-aperture and invalid-address cases, and hardware
-window and memory-map mismatches. Under QEMU with OVMF, a root port exposes
+window and memory-map mismatches. The conventional capability walk ignores
+reserved low pointer bits and refuses cycles or pointers below 0x40. Under
+QEMU with OVMF, a root port exposes
 its AER header at 0x100 while the test disk remains discoverable behind
 it; a second boot refuses a duplicate MCFG and emits an identical build plan.
 

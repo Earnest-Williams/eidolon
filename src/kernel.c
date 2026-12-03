@@ -64,25 +64,10 @@ static void serial_bdf(pci_address address) {
 }
 
 #ifdef EIDOLON_PCI_ECAM
-/* Do not interpret conventional-only devices' bytes beyond 0xff as
-   PCIe headers. Walk only the conventional capabilities list first. */
-static int pci_express(const pci_function *f) {
-    if (f->header_type>1 || !(PCI_INVENTORY_READ(f->address,4)&(1u<<20))) return 0;
-    unsigned at=PCI_INVENTORY_READ(f->address,0x34)&0xffu;
-    uint64_t seen=0;
-    while (at>=0x40 && !(at&3)) {
-        const uint64_t bit=UINT64_C(1)<<(at/4);
-        if (seen&bit) return 0;
-        seen|=bit;
-        const uint32_t cap=PCI_INVENTORY_READ(f->address,(uint8_t)at);
-        if ((cap&0xffu)==0x10) return 1;
-        at=(cap>>8)&0xffu;
-    }
-    return 0;
-}
 static void inspect_extended(const pci_function *f) {
     uint32_t header;
-    if (!pci_express(f) || !q35_pci_ecam_read32(f->address,0x100,&header) ||
+    if (!pci_ecam_has_express(f,PCI_INVENTORY_READ) ||
+        !q35_pci_ecam_read32(f->address,0x100,&header) ||
         !(header&0xffffu) || (header&0xffffu)==0xffffu || !(header&0x000f0000u)) return;
     serial_write("EIDOLON_PCIE_EXT bdf=");
     serial_bdf(f->address);

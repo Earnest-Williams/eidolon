@@ -51,6 +51,24 @@ int pci_ecam_usable(const eidolon_handoff *h, uint32_t host_id, uint64_t pciexba
     return 1;
 }
 
+/* Do not interpret conventional-only devices' bytes beyond 0xff as
+   PCIe headers. Low capability-pointer bits are reserved in PCI: ignore
+   them at both the head and each link before checking range and cycles. */
+int pci_ecam_has_express(const pci_function *f, pci_read32_fn read32) {
+    if (!f || !read32 || f->header_type>1 || !(read32(f->address,4)&(1u<<20))) return 0;
+    unsigned at=read32(f->address,0x34)&0xfcu;
+    uint64_t seen=0;
+    while (at>=0x40) { /* The mask keeps each header aligned and <= 0xfc. */
+        const uint64_t bit=UINT64_C(1)<<(at/4);
+        if (seen&bit) return 0;
+        seen|=bit;
+        const uint32_t cap=read32(f->address,(uint8_t)at);
+        if ((cap&0xffu)==0x10) return 1;
+        at=(cap>>8)&0xfcu;
+    }
+    return 0;
+}
+
 /* The firmware's mappings for code/stack stay intact. The new high slot
    and every parent are supervisor-only. No configuration page is writable. */
 static _Alignas(4096) uint64_t root[512], l4[512], l3[512], l2[512], l1[512];
