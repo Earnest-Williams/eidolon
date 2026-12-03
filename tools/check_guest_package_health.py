@@ -31,6 +31,10 @@ def exercise(args, code, variables, logical):
         seed=inbox("1",consumer,name="consumer")
         for version,files in (("1",v1),("2",bad),("3",v3),("loop",timer),("syntax",syntax)):
             seed.update(inbox(version,files))
+        if args.native:
+            caught_oom = b'local ok,e=pcall(function() return string.rep("a",5*1024*1024) end); ' \
+                b'assert(not ok and string.find(e,"memory")); return {}\n'
+            seed.update(inbox("oom",{"main.luau":caught_oom}))
         image.write_bytes(build_image(224,seed,["/work"],recycle_pins=True))
         profile=b"native-v2" if args.native else b"compat-v2"
         prefix=f"m43-{logical}-"+profile.decode()+("-cut" if args.power_cut else "")
@@ -53,6 +57,8 @@ def exercise(args, code, variables, logical):
             refused(s,"install-checked mathlib 2 "+check,b"attempt to call a nil value")
             refused(s,"install-checked mathlib loop",b"execution deadline exceeded")
             refused(s,"install-checked mathlib syntax",b"Expected")
+            if args.native:
+                refused(s,"install-checked mathlib oom",b"allocation failed")
             refused(s,"install-checked mathlib 3 42",b"check did not return true")
             refused(s,"install-checked mathlib 3 false",b"check did not return true")
             active(s,1)

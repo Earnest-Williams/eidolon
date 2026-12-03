@@ -80,12 +80,13 @@ static uint64_t owner;
 static es_transaction tx;
 static int sealed;
 #ifdef EIDOLON_NATIVE_BROKER_FS
-/* One boot-local grant for the active native worker.
- * Zero is invalid. The worker never supplies an identity or a path. */
+/* Only the controller resolves an absolute grant path. Worker names
+ * are checked relative operands, never independent authority. */
 static struct {
     efs_target target;
     uint64_t session;
-    unsigned restricted, writable;
+    unsigned restricted, writable, directory;
+    char anchor[EFS_PATH];
 } file_grant;
 /* One bounded mutation. Until the worker exits successfully this is private
    staging; the controller alone may put a sealed draft on disk. */
@@ -95,6 +96,20 @@ static struct {
     unsigned op, n, sealed;
     uint8_t data[EI_DATA], digest[32];
 } file_draft;
+_Static_assert((int)EI_PATH==(int)EFS_PATH,"directory operand bounds");
+enum { DIR_DRAFT_OPS=8 };
+typedef struct {
+    unsigned op,n;
+    char name[EI_PATH];
+    uint8_t data[EI_DATA]; /* bytes, or a rename destination and its trailing NUL */
+} dir_edit;
+static struct {
+    efs_target target;
+    char anchor[EFS_PATH];
+    unsigned count,sealed;
+    dir_edit edit[DIR_DRAFT_OPS];
+    uint8_t digest[32];
+} dir_draft;
 static uint8_t draft_digest[32];
 enum { NATIVE_FS_COMMIT=0x100 };
 #endif
@@ -961,6 +976,7 @@ static void revoke(void) {
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
     clear(&file_draft,sizeof(file_draft));
+    clear(&dir_draft,sizeof(dir_draft));
 #endif
     es_disconnect(&svc,owner); tx.value=0; sealed=0;
 }
@@ -973,7 +989,7 @@ static void fault(const char *reason) {
 static void done(void) {
     if((tx.value && sealed)
 #ifdef EIDOLON_NATIVE_BROKER_FS
-       || file_draft.sealed
+       || file_draft.sealed || dir_draft.sealed
 #endif
     ) serial_write("EIDOLON_GUEST_DRAFT_READY controller commit or discard\n");
     else { revoke(); serial_write("EIDOLON_GUEST_EXIT no sealed draft\n"); }
@@ -1063,6 +1079,67 @@ static void native_journal(const ei_request *q,ei_reply *r) {
 }
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
+static size_t dir_name_length(const char *s) {
+    size_t n=0;
+    while(n<EI_PATH && s[n]) ++n;
+    return n==EI_PATH?0:n;
+}
+/* A directory name is always relative and strictly canonical. EFS also
+ * validates the composed path; no path normalization or link traversal. */
+static int dir_child(const char *anchor,const char *name,size_t len,char out[EFS_PATH]) {
+    const size_t base=dir_name_length(anchor);
+    if(!base || !len || base+1+len>=EFS_PATH) return 0;
+    for(size_t i=0,start=0;i<=len;i++) {
+        unsigned c=i==len?'/':(unsigned char)name[i];
+        if(c=='/') {
+            size_t n=i-start;
+            if(!n || (name[start]=='.' && (n==1 || (n==2 && name[start+1]=='.')))) return 0;
+            start=i+1;
+        } else if(c<33 || c>126 || c==92) return 0;
+    }
+    bytes(out,anchor,base); out[base]='/';
+    bytes(out+base+1,name,len); out[base+1+len]=0;
+    return 1;
+}
+static int cap_request(unsigned op) {
+    return (op>=EI_CAP_GRANTED && op<=EI_CAP_SEAL) || (op>=EI_DIR_READ && op<=EI_DIR_SEAL);
+}
+static void dispatch_directory(const ei_request *q,ei_reply *a) {
+    if(q->op<EI_DIR_READ || q->op>EI_DIR_SEAL) return;
+    a->rc=efs_directory_current(&fs,file_grant.anchor,&file_grant.target);
+    if(a->rc) return;
+    a->rc=ES_DENIED;
+    if(q->op==EI_DIR_SEAL) {
+        if(!dir_draft.count || dir_draft.sealed) return;
+        dir_draft.sealed=1; a->rc=ES_OK; return;
+    }
+    char child[EFS_PATH];
+    const size_t len=dir_name_length(q->path);
+    if(!dir_child(file_grant.anchor,q->path,len,child)) { a->rc=ES_PATH; return; }
+    if(q->op==EI_DIR_READ) {
+        size_t got=0;
+        a->rc=efs_single_file(&fs,0,child);
+        if(!a->rc) a->rc=efs_read(&fs,0,child,q->offset,a->bytes,q->n,&got);
+        if(!a->rc) a->n=(unsigned)got;
+        return;
+    }
+    if(dir_draft.sealed) return;
+    if(q->op==EI_DIR_RENAME && (q->n>=EI_PATH ||
+       !dir_child(file_grant.anchor,(const char *)q->bytes,q->n,child))) {
+        a->rc=ES_PATH; return;
+    }
+    if(dir_draft.count==DIR_DRAFT_OPS) { a->rc=ES_LIMIT; return; }
+    if(!dir_draft.count) {
+        dir_draft.target=file_grant.target;
+        bytes(dir_draft.anchor,file_grant.anchor,dir_name_length(file_grant.anchor)+1);
+        nf_dir_seed(dir_draft.digest,&dir_draft.target,dir_draft.anchor);
+    }
+    dir_edit *e=&dir_draft.edit[dir_draft.count++];
+    e->op=q->op; e->n=q->n;
+    bytes(e->name,q->path,len+1); bytes(e->data,q->bytes,q->n);
+    nf_dir_digest(dir_draft.digest,e->op,e->name,e->data,e->n);
+    a->rc=ES_OK;
+}
 static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
     a->rc=ES_DENIED;
     if(!file_grant.session || file_grant.session!=owner || q->n>EI_DATA) return;
@@ -1073,7 +1150,10 @@ static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
     if(q->op==EI_CAP_CLOSE) {
         file_grant.session=0;
         clear(&file_draft,sizeof(file_draft));
+        clear(&dir_draft,sizeof(dir_draft));
         a->rc=ES_OK;
+    } else if(file_grant.directory) {
+        dispatch_directory(q,a);
     } else if(q->op==EI_CAP_STAT) {
         efs_info info;
         a->rc=efs_target_stat(&fs,&file_grant.target,&info);
@@ -1120,7 +1200,7 @@ static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
 static int worker_draft_pending(void) {
     return tx.value
 #ifdef EIDOLON_NATIVE_BROKER_FS
-        || file_draft.sealed
+        || file_draft.sealed || dir_draft.sealed
 #endif
         ;
 }
@@ -1373,8 +1453,7 @@ static int worker_inner(const gu_health *health) {
 #ifdef EIDOLON_NATIVE_BROKER_FS
             unsigned cut=0;
             const unsigned request=m->q.op;
-            if((file_grant.restricted && (request<EI_CAP_GRANTED || request>EI_CAP_SEAL)) ||
-               (!file_grant.restricted && request>=EI_CAP_GRANTED && request<=EI_CAP_SEAL)) {
+            if((file_grant.restricted!=0) != cap_request(request)) {
                 reply.rc=ES_DENIED;
                 bytes(&m->a,&reply,sizeof(reply));
                 continue;
@@ -1806,6 +1885,23 @@ static void native_cap_worker(const char *path,unsigned writable) {
     worker(0);
     clear(&file_grant,sizeof(file_grant));
 }
+static void native_dir_worker(const char *path) {
+    if(worker_draft_pending()) { serial_write("commit or discard the sealed draft first\n"); return; }
+    if(!b_service_fs_ready()) { serial_write("directory grant storage unavailable\n"); return; }
+    uint8_t lineage[16];
+    efs_rc rc=efs_lineage(&fs,lineage,0);
+    if(!rc && ((!equals(path,"/work") && !prefix(path,"/work/")) ||
+               !fs.dev.write || !fs.dev.flush)) rc=EFS_DENIED;
+    if(!rc) rc=efs_target_directory(&fs,path,&file_grant.target);
+    if(rc) {
+        serial_write("directory grant refused rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
+        return;
+    }
+    bytes(file_grant.anchor,path,dir_name_length(path)+1);
+    file_grant.restricted=1; file_grant.directory=1;
+    worker(0);
+    clear(&file_grant,sizeof(file_grant));
+}
 static void serial_utc(int64_t);
 static void native_lineage_hex(const uint8_t lineage[16]) {
     for(unsigned i=0;i<16;i++) serial_hex_width(lineage[i],2);
@@ -1851,6 +1947,12 @@ static void native_lineage_stale(const native_request *req) {
     serial_write(" state=unknown"); native_lineage_suffix(req->lineage);
 }
 #if EIDOLON_NATIVE_BROKER_TEST
+static int native_directory_prepared_cut(void *unused) {
+    (void)unused;
+    b_service_fs_fixture_stop();
+    serial_write("EIDOLON_NATIVE_FS_FIXTURE broker stopped before directory publication\n");
+    return 0;
+}
 static int native_fs_prepared_cut(void *unused) {
     (void)unused;
     serial_write("EIDOLON_NATIVE_FS_FIXTURE cut before superblock publication\n");
@@ -1867,6 +1969,72 @@ static int native_cap_publish(const native_request *req,efs_prepublished hook) {
     if(!rc && nf_receipt_stage(&fs,req->lineage,req->id,file_draft.digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK)
         rc=efs_commit(&fs,hook,0);
     else rc=EFS_STATE;
+    efs_discard(&fs);
+    return rc==EFS_OK;
+}
+static efs_rc native_directory_edit(const dir_edit *e) {
+    char path[EFS_PATH],dest[EFS_PATH];
+    if(!dir_child(dir_draft.anchor,e->name,dir_name_length(e->name),path)) return EFS_PATH_ERROR;
+    if(e->op==EI_DIR_CREATE) {
+        efs_rc rc=efs_create(&fs,path,EFS_FILE);
+        return !rc && e->n?efs_replace(&fs,path,e->data,e->n):rc;
+    }
+    efs_rc rc=efs_single_file(&fs,1,path);
+    if(rc) return rc;
+    if(e->op==EI_DIR_REPLACE) return efs_replace(&fs,path,e->data,e->n);
+    if(e->op!=EI_DIR_RENAME || !dir_child(dir_draft.anchor,(const char *)e->data,e->n,dest))
+        return EFS_PATH_ERROR;
+    return efs_rename(&fs,path,dest);
+}
+static const char *directory_edit_reason(efs_rc rc) {
+    switch(rc) {
+    case EFS_MISSING: return "source-or-parent-missing";
+    case EFS_EXISTS: return "name-already-exists";
+    case EFS_KIND: return "not-a-regular-file";
+    case EFS_DENIED: return "denied";
+    case EFS_LIMIT: return "filesystem-limit";
+    case EFS_PATH_ERROR: return "invalid-name";
+    case EFS_IO: return "storage-error";
+    default: return "filesystem-refused";
+    }
+}
+static int native_directory_publish(const native_request *req,efs_prepublished hook) {
+    /* Refuse an uncommitted draft if intervening publication could change a
+       relative binding. Exact receipt lookup precedes this fence. */
+    const char *why=0;
+    if(!fs.dev.write || !fs.dev.flush) why="not-writable";
+    else if(efs_directory_current(&fs,dir_draft.anchor,&dir_draft.target)) why="stale-grant";
+    else if(efs_generation(&fs)!=dir_draft.target.minimum_generation) why="stale-generation";
+    else if(efs_begin(&fs,"/")) why="draft-unavailable";
+    if(why) {
+        serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason="); serial_write(why); serial_write("\n");
+        return 0;
+    }
+    for(unsigned i=0;i<dir_draft.count;i++) {
+        const dir_edit *e=&dir_draft.edit[i];
+        efs_rc rc=native_directory_edit(e);
+        if(!rc) continue;
+        efs_discard(&fs);
+        serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED edit="); serial_hex_width(i+1,2);
+        serial_write(" operation="); serial_write(e->op==EI_DIR_CREATE?"create":e->op==EI_DIR_REPLACE?"replace":"rename");
+        serial_write(" reason="); serial_write(directory_edit_reason(rc)); serial_write(" rc=");
+        serial_hex_width((unsigned)rc,2); serial_write("\n");
+        return 0;
+    }
+    const unsigned receipt=nf_receipt_stage(&fs,req->lineage,req->id,dir_draft.digest,gk_wall_ns(&boot_clock));
+    if(receipt!=NF_RECEIPT_OK) {
+        efs_discard(&fs);
+        serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason=receipt-unavailable rc=");
+        serial_hex_width(receipt,2); serial_write("\n");
+        return 0;
+    }
+    const efs_rc rc=efs_commit(&fs,hook,0);
+    /* A capacity refusal is before I/O, unlike an uncertain publication. */
+    if(rc==EFS_LIMIT) {
+        serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason=");
+        serial_write(fs.diag.reason==EFS_DIAG_SPACE?"no-data-space":"filesystem-limit");
+        serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
+    }
     efs_discard(&fs);
     return rc==EFS_OK;
 }
@@ -1887,12 +2055,14 @@ static void native_fs_commit(native_request req,int automatic) {
         native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED storage unavailable",&req,0); return;
     }
     if(!automatic && native_lineage_required(&req)) return;
+    const int directory=dir_draft.sealed;
     const int capable=file_draft.sealed;
-    const int has_draft=capable || (tx.value && sealed);
+    const uint8_t *cap_lineage=directory?dir_draft.target.lineage:capable?file_draft.target.lineage:0;
+    const int has_draft=cap_lineage || (tx.value && sealed);
     /* Retire a stale sealed draft before allowing any newer publication. */
-    if(has_draft && !(capable?efs_lineage_current(&fs,file_draft.target.lineage):
+    if(has_draft && !(cap_lineage?efs_lineage_current(&fs,cap_lineage):
                              es_transaction_current(&svc,owner,tx))) {
-        if(capable) bytes(req.lineage,file_draft.target.lineage,16);
+        if(cap_lineage) bytes(req.lineage,cap_lineage,16);
         else (void)es_transaction_lineage(&svc,owner,tx,req.lineage);
         revoke();
         native_lineage_stale(&req); return;
@@ -1900,7 +2070,7 @@ static void native_fs_commit(native_request req,int automatic) {
     if(automatic && efs_lineage(&fs,req.lineage,0)) {
         native_fs_status("EIDOLON_NATIVE_FS_LINEAGE_UNAVAILABLE",&req,0); return;
     }
-    const uint8_t *digest=capable?file_draft.digest:has_draft?draft_digest:0;
+    const uint8_t *digest=directory?dir_draft.digest:capable?file_draft.digest:has_draft?draft_digest:0;
     uint64_t generation,highest,time;
     unsigned rc=nf_receipt(&fs,req.lineage,req.id,digest,&generation,&highest,&time);
     const int current=efs_lineage_current(&fs,req.lineage);
@@ -1926,12 +2096,12 @@ static void native_fs_commit(native_request req,int automatic) {
     efs_prepublished hook=0;
 #if EIDOLON_NATIVE_BROKER_TEST
     cut=fs_commit_cut; fs_commit_cut=0;
-    if(cut==B_BEFORE) { hook=native_fs_prepared_cut; cut=0; }
+    if(cut==B_BEFORE) { hook=directory?native_directory_prepared_cut:native_fs_prepared_cut; cut=0; }
 #endif
     if(!b_service_fs_begin(NATIVE_FS_COMMIT,cut)) {
         native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED broker unavailable",&req,0); return;
     }
-    int published=capable?native_cap_publish(&req,hook):
+    int published=directory?native_directory_publish(&req,hook):capable?native_cap_publish(&req,hook):
         nf_receipt_stage(&fs,req.lineage,req.id,digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK &&
         !es_publish(&svc,owner,tx,hook,0);
     int acknowledged=b_service_fs_end(NATIVE_FS_COMMIT,cut);
@@ -1973,7 +2143,7 @@ static void native_fs_command(const char *cmd) {
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
 #ifdef EIDOLON_NATIVE_BROKER_FS
-#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH | lineage | commit ID[@LINEAGE] | receipt ID[@LINEAGE]"
+#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH | eid-cap-dir PATH | lineage | commit ID[@LINEAGE] | receipt ID[@LINEAGE]"
 #else
 #define NATIVE_CAP_HELP ""
 #endif
@@ -3176,9 +3346,23 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #ifdef EIDOLON_NATIVE_BROKER_FS
         else if(prefix(cmd,"eid-cap ")) native_cap_worker(cmd+8,0);
         else if(prefix(cmd,"eid-cap-rw ")) native_cap_worker(cmd+11,1);
+        else if(prefix(cmd,"eid-cap-dir ")) native_dir_worker(cmd+12);
 #endif
 #if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST
 #ifdef EIDOLON_NATIVE_BROKER_FS
+        else if(equals(cmd,"fs-dir-test-rebind")) {
+            /* Independently publish a replacement binding while the trusted
+               controller is retaining a sealed, memory-only directory log. */
+            int rc=!dir_draft.sealed || !b_service_fs_ready()?EFS_STATE:efs_begin(&fs,"/");
+            if(!rc) {
+                rc=efs_rename(&fs,"/work/project","/work/retired");
+                if(!rc) rc=efs_create(&fs,"/work/project",EFS_DIR);
+                if(!rc) rc=efs_commit(&fs,0,0);
+                efs_discard(&fs);
+            }
+            serial_write(rc?"EIDOLON_NATIVE_FS_FIXTURE directory rebind refused\n":
+                            "EIDOLON_NATIVE_FS_FIXTURE directory rebound\n");
+        }
         else if(equals(cmd,"fs-cap-test-rebind")) {
             /* Test image only. Publish a separate namespace generation so
                receipt replay is tested against a genuinely changed binding. */

@@ -1031,7 +1031,7 @@ static efs_rc read_view(efs *f,unsigned work,uint64_t version,const char *path,u
 }
 /* Boot-history images have a fixed slot size and no capability consumer. */
 #ifndef EIDOLON_BOOTFS
-efs_rc efs_target_file(const efs *f,const char *path,efs_target *out) {
+static efs_rc target_path(const efs *f,const char *path,unsigned kind,efs_target *out) {
     if(!out) return EFS_STATE;
     *out=(efs_target){0};
     if(f->ready && f->lineage_state==1) return EFS_UNSUPPORTED;
@@ -1043,13 +1043,40 @@ efs_rc efs_target_file(const efs *f,const char *path,efs_target *out) {
     if(!path[1]) return EFS_KIND;
     const efs_object *o=lookup(r,path);
     if(!o) return EFS_MISSING;
-    if(o->kind!=EFS_FILE) return EFS_KIND;
+    if(o->kind!=kind) return EFS_KIND;
     move(out->volume,r->id,sizeof(out->volume));
     move(out->lineage,f->lineage_state?f->next_lineage:r->lineage,sizeof(out->lineage));
     out->root=r->root_oid;
     out->object=o->oid;
     out->minimum_generation=r->gen;
     return EFS_OK;
+}
+efs_rc efs_target_file(const efs *f,const char *path,efs_target *out) {
+    return target_path(f,path,EFS_FILE,out);
+}
+efs_rc efs_target_directory(const efs *f,const char *path,efs_target *out) {
+    return target_path(f,path,EFS_DIR,out);
+}
+efs_rc efs_directory_current(const efs *f,const char *path,const efs_target *expected) {
+    efs_target now;
+    efs_rc rc=efs_target_directory(f,path,&now);
+    if(rc) return rc;
+    return expected && expected->minimum_generation && now.minimum_generation>=expected->minimum_generation &&
+        same(expected->volume,now.volume,16) && same(expected->lineage,now.lineage,16) &&
+        same(expected->root.bytes,now.root.bytes,16) && same(expected->object.bytes,now.object.bytes,16)
+        ? EFS_OK : EFS_STALE;
+}
+/* Scoped clients must not follow aliases that could affect objects named
+   elsewhere. For now even a second binding inside the grant is refused. */
+efs_rc efs_single_file(const efs *f,unsigned work,const char *path) {
+    efs_rc rc=path_check(f,work,path);
+    if(rc) return rc;
+    const efs_root *r=view(f,work,0);
+    uint64_t id=binding_lookup(r,path);
+    unsigned i=object_slot(r,id);
+    if(i==EFS_ENTRIES) return EFS_MISSING;
+    if(r->objects[i].kind!=EFS_FILE) return EFS_KIND;
+    return binding_count(r,id)==1?EFS_OK:EFS_DENIED;
 }
 static efs_rc target_object(const efs *f,const efs_target *target,
                              const efs_root **root,const efs_object **item) {

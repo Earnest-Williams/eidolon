@@ -325,6 +325,13 @@
         "forced-baseline": "Native host-defaults: forced glibc fortify and stack protector leave ELF and EFI byte-identical PASS"
       }
     },
+    "native-directory-drafts": {
+      "target": "check-guest-directory-drafts",
+      "expect": {
+        "dir-512": "M104 directory drafts 512:.*no partial or out-of-scope writes PASS",
+        "dir-4096": "M104 directory drafts 4096:.*no partial or out-of-scope writes PASS"
+      }
+    },
     "native-file-capabilities": {
       "target": "check-guest-file-capabilities",
       "expect": {
@@ -437,7 +444,7 @@
       ]
     },
     "namespace-object-bindings": {
-      "claim": "The opt-in prototype maintains volume-local object identity across rename, same-directory file aliases and committed views without exposing namespace commands to workers.",
+      "claim": "The opt-in prototype maintains volume-local object identity across rename, same-directory file aliases and committed views.",
       "checks": ["efs"]
     },
     "reader-retention": {
@@ -673,6 +680,10 @@
     "native-random-ids": {
       "claim": "A volume can be switched to random 128-bit identities inside Eidolon, and those identities survive reboot and match an independent host reading.",
       "checks": ["native-time"]
+    },
+    "native-directory-drafts": {
+      "claim": "M104 scopes a native Luau worker to one explicit directory binding and publishes an ordered multi-file draft and its receipt as one root update. On Q35, broker stops before publication leave no partial writes and broker loss after publication recovers the original receipt without replay.",
+      "checks": ["native-directory-drafts"]
     },
     "native-file-capabilities": {
       "claim": "A native worker granted one file by the controller reaches only that object by its ID, never by name; its single sealed write publishes atomically with an ID-bound receipt, and only through controller commit.",

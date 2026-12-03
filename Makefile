@@ -920,6 +920,10 @@ check-guest-native-broker-fs: guest-native-broker-fs $(OUT)/guest-native-broker-
 check-guest-file-capabilities: guest-native-source $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI
 	$(PYTHON) tools/check_guest_file_capabilities.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
+.PHONY: check-guest-directory-drafts
+check-guest-directory-drafts: guest-native-source $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI
+	$(PYTHON) tools/check_guest_directory_drafts.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
 # M98: kernel clocks, entropy and random-ID volumes inside Eidolon.
 $(OUT)/host/check_entropy: tests/check_entropy.c src/entropy.c src/entropy.h src/trial_hash.c src/hash.h Makefile
 	mkdir -p $(@D)

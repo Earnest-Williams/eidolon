@@ -175,9 +175,22 @@ void memory_report() {
     memory_line("vm",first,vm_use,capacity);
 }
 #endif
+#ifdef EID_NATIVE_SOURCE
+// REPL state resets after each line and :reset replaces the Lua VM, but
+// neither action replaces the worker that owns a resident sealed draft.
+static bool allocation_failed;
+void* observe_allocation(void* result,size_t want) {
+    if(want && !result) allocation_failed=true;
+    return result;
+}
+#endif
 void* allocate(void*,void* old,size_t oldsize,size_t want) {
-    if(want>capacity) return nullptr;
-    return arena_alloc(first,old,oldsize,want);
+    void* result=want>capacity?nullptr:arena_alloc(first,old,oldsize,want);
+#ifdef EID_NATIVE_SOURCE
+    return observe_allocation(result,want);
+#else
+    return result;
+#endif
 }
 #ifndef EID_NATIVE_SOURCE
 bool native_request(unsigned op,const char* path,const char* payload) {
@@ -264,12 +277,14 @@ int run_fixture(const char* start,const char* end,double* out) {
     return run(start,size_t(reinterpret_cast<uintptr_t>(end)-reinterpret_cast<uintptr_t>(start)),out);
 }
 #else
-void pathname(lua_State* L,ei_request& q) {
+size_t patharg(lua_State* L,int index,char* dest,size_t capacity) {
     size_t n=0;
-    const char* path=luaL_checklstring(L,1,&n);
-    if(!n || n>=sizeof(q.path) || std::memchr(path,0,n)) luaL_error(L,"fs: invalid path");
-    std::memcpy(q.path,path,n);
+    const char* path=luaL_checklstring(L,index,&n);
+    if(!n || n>=capacity || std::memchr(path,0,n)) luaL_error(L,"fs: invalid path");
+    std::memcpy(dest,path,n);
+    return n;
 }
+void pathname(lua_State* L,ei_request& q) { (void)patharg(L,1,q.path,sizeof(q.path)); }
 uint64_t number(lua_State* L,int index,uint64_t fallback,uint64_t max) {
     if(lua_isnoneornil(L,index)) return fallback;
     double n=luaL_checknumber(L,index);
@@ -292,7 +307,8 @@ int fs_op(lua_State* L,unsigned op) {
     ei_request q{};
     ei_reply r{};
     q.op=op;
-    if(op>=EI_CAP_READ && op<=EI_CAP_SEAL) {
+    const bool dir=op>=EI_DIR_READ && op<=EI_DIR_SEAL;
+    if((op>=EI_CAP_READ && op<=EI_CAP_SEAL) || dir) {
         size_t n=0;
         const char* handle=luaL_checklstring(L,1,&n);
         if(n!=sizeof(q.capability)) luaL_error(L,"fs: invalid file capability");
@@ -310,6 +326,21 @@ int fs_op(lua_State* L,unsigned op) {
         q.n=unsigned(n);
         std::memcpy(q.bytes,data,n);
     }
+    if(dir && op!=EI_DIR_SEAL) {
+        (void)patharg(L,2,q.path,sizeof(q.path));
+        if(op==EI_DIR_READ) {
+            q.offset=number(L,3,0,uint64_t(UINT32_MAX)*4096);
+            q.n=unsigned(number(L,4,EI_DATA,EI_DATA));
+        } else if(op==EI_DIR_RENAME) {
+            q.n=unsigned(patharg(L,3,reinterpret_cast<char*>(q.bytes),EI_PATH));
+        } else {
+            size_t n=0;
+            const char* data=luaL_checklstring(L,3,&n);
+            if(n>EI_DATA) luaL_error(L,"fs: write limit");
+            q.n=unsigned(n);
+            std::memcpy(q.bytes,data,n);
+        }
+    }
     if(!en_storage(&q,&r)) {
         input(L).disconnected=true;
         luaL_error(L,"fs: controller connection lost");
@@ -319,7 +350,7 @@ int fs_op(lua_State* L,unsigned op) {
         lua_pushlstring(L,reinterpret_cast<const char*>(&r.value),sizeof(r.value));
         return 1;
     }
-    if(op==EI_READ || op==EI_CAP_READ) {
+    if(op==EI_READ || op==EI_CAP_READ || op==EI_DIR_READ) {
         lua_pushlstring(L,reinterpret_cast<const char*>(r.bytes),r.n);
         return 1;
     }
@@ -470,7 +501,9 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
         {"granted",fs_call<EI_CAP_GRANTED>},{"read_cap",fs_call<EI_CAP_READ>},
         {"stat_cap",fs_call<EI_CAP_STAT>},{"close_cap",fs_call<EI_CAP_CLOSE>},
         {"write_cap",fs_call<EI_CAP_WRITE>},{"write_at_cap",fs_call<EI_CAP_WRITE_AT>},
-        {"seal_cap",fs_call<EI_CAP_SEAL>},{nullptr,nullptr}
+        {"seal_cap",fs_call<EI_CAP_SEAL>},{"dir_read",fs_call<EI_DIR_READ>},
+        {"dir_create",fs_call<EI_DIR_CREATE>},{"dir_replace",fs_call<EI_DIR_REPLACE>},
+        {"dir_rename",fs_call<EI_DIR_RENAME>},{"dir_seal",fs_call<EI_DIR_SEAL>},{nullptr,nullptr}
     };
     if(!health) {
         luaL_register(owner,"fs",ops); lua_pop(owner,1);
@@ -603,6 +636,7 @@ int health_check(lua_State* L,const gu_health& check) {
     auto& state=input(L);
     if(state.timed_out) say("eid health: execution deadline exceeded\n");
     else if(state.output_failed) say("eid health: output budget exceeded\n");
+    else if(allocation_failed) say("eid health: allocation failed\n");
     else if(rc) {
         say("eid health: ");
         size_t n=0;
@@ -610,7 +644,7 @@ int health_check(lua_State* L,const gu_health& check) {
         if(!msg || n>4096 || !en_write(msg,n)) say("module or check failed");
         say("\n");
     }
-    return rc || state.timed_out || state.output_failed || state.disconnected;
+    return rc || state.timed_out || state.output_failed || state.disconnected || allocation_failed;
 }
 
 /* Assemble one independent draft. No command is compiled while receiving it.
@@ -709,14 +743,14 @@ bool stored(lua_State* L,const char* path) {
 
 #ifdef EID_NATIVE_SOURCE
 extern "C" void* malloc(size_t n) noexcept {
-    return arena_alloc(compiler_first,nullptr,0,n?n:1);
+    return observe_allocation(arena_alloc(compiler_first,nullptr,0,n?n:1),n?n:1);
 }
 extern "C" void free(void* p) noexcept {
     if(p) arena_release(compiler_first,static_cast<Block*>(p)-1);
 }
 extern "C" void* realloc(void* p,size_t n) noexcept {
     size_t old=p?(static_cast<Block*>(p)-1)->size:0;
-    return arena_alloc(compiler_first,p,old,n);
+    return observe_allocation(arena_alloc(compiler_first,p,old,n),n);
 }
 extern "C" void* calloc(size_t a,size_t b) noexcept {
     if(b && a>SIZE_MAX/b) return nullptr;
@@ -775,7 +809,7 @@ extern "C" [[noreturn]] void en_entry() {
     }
     say("EIDOLON_NATIVE_LUAU SOURCE CPL3 interpreter only\n");
     lua_State* L=open_shell(owner,state);
-    bool failed=false;
+    bool failed=false, reported_allocation_failure=false;
     static char pending[EI_SOURCE];
     size_t length=0;
     for(;;) {
@@ -811,7 +845,7 @@ extern "C" [[noreturn]] void en_entry() {
 #endif
         }
 #endif
-        if(!std::strcmp(line,":quit")) en_exit(failed || length?1:0);
+        if(!std::strcmp(line,":quit")) en_exit(failed || allocation_failed || length?1:0);
         if(!std::strcmp(line,":cancel")) { length=0; continue; }
         if(!length && !std::strcmp(line,":reset")) {
             lua_close(owner);
@@ -824,7 +858,8 @@ extern "C" [[noreturn]] void en_entry() {
             say(":paste PATH | :run PATH | :eval SOURCE | :cancel | :reset | :quit\n"
                 "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n"
                 "eid-cap: fs.granted, read_cap, stat_cap, close_cap\n"
-                "eid-cap-rw also: fs.write_cap, write_at_cap, seal_cap\n");
+                "eid-cap-rw also: fs.write_cap, write_at_cap, seal_cap\n"
+                "eid-cap-dir: fs.granted, dir_read, dir_create, dir_replace, dir_rename, dir_seal, close_cap\n");
         } else if(!length && !std::strncmp(line,":run ",5)) {
             if(!stored(L,line+5)) { say("stored source not run\n"); failed=true; }
         } else if(!length && !std::strncmp(line,":eval ",6)) {
@@ -846,6 +881,10 @@ extern "C" [[noreturn]] void en_entry() {
 #ifdef EID_NATIVE_DEMAND
         trim_compiler();
 #endif
+        if(allocation_failed && !reported_allocation_failure) {
+            say("Luau allocation failed; this worker cannot publish a draft\n");
+            reported_allocation_failure=true;
+        }
         if(state.disconnected) en_exit(1);
     }
 #else

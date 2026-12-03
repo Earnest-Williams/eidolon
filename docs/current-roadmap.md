@@ -16,6 +16,12 @@
 Receipts and drafts identify their originating history; returning broker
 clients must bind their scope before appending or querying.
 
+## Directory capabilities
+
+[M104](native-directory-drafts-m104.md) adds directory-scoped Luau drafts
+that stage file creation, replacement and rename. The resident publishes
+all edits with their receipt in a single root update.
+
 ## Recommended next acceptance gates
 
 1. **Build evidence gate met on the reference Debian toolchain.** A GitHub
@@ -32,9 +38,9 @@ clients must bind their scope before appending or querying.
    [namespace design](eidolonfs-namespace-design.md). The native entropy
    source that random-ID volumes need arrived in
    [M98](native-time-entropy-m98.md). Capability-based broker file
-   operations have started with [single-file grants](native-file-capabilities.md);
-   creation, directories, multi-operation drafts, delegation and durable
-   grants are next.
+   operations now include [single-file grants](native-file-capabilities.md)
+   and [directory drafts](native-directory-drafts-m104.md). Delegation and
+   durable grants are separate work.
 3. **Keep discovery claims bounded as coverage widens.** Add untuned
    emulated targets and validate independent real I/O on supported
    peripherals. Do not call inventory a working driver. Emulator

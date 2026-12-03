@@ -50,6 +50,10 @@ void b_service_forget_handles(unsigned lane);
 #if EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
 void b_service_fixture_lose_root(void);
 #endif
+#if EIDOLON_NATIVE_BROKER_TEST && defined(EIDOLON_NATIVE_BROKER_FS)
+/* Stop the slot without re-entering storage inside a publication hook. */
+void b_service_fs_fixture_stop(void);
+#endif
 int b_service_fs_ready(void);
 int b_service_fs_begin(unsigned op,unsigned cut);
 int b_service_fs_end(unsigned op,unsigned cut);

@@ -193,6 +193,11 @@ typedef struct {
     uint64_t minimum_generation;
 } efs_target;
 efs_rc efs_target_file(const efs *,const char *,efs_target *);
+/* A directory grant pins both its stable object identity and binding. A
+ * replacement at the name, a moved directory, or lineage loss is not valid. */
+efs_rc efs_target_directory(const efs *,const char *,efs_target *);
+efs_rc efs_directory_current(const efs *,const char *,const efs_target *);
+efs_rc efs_single_file(const efs *,unsigned,const char *);
 efs_rc efs_target_stat(const efs *,const efs_target *,efs_info *);
 efs_rc efs_target_read(efs *,const efs_target *,uint64_t,void *,size_t,size_t *);
 /* Mutation under a trusted root draft. Never resolves a name or creates a file. */
