@@ -136,7 +136,33 @@ void* arena_alloc(Block* head,void* old,size_t oldsize,size_t want) {
 #ifdef EID_NATIVE_MEMORY
 // Use a fixed stack buffer and one write per record. Reporting must not
 // allocate in either arena or alter the window's high-water mark.
-void memory_line(const char* arena,const Block* head,const ArenaPeak& use,size_t mapped) {
+constexpr const char* memory_labels[]={
+    " mapped="," live="," peak="," headers="," free="," largest=",
+#ifdef EID_NATIVE_DEMAND
+    " backed="," backing_peak=",
+#endif
+};
+constexpr size_t memory_fields=sizeof(memory_labels)/sizeof(memory_labels[0]);
+constexpr size_t text_length(const char* text) {
+    size_t n=0;
+    while(text[n]) ++n;
+    return n;
+}
+constexpr size_t labels_length() {
+    size_t n=0;
+    for(const char* label:memory_labels) n+=text_length(label);
+    return n;
+}
+constexpr const char memory_prefix[]="EIDOLON_MEM ";
+constexpr size_t memory_arena_max=sizeof("compiler")-1;
+// Enough decimal digits for any size_t (3 per byte covers log10(256)).
+constexpr size_t memory_digits=3*sizeof(size_t);
+// Every value at full width, every label, the longest arena and a newline.
+constexpr size_t memory_line_max=sizeof(memory_prefix)-1+memory_arena_max+
+    labels_length()+memory_fields*memory_digits+1;
+template<size_t N>
+void memory_line(const char (&arena)[N],const Block* head,const ArenaPeak& use,size_t mapped) {
+    static_assert(N-1<=memory_arena_max,"arena name fits the memory line");
     size_t free_bytes=0,largest=0,headers=0,recount=0;
     for(auto* b=head;b;b=b->next) {
         headers+=sizeof(Block);
@@ -146,27 +172,26 @@ void memory_line(const char* arena,const Block* head,const ArenaPeak& use,size_t
         } else recount+=charge(b);
     }
     if(recount!=use.live || use.peak<use.live) en_exit(1);
-    char line[200];
+    const size_t values[]={
+        mapped,use.live,use.peak,headers,free_bytes,largest,
+#ifdef EID_NATIVE_DEMAND
+        pages(head).bytes,pages(head).peak,
+#endif
+    };
+    static_assert(sizeof(values)/sizeof(values[0])==memory_fields,
+                  "one value per memory label");
+    char line[memory_line_max];
     size_t n=0;
     auto append=[&](const char* text) { while(*text) line[n++]=*text++; };
-    auto field=[&](const char* label,size_t v) {
-        append(label);
-        char digits[3*sizeof(size_t)];
+    append(memory_prefix); append(arena);
+    for(size_t i=0;i<memory_fields;i++) {
+        append(memory_labels[i]);
+        char digits[memory_digits];
         size_t k=0;
+        size_t v=values[i];
         do { digits[k++]=char('0'+v%10); v/=10; } while(v);
         while(k) line[n++]=digits[--k];
-    };
-    append("EIDOLON_MEM "); append(arena);
-    field(" mapped=",mapped);
-    field(" live=",use.live);
-    field(" peak=",use.peak);
-    field(" headers=",headers);
-    field(" free=",free_bytes);
-    field(" largest=",largest);
-#ifdef EID_NATIVE_DEMAND
-    field(" backed=",pages(head).bytes);
-    field(" backing_peak=",pages(head).peak);
-#endif
+    }
     line[n++]='\n';
     if(!en_write(line,n)) en_exit(1);
 }

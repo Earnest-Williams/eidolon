@@ -1,4 +1,5 @@
 #include "handoff.h"
+#include "efi.h"
 #ifdef EIDOLON_DISPLAY_PROBE
 #include "display_probe.h"
 #endif
@@ -133,7 +134,11 @@ _Noreturn void eidolon_kernel_main(const eidolon_handoff *handoff) {
     serial_init();
     eidolon_rtc_century = handoff->rtc_century;
     eidolon_boot_handoff = handoff;
-    if (!handoff->memory_map || handoff->descriptor_version != 1) {
+    /* Every later walk of the map (here, the framebuffer and MMIO range
+       checks) steps by descriptor_bytes and reads a whole descriptor. */
+    if (!handoff->memory_map || handoff->descriptor_version != 1 ||
+        handoff->descriptor_bytes < sizeof(efi_memory_descriptor) ||
+        !handoff->map_bytes || handoff->map_bytes % handoff->descriptor_bytes) {
         serial_write("\nEIDOLON_HANDOFF_FAIL memory-map ABI\n");
         eidolon_park();
     }

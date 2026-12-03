@@ -375,6 +375,7 @@ static int crash_reset(struct ctrl *c) {
     if(!ready(c,0)) return 0;
     const uint64_t cap=rd(c,CAP)|((uint64_t)rd(c,CAP+4)<<32);
     const unsigned max=(unsigned)(cap&0xffffu)+1u;
+    if(max<2) return 0; /* as queue_up: a queue needs at least two entries */
     c->depth=max<DEPTH?max:DEPTH;
     for(unsigned i=0;i<DEPTH;i++) {
         for(unsigned j=0;j<16;j++) crash_asq[i].d[j]=0;

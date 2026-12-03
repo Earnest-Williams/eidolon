@@ -21,7 +21,9 @@ unsigned ioapic_entries(volatile uint32_t *base) {
     return ((ioapic_read(base,1)>>16)&0xff)+1;
 }
 int ioapic_route(volatile uint32_t *base,uint32_t gsi_base,uint32_t gsi,uint64_t entry) {
-    if(gsi<gsi_base || gsi-gsi_base>=ioapic_entries(base)) return 0;
+    /* Redirection registers occupy indexes 0x10..0xff: at most 120 entries,
+       although the version register can advertise up to 256. */
+    if(gsi<gsi_base || gsi-gsi_base>=ioapic_entries(base) || gsi-gsi_base>=IOAPIC_MAX_ROUTES) return 0;
     const uint8_t reg=(uint8_t)(0x10+2*(gsi-gsi_base));
     ioapic_write(base,reg,IOAPIC_MASKED);
     ioapic_write(base,(uint8_t)(reg+1),(uint32_t)(entry>>32));

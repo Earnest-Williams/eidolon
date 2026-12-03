@@ -329,8 +329,9 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
                    aliases and directory cycles are not part of the prototype. */
                 const efs_object *a=&r->objects[obj];
                 unsigned first=0;
-                while(r->bindings[first].object!=id) ++first;
-                if(a->kind!=EFS_FILE || r->bindings[first].parent!=parent ||
+                /* An object is only added with its first binding above. */
+                while(first<r->n && r->bindings[first].object!=id) ++first;
+                if(first==r->n || a->kind!=EFS_FILE || r->bindings[first].parent!=parent ||
                    !allzero(row+72,20) || (random && !allzero(row+108,16)) ||
                    (r->times && !allzero(row+CREATED_AT,TIMED_ROW-CREATED_AT))) return EFS_FORMAT;
             } else {
