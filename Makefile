@@ -376,6 +376,7 @@ TIME_SOURCES = src/clock.c src/clock.h src/entropy.c src/entropy.h src/probe_acp
 CONSOLE_SOURCES = src/log.c src/log.h src/console.c src/console.h src/display.c src/display.h \
 	src/fb_console.c src/fb_console.h src/console_font.h src/keyboard.c src/keyboard.h src/i8042.h \
 	src/ioapic.c src/ioapic.h src/settings.c src/settings.h src/crash_policy.h src/hpet.c src/hpet.h
+CONSOLE_SOURCES += src/usb_keyboard.c src/usb_keyboard.h src/usb_boot_keys.c src/usb_boot_keys.h
 TIME_SOURCES += $(CONSOLE_SOURCES) $(ECAM_SOURCES)
 $(eval $(call build_efi,efs-edit,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=1))
 $(eval $(call build_efi,efs-reopen,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEIDOLON_FS_OP=0))
@@ -970,6 +971,14 @@ check-guest-native-time: guest-native-source check-native-time-host
 .PHONY: check-guest-local-console
 check-guest-local-console: guest-native-source
 	$(PYTHON) tools/check_guest_local_console.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+.PHONY: check-guest-usb-keyboard
+check-guest-usb-keyboard: guest-native-source $(OUT)/host/check_usb_boot_keys
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_usb_boot_keys
+	$(PYTHON) tools/check_guest_usb_keyboard.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+$(OUT)/host/check_usb_boot_keys: tests/check_usb_boot_keys.c src/usb_boot_keys.c src/usb_boot_keys.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -Isrc tests/check_usb_boot_keys.c src/usb_boot_keys.c -o "$@"
 
 .PHONY: check-guest-native-write-protection
 check-guest-native-write-protection: guest-native-source

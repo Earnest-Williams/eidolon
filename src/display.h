@@ -18,6 +18,9 @@ enum fb_cache { FB_UC=0, FB_WC=1, FB_UC_MINUS=7 };
    reserved or MMIO. */
 int fb_disjoint_from_ram(const eidolon_handoff *h);
 int fb_map_start(fb_map *m, const eidolon_display *d, unsigned *cache);
+/* Same temporary window, with strict UC for register access. Caller validates
+   the MMIO range and uses only one active window with interrupts off. */
+int fb_map_start_mmio(fb_map *m, const eidolon_display *d);
 uintptr_t fb_map_pixel(fb_map *m, const eidolon_display *d, uint64_t at);
 void fb_map_end(fb_map *m);
 /* Canonical 0xRRGGBB to the GOP pixel format (0: RGB, 1: BGR). */

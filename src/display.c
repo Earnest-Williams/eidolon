@@ -71,7 +71,7 @@ static void cpuid(uint32_t leaf,uint32_t *a,uint32_t *d) {
 }
 
 
-static uint64_t cache_flags(unsigned *cache) {
+static uint64_t cache_flags(unsigned *cache,int framebuffer) {
     uint32_t a,d;
     cpuid(1,&a,&d);
     *cache=FB_UC;
@@ -80,7 +80,7 @@ static uint64_t cache_flags(unsigned *cache) {
     __asm__ volatile("rdmsr":"=a"(lo),"=d"(hi):"c"(0x277u));
     uint64_t pat=((uint64_t)hi<<32)|lo;
     const unsigned order[]={FB_WC,FB_UC_MINUS,FB_UC};
-    for(unsigned rank=0;rank<sizeof(order)/sizeof(order[0]);rank++) {
+    for(unsigned rank=framebuffer?0:2;rank<sizeof(order)/sizeof(order[0]);rank++) {
         for(unsigned i=0;i<8;i++) {
             if(((pat>>(i*8))&255)!=order[rank]) continue;
             *cache=order[rank];
@@ -94,14 +94,15 @@ static uint64_t parent(uint64_t *table) {
     return (uintptr_t)table | FB_PRESENT | FB_WRITE;
 }
 
-int fb_map_start(fb_map *m,const eidolon_display *d,unsigned *cache_out) {
+static int map_start(fb_map *m,const eidolon_display *d,unsigned *cache_out,int framebuffer) {
     uint32_t a,flags,width=36;
     cpuid(0x80000000u,&a,&flags);
     if(a>=0x80000008u) { cpuid(0x80000008u,&a,&flags); width=a&255; }
-    if(width<32 || width>52 || (d->base+d->bytes-1)>>width) return 0;
+    if(!d->bytes || d->bytes-1>UINT64_MAX-d->base || width<32 || width>52 ||
+       (d->base+d->bytes-1)>>width) return 0;
 
     unsigned cache;
-    m->flags=cache_flags(&cache);
+    m->flags=cache_flags(&cache,framebuffer);
     if(m->flags==UINT64_MAX) return 0;
     uint32_t efer_lo,efer_hi;
     __asm__ volatile("rdmsr":"=a"(efer_lo),"=d"(efer_hi):"c"(0xc0000080u));
@@ -127,6 +128,15 @@ int fb_map_start(fb_map *m,const eidolon_display *d,unsigned *cache_out) {
     m->chunk=UINT64_MAX;
     *cache_out=cache;
     return 1;
+}
+
+int fb_map_start(fb_map *m,const eidolon_display *d,unsigned *cache_out) {
+    return map_start(m,d,cache_out,1);
+}
+
+int fb_map_start_mmio(fb_map *m,const eidolon_display *d) {
+    unsigned ignored;
+    return map_start(m,d,&ignored,0);
 }
 
 uintptr_t fb_map_pixel(fb_map *m,const eidolon_display *d,uint64_t at) {

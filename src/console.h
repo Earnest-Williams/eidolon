@@ -5,7 +5,7 @@
 #include "keyboard.h"
 
 /* The local console: the firmware framebuffer as a text terminal, and a
- * PS/2 keyboard as an input source alongside the serial line.
+ * PS/2 or USB boot keyboard as input sources alongside the serial line.
  *
  * Output: console_feed takes every byte the serial line sends (through
  * serial_mirror) and updates the terminal model only; console_flush draws
@@ -34,6 +34,9 @@ int console_key(void);
 /* Read whatever the controller holds (from the IRQ1 handler or a poll)
    into the text queue, or into the event queue while captured. */
 void console_service(void);
+unsigned console_usb_init(int (*outside_ram)(uint64_t,uint64_t));
+int console_usb_keyboard(void);
+int console_keyboard_ready(void);
 /* Text or a controller byte is waiting. */
 int console_input_pending(void);
 /* Capture: keys become events for a program instead of text for the line

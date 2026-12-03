@@ -17,7 +17,7 @@ uint32_t q35_pci_read32(pci_address address, uint8_t offset) {
     return x86_in32(PCI_DATA);
 }
 
-/* Only the dedicated M3 fixture driver may change the PCI command register.
+/* Only the device owner may change the PCI command register.
  * Write 16 bits so PCI status W1C bits in the upper half are untouched. */
 void q35_pci_write_command(pci_address address, uint16_t command) {
     x86_out32(PCI_ADDRESS, select_register(address, 0x04));
@@ -29,6 +29,12 @@ void q35_pci_write_command(pci_address address, uint16_t command) {
 void q35_pci_write16(pci_address address, uint8_t offset, uint16_t value) {
     x86_out32(PCI_ADDRESS, select_register(address, offset));
     x86_out16((uint16_t)(PCI_DATA + (offset & 2u)), value);
+}
+
+/* Full-width BAR configuration, with device decoding disabled by caller. */
+void q35_pci_write32(pci_address address, uint8_t offset, uint32_t value) {
+    x86_out32(PCI_ADDRESS, select_register(address, offset));
+    x86_out32(PCI_DATA, value);
 }
 
 void pci_enumerate(pci_read32_fn read32, pci_visit_fn visit, void *context) {
