@@ -473,6 +473,23 @@ def keys_profile(args: argparse.Namespace, root: Path) -> str:
         after: dict[str, str] = fields(
             line_starting(s.command("interrupts", TOP), "interrupts ")
         )
+        # Apply the named profile to actual input translation, not just
+        # the string returned by keyboard.layout().
+        s.command("set sandbox typing keyboard.layout uk", TOP, b"profile=typing keyboard.layout=uk")
+        s.command("eid typing", LUAU)
+        script = (
+            'keyboard.capture(true); print("SBOX_KEY_READY"); '
+            'local e; repeat e=keyboard.next(3000) until not e or e.key=="3" and e.down; '
+            'print("SBOX_KEY", e and string.byte(e.text,1), e and string.byte(e.text,2))'
+        )
+        s.vm.stdin.write(script.encode() + b"\r")  # type: ignore[attr-defined]
+        s.vm.stdin.flush()  # type: ignore[attr-defined]
+        s.wait(b"SBOX_KEY_READY")
+        q.keys(["shift", "3"])
+        got = s.wait(LUAU)
+        require(b"SBOX_KEY\t194\t163" in got, f"profile key translation: {got!r}")
+        s.command(":quit", TOP)
+        s.command("keyboard layout", TOP, b"keyboard layout=us")
     require(int(after["exit_keyboard"]) > 0, f"no IRQ1 exit from ring 3: {after}")
     return (
         f"IRQ1 and IRQ4 routed, idle prompt at {idle:.2f} CPU; "
@@ -513,6 +530,7 @@ def settings_profile(args: argparse.Namespace, root: Path) -> str:
             shown
             == {
                 "keyboard.layout": "us level=default",
+                "keyboard.layout_locked": "off level=default",
                 "log.autosave": "off level=default",
                 "log.console": "warn level=system",
                 "log.save_bytes": "65536 level=default",
@@ -577,11 +595,95 @@ def settings_profile(args: argparse.Namespace, root: Path) -> str:
     )
 
 
+def sandbox_settings_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
+    """Controller-controlled named launch profiles, not persisted workers."""
+    disk: Path = root / f"sandbox-settings-{sector}.raw"
+    beta = "/system/sandbox.beta"
+    broken = "/system/sandbox.broken"
+    disk.write_bytes(build_image(224, {
+        "/work/seed": b"seed",
+        beta: b"future.key=7\nstorage.interrupts=off\nkeyboard.layout_locked=on\n",
+        broken: b"not a settings record\n",
+    }))
+
+    def launch_layout(s: Session, launch: str, expected: str) -> None:
+        s.command(launch, LUAU)
+        s.command('print("SBOX_LAYOUT", keyboard.layout())', LUAU,
+                  f"SBOX_LAYOUT\t{expected}".encode())
+        s.command(":quit", TOP)
+
+    with vm(args, root, disk, f"sandbox-settings-{sector}", sector=sector) as s:
+        s.command("settings sandbox alpha", TOP, b"profile=alpha keyboard.layout=us level=default")
+        s.command("set sandbox alpha keyboard.layout uk", TOP,
+                  b"profile=alpha keyboard.layout=uk level=sandbox by=controller")
+        s.command("settings sandbox beta", TOP, b"profile=beta keyboard.layout=us level=default")
+        s.command("set sandbox beta keyboard.layout us", TOP,
+                  b"profile=beta keyboard.layout=us level=sandbox by=controller")
+        s.command("set sandbox alpha storage.interrupts off", TOP,
+                  b"profile=alpha key-not-sandbox-scoped")
+        s.command("set sandbox alpha keyboard.layout_locked on", TOP,
+                  b"profile=alpha key-not-sandbox-scoped")
+        s.command("set sandbox ../alpha keyboard.layout us", TOP, b"sandbox profile must be")
+        s.command("set sandbox broken keyboard.layout us", TOP,
+                  b"profile=broken profile-unreadable")
+        s.command("keyboard layout", TOP, b"keyboard layout=us")
+        launch_layout(s, "eid alpha", "uk")
+        s.command("keyboard layout", TOP, b"keyboard layout=us")
+        launch_layout(s, "eid beta", "us")
+        launch_layout(s, "eid broken", "us")
+        launch_layout(s, "eid", "us")
+        s.command("eid alpha", LUAU)
+        s.command('print("SBOX_READ", pcall(function() fs.read("/system/sandbox.beta") end))',
+                  LUAU, b"SBOX_READ\tfalse")
+        s.command('print("SBOX_WRITE", pcall(function() fs.begin(); fs.write("x","y"); fs.seal() end))',
+                  LUAU, b"SBOX_WRITE\ttrue")
+        s.command(":quit", TOP)
+        s.command("set sandbox alpha keyboard.layout us", TOP, b"profile=alpha worker-draft-pending")
+        s.command("discard", TOP, b"draft discarded")
+        s.command("set keyboard.layout_locked on", TOP, b"keyboard.layout_locked=on")
+        s.command("settings sandbox alpha", TOP, b"profile=alpha keyboard.layout=us level=default locked=system")
+        s.command("set sandbox alpha keyboard.layout us", TOP, b"profile=alpha locked-by-system")
+        launch_layout(s, "eid alpha", "us")
+        # A system-level change applies to the controller and to the locked profile.
+        s.command("set keyboard.layout uk", TOP, b"keyboard.layout=uk")
+        launch_layout(s, "eid beta", "uk")
+        s.command("keyboard layout", TOP, b"keyboard layout=uk")
+
+    # New QEMU process: the system lock persists, and removing it
+    # reveals both separate profile values from the original boot.
+    with vm(args, root, disk, f"sandbox-settings-cold-{sector}", sector=sector) as s:
+        s.command("settings sandbox beta", TOP, b"profile=beta keyboard.layout=uk level=system locked=system")
+        launch_layout(s, "eid beta", "uk")
+        s.command("unset keyboard.layout_locked", TOP, b"keyboard.layout_locked=off")
+        launch_layout(s, "eid alpha", "uk")
+        launch_layout(s, "eid beta", "us")
+        s.command("keyboard layout", TOP, b"keyboard layout=uk")
+        s.command("unset sandbox beta keyboard.layout", TOP,
+                  b"profile=beta keyboard.layout=uk level=system by=controller")
+        launch_layout(s, "eid beta", "uk")
+        s.command("settings", TOP, b"storage.interrupts=on level=default")
+    _, files = current(disk)
+    with disk.open("rb") as stream:
+        for i, (path, expected) in enumerate((
+            ("/system/sandbox.alpha", b"keyboard.layout=uk\n"),
+            (beta, b"future.key=7\n"),
+            (broken, b"not a settings record\n"),
+        )):
+            dest = root / f"sandbox-settings-export-{sector}-{i}"
+            export(stream, files[path], dest)
+            require(dest.read_bytes() == expected, f"unexpected profile bytes: {path}")
+    return ("named profiles isolate keyboard layout, inherit and honor a system lock; "
+            "controller-only publication survives cold boot")
+
+
 def settings_unreadable_profile(args: argparse.Namespace, root: Path) -> str:
     """An NVMe read error must not turn a valid store into an empty one."""
     settings_path: str = "/system/settings"
     seeded: bytes = b"future.key=7\nlog.console=warn\n"
-    original: bytes = build_image(224, {settings_path: seeded, "/work/seed": b"seed"})
+    original: bytes = build_image(224, {
+        settings_path: seeded, "/work/seed": b"seed",
+        "/system/sandbox.alpha": b"keyboard.layout=uk\n",
+    })
     disk: Path = root / "settings-unreadable.raw"
     disk.write_bytes(original)
     _, files = current(disk)
@@ -609,6 +711,11 @@ def settings_unreadable_profile(args: argparse.Namespace, root: Path) -> str:
             b"EIDOLON_SETTING_REFUSED log.console settings-unreadable rc=01",
         )
         s.command("keyboard layout", TOP, b"keyboard layout=us")
+        s.command("set sandbox alpha keyboard.layout us", TOP,
+                  b"profile=alpha system-settings-unreadable")
+        s.command("eid alpha", LUAU)
+        s.command('print("SBOX_LAYOUT", keyboard.layout())', LUAU, b"SBOX_LAYOUT\tus")
+        s.command(":quit", TOP)
     require(disk.read_bytes() == original, "refused settings changes altered the disk")
     with vm(args, root, disk, "settings-readable-again") as s:
         require(
@@ -894,7 +1001,7 @@ def main() -> None:
     p.add_argument("--machine", required=True)
     p.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
     p.add_argument(
-        "--only", choices=("log", "console", "keys", "settings", "crash", "storage")
+        "--only", choices=("log", "console", "keys", "settings", "sandbox-settings", "crash", "storage")
     )
     args: argparse.Namespace = p.parse_args()
     args.build_dir = args.build_dir.resolve()
@@ -915,6 +1022,10 @@ def main() -> None:
                 f"Q35 settings read error: {settings_unreadable_profile(args, root)} PASS",
                 flush=True,
             )
+        if args.only in (None, "sandbox-settings"):
+            for sector in (512, 4096):
+                result: str = sandbox_settings_profile(args, root, sector)
+                print(f"Q35 sandbox settings {sector}: {result} PASS", flush=True)
         if args.only in (None, "crash"):
             for sector in (512, 4096):
                 result: str = crash_profile(args, root, sector)

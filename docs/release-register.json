@@ -346,6 +346,7 @@
         "host-lifecycle-stale-writer": "Lifecycle writers: remount releases stale reservation without touching a fresh draft PASS",
         "host-log": "Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS",
         "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
+        "host-sandbox-settings": "Settings sandbox: separate profiles, scoped keys and system lock PASS",
         "host-ioapic": "check_ioapic: redirection entries and flag decoding PASS",
         "host-key-events": "check_keyboard: key events with modifiers, text and names PASS",
         "host-crash-policy": "Crash policy: dumps are erased only after import or proven corruption PASS",
@@ -362,6 +363,8 @@
         "q35-console": "Q35 console:.* screen matches serial PASS",
         "q35-keys": "Q35 keys: IRQ1 and IRQ4 routed.* key events reach Luau, including while it computes PASS",
         "q35-settings": "Q35 settings:.* unknown keys kept PASS",
+        "q35-sandbox-settings-512": "Q35 sandbox settings 512:.* controller-only publication survives cold boot PASS",
+        "q35-sandbox-settings-4096": "Q35 sandbox settings 4096:.* controller-only publication survives cold boot PASS",
         "q35-crash-512": "Q35 crash dump 512:.* imported and cleared .* PASS",
         "q35-crash-4096": "Q35 crash dump 4096:.* imported and cleared .* PASS",
         "q35-crash-area": "Q35 crash area: refused while data owns the area; enabled in place on a free volume PASS",
@@ -674,6 +677,10 @@
     },
     "kernel-log": {
       "claim": "The native kernel's status lines are log entries first: a ring of timed, sequenced entries with a boot identifier, rendered to serial and screen by level, and saved on request (or before reboot) to a bounded /system/log that the host reader agrees with.",
+      "checks": ["native-time", "local-console"]
+    },
+    "sandbox-settings": {
+      "claim": "Controller-named native Luau launch profiles can override keyboard layout without granting authority. The system can lock the key and retained profiles reload after cold boot.",
       "checks": ["native-time", "local-console"]
     },
     "local-console": {

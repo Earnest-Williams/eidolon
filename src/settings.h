@@ -9,16 +9,16 @@
  * names, and a description. Relaxations default to the safe value. There
  * are three levels: system, sandbox and document. The effective value at a
  * level is the nearest explicit value walking up from it, else the
- * default; a lower level can always override a higher one (no locking).
+ * default. The native sandbox uses the scoped resolver: only eligible
+ * keys may override, and a system lock masks lower values.
  *
- * Only the system level has a store today (/system/settings, one
- * "key=value" line per explicit value); sandboxes and documents wait for
- * CoW workspaces and per-object identity. Pure and host-tested. */
+ * The system store is /system/settings. A named native launch profile
+ * may have a separate sandbox store; document stores remain a model. */
 enum { SETTINGS_SYSTEM, SETTINGS_SANDBOX, SETTINGS_DOCUMENT, SETTINGS_LEVELS };
 enum { SETTING_BOOL, SETTING_ENUM, SETTING_UINT };
 enum setting_key { SET_KEYBOARD_LAYOUT, SET_LOG_AUTOSAVE, SET_LOG_CONSOLE, SET_LOG_SAVE_BYTES,
-                   SET_STORAGE_INTERRUPTS, SETTINGS_KEYS };
-enum { SETTINGS_TEXT=1024, SETTINGS_VALUE=24 };
+                   SET_STORAGE_INTERRUPTS, SET_KEYBOARD_LAYOUT_LOCKED, SETTINGS_KEYS };
+enum { SETTINGS_TEXT=1024, SETTINGS_VALUE=24, SETTINGS_SANDBOX_NAME=24 };
 typedef struct {
     const char *name, *description;
     unsigned type;
@@ -37,6 +37,15 @@ void settings_init(settings *);
 /* Effective value at a level; *from receives the level it came from, or
    SETTINGS_LEVELS for the default. */
 uint32_t setting_get(const settings *,unsigned key,unsigned level,unsigned *from);
+/* Only a controller-selected sandbox profile supplies the optional layer.
+   An absent profile, prohibited key or active lock resolves at system level.
+   This resolver does not grant any worker authority. */
+int setting_sandbox_allowed(unsigned key);
+int setting_sandbox_locked(const settings *system,unsigned key);
+uint32_t setting_for_sandbox(const settings *system,const settings *profile,unsigned key,unsigned *from);
+/* Safe, exact namespace for controller-chosen named profiles. */
+int settings_sandbox_name_valid(const char *name);
+int settings_load_sandbox(settings *,const char *text,size_t n,unsigned *ignored);
 /* Parse a value for a key: 1 and *out, or 0 when it is not valid. */
 int setting_parse(unsigned key,const char *text,uint32_t *out);
 /* The value as text (a name, on/off, or decimal), NUL-terminated. */

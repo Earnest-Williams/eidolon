@@ -75,6 +75,30 @@ int main(void) {
     assert(settings_unknown(mixed,strlen(mixed),unknown,sizeof(unknown))==13 &&
            !memcmp(unknown,"future.key=1\n",13));
     assert(!settings_unknown(mixed,strlen(mixed),unknown,5));
+    /* The live resolver accepts a named launch layer, not a document
+       layer, and restricts both untrusted store keys and system locks. */
+    settings sys, alpha, beta;
+    settings_init(&sys); settings_init(&alpha); settings_init(&beta);
+    const char *profile="keyboard.layout=uk\nstorage.interrupts=off\nkeyboard.layout_locked=on\n";
+    assert(settings_load_sandbox(&alpha,profile,strlen(profile),&ignored)==1 && ignored==2);
+    assert(setting_for_sandbox(&sys,&alpha,SET_KEYBOARD_LAYOUT,&from)==1 && from==SETTINGS_SANDBOX);
+    assert(setting_for_sandbox(&sys,&beta,SET_KEYBOARD_LAYOUT,&from)==0 && from==SETTINGS_LEVELS);
+    assert(setting_for_sandbox(&sys,&alpha,SET_STORAGE_INTERRUPTS,&from)==1 && from==SETTINGS_LEVELS);
+    assert(!setting_sandbox_allowed(SET_STORAGE_INTERRUPTS) && !setting_sandbox_allowed(SET_KEYBOARD_LAYOUT_LOCKED));
+    assert(!setting_sandbox_locked(&sys,SET_KEYBOARD_LAYOUT));
+    assert(setting_set(&sys,SETTINGS_SYSTEM,SET_KEYBOARD_LAYOUT_LOCKED,1));
+    assert(setting_for_sandbox(&sys,&alpha,SET_KEYBOARD_LAYOUT,&from)==0 && from==SETTINGS_LEVELS);
+    assert(setting_set(&sys,SETTINGS_SYSTEM,SET_KEYBOARD_LAYOUT,1));
+    assert(setting_for_sandbox(&sys,&beta,SET_KEYBOARD_LAYOUT,&from)==1 && from==SETTINGS_SYSTEM);
+    setting_unset(&sys,SETTINGS_SYSTEM,SET_KEYBOARD_LAYOUT_LOCKED);
+    assert(setting_for_sandbox(&sys,&alpha,SET_KEYBOARD_LAYOUT,&from)==1 && from==SETTINGS_SANDBOX);
+    assert(settings_sandbox_name_valid("a") && settings_sandbox_name_valid("build-9"));
+    assert(!settings_sandbox_name_valid("") && !settings_sandbox_name_valid("../system"));
+    assert(!settings_sandbox_name_valid("Alpha") && !settings_sandbox_name_valid("a b"));
+    assert(!settings_sandbox_name_valid("-alpha") && !settings_sandbox_name_valid("alpha-"));
+    assert(settings_sandbox_name_valid("abcdefghijklmnopqrstuvwx"));
+    assert(!settings_sandbox_name_valid("abcdefghijklmnopqrstuvwxy"));
+    puts("Settings sandbox: separate profiles, scoped keys and system lock PASS");
     puts("Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS");
     return 0;
 }
