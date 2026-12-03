@@ -51,12 +51,21 @@ static efi_block_io *find_disk(efi_boot_services *bs) {
 static int commit(void *opaque, const struct trial_selection *r) {
     struct journal *j = opaque;
     efi_block_io *b = j->io;
-    if (b->media->readonly || j->seq == UINT64_MAX) return 0;
+    /* Every refusal is reported: the caller falls back to the confirmed
+       pair, which would otherwise look like an ordinary confirmed boot. */
+    if (b->media->readonly) {
+        serial_write("EIDOLON_TRIAL_COMMIT_FAILED reason=readonly\n");
+        return 0;
+    }
+    if (j->seq == UINT64_MAX) {
+        serial_write("EIDOLON_TRIAL_COMMIT_FAILED reason=sequence\n");
+        return 0;
+    }
     const uint64_t next = j->seq + 1;
     tw_store_record(sector, next, r);
     if (b->write_blocks(b, b->media->media_id, TW_JOURNAL + (next & 1u), TW_SECTOR, sector) != EFI_SUCCESS ||
         b->flush_blocks(b) != EFI_SUCCESS) {
-        serial_write("EIDOLON_TRIAL_COMMIT_FAILED\n");
+        serial_write("EIDOLON_TRIAL_COMMIT_FAILED reason=io\n");
         return 0;
     }
     j->seq = next;
