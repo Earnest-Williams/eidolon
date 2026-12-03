@@ -784,6 +784,10 @@ check-guest-native-source: guest-native-source $(OUT)/guest-native-abi-demand/BO
 check-guest-native-console: guest-native-source
 	$(PYTHON) tools/check_guest_native_console.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
+.PHONY: check-guest-roguelike
+check-guest-roguelike: guest-native-source
+	$(PYTHON) tools/check_guest_roguelike.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
 # M78: opt-in memory diagnostics; the ordinary source profile has no counters.
 $(OUT)/guest/native-memory-blob.obj: guest/worker_blob.S $(OUT)/guest/native-memory.elf Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DGU_FLAT_FILE=\"$(OUT)/guest/native-memory.elf\" -c "$<" -o "$@"
