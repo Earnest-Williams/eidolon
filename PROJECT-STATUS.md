@@ -1,4 +1,4 @@
-# EidolonOS: M104 directory capabilities
+# EidolonOS: M105 copy-on-write workspaces
 
 **Reference:** 3 December 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
@@ -19,6 +19,10 @@ constrains a later version. That includes:
 A later version may change or drop any of them without compatibility code,
 migration or a feature bit. See
 [no compatibility commitments yet](docs/current-verification.md#no-compatibility-commitments-yet).
+
+**M105:** [Boot-local copy-on-write workspaces](docs/native-workspaces-m105.md)
+give a directory-granted Luau worker a retained pre-action view and private
+read-your-writes edits. Only the controller can publish them to the live view.
 
 **M104:** [Directory capabilities and multi-file drafts](docs/native-directory-drafts-m104.md)
 give native Luau one explicit writable directory. The controller publishes

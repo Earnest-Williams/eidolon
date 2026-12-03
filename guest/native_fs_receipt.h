@@ -6,7 +6,7 @@
 enum { NF_RECEIPT_OK, NF_RECEIPT_ABSENT, NF_RECEIPT_STORAGE, NF_RECEIPT_LIMIT, NF_RECEIPT_CONFLICT, NF_RECEIPT_RETIRED, NF_RECEIPT_STALE };
 void nf_digest(uint8_t [32],const ei_request *);
 void nf_target_digest(uint8_t [32],const efs_target *,unsigned,uint64_t,const void *,size_t);
-void nf_dir_seed(uint8_t [32],const efs_target *,const char *);
+void nf_dir_seed(uint8_t [32],const efs_target *,const char *,unsigned workspace);
 void nf_dir_digest(uint8_t [32],unsigned,const char *,const void *,size_t);
 int nf_target_writable(const efs *,const efs_target *);
 /* time, when not null, receives the receipt's staging time: UTC

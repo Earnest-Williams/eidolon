@@ -22,6 +22,12 @@ clients must bind their scope before appending or querying.
 that stage file creation, replacement and rename. The resident publishes
 all edits with their receipt in a single root update.
 
+## Copy-on-write workspaces
+
+[M105](native-workspaces-m105.md) adds a boot-local scoped workspace with
+an immutable launch view, private edits and explicit controller publication.
+Durable workspaces and pre-action restore points remain separate work.
+
 ## Recommended next acceptance gates
 
 1. **Build evidence gate met on the reference Debian toolchain.** A GitHub

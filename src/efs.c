@@ -1149,6 +1149,7 @@ efs_rc efs_lease_open(efs *f,const char *path,uint64_t *serial,efs_info *info) {
     held->nrun=item->nr;
     move(held->runs,root->runs+item->first,item->nr*sizeof(efs_run));
     held->gen=root->gen;
+    f->lease_scope[0]=0;
     *serial=++f->lease_serial;
     *info=(efs_info){item->size,item->kind,item->created,item->modified,root->times};
     return EFS_OK;
@@ -1157,7 +1158,7 @@ static int lease_ok(const efs *f,uint64_t serial) {
     return f->ready && f->leased.gen && f->lease_serial==serial;
 }
 efs_rc efs_lease_read(efs *f,uint64_t serial,uint64_t pos,void *out,size_t n,size_t *got) {
-    if(!lease_ok(f,serial)) { if(got) *got=0; return EFS_STALE; }
+    if(!lease_ok(f,serial) || f->lease_scope[0]) { if(got) *got=0; return EFS_STALE; }
     return read_object(f,0,&f->leased,&f->leased.objects[0],pos,out,n,got);
 }
 efs_rc efs_lease_close(efs *f,uint64_t serial) {
@@ -1165,6 +1166,66 @@ efs_rc efs_lease_close(efs *f,uint64_t serial) {
     f->leased.gen=0;
     return EFS_OK;
 }
+#ifndef EIDOLON_BOOTFS
+efs_rc efs_snapshot_open(efs *f,const char *path,uint64_t *serial) {
+    efs_rc rc=path_check(f,0,path);
+    if(rc) return rc;
+    if(!serial || f->editing || f->leased.gen) return EFS_STATE;
+    if(f->lease_serial==UINT64_MAX) return EFS_LIMIT;
+    const efs_root *root=&f->roots[f->active];
+    if(path[1]) {
+        const efs_object *o=lookup(root,path);
+        if(!o) return EFS_MISSING;
+        if(o->kind!=EFS_DIR) return EFS_KIND;
+    }
+    efs_root *held=&f->leased;
+    move(held,root,sizeof(*root));
+    /* Keep all bindings to check name kind and alias count, but retain
+       payload extents only for files this snapshot can actually read. */
+    held->nrun=0;
+    for(unsigned i=0;i<held->nobj;i++) {
+        efs_object *o=&held->objects[i];
+        const efs_object *from=&root->objects[i];
+        unsigned readable=0;
+        if(o->kind==EFS_FILE && binding_count(root,o->id)==1)
+            for(unsigned j=0;j<root->n;j++) {
+                const efs_binding *b=&root->bindings[j];
+                if(b->object==o->id) { readable=within(path,b->path); break; }
+            }
+        o->first=held->nrun;
+        o->nr=readable?from->nr:0;
+        if(o->nr) move(held->runs+o->first,root->runs+from->first,o->nr*sizeof(efs_run));
+        held->nrun+=o->nr;
+    }
+    move(f->lease_scope,path,pathlen(path)+1);
+    *serial=++f->lease_serial;
+    return EFS_OK;
+}
+efs_rc efs_snapshot_stat(const efs *f,uint64_t serial,const char *path,efs_info *out) {
+    if(!out) return EFS_STATE;
+    *out=(efs_info){0};
+    if(!lease_ok(f,serial) || !f->lease_scope[0]) return EFS_STALE;
+    if(!pathlen(path) || !within(f->lease_scope,path)) return EFS_PATH_ERROR;
+    const efs_root *r=&f->leased;
+    if(!path[1]) { *out=(efs_info){0,EFS_DIR,0,0,r->times}; return EFS_OK; }
+    const efs_object *o=lookup(r,path);
+    if(!o) return EFS_MISSING;
+    if(o->kind==EFS_FILE && binding_count(r,o->id)!=1) return EFS_DENIED;
+    *out=(efs_info){o->size,o->kind,o->created,o->modified,r->times};
+    return EFS_OK;
+}
+efs_rc efs_snapshot_read(efs *f,uint64_t serial,const char *path,uint64_t pos,
+                         void *out,size_t n,size_t *got) {
+    if(!got || (!out && n)) return EFS_STATE;
+    *got=0;
+    efs_info info;
+    efs_rc rc=efs_snapshot_stat(f,serial,path,&info);
+    if(rc) return rc;
+    if(info.kind!=EFS_FILE) return EFS_KIND;
+    const efs_root *r=&f->leased;
+    return read_object(f,0,r,lookup(r,path),pos,out,n,got);
+}
+#endif
 static efs_rc write_object(efs *f,efs_object *a,uint64_t pos,const void *in,size_t n) {
     efs_root *r=&f->overlay;
     efs_rc rc=EFS_OK;

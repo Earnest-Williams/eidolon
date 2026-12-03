@@ -859,7 +859,8 @@ extern "C" [[noreturn]] void en_entry() {
                 "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n"
                 "eid-cap: fs.granted, read_cap, stat_cap, close_cap\n"
                 "eid-cap-rw also: fs.write_cap, write_at_cap, seal_cap\n"
-                "eid-cap-dir: fs.granted, dir_read, dir_create, dir_replace, dir_rename, dir_seal, close_cap\n");
+                "eid-cap-dir: fs.granted, dir_read, dir_create, dir_replace, dir_rename, dir_seal, close_cap\n"
+                "eid-workspace: directory operations read private edits over the launch snapshot\n");
         } else if(!length && !std::strncmp(line,":run ",5)) {
             if(!stored(L,line+5)) { say("stored source not run\n"); failed=true; }
         } else if(!length && !std::strncmp(line,":eval ",6)) {

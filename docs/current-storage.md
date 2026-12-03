@@ -77,11 +77,13 @@ lifetimes. See [M34](eidolonfs-m34.md), [M35](eidolonfs-m35.md),
   boundaries. Compressors may emit different encodings; decoder output,
   hashes and chunk boundaries must remain exact.
 
-## Namespaces and mapping: not delivered
+## Workspaces, namespaces and mapping
 
 The implemented boundary is a bounded, scoped service with controller
-publication. Full Usermode/Agentmode separation, automatic pre-action
-snapshots, a general CoW RAM sandbox layer, file views with huge-page
+publication. [M105](native-workspaces-m105.md) retains a boot-local
+pre-action view for one scoped, copy-on-write workspace. Full
+Usermode/Agentmode separation, durable pre-action restore points, a
+general CoW RAM sandbox layer, file views with huge-page
 backing, and model-weight mappings are design directions. DMA transfers
 data into memory; a disk sector is not itself an application or GPU
 virtual mapping. The [historical filesystem design](filesystem.md)

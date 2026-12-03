@@ -56,16 +56,19 @@ void nf_target_digest(uint8_t digest[32],const efs_target *target,
     copy(record+80,data,n);
     tw_hash(record,80+n,digest);
 }
-void nf_dir_seed(uint8_t digest[32],const efs_target *target,const char *anchor) {
-    uint8_t record[56+EFS_PATH];
-    copy(record,"NFSDIR01",8);
+void nf_dir_seed(uint8_t digest[32],const efs_target *target,const char *anchor,unsigned workspace) {
+    uint8_t record[64+EFS_PATH];
+    copy(record,workspace?"NFSWSP01":"NFSDIR01",8);
     copy(record+8,target->volume,16);
     copy(record+24,target->root.bytes,16);
     copy(record+40,target->object.bytes,16);
-    size_t n=0;
+    size_t start=56,n=0;
+    /* A workspace is an edit over a particular base. An identical log
+       from a later base is another request, not the old receipt. */
+    if(workspace) { put(record+56,target->minimum_generation); start+=8; }
     while(anchor[n]) ++n;
-    copy(record+56,anchor,n);
-    tw_hash(record,56+n,digest);
+    copy(record+start,anchor,n);
+    tw_hash(record,start+n,digest);
 }
 void nf_dir_digest(uint8_t digest[32],unsigned op,const char *name,const void *data,size_t n) {
     static uint8_t record[64+EI_PATH+EI_DATA];

@@ -325,6 +325,13 @@
         "forced-baseline": "Native host-defaults: forced glibc fortify and stack protector leave ELF and EFI byte-identical PASS"
       }
     },
+    "native-workspaces": {
+      "target": "check-guest-workspaces",
+      "expect": {
+        "workspace-512": "M105 workspace 512:.*original receipt across broker loss PASS",
+        "workspace-4096": "M105 workspace 4096:.*original receipt across broker loss PASS"
+      }
+    },
     "native-directory-drafts": {
       "target": "check-guest-directory-drafts",
       "expect": {
@@ -680,6 +687,10 @@
     "native-random-ids": {
       "claim": "A volume can be switched to random 128-bit identities inside Eidolon, and those identities survive reboot and match an independent host reading.",
       "checks": ["native-time"]
+    },
+    "native-workspaces": {
+      "claim": "M105 gives a scoped native Luau worker a retained boot-local snapshot with private CoW edits. The live directory changes only through explicit publication; broker loss is resolved by the original receipt.",
+      "checks": ["efs", "native-workspaces"]
     },
     "native-directory-drafts": {
       "claim": "M104 scopes a native Luau worker to one explicit directory binding and publishes an ordered multi-file draft and its receipt as one root update. On Q35, broker stops before publication leave no partial writes and broker loss after publication recovers the original receipt without replay.",
