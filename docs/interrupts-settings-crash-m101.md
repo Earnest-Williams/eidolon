@@ -159,7 +159,8 @@ At boot the store is read after mount and applied. The boot report is
 `EIDOLON_SETTINGS system=N ignored=M`, or
 `EIDOLON_SETTINGS defaults reason=unreadable`. Lines for keys this build
 does not know are kept verbatim when it rewrites the store, so a newer
-build's settings survive an older one.
+build's settings survive an older one. If those lines cannot be kept, the
+rewrite is refused as `too-large` rather than dropping them.
 
 ## The log is the source (section 13, milestone 1)
 

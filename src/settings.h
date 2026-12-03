@@ -59,7 +59,9 @@ size_t settings_save(const settings *,unsigned level,char *out,size_t cap);
    values loaded, or -1 if the text is not lines of key=value. */
 int settings_load(settings *,unsigned level,const char *text,size_t n,unsigned *ignored);
 /* The lines of a store whose key this build does not know, so a rewrite
-   keeps a newer build's settings. Returns their length, or 0 if they do
-   not fit. */
+   keeps a newer build's settings. Returns their length (0 when there are
+   none), or SETTINGS_UNKNOWN_OVERFLOW when they do not fit in 'cap'; a
+   caller must then refuse the rewrite rather than drop them. */
+#define SETTINGS_UNKNOWN_OVERFLOW SIZE_MAX
 size_t settings_unknown(const char *text,size_t n,char *out,size_t cap);
 #endif

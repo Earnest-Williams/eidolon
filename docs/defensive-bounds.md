@@ -37,3 +37,9 @@ variant builds with `-Werror`.
   for a 10 ms keyboard.
 - `realloc(p, 0)` in the native allocator frees `p` and returns NULL. A
   failed growth keeps the old block.
+- Ctrl+Space, Ctrl+@ and Ctrl+2 type NUL, as on a terminal (`check_keyboard`
+  asserts it). The line editor shows any unsupported byte as highlighted
+  hex, refuses the line at Enter with its position, and Backspace removes
+  it. That is the documented editor contract in
+  [the console checkpoint](native-console-display-checkpoint.md), so these
+  chords are not special-cased.

@@ -68,7 +68,8 @@ def raw_disk(build):
 
 
 def run(args, code, variables, temp, path, name, slot, pair, attempt, selector, *,
-        cut=False, injection=None, flags=(), cpu="qemu64", image="trial-selector"):
+        cut=False, injection=None, flags=(), cpu="qemu64", image="trial-selector",
+        readonly=False):
     session = temp / name
     boot = session / "esp" / "EFI" / "BOOT"
     boot.mkdir(parents=True)
@@ -85,7 +86,8 @@ def run(args, code, variables, temp, path, name, slot, pair, attempt, selector, 
         "-drive", f"if=pflash,format=raw,unit=1,file={vars_image}",
         "-drive", f"if=none,id=boot,format=raw,file=fat:rw:{session / 'esp'}",
         "-device", "ide-hd,drive=boot,bus=ide.0,bootindex=1",
-        "-drive", f"if=none,id=state,format=raw,cache=writeback,werror=report,rerror=report,file={source}",
+        "-drive", f"if=none,id=state,format=raw,cache=writeback,werror=report,rerror=report,"
+                  f"readonly={'on' if readonly else 'off'},file={source}",
         "-device", "virtio-blk-pci,drive=state,disable-legacy=on,bootindex=2,bus=pcie.0,addr=0x06",
     ]
     payload = b""
@@ -180,10 +182,17 @@ def main():
         pending = replace(base, journal(2, 1, 1, old, new))
         disk.write_bytes(pending)
         boot("failed-consume", 0, 0, "CONFIRMED", injection=fault,
-             flags=(b"EIDOLON_TRIAL_COMMIT_FAILED",))
+             flags=(b"EIDOLON_TRIAL_COMMIT_FAILED reason=io",))
         after = disk.read_bytes()
         require(after in (pending, replace(pending, journal(3, 1, 2, old, new))),
                 "consume fault wrote outside journal")
+        # A read-only journal cannot record the consume either. The fallback
+        # must be reported, not look like an ordinary confirmed boot.
+        disk.write_bytes(pending)
+        boot("readonly-consume", 0, 0, "CONFIRMED", readonly=True,
+             flags=(b"EIDOLON_TRIAL_COMMIT_FAILED reason=readonly",))
+        check(pending)
+        disk.write_bytes(after)
         if after != pending:
             boot("failed-consume-reopen", 0, 0, "CONFIRMED")
             check(replace(after, journal(4, 1, 0, old)))

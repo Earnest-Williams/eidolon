@@ -19,6 +19,12 @@ reach of ordinary agent scripts.
 | Trial spent, no matching health | Boot the confirmed pair. Clear the candidate if possible without lowering the attempt counter. |
 | Trial spent, matching health | Durably promote the exact pair before treating it as confirmed. If the commit is not acknowledged, boot the old confirmed pair on this invocation; the next boot uses whichever complete record is durable. |
 
+Every journal write the selector cannot make is reported before the
+fallback, as `EIDOLON_TRIAL_COMMIT_FAILED reason=io|readonly|sequence`, so a
+fallback to the confirmed pair is distinguishable from an ordinary confirmed
+boot. The status line is still `EIDOLON_TRIAL_CONFIRMED`, because that is
+the pair that runs.
+
 A new stage increments the attempt high-water mark even when retrying the
 same pair. Staging must itself be durable before consumption. Pending
 ignores health; spent considers health only when all three pair fields
@@ -41,7 +47,9 @@ same raw disk across boots, it checks:
    valid health record present. It must not promote the retry.
 3. Fail the durable consume operation before handoff. The trial binary
    must not execute even if the write reached the backing file but the
-   acknowledgment did not.
+   acknowledgment did not. The same pending record on a read-only journal
+   boots the confirmed pair, reports `reason=readonly` and leaves the disk
+   unchanged.
 4. Accept matching health, promote, and reboot again without depending on
    the health record. Both boots must run the newly confirmed pair.
 

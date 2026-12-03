@@ -170,7 +170,7 @@ size_t settings_unknown(const char *text,size_t n,char *out,size_t cap) {
         size_t end=at, eq=n;
         while(end<n && text[end]!='\n') { if(text[end]=='=' && eq==n) eq=end; ++end; }
         if(end<n && eq<end && find_n(text+at,eq-at)<0) {
-            if(used+end+1-at>cap) return 0;
+            if(end+1-at>cap-used) return SETTINGS_UNKNOWN_OVERFLOW;
             for(size_t i=at;i<=end;i++) out[used++]=text[i];
         }
         at=end+1;

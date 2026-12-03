@@ -74,7 +74,9 @@ int main(void) {
     char unknown[64];
     assert(settings_unknown(mixed,strlen(mixed),unknown,sizeof(unknown))==13 &&
            !memcmp(unknown,"future.key=1\n",13));
-    assert(!settings_unknown(mixed,strlen(mixed),unknown,5));
+    /* "Does not fit" is distinct from "none", so a rewrite can refuse. */
+    assert(settings_unknown(mixed,strlen(mixed),unknown,5)==SETTINGS_UNKNOWN_OVERFLOW);
+    assert(settings_unknown("keyboard.layout=uk\n",19,unknown,sizeof(unknown))==0);
     /* The live resolver accepts a named launch layer, not a document
        layer, and restricts both untrusted store keys and system locks. */
     settings sys, alpha, beta;
