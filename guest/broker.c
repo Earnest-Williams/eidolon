@@ -58,8 +58,11 @@ static broker_scope scopes[B_SERVICE_LANES];
 static ent_state broker_entropy;
 #endif
 static unsigned service_online=1, receipt_recheck;
+#ifndef EIDOLON_NATIVE_BROKER
 static _Alignas(4096) uint8_t image[3][16384];
-static unsigned pages[3], active_slot, active_image=1;
+static unsigned pages[3];
+#endif
+static unsigned active_slot, active_image=1;
 static uint64_t epoch=1;
 #ifndef EIDOLON_BROKER_FILES
 static uint8_t ledger[8+MAX_RECEIPTS*RECORD];
@@ -91,11 +94,29 @@ static void notice(const char *s,unsigned version,uint64_t generation) {
     serial_write(s); serial_write(" image="); serial_hex_width(version,2);
     serial_write(" epoch="); serial_hex_width(generation,4); serial_write("\n");
 }
+#ifdef EIDOLON_NATIVE_BROKER
+/* These bytes stay in the resident's linked image. Only an admitted
+   service slot gets a separately mapped RX copy. */
+static const struct { const uint8_t *first,*end; } images[]={
+    {b_first,b_first_end}, {b_next,b_next_end}, {b_bad,b_bad_end}
+};
+static size_t image_size(unsigned version) {
+    return (uintptr_t)images[version-1].end-(uintptr_t)images[version-1].first;
+}
+static int service_enter(b_task *task,unsigned version,unsigned *ticks) {
+    (void)version;
+    return b_enter(task,ticks);
+}
+#else
 static unsigned load(unsigned at,const uint8_t *src,const uint8_t *end) {
     size_t n=(uintptr_t)end-(uintptr_t)src;
     if(!n || n>sizeof(image[0])) return 0;
     copy(image[at],src,n); return (unsigned)((n+4095)/4096);
 }
+static int service_enter(b_task *task,unsigned version,unsigned *ticks) {
+    return b_enter(task,image[version-1],pages[version-1],ticks);
+}
+#endif
 #ifndef EIDOLON_BROKER_FILES
 static int ledger_load(size_t *n,uint64_t *total) {
     *n=0; *total=0;
@@ -223,11 +244,15 @@ static int reopen(void) {
     return !nvme_volume_needs_recovery(&disk);
 }
 static int probe(b_task *task,unsigned version) {
+#ifdef EIDOLON_NATIVE_BROKER
+    if(!b_start(task,images[version-1].first,image_size(version))) return 0;
+#else
     b_start(task);
+#endif
     b_message *m=box(task);
     m->op=B_PROBE;
     unsigned ticks=B_CPU_TICKS;
-    if(b_enter(task,image[version-1],pages[version-1],&ticks)!=128 ||
+    if(service_enter(task,version,&ticks)!=128 ||
        task->frame.rax!=B_REPLY || m->rc!=B_OK || m->value!=43) return 0;
 #if EIDOLON_NVME_RESET_FIXTURE == 4
     if(receipt_recheck && !fixture_probe_failed) {
@@ -253,7 +278,7 @@ static int probe(b_task *task,unsigned version) {
 #endif
     m->op=B_READ; m->rc=B_REFUSED; m->value=total;
     /* Candidate has no authorization to stage or publish in this path. */
-    return b_enter(task,image[version-1],pages[version-1],&ticks)==128 &&
+    return service_enter(task,version,&ticks)==128 &&
         task->frame.rax==B_REPLY && m->rc==B_OK && m->value==total;
 }
 /* Stopping a leased task must not allocate its replacement. An inactive
@@ -278,6 +303,9 @@ static unsigned swap(unsigned version) {
     notice("EIDOLON_BROKER_SWITCH",active_image,epoch);
     return B_OK;
 }
+#if defined(EIDOLON_NATIVE_BROKER_FS) && EIDOLON_NATIVE_BROKER_TEST
+void b_service_fixture_swap(unsigned version) { (void)swap(version); }
+#endif
 static void fence_broker(void) {
     if(receipt_recheck) return;
     receipt_recheck=1;
@@ -458,7 +486,7 @@ static unsigned route(unsigned lane,const b_message *req,uint64_t *result,b_mess
     int staged=0,finished=0;
     unsigned ticks=B_CPU_TICKS;
     for(unsigned calls=0;calls<3;calls++) {
-        int vec=b_enter(task,image[active_image-1],pages[active_image-1],&ticks);
+        int vec=service_enter(task,active_image,&ticks);
         if(vec!=128) {
             if(staged) {
                 efs_discard(fs);
@@ -524,9 +552,16 @@ int b_service_start(efs *storage,efs_device d,const uint8_t id[16]) {
 #ifndef EIDOLON_GUEST_NATIVE
     (void)ent_detect(&broker_entropy);
 #endif
-    if(!reopen() ||
-       !(pages[0]=load(0,b_first,b_first_end)) || !(pages[1]=load(1,b_next,b_next_end)) ||
+    if(!reopen()) return 0;
+#ifdef EIDOLON_NATIVE_BROKER
+    for(unsigned version=1;version<=3;version++) {
+        const size_t size=image_size(version);
+        if(!size || size>FP_NATIVE_BROKER_CODE_FRAMES*FP_BYTES) return 0;
+    }
+#else
+    if(!(pages[0]=load(0,b_first,b_first_end)) || !(pages[1]=load(1,b_next,b_next_end)) ||
        !(pages[2]=load(2,b_bad,b_bad_end))) return 0;
+#endif
 #ifdef EIDOLON_BROKER_MULTI
     if(!bf_init(fs)) return 0;
 #endif
@@ -578,7 +613,7 @@ int b_service_fs_begin(unsigned op,unsigned cut) {
     b_message *m=box(task);
     m->op=B_FS_DISPATCH; m->id=op; m->rc=B_OK; m->fault=cut;
     unsigned ticks=B_CPU_TICKS;
-    int vec=b_enter(task,image[active_image-1],pages[active_image-1],&ticks);
+    int vec=service_enter(task,active_image,&ticks);
     if(vec==128 && task->frame.rax==B_STAGE && m->op==B_FS_DISPATCH && m->id==op) return 1;
     recover(vec);
     return 0;
@@ -588,7 +623,7 @@ int b_service_fs_end(unsigned op,unsigned cut) {
     b_task *task=&slots[active_slot];
     b_message *m=box(task);
     unsigned ticks=B_CPU_TICKS;
-    int vec=b_enter(task,image[active_image-1],pages[active_image-1],&ticks);
+    int vec=service_enter(task,active_image,&ticks);
     if(vec==128 && task->frame.rax==B_REPLY && m->op==B_FS_DISPATCH && m->id==op) return 1;
     if(cut) serial_write("EIDOLON_NATIVE_FS_BROKER_REPLY_LOST retained resident outcome\n");
     recover(vec);

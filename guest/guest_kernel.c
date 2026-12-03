@@ -385,27 +385,68 @@ static int platform(void) {
     return 1;
 }
 #ifdef EIDOLON_PKG_CODECS
-static _Alignas(PAGE) uint64_t codec_pt[512];
-static _Alignas(PAGE) uint8_t codec_rx[4*PAGE],codec_stack[4*PAGE],
-    codec_in[((OC_ENCODED_MAX+PAGE-1)/PAGE)*PAGE],codec_out[OC_MAX];
+enum { CODEC_RX=4, CODEC_STACK=4, CODEC_INPUT=(OC_ENCODED_MAX+PAGE-1)/PAGE,
+       CODEC_OUTPUT=OC_MAX/PAGE };
 extern const uint8_t gu_codec_blob[],gu_codec_blob_end[];
 #if EIDOLON_PKG_TEST
 static unsigned codec_spin;
 #endif
+#ifndef EIDOLON_RT_DEMAND
+static _Alignas(PAGE) uint64_t codec_pt[512];
+static _Alignas(PAGE) uint8_t codec_rx[CODEC_RX*PAGE],codec_stack[CODEC_STACK*PAGE],
+    codec_in[CODEC_INPUT*PAGE],codec_out[OC_MAX];
 static void codec_map(uint64_t virt,uint8_t *phys,unsigned count,uint64_t flags) {
     for(unsigned i=0;i<count;i++) codec_pt[((virt>>12)&511)+i]=(uintptr_t)(phys+i*PAGE)|P|US|flags;
 }
+#else
+_Static_assert(OC_MAX%PAGE==0 && 1+CODEC_RX+CODEC_STACK+CODEC_INPUT+CODEC_OUTPUT==FP_NATIVE_CODEC_FRAMES,
+               "codec reservation matches isolated working pages");
+static unsigned codec_pages(size_t n) { return (unsigned)((n+PAGE-1)/PAGE); }
+static void codec_region(fp_pool *p,fp_lease *l,uint64_t *pt,uint64_t va,unsigned count,
+                         const uint8_t *src,size_t n,uint64_t flags) {
+    for(unsigned i=0;i<count;i++) {
+        uint8_t *page=fp_map(p,l[i]);
+        if(!page) eidolon_park();
+        if(n) {
+            const size_t take=n>PAGE?PAGE:n;
+            bytes(page,src,take); src+=take; n-=take;
+        }
+        pt[((va>>12)&511)+i]=(uintptr_t)page|P|US|flags;
+    }
+}
+#endif
 int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t want) {
     size_t rx=(uintptr_t)gu_codec_blob_end-(uintptr_t)gu_codec_blob;
-    if(!rx || rx>sizeof(codec_rx) || n>OC_ENCODED_MAX || want>OC_MAX) return OC_FORMAT;
+    if(!rx || rx>CODEC_RX*PAGE || n>OC_ENCODED_MAX || want>OC_MAX) return OC_FORMAT;
+#ifdef EIDOLON_RT_DEMAND
+    fp_pool *p=frame_seed_pool();
+    const unsigned code=codec_pages(rx), input=codec_pages(n), output=codec_pages(want);
+    const unsigned out_start=1+code+CODEC_STACK+input, count=out_start+output;
+    fp_lease l[FP_NATIVE_CODEC_FRAMES];
+    uint64_t codec_owner=0;
+    /* This sibling budget can admit a decode while the suspended Luau
+       caller retains its entire reservation. Nothing is mapped on refusal. */
+    if(!p || !fp_open_incarnation(p,FRAME_SEED_CODEC_PARENT,FP_NATIVE_CODEC_FRAMES,
+                                   FP_NATIVE_CODEC_FRAMES,count,&codec_owner,l)) {
+        serial_write("EIDOLON_CODEC_REFUSED backing\n");
+        return OC_MEMORY;
+    }
+    uint64_t *codec_pt=(uint64_t *)(void *)fp_map(p,l[0]);
+    if(!codec_pt) eidolon_park();
+    codec_region(p,l+1,codec_pt,GU_CODE,code,gu_codec_blob,rx,0);
+    codec_region(p,l+1+code,codec_pt,GU_STACK,CODEC_STACK,0,0,RW|NX);
+    codec_region(p,l+1+code+CODEC_STACK,codec_pt,OC_IN,input,encoded,n,NX);
+    codec_region(p,l+out_start,codec_pt,OC_OUT,output,0,0,RW|NX);
+#else
     bytes(codec_rx,gu_codec_blob,rx);
     clear(codec_pt,sizeof(codec_pt)); clear(codec_stack,sizeof(codec_stack));
     clear(codec_in,sizeof(codec_in)); clear(codec_out,sizeof(codec_out));
     bytes(codec_in,encoded,n);
     codec_map(GU_CODE,codec_rx,(unsigned)((rx+PAGE-1)/PAGE),0);
-    codec_map(GU_STACK,codec_stack,4,RW|NX);
+    codec_map(GU_STACK,codec_stack,CODEC_STACK,RW|NX);
     codec_map(OC_IN,codec_in,(unsigned)((n+PAGE-1)/PAGE),NX);
     codec_map(OC_OUT,codec_out,(unsigned)((want+PAGE-1)/PAGE),RW|NX);
+#endif
 
     /* Use the resident codec/broker tables, not a native caller's private
        CR3. On compatibility builds, hide the shared low user subtree. */
@@ -450,7 +491,23 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
     pdpt[1]=caller_low; up[1]=caller_high; gu_user_fs=caller_fs;
     bytes(&gu_process,&caller,sizeof(caller)); bytes(gu_user_fx,caller_fx,sizeof(caller_fx));
     /* An invalid result cannot leave a prefix in the caller's buffer. */
+#ifdef EIDOLON_RT_DEMAND
+    if(rc==OC_OK) for(unsigned i=0;want;i++) {
+        const size_t take=want>PAGE?PAGE:want;
+        bytes(out,fp_physical(p,l[out_start+i].index),take);
+        out+=take; want-=take;
+    }
+    /* Restoring host CR3 flushed guest translations and the supervisor
+       root no longer references this codec leaf. Reclaim on every exit. */
+    clear(codec_pt,PAGE);
+    __asm__ volatile("":::"memory");
+    for(unsigned i=0;i<count;i++)
+        if(!fp_unmapped(p,l[i]) || !fp_retire(p,l[i])) eidolon_park();
+    if(!fp_scrub_many(p,codec_owner,l,count) || !fp_close_budget(p,codec_owner) ||
+       !fp_drop_incarnation(p,codec_owner)) eidolon_park();
+#else
     if(rc==OC_OK) bytes(out,codec_out,want);
+#endif
     if(rc==OC_TIMER) serial_write("EIDOLON_CODEC_REVOKED timer\n");
     else if(rc==OC_LENGTH) serial_write("EIDOLON_CODEC_REJECTED length\n");
     else if(rc==OC_TRAP) serial_write("EIDOLON_CODEC_REVOKED trap\n");
@@ -776,58 +833,108 @@ unsigned b_line(char *b) { return line(b,GU_LINE_BYTES,0,0,0); }
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
 #ifdef EIDOLON_NATIVE_BROKER
 static uint64_t b_incarnation=FRAME_SEED_BROKER_BASE+4;
-static _Alignas(PAGE) uint64_t broker_pt[512];
 #else
 static uint64_t b_incarnation=4;
 #endif
+static void b_frame_notice(const char *event,uint64_t owner,unsigned count) {
+    serial_write(event); serial_write(" owner="); serial_hex(owner);
+    serial_write(" pages=");
+    if(count>=10) serial_write("1");
+    char digit[2]={(char)('0'+count%10),0};
+    serial_write(digit); serial_write("\n");
+}
 void b_stop(b_task *t) {
     if(!t->mail) return;
     fp_pool *p=frame_seed_pool();
-    for(unsigned i=0;i<B_TASK_FRAMES;i++)
-        if(!fp_retire(p,t->leases[i])) eidolon_park();
-    if(!fp_scrub_many(p,t->frame_owner,t->leases,B_TASK_FRAMES) ||
-       !fp_close_budget(p,t->frame_owner)) eidolon_park();
-    serial_write("EIDOLON_BROKER_FRAMES_RETURN owner="); serial_hex(t->frame_owner);
-    serial_write(" pages=6\n");
+#ifdef EIDOLON_NATIVE_BROKER
+    const unsigned count=B_TASK_RX+t->image_pages;
+    t->image_pages=0;
+#else
+    const unsigned count=B_TASK_FRAMES;
+#endif
     t->mail=0;
+    for(unsigned i=0;i<count;i++)
+        if(!fp_retire(p,t->leases[i])) eidolon_park();
+    if(!fp_scrub_many(p,t->frame_owner,t->leases,count) ||
+       !fp_close_budget(p,t->frame_owner)) eidolon_park();
+    b_frame_notice("EIDOLON_BROKER_FRAMES_RETURN",t->frame_owner,count);
 }
-static void b_task_backing(b_task *t) {
+static int b_task_backing(b_task *t,unsigned count) {
     fp_pool *p=frame_seed_pool();
+    if(!p) return 0;
     b_stop(t);
     if(t->frames_started) {
-        if(b_incarnation>=FRAME_SEED_NVME_OWNER-1 || !fp_renew_root(p,t->frame_owner,++b_incarnation))
-            eidolon_park();
-        t->frame_owner=b_incarnation;
+        if(b_incarnation>=FRAME_SEED_NVME_OWNER-1 ||
+           !fp_renew_root(p,t->frame_owner,b_incarnation+1)) return 0;
+        t->frame_owner=++b_incarnation;
     }
-    if(!fp_take_many(p,t->frame_owner,B_TASK_FRAMES,t->leases)) eidolon_park();
     t->frames_started=1;
+    if(!fp_take_many(p,t->frame_owner,count,t->leases)) {
+        if(!fp_close_budget(p,t->frame_owner)) eidolon_park();
+        return 0;
+    }
     t->mail=fp_physical(p,t->leases[0].index);
-    serial_write("EIDOLON_BROKER_FRAMES_TAKE owner="); serial_hex(t->frame_owner);
-    serial_write(" pages=6\n");
+    if(!t->mail) eidolon_park();
+    b_frame_notice("EIDOLON_BROKER_FRAMES_TAKE",t->frame_owner,count);
+    return 1;
 }
 static uint64_t b_page_address(unsigned i) {
     return i<2?GU_MAIL+i*PAGE:GU_STACK+(i-2)*PAGE;
 }
 #endif
+#ifdef EIDOLON_NATIVE_BROKER
+int b_start(b_task *t,const uint8_t *image,size_t size) {
+    if(!size || size>FP_NATIVE_BROKER_CODE_FRAMES*PAGE) return 0;
+    const unsigned n=(unsigned)((size+PAGE-1)/PAGE);
+    if(!b_task_backing(t,B_TASK_RX+n)) return 0;
+    t->image_pages=n;
+    fp_pool *p=frame_seed_pool();
+    for(unsigned i=0;i<n;i++) {
+        const size_t copy=size<PAGE?size:PAGE;
+        fp_lease l=t->leases[B_TASK_RX+i];
+        uint8_t *page=fp_physical(p,l.index);
+        if(!page) eidolon_park();
+        /* Only the resident alias writes a fresh frame, before its RX PTE
+           exists. Frame grants have already scrubbed the tail. */
+        bytes(page,image,copy);
+        size-=copy;
+        if(size) image+=PAGE;
+    }
+    clear(&t->frame,sizeof(t->frame));
+    clear(t->fx,sizeof(t->fx));
+#else
 void b_start(b_task *t) {
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
-    b_task_backing(t);
+    if(!b_task_backing(t,B_TASK_FRAMES)) eidolon_park();
     clear(&t->frame,sizeof(t->frame));
     clear(t->fx,sizeof(t->fx));
 #else
     clear(t,sizeof(*t));
 #endif
+#endif
     t->frame.rip=GU_CODE; t->frame.rsp=GU_STACK_END-8;
     t->frame.cs=0x23; t->frame.ss=0x1b; t->frame.flags=0x202;
     t->fx[0]=0x7f; t->fx[1]=3; t->fx[24]=0x80; t->fx[25]=0x1f;
+#ifdef EIDOLON_NATIVE_BROKER
+    return 1;
+#endif
 }
+#ifdef EIDOLON_NATIVE_BROKER
+int b_enter(b_task *t,unsigned *remaining) {
+#else
 int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
+#endif
     if(!*remaining) return 64;
     /* Separate physical stacks/mailboxes and RX images, one active mapping.
        gu_resume switches CR3 (PCID not enabled by the existing profile). */
 #ifdef EIDOLON_NATIVE_BROKER
-    /* The native caller has already trapped. Use an independent high bank
-       and close the caller's entire low user subtree for the broker run. */
+    /* One independent, leased high leaf table for this slot; the
+       supervisor-owned parent maps it only while this task is running. */
+    fp_pool *p=frame_seed_pool();
+    const unsigned n=t->image_pages;
+    if(!t->mail || !n || n>FP_NATIVE_BROKER_CODE_FRAMES) eidolon_park();
+    uint64_t *broker_pt=(uint64_t *)(void *)fp_map(p,t->leases[B_TASK_PT]);
+    if(!broker_pt) eidolon_park();
     const uint64_t caller_low=pdpt[1], caller_high=up[1], caller_fs=gu_user_fs;
     struct frame caller;
     uint8_t caller_fx[512];
@@ -836,15 +943,20 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
     gu_user_fs=0;
     pdpt[1]&=~(uint64_t)US;
     up[1]=(uintptr_t)broker_pt|P|RW|US;
-    for(unsigned i=0;i<4;i++)
-        broker_pt[((GU_CODE>>12)&511)+i]=i<n?((uintptr_t)(rx+i*PAGE)|P|US):0;
+    for(unsigned i=0;i<n;i++) {
+        uint8_t *page=fp_map(p,t->leases[B_TASK_RX+i]);
+        if(!page) eidolon_park();
+        broker_pt[((GU_CODE>>12)&511)+i]=(uintptr_t)page|P|US;
+    }
 #else
     map_user(GU_CODE,rx,n,0);
     for(unsigned i=n;i<4;i++) pages[((GU_CODE>>12)&511)+i]=0;
 #endif
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
+#ifndef EIDOLON_NATIVE_BROKER
     fp_pool *p=frame_seed_pool();
     if(!t->mail) eidolon_park();
+#endif
     for(unsigned i=0;i<B_TASK_FRAMES;i++) {
         uint8_t *page=fp_map(p,t->leases[i]);
         if(!page) eidolon_park();
@@ -878,6 +990,13 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
     }
     bytes(&t->frame,&gu_process,sizeof(t->frame));
     bytes(t->fx,gu_user_fx,sizeof(t->fx));
+#ifdef EIDOLON_NATIVE_BROKER
+    /* gu_resume returned on host CR3. These PTEs are non-global and
+       platform() refuses PCID. Remove the leaf and its mappings before
+       acknowledging CPU detach; b_stop can then retire the whole slot. */
+    pdpt[1]=caller_low; up[1]=caller_high; gu_user_fs=caller_fs;
+    for(unsigned i=0;i<n;i++) broker_pt[((GU_CODE>>12)&511)+i]=0;
+#endif
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
     for(unsigned i=0;i<B_TASK_FRAMES;i++)
 #ifdef EIDOLON_NATIVE_BROKER
@@ -886,11 +1005,15 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
         pages[(b_page_address(i)>>12)&511]=0;
 #endif
     __asm__ volatile("" ::: "memory");
-    for(unsigned i=0;i<B_TASK_FRAMES;i++)
+#ifdef EIDOLON_NATIVE_BROKER
+    const unsigned count=B_TASK_RX+n;
+#else
+    const unsigned count=B_TASK_FRAMES;
+#endif
+    for(unsigned i=0;i<count;i++)
         if(!fp_unmapped(p,t->leases[i])) eidolon_park();
 #endif
 #ifdef EIDOLON_NATIVE_BROKER
-    pdpt[1]=caller_low; up[1]=caller_high; gu_user_fs=caller_fs;
     bytes(&gu_process,&caller,sizeof(caller));
     bytes(gu_user_fx,caller_fx,sizeof(caller_fx));
 #endif
@@ -3057,6 +3180,8 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #endif
 #if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST
 #ifdef EIDOLON_NATIVE_BROKER_FS
+        else if(equals(cmd,"fs-broker-test-bad")) b_service_fixture_swap(3);
+        else if(equals(cmd,"fs-broker-test-good")) b_service_fixture_swap(2);
         else if(equals(cmd,"fs-cap-test-rebind")) {
             /* Test image only. Publish a separate namespace generation so
                receipt replay is tested against a genuinely changed binding. */

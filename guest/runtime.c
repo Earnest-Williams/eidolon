@@ -30,7 +30,7 @@ _Static_assert(FP_NATIVE_MAIL_FRAMES==2 && sizeof(gu_mail)<=FP_NATIVE_MAIL_FRAME
 _Static_assert(ELF_MAX/PAGE==FP_NATIVE_IMAGE_FRAMES,"image frame allowance");
 _Static_assert(GU_RUNTIME_STACK/PAGE==FP_NATIVE_STACK_FRAMES,"stack frame allowance");
 _Static_assert(((GU_STACK>>12)&511)+FP_NATIVE_STACK_FRAMES<=512,"stack within high page table");
-_Static_assert(FP_NATIVE_FIXED_FRAMES+BACKING_PAGES+FRAME_SEED_RECOVERY_FRAMES+FRAME_SEED_NVME_FRAMES==FP_MAX_FRAMES,"full limits plus reserve");
+_Static_assert(FP_NATIVE_FIXED_FRAMES+BACKING_PAGES+FRAME_SEED_RECOVERY_FRAMES+FRAME_SEED_NVME_FRAMES==FP_NATIVE_POOL_FRAMES,"full limits plus reserve");
 static fp_lease leases[BACKING_PAGES],batch[GU_NATIVE_MAP_BATCH/PAGE];
 static fp_lease image_leases[FP_NATIVE_FIXED_FRAMES];
 static uint64_t *pt[PDIRS], *stack_pt;

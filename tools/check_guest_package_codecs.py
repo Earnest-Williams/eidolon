@@ -9,11 +9,14 @@ import os
 from pathlib import Path
 import random
 import struct
+import subprocess
+import re
 import tempfile
 
 from check_boot import firmware
 from check_guest_package_objects import CAT, POOL, obj
 from check_guest_packages import PROMPT, current, inbox
+from check_guest_native_source import frame_totals
 from check_guest_worker import TOP, boot
 from check_trial import require
 from eid_pkg_manifest import manifest
@@ -98,25 +101,34 @@ def exercise(args, lib, code, variables, logical):
         package_files={"main.luau":shared,"padding":zeros}
         image.write_bytes(build_image(240,files,["/work","/system"]))
         label=f"m48-{logical}"+("-timer" if args.timer_test else "")
+        def check_frames(s, baseline):
+            if args.native:
+                require(frame_totals(s)==baseline,"codec or caller did not restore the full frame baseline")
         def use(s, name, answer):
+            baseline=frame_totals(s) if args.native else None
             s.command("eid",PROMPT)
             outcome=s.command(f'print(require("{name}").answer)',PROMPT,str(answer).encode()+b"\r\n")
             require(b"EIDOLON_CODEC_REVOKED" not in outcome,"unexpected codec fault")
             s.command(":quit",TOP,b"no sealed draft")
+            check_frames(s,baseline)
         with boot(args,code,variables,root/"install",image,logical,label+"-install") as s:
+            baseline=frame_totals(s) if args.native else None
             s.command("install plain 1",TOP,b"EIDOLON_PKG_INSTALLED plain 1 generation=0002")
             if args.timer_test:
                 s.command("codecspin",TOP,b"EIDOLON_CODEC_TIMER_ARMED")
                 out=s.command("install compact 1",TOP,b"EIDOLON_CODEC_REVOKED timer")
                 require(b"EIDOLON_PKG_REFUSED payload-hash rc=09" in out,"timer didn't abort install")
                 s.command("generation",TOP,b"generation 0002")
+                check_frames(s,baseline)
             s.command('install-checked compact 1 require("compact").answer==48',TOP,b"EIDOLON_PKG_INSTALLED compact 1 generation=0003")
+            check_frames(s,baseline)
             use(s,"plain",480)
             use(s,"compact",48)
             for name,_,_ in invalid:
                 out=s.command(f"install {name} 1",TOP,b"EIDOLON_PKG_REFUSED payload-hash rc=02")
                 if name=="short":
                     require(b"EIDOLON_CODEC_REJECTED length" in out,"short decode did not hit resident length check")
+                check_frames(s,baseline)
             s.command("generation",TOP,b"generation 0003")
             if args.timer_test:
                 s.command("codecspin",TOP,b"EIDOLON_CODEC_TIMER_ARMED")
@@ -125,6 +137,7 @@ def exercise(args, lib, code, variables, logical):
                 require(b"EIDOLON_CODEC_REVOKED timer" in out,"timer did not terminate reader's codec")
                 s.command('print(require("compact").answer)',PROMPT,b"48\r\n")
                 s.command(":quit",TOP,b"no sealed draft")
+                check_frames(s,baseline)
         gen,selected=current(image)
         require(gen==3 and not any(p.startswith(("/pkg/expand","/pkg/short","/pkg/wrong")) for p in selected),
                 "a bad object became a published package")
@@ -148,6 +161,9 @@ def exercise(args, lib, code, variables, logical):
                                         "/pkg/compact/1/manifest":man,CAT:catalog},["/work"]))
         with boot(args,code,variables,root/"alternate",alt,logical,label+"-alternate") as s:
             use(s,"compact",48)
+        if args.native:
+            print(f"Q35 native codec frames {logical}: exact baseline after nested decodes and refusals PASS",
+                  flush=True)
         timer=", real APIC timeout followed by live retry" if args.timer_test else ""
         print(f"Q35 package codecs {logical}: raw/zero/LZ4, alternate encodings, expansion/length/hash refusal, cold boot{timer} PASS",flush=True)
 
@@ -166,6 +182,10 @@ def main():
     global PROMPT
     if args.native: PROMPT=b"luau> "
     args.selector="guest-native-broker-fs" if args.broker_fs else "guest-native-source" if args.native else "guest-package-codecs"
+    if args.native:
+        sym=subprocess.check_output(["nm",str(args.build_dir/args.selector/"guest_kernel.obj")],text=True)
+        require(not re.search(r"(?m)\s[bBdD] codec_(?:pt|rx|stack|in|out)$",sym),
+                "static native codec backing still linked")
     lib=lz4()
     differential(args,lib)
     code,variables=firmware()

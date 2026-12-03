@@ -38,9 +38,33 @@ leased native ABI fixture raises actual CPL3 exceptions and expires the
 APIC timer; it must return to the same full frame baseline after each.
 `make check-native-backing-spans` covers fragmented firmware backing.
 
-The kernel's trap/fault stacks and resident page tables remain kernel-owned
-static objects. Codec scratch buffers, code, stack and its mapping table,
-and broker code and resident paging tables are not part of this worker
-change. The broker's existing task stack/mailbox leases and NVMe grants are
-unchanged. This is a single-vCPU native worker result, not a legacy,
-multicore TLB or device-DMA revocation claim.
+## Native codec scratch
+
+A native decode opens a separate child account under a codec-only reservation,
+so the stopped Luau worker can keep its full reserved budget. The maximum is
+42 pages: one leaf page table, up to four executable pages, four stack pages,
+17 input pages and 16 output pages. Only the required executable and buffer
+pages are taken. Each page is mapped separately; the buffers do not require
+physically adjacent frames. The resident CR3 hierarchy borrows only the leaf
+while the codec is running. It drops the leaf before scrubbing and returning
+all leases, including on faults and APIC expiry. Output is copied only after
+the worker reports the exact requested length. Filesystem staging and object
+hash validation remain supervisor-owned, not decoder mappings. Compatibility
+profiles still use their static codec scratch.
+
+`make check-guest-native-packages` checks the full frame baseline after
+nested reads, checked installs and bad compressed objects. Its optional
+`GUEST_PKG_TEST=1` fixture also checks the APIC timeout and a successful retry.
+
+## Native broker slots
+
+A native service slot leases its stack, mailbox, executable copy and leaf
+page table. The executing slot and a candidate are budgeted separately so a
+probe does not consume the old owner's frames. Rejection returns the
+candidate's frames, and successful replacement returns the old slot's frames.
+Both paths restore the host CR3 and remove the departing slot's mappings
+before scrubbing its leases.
+
+Upper resident paging structures, immutable source images, kernel trap/fault
+stacks and supervisor metadata are kernel-owned. This is a single-vCPU
+native result, not a legacy, multicore TLB or IOMMU revocation claim.

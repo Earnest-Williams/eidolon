@@ -18,7 +18,11 @@ int frame_seed_init(const eidolon_handoff *h) {
 #if defined(EIDOLON_NATIVE_BROKER)
     const unsigned frames=FP_INTEGRATED_FRAMES;
 #elif defined(EIDOLON_RT_DEMAND)
+#ifdef EIDOLON_PKG_CODECS
     const unsigned frames=FP_MAX_FRAMES;
+#else
+    const unsigned frames=FP_NATIVE_POOL_FRAMES;
+#endif
 #else
     const unsigned frames=FP_CAPACITY;
 #endif
@@ -28,12 +32,16 @@ int frame_seed_init(const eidolon_handoff *h) {
 #if defined(EIDOLON_BROKER_CLIENT_LEASES) || defined(EIDOLON_NVME_FRAME_LEASES)
     const fp_budget budgets[]={
 #if defined(EIDOLON_NATIVE_BROKER)
-        {FRAME_SEED_BROKER_BASE+3,6,6,0},{FRAME_SEED_BROKER_BASE+4,6,6,0},
+        {FRAME_SEED_BROKER_BASE+3,FP_NATIVE_BROKER_SLOT_FRAMES,FP_NATIVE_BROKER_SLOT_FRAMES,0},
+        {FRAME_SEED_BROKER_BASE+4,FP_NATIVE_BROKER_SLOT_FRAMES,FP_NATIVE_BROKER_SLOT_FRAMES,0},
 #elif defined(EIDOLON_BROKER_CLIENT_LEASES)
         {1,6,6,0},{2,6,6,0},{3,6,6,0},{4,6,6,0},
 #endif
 #ifdef EIDOLON_RT_DEMAND
         {FRAME_SEED_NATIVE_PARENT,FP_CAPACITY+FP_NATIVE_FIXED_FRAMES,FP_CAPACITY+FP_NATIVE_FIXED_FRAMES,0},
+#ifdef EIDOLON_PKG_CODECS
+        {FRAME_SEED_CODEC_PARENT,FP_NATIVE_CODEC_FRAMES,FP_NATIVE_CODEC_FRAMES,0},
+#endif
 #endif
 #ifdef EIDOLON_NVME_FRAME_LEASES
         {FRAME_SEED_NVME_OWNER,FRAME_SEED_NVME_FRAMES,FRAME_SEED_NVME_FRAMES,0},

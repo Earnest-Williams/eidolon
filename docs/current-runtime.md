@@ -62,10 +62,20 @@ guest mappings precedes scrubbing and returning a lease. Teardown drops the
 drained child, not merely its physical pages. The [fixed backing
 note](native-worker-frame-ownership.md) describes the scope and evidence.
 
-Broker task leases and NVMe pages share the seed pool with Luau in the
-combined images. Broker/codec resident paging and fixed backing are separate
-from the native worker; the codec's storage remains static. Neither
-multicore TLB revocation nor an IOMMU DMA boundary is established.
+Native broker task leases and NVMe pages share the seed pool with Luau in
+the combined images. Each live broker slot owns six stack/mailbox frames,
+its RX copy (up to four frames, currently one) and its high-window leaf
+page table. The two slots have separate budgets so a candidate can run
+its probe without retiring the current broker. Rejecting a probe returns
+only the candidate's frames; accepting it returns the old slot's frames.
+A return follows restoration of the host CR3, removal of the slot's leaf
+and mappings, and a scrub. The slot's frames have no DMA grants. Immutable
+linked-in image bytes, the common broker CR3 and upper tables, CPU context,
+trap stacks and filesystem staging remain supervisor-owned. Native codec
+jobs lease their scratch and a leaf table through a separate child
+reservation, within the resident paging hierarchy. This is a
+single-vCPU mapping boundary, not alias-wide W^X or a multicore revocation
+claim.
 
 See [seed allocator](seed-allocator-m81.md),
 [native arena cutover](luau-seed-ownership-m82.md),

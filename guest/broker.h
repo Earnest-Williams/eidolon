@@ -19,25 +19,40 @@ typedef struct {
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
 #include "frame_pool.h"
 enum { B_TASK_FRAMES=6 };
+#ifdef EIDOLON_NATIVE_BROKER
+enum { B_TASK_PT=B_TASK_FRAMES, B_TASK_RX=B_TASK_PT+1 };
+_Static_assert(B_TASK_RX+FP_NATIVE_BROKER_CODE_FRAMES==FP_NATIVE_BROKER_SLOT_FRAMES,
+               "broker backing budget");
+#endif
 #endif
 typedef struct {
     struct frame frame;
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
     uint64_t frame_owner;
     unsigned frames_started;
+#ifdef EIDOLON_NATIVE_BROKER
+    unsigned image_pages;
+    fp_lease leases[FP_NATIVE_BROKER_SLOT_FRAMES];
+#else
     fp_lease leases[B_TASK_FRAMES];
+#endif
     uint8_t *mail;
 #else
     _Alignas(4096) uint8_t mail[8192], stack[16384];
 #endif
     _Alignas(16) uint8_t fx[512];
 } b_task;
+#ifdef EIDOLON_NATIVE_BROKER
+int b_start(b_task *,const uint8_t *image,size_t size);
+int b_enter(b_task *,unsigned *);
+#else
 void b_start(b_task *);
+int b_enter(b_task *,uint8_t *,unsigned,unsigned *);
+#endif
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
 void b_stop(b_task *);
 #endif
 enum { B_CPU_TICKS=8000000, B_INPUT_TRAPS=256 };
-int b_enter(b_task *,uint8_t *,unsigned,unsigned *);
 unsigned b_line(char *);
 /* Resident-only service interface. The caller owns the zero-initialized
    mount object for the broker's boot lifetime. Lane is assigned by the
@@ -47,8 +62,12 @@ int b_service_start(efs *,efs_device,const uint8_t [16]);
 void b_service_request(unsigned lane,b_message *mailbox);
 #ifdef EIDOLON_NATIVE_BROKER
 void b_service_forget_handles(unsigned lane);
-#if EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
+#if EIDOLON_NATIVE_BROKER_TEST
+#ifdef EIDOLON_NATIVE_BROKER_FS
+void b_service_fixture_swap(unsigned);
+#else
 void b_service_fixture_lose_root(void);
+#endif
 #endif
 int b_service_fs_ready(void);
 int b_service_fs_begin(unsigned op,unsigned cut);
