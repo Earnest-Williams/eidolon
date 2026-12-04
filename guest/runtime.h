@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "launch.h"
+#include "guest_abi.h"
 struct frame {
     uint64_t rax,rbx,rcx,rdx,rbp,rsi,rdi,r8,r9,r10,r11,r12,r13,r14,r15;
     uint64_t vec,error,rip,cs,flags,rsp,ss;
@@ -52,6 +53,7 @@ enum { GU_RT_LEAVES=24, GU_RT_BACKING_PAGES=(GU_NATIVE_VM_BYTES+GU_NATIVE_CC_BYT
 typedef struct {
     fp_lease leases[GU_RT_BACKING_PAGES], batch[GU_NATIVE_MAP_BATCH/4096];
     fp_lease image_leases[FP_NATIVE_FIXED_FRAMES];
+    fp_lease thread_leases[GU_EXTRA_THREADS][GU_THREAD_MAIL_PAGES+GU_THREAD_STACK_PAGES];
     uint64_t *pt[GU_RT_LEAVES], *stack_pt, *root_pt;
     uint8_t *mail_frames[FP_NATIVE_MAIL_FRAMES];
     unsigned control_frames, stack_pages, image_pages;
@@ -92,7 +94,10 @@ unsigned gu_rt_image_frames(gu_address_space *);
 unsigned gu_rt_stack_frames(gu_address_space *);
 unsigned gu_rt_control_frames(gu_address_space *);
 uint64_t gu_rt_cr3(gu_address_space *);
-void gu_rt_mail_copy(GU_RT_PARAMS void *,unsigned write);
+void gu_rt_mail_copy(GU_RT_PARAMS unsigned thread_index,void *,unsigned write);
+uint64_t gu_rt_thread_create(gu_address_space *,unsigned);
+void gu_rt_thread_release(gu_address_space *,unsigned);
+unsigned gu_rt_thread_frames(const gu_address_space *);
 uint64_t gu_rt_backing_owner(gu_address_space *);
 void gu_rt_backing_reclaim(gu_address_space *);
 void gu_rt_backing_stats(GU_RT_PARAMS unsigned *,unsigned *,uint32_t *);

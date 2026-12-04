@@ -173,6 +173,13 @@ def exercise(args, code, variables, sector):
             require(out.count(b"EIDOLON_CONTROL_FRAMES_RELEASE") == 3,
                     "parent exit did not retire exactly three address spaces")
             require(frame_totals(s) == baseline, "a parent exit left descendant frames")
+            ended(s, "run --grant threads,clock,file:/work/data.txt --memory 147456 "
+                  "--time 4000 /work/bin/launch-safe.elf thread-test", 2, "exit",
+                  (b"THREAD SHARED MEMORY MAILBOX SLOTS BUDGET OK",))
+            require(frame_totals(s) == baseline, "secondary thread stacks or mailboxes leaked")
+            ended(s, "run --grant threads --time 4000 /work/bin/launch-safe.elf thread-fault", 0, "fault",
+                  (b"EIDOLON_GUEST_REVOKED fault=06",))
+            require(frame_totals(s) == baseline, "a thread fault left its sandbox's frames live")
             # Nothing a program did reached storage: no publication, no draft.
             require(disk.read_bytes() == snapshot, "a launch wrote to the filesystem")
             if args.fixtures:  # the test image embeds the ABI probe, not Luau

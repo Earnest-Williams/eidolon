@@ -2,13 +2,20 @@
 
 _Static_assert(offsetof(en_jump,mxcsr)==64 && offsetof(en_jump,x87_control)==68,
                "x86-64 native jump layout");
-static volatile gu_mail *const mailbox=(volatile gu_mail *)(uintptr_t)GU_MAIL;
+static volatile gu_mail *current_mail(void) {
+    uintptr_t sp;
+    __asm__ volatile("mov %%rsp,%0":"=r"(sp));
+    if(sp>=GU_THREAD_BASE && sp<GU_THREAD_BASE+GU_EXTRA_THREADS*GU_THREAD_STRIDE)
+        return (volatile gu_mail *)(sp&~(uintptr_t)(GU_THREAD_STRIDE-1));
+    return (volatile gu_mail *)(uintptr_t)GU_MAIL;
+}
 
 uint64_t en_call(uint64_t op,uint64_t a,uint64_t b,uint64_t c) {
     __asm__ volatile("int $0x80":"+a"(op):"D"(a),"S"(b),"d"(c):"cc","memory");
     return op;
 }
 int en_write(const void *data,size_t n) {
+    volatile gu_mail *const mailbox=current_mail();
     if((!data && n) || n>GU_CONSOLE_BYTES) return 0;
     const unsigned char *p=data;
     for(size_t at=0;at<n;) {
@@ -21,6 +28,7 @@ int en_write(const void *data,size_t n) {
     return 1;
 }
 int en_line(char out[GU_LINE_BYTES],unsigned prompt) {
+    volatile gu_mail *const mailbox=current_mail();
     if(!out) return -1;
     uint64_t n=en_call(GU_LINE,prompt,0,0);
     /* The resident reader terminates even a rejected line. Retain its
@@ -36,6 +44,7 @@ int en_line(char out[GU_LINE_BYTES],unsigned prompt) {
     return (int)n;
 }
 int en_health(gu_health *out) {
+    volatile gu_mail *const mailbox=current_mail();
     if(!out || en_call(GU_HEALTH_INIT,0,0,0)!=1) return 0;
     unsigned char *p=(unsigned char *)out;
     const volatile unsigned char *m=(const volatile unsigned char *)&mailbox->health;
@@ -59,6 +68,7 @@ int en_cap(const gu_startup *s,uint64_t kind,uint64_t *handle) {
     return 0;
 }
 int en_cap_read(uint64_t handle,uint64_t offset,void *out,size_t n,size_t *got) {
+    volatile gu_mail *const mailbox=current_mail();
     if(got) *got=0;
     if(!handle || !out || !n || n>EI_DATA) return 0;
     if(!en_call(GU_CAP_READ,handle,offset,n)) return 0;
@@ -70,13 +80,24 @@ int en_cap_read(uint64_t handle,uint64_t offset,void *out,size_t n,size_t *got) 
     if(got) *got=(size_t)read;
     return 1;
 }
+static _Noreturn void thread_bootstrap(uint64_t arg,void (*entry)(uint64_t)) {
+    entry(arg);
+    (void)en_call(GU_THREAD_EXIT,0,0,0);
+    en_exit(30);
+}
+uint64_t en_thread_start(void (*entry)(uint64_t),uint64_t arg) {
+    if(!entry) return 0;
+    return en_call(GU_THREAD_START,(uintptr_t)thread_bootstrap,arg,(uintptr_t)entry);
+}
 uint64_t en_spawn(const gu_spawn_request *request) {
+    volatile gu_mail *const mailbox=current_mail();
     if(!request) return 0;
     const uint8_t *src=(const uint8_t *)request;
     for(unsigned i=0;i<sizeof(*request);i++) mailbox->q.bytes[i]=src[i];
     return en_call(GU_SPAWN,0,0,0);
 }
 unsigned en_child_wait(uint64_t handle,unsigned timeout_ms,gu_child_status *status) {
+    volatile gu_mail *const mailbox=current_mail();
     if(!handle || !status) return GU_CHILD_REFUSED;
     const uint64_t result=en_call(GU_CHILD_WAIT,handle,timeout_ms,0);
     if(result==GU_CHILD_COMPLETE) {
@@ -88,6 +109,7 @@ unsigned en_child_wait(uint64_t handle,unsigned timeout_ms,gu_child_status *stat
 int en_child_end(uint64_t handle) { return en_call(GU_CHILD_END,handle,0,0)!=0; }
 int en_child_close(uint64_t handle) { return en_call(GU_CHILD_CLOSE,handle,0,0)!=0; }
 int en_storage(const ei_request *q,ei_reply *r) {
+    volatile gu_mail *const mailbox=current_mail();
     if(!q || !r || q->n>EI_DATA) return 0;
     const unsigned char *in=(const unsigned char *)q;
     volatile unsigned char *buf=(volatile unsigned char *)mailbox;
@@ -98,6 +120,7 @@ int en_storage(const ei_request *q,ei_reply *r) {
     return r->n<=EI_DATA;
 }
 int en_clock(unsigned which,gu_time *out) {
+    volatile gu_mail *const mailbox=current_mail();
     if(!out || !en_call(GU_CLOCK,which,0,0)) return 0;
     const volatile unsigned char *m=mailbox->q.bytes;
     unsigned char *p=(unsigned char *)out;
@@ -105,6 +128,7 @@ int en_clock(unsigned which,gu_time *out) {
     return 1;
 }
 int en_random(void *out,size_t n) {
+    volatile gu_mail *const mailbox=current_mail();
     if(!out || n>GU_RANDOM_MAX || !en_call(GU_RANDOM,n,0,0)) return 0;
     unsigned char *p=out;
     volatile unsigned char *m=mailbox->q.bytes;
@@ -113,6 +137,7 @@ int en_random(void *out,size_t n) {
 }
 int en_key_capture(int on) { return !!en_call(GU_KEY,GU_KEY_CAPTURE,on?1:0,0); }
 int en_key_next(unsigned wait_ms,gu_key *out) {
+    volatile gu_mail *const mailbox=current_mail();
     if(!out || wait_ms>GU_KEY_WAIT_MAX || !en_call(GU_KEY,GU_KEY_NEXT,wait_ms,0)) return 0;
     const volatile unsigned char *m=mailbox->q.bytes;
     unsigned char *p=(unsigned char *)out;

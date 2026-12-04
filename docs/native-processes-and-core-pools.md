@@ -6,8 +6,10 @@
 sandbox record for grants, drafts, request budgets and its private address space.
 The trap entry saves registers, floating-point state and FS base into the selected
 thread; its kernel continuation belongs to CPU 0. An explicitly authorized stored launch can spawn one-core child sandboxes.
-The console still runs only while the foreground tree is stopped. Additional
-threads, AP startup, pools, and cross-core revocation are not delivered here.
+An explicitly authorized stored launch can also create two secondary threads
+with distinct guarded stacks and mailboxes in its shared address space. The
+console still runs only while the foreground tree is stopped. AP startup,
+pools, and cross-core revocation are not delivered here.
 
 ## Goals
 
