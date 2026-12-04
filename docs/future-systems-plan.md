@@ -417,6 +417,12 @@ is not a goal; building in Eidolon is.
 clang, `lld-link`/`ld.lld` and Python image tools. Eidolon's own C and
 assembly is about 24,000 lines; the Luau runtime it embeds is C++.
 
+**Status: deferred.** Eidolon's features are built first, in C, and
+migrated afterwards. The language and toolchain are developed in the
+separate, MIT-licensed [Lub repository](https://github.com/Earnest-Williams/lub);
+Eidolon's side is the [integration contract](lub-design.md), and Eidolon
+consumes Lub as a pinned input.
+
 **Approach** (decided 4 December 2026; see the [Lub design](lub-design.md)):
 
 - The near-term goal is the successor loop: Eidolon uses Lub to build a
@@ -438,7 +444,7 @@ assembly is about 24,000 lines; the Luau runtime it embeds is C++.
 - Full Lua compatibility, a JIT and replacing the embedded C++ Luau are
   off the critical path; each needs its own justification.
 
-**Milestones:** the [Lub acceptance tests](lub-design.md#acceptance-tests-in-order):
+**Milestones:** the [Lub acceptance tests in Eidolon](lub-design.md#acceptance-tests-in-eidolon):
 
 1. **ELF smoke test (M):** a reproducible systems-tier ELF, built inside
    Eidolon from recorded inputs, runs through `run`.
