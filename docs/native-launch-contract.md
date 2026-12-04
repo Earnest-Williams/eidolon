@@ -66,6 +66,18 @@ key reads are nonblocking and blocking line input is refused. The console
 does not run concurrently with the foreground tree. This is not an SMP or
 core-pool implementation.
 
+### Threads on one core
+
+The console adds the right to create secondary threads with `--grant threads`.
+`en_thread_start` gives a thread its own saved registers, a guarded stack,
+and a separate resident mailbox connection, inside the sandbox's shared
+address space. Use the native SDK on the assigned stack for mailbox calls.
+A sandbox may have two secondary threads live. Their stacks and mailboxes
+are charged to the common memory budget, and APIC/CPU time and the wall
+deadline are common too. Returning from a secondary thread frees its own
+frames; a fault in any thread ends the sandbox when all its threads are
+stopped. Threads in one sandbox are not security compartments.
+
 **The default grant is console output only.** `--grant` adds to it:
 `console`, `input`, `clock`, `random`, and `file:/work/PATH`.
 Console output cannot be removed, so a launch cannot become silently

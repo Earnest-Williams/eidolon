@@ -8,8 +8,14 @@ The trap entry saves registers, floating-point state and FS base into the select
 thread; its kernel continuation belongs to CPU 0. An explicitly authorized stored launch can spawn one-core child sandboxes.
 An explicitly authorized stored launch can also create two secondary threads
 with distinct guarded stacks and mailboxes in its shared address space. The
-console still runs only while the foreground tree is stopped. AP startup,
-pools, and cross-core revocation are not delivered here.
+console still runs only while the foreground tree is stopped. The Q35 xAPIC
+bring-up image starts application processors, runs a private-stack check on
+each, and parks them. An isolated shootdown fixture stops spinning AP work,
+waits for invalidation acknowledgments, reuses a physical test page, and
+checks the new mapping on every AP. It does not schedule guest threads on
+those cores or exercise production sandbox revocation.
+Multicore service locking, core pools, lending, and cross-core revocation
+remain unimplemented.
 
 ## Goals
 

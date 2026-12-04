@@ -64,6 +64,9 @@ def exercise(args, code, variables, sector):
             # New volumes start with stable identities, so a pin needs no
             # preparation and enabling them again publishes nothing.
             s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED already")
+            if args.image == "guest-native-smp-probe":
+                probe = f"EIDOLON_AP_PROBE expected={args.smp:02x} online={args.smp:02x}".encode()
+                require(probe in s.log, f"APs did not boot: {s.log[:5000]!r}")
             baseline = frame_totals(s)
             ended(s, "run /work/bin/launch.elf alpha beta", 3, "exit",
                   (b"LAUNCH ARGS 3 /work/bin/launch.elf alpha beta",
@@ -201,13 +204,14 @@ def exercise(args, code, variables, sector):
             require(frame_totals(s) == baseline, "a cold launch leaked worker frames")
             refused(s, "run /work/bin/truncated.elf", b"unsupported-layout")
             require(frame_totals(s) == baseline, "a cold refusal took frames")
-        print(f"Q35 stored launch {args.image} {sector}: pinned file, arguments, budgets and capability "
+        print(f"Q35 {args.smp} vCPU stored launch {args.image} {sector}: pinned file, arguments, budgets and capability "
               "handles, refusal reasons and full frame return PASS", flush=True)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--machine", required=True)
+    p.add_argument("--smp", type=int, default=1, choices=(1, 2, 4))
     p.add_argument("--build-dir", type=Path, required=True)
     p.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
     p.add_argument("--image", default="guest-native-launch",

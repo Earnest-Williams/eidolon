@@ -143,16 +143,16 @@ static void process_probe(void) {
     require_child(status.reason==GU_CHILD_EXIT && status.status==23);
     say("PROCESS TREE END RESTORED OK\n");
 }
-static volatile unsigned thread_ready[2], thread_release, thread_failed;
+static unsigned thread_ready[2], thread_release, thread_failed;
 static void sibling(uint64_t index) {
     char text[24];
     gu_time t;
     size_t got=0;
     if(index>=2 || !en_clock(GU_CLOCK_MONOTONIC,&t) ||
        !en_cap_read(1,index,text,sizeof(text),&got) || got!=14-index ||
-       text[0]!=(index?'r':'g')) thread_failed=1;
-    else thread_ready[index]=1;
-    while(!thread_release) __asm__ volatile("pause");
+       text[0]!=(index?'r':'g')) __atomic_store_n(&thread_failed,1,__ATOMIC_RELEASE);
+    else __atomic_store_n(&thread_ready[index],1,__ATOMIC_RELEASE);
+    while(!__atomic_load_n(&thread_release,__ATOMIC_ACQUIRE)) __asm__ volatile("pause");
 }
 static void sibling_fault(uint64_t unused) {
     (void)unused;
@@ -160,10 +160,12 @@ static void sibling_fault(uint64_t unused) {
 }
 static void thread_probe(void) {
     require_child(en_thread_start(sibling,0) && en_thread_start(sibling,1));
-    while(!thread_failed && (!thread_ready[0] || !thread_ready[1])) __asm__ volatile("pause");
-    require_child(!thread_failed && !en_thread_start(sibling,0));
+    while(!__atomic_load_n(&thread_failed,__ATOMIC_ACQUIRE) &&
+          (!__atomic_load_n(&thread_ready[0],__ATOMIC_ACQUIRE) ||
+           !__atomic_load_n(&thread_ready[1],__ATOMIC_ACQUIRE))) __asm__ volatile("pause");
+    require_child(!__atomic_load_n(&thread_failed,__ATOMIC_ACQUIRE) && !en_thread_start(sibling,0));
     require_child(!en_map(GU_ANON_LOW,EN_PAGE));
-    thread_release=1;
+    __atomic_store_n(&thread_release,1,__ATOMIC_RELEASE);
     unsigned char *p;
     while(!(p=en_map(GU_ANON_LOW,EN_PAGE))) __asm__ volatile("pause");
     p[0]=0x5a;

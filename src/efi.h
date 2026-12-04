@@ -25,6 +25,7 @@ typedef struct {
     uint64_t attribute;
 } efi_memory_descriptor;
 
+typedef efi_status (*efi_allocate_pages)(uint32_t,uint32_t,size_t,uint64_t *);
 typedef efi_status (*efi_get_memory_map)(
     size_t *, efi_memory_descriptor *, size_t *, size_t *, uint32_t *);
 typedef efi_status (*efi_exit_boot_services)(efi_handle, size_t);
@@ -39,7 +40,9 @@ typedef efi_status (*efi_unload_image)(efi_handle);
 
 typedef struct {
     efi_table_header hdr;
-    efi_unused_fn before_get_memory_map[4];
+    efi_unused_fn raise_tpl, restore_tpl;
+    efi_allocate_pages allocate_pages;
+    efi_unused_fn free_pages;
     efi_get_memory_map get_memory_map;
     efi_unused_fn allocate_pool;
     efi_free_pool free_pool;
@@ -113,6 +116,7 @@ _Static_assert(sizeof(void *) == 8 && sizeof(size_t) == 8, "UEFI x64 only");
 _Static_assert(sizeof(efi_memory_descriptor) == 40, "memory descriptor ABI");
 _Static_assert(offsetof(efi_system_table, configuration_table) == 112, "configuration table ABI");
 _Static_assert(offsetof(efi_system_table, boot_services) == 96, "system table ABI");
+_Static_assert(offsetof(efi_boot_services, allocate_pages) == 40, "AllocatePages ABI");
 _Static_assert(offsetof(efi_boot_services, get_memory_map) == 56, "GetMemoryMap ABI");
 _Static_assert(offsetof(efi_boot_services, exit_boot_services) == 232, "ExitBootServices ABI");
 _Static_assert(offsetof(efi_boot_services, wait_for_event) == 96, "WaitForEvent ABI");

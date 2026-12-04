@@ -29,6 +29,13 @@ typedef struct {
     uint64_t base;
     uint8_t first, last;
 } eidolon_ecam;
+enum { EIDOLON_APIC_LIMIT=8 };
+typedef struct {
+    uint64_t trampoline;
+    uint32_t lapic_base;
+    unsigned count;
+    uint8_t id[EIDOLON_APIC_LIMIT];
+} eidolon_processor_boot;
 typedef struct {
     const void *memory_map;
     size_t map_bytes;
@@ -45,6 +52,7 @@ typedef struct {
     eidolon_display display;
     eidolon_irq_routing irq;
     eidolon_ecam ecam;
+    eidolon_processor_boot processors;
 } eidolon_handoff;
 
 /* The handoff's rtc_century, kept by the kernel for later drivers. */

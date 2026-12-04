@@ -111,6 +111,39 @@ int acpi_irq_routing(const efi_system_table *st, eidolon_irq_routing *out) {
     return 1;
 }
 
+int acpi_processor_boot(const efi_system_table *st,eidolon_processor_boot *out) {
+    *out=(eidolon_processor_boot){0};
+    const uint8_t *m=acpi_table(st,"APIC",44);
+    if(!m) return 0;
+    eidolon_processor_boot result={0};
+    result.lapic_base=le32(m+36);
+    if(result.lapic_base!=UINT32_C(0xfee00000)) return 0;
+    const uint32_t n=le32(m+4);
+    for(uint32_t at=44;at<n;) {
+        if(n-at<2) return 0;
+        const uint8_t *e=m+at;
+        const unsigned type=e[0], len=e[1];
+        if(len<2 || len>n-at) return 0;
+        if(type==0) {
+            if(len!=8) return 0;
+            if(le32(e+4)&1u) {
+                if(result.count==EIDOLON_APIC_LIMIT) return 0;
+                for(unsigned i=0;i<result.count;i++)
+                    if(result.id[i]==e[3]) return 0;
+                result.id[result.count++]=e[3];
+            }
+        } else if(type==9) {
+            if(len!=16 || (le32(e+8)&1u)) return 0;
+        } else if(type==5) {
+            if(len!=12 || le64(e+4)!=result.lapic_base) return 0;
+        }
+        at+=len;
+    }
+    if(!result.count) return 0;
+    *out=result;
+    return 1;
+}
+
 int acpi_pci_ecam(const efi_system_table *st, eidolon_ecam *out) {
     enum { MCFG_ALLOC = 44, MCFG_ONE_END = 60 };
     *out = (eidolon_ecam){0};

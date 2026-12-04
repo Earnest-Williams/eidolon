@@ -1037,3 +1037,17 @@ check-guest-native-broker-parity: guest-native-broker-fs $(OUT)/host/object-code
 check-guest-native-promotion: guest-native-source guest-native-direct guest-native-broker-fs
 	cmp "$(OUT)/guest-native-source/BOOTX64.EFI" "$(OUT)/guest-native-broker-fs/BOOTX64.EFI"
 	$(PYTHON) tools/check_guest_native_promotion.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+# Isolated AP bring-up image. Application processors return one computed
+# result and park; none may access the worker, allocator or filesystems.
+$(OUT)/ap-probe/ap_trampoline.obj: src/ap_trampoline.S Makefile
+	mkdir -p $(@D)
+	$(CLANG) --target=x86_64-unknown-windows-msvc -c $< -o $@
+$(eval $(call build_efi,ap-probe,0,0,src/clock.c src/clock.h src/probe_acpi.c src/probe_acpi.h src/ap_probe.c src/ap_probe.h $(OUT)/ap-probe/ap_trampoline.obj,-DEIDOLON_AP_PROBE=1))
+$(eval $(call build_native_broker,guest-native-smp-probe,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h $(OUT)/ap-probe/ap_trampoline.obj))
+.PHONY: check-native-smp-bringup
+check-native-smp-bringup: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
+	@set -e; for n in 1 2 4; do 	  $(PYTHON) tools/check_guest_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)" --image guest-native-smp-probe --smp $$n; 	done
+.PHONY: check-ap-probe
+check-ap-probe: $(OUT)/ap-probe/BOOTX64.EFI
+	$(PYTHON) tools/check_ap_probe.py --machine "$(MACHINE)" --build-dir "$(OUT)"

@@ -1,3 +1,6 @@
+#ifdef EIDOLON_AP_PROBE
+#include "ap_probe.h"
+#endif
 #include "handoff.h"
 #include "efi.h"
 #ifdef EIDOLON_DISPLAY_PROBE
@@ -204,6 +207,9 @@ _Noreturn void eidolon_kernel_main(const eidolon_handoff *handoff) {
 #else
     (void)vector_ok;
 #endif
+#endif
+#ifdef EIDOLON_AP_PROBE
+    ap_probe_run(handoff);
 #endif
     inventory result = {0};
 #ifdef EIDOLON_PCI_ECAM
