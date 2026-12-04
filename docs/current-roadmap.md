@@ -28,7 +28,9 @@ all edits with their receipt in a single root update.
 an immutable launch view, private edits and explicit controller publication.
 A [saved checkpoint](native-workspace-checkpoints.md) can retain one sealed
 batch across reboot without publishing it. Independently writable durable
-workspaces and pre-action restore points remain separate work.
+workspaces and pre-action restore points remain separate work. The
+[home-sandbox design](sandbox-homes.md) sets the direction for durable
+sandboxes: latent and active sandboxes, phantoms, and commits up and down.
 
 ## Native executables stored on disk
 
