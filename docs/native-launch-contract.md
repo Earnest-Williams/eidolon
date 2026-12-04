@@ -39,8 +39,8 @@ A file grant reads the committed version pinned at launch. Opening a new
 file at the old name or replacing the existing object cannot change the grant's
 bytes. Each file and the executable hold a separate boot-local lease. The
 filesystem retains their extents across publications until the last reference
-closes or the mount is invalidated. A directory workspace snapshot still excludes
-file leases. A `GU_SERVICE` request, the path-based storage call embedded images
+closes or the mount is invalidated. A directory workspace snapshot can be
+retained at the same time. A `GU_SERVICE` request, the path-based storage call embedded images
 use, remains refused for a launched program because a path is not authority.
 
 ### One-core child sandboxes
@@ -61,10 +61,11 @@ reclamation and lease release. Ordinary `GU_VM_MAP` can still refuse
 without ending a program; `GU_VM_MAP_REQUIRED` requests an out-of-memory
 end on refusal. Ending a parent ends all descendants before the parent.
 
-There are three child slots per foreground tree. While peers are live, raw
-key reads are nonblocking and blocking line input is refused. The console
-does not run concurrently with the foreground tree. This is not an SMP or
-core-pool implementation.
+Each tree can hold eight child entries, including uncollected terminal
+handles, within a 16-entry system table and the frame and CPU budgets.
+In the one-core build, raw key reads are nonblocking while peers are live
+and blocking line input is refused in that case. The one-core console
+does not run concurrently with its foreground tree.
 
 ### Threads on one core
 
@@ -72,7 +73,7 @@ The console adds the right to create secondary threads with `--grant threads`.
 `en_thread_start` gives a thread its own saved registers, a guarded stack,
 and a separate resident mailbox connection, inside the sandbox's shared
 address space. Use the native SDK on the assigned stack for mailbox calls.
-A sandbox may have two secondary threads live. Their stacks and mailboxes
+A sandbox may have six secondary threads live. Their stacks and mailboxes
 are charged to the common memory budget, and APIC/CPU time and the wall
 deadline are common too. Returning from a secondary thread frees its own
 frames; a fault in any thread ends the sandbox when all its threads are
@@ -80,12 +81,28 @@ stopped. Threads in one sandbox are not security compartments.
 
 ### Q35 AP and pool console
 
-The opt-in `guest-native-smp-probe` image adds `run --ap N` and
-`run --pool ID` for foreground stored launches. Use `start` with the same
-placement options to keep the console available. A detached job cannot
-hold console-input authority. `jobs`, `end JOB`, and `revoke JOB HANDLE`
-list jobs, retire a tree, and invalidate an explicit file grant and its
-derived grants, respectively. All three are controller operations.
+The opt-in `guest-native-smp-probe` image schedules `run` and `start` as
+jobs and returns the console prompt immediately, including when a job
+runs on the boot processor. Both accept `--ap N` or `--pool ID`.
+`run --grant input` can accept virtual input supplied by the controller:
+`input JOB TEXT` answers a pending line read; `key JOB CODE [ASCII]` sends
+a key-down event to a job that has requested key capture. The job does
+not take over the controller's keyboard. `start` does not accept an input
+grant. Output is buffered per sandbox into bounded lines.
+
+`jobs`, `end JOB`, and `revoke JOB HANDLE` list jobs, retire a tree, and
+invalidate an explicit file grant and its derived grants. All are controller
+operations. Launch file pins coexist with a retained workspace snapshot;
+publication still requires the controller and never exposes staged bytes
+to a stored launch's committed view.
+
+An AP that does not acknowledge departure within the watchdog window is
+removed from scheduling. The affected sandbox ends with `core-offline`;
+unconfirmed register images, page tables, mapped frames and their ancestor
+accounts are quarantined until reboot. The console and unaffected APs
+continue. Any quota guarantees relying on the lost shared capacity are
+degraded until the operator changes the configuration. The resident does
+not infer safety from a late AP return.
 
 `pool show` lists the usable worker-core mask, the shared set, and pool
 configuration. Masks in commands are decimal bitsets: `2` is worker slot
@@ -108,7 +125,12 @@ millicores. The delegated quota takes effect at the next period and is
 subtracted from the parent's allowance while the child lives. Moves or
 quota changes that could invalidate a live sub-quota are refused. A nonzero
 child `weight` sets its weight within the pool. Nothing about placement grants storage, publication or input access.
-The ordinary one-core image keeps its existing foreground behavior.
+APs calibrate the local xAPIC timer against the reference clock and bill
+a common time unit. They can answer authorized clock calls and small
+read-only VM queries within the admitted slice. The boot processor
+continues to own effectful system calls, storage, and publication and
+sleeps interruptibly when waiting for background work. The ordinary
+one-core image keeps its existing foreground behavior.
 
 **The default grant is console output only.** `--grant` adds to it:
 `console`, `input`, `clock`, `random`, and `file:/work/PATH`.

@@ -1,5 +1,42 @@
 #include "core_pool.h"
 
+#define CP_TIMER_UNIT UINT64_C(65536)
+#define CP_CHARGE_UNIT (CP_TICK_NS*CP_TIMER_UNIT)
+_Static_assert((uint64_t)CP_PERIOD_TICKS*CP_TICK_NS==CP_PERIOD_NS, "pool accounting period");
+
+int cp_timer_calibrate(cp_timer *timer,const cp_timer_sample *samples,unsigned count) {
+    uint64_t rates[CP_TIMER_SAMPLES];
+    unsigned n=0;
+    timer->scale=0;
+    if(count>CP_TIMER_SAMPLES) return 0;
+    for(unsigned i=0;i<count;i++) {
+        const cp_timer_sample s=samples[i];
+        if(s.ns<UINT64_C(1000000) || s.ns>UINT64_C(20000000) || s.counts<32) continue;
+        const uint64_t rate=(s.ns*CP_TIMER_UNIT+s.counts-1)/s.counts;
+        unsigned j=n++;
+        for(;j && rates[j-1]>rate;--j) rates[j]=rates[j-1];
+        rates[j]=rate;
+    }
+    /* Prefer the fastest agreeing pair: a reference-side pause inflates a
+       measured period. Keep its upper rate with a small rounding margin. */
+    for(unsigned i=1;i<n;i++) {
+        if(rates[i]-rates[i-1]>rates[i-1]/32) continue;
+        timer->scale=rates[i]+rates[i]/1024+1;
+        return 1;
+    }
+    return 0;
+}
+unsigned cp_timer_load(cp_timer timer,unsigned budget) {
+    if(!timer.scale) return 0;
+    const uint64_t reload=(uint64_t)budget*CP_CHARGE_UNIT/timer.scale;
+    return reload>UINT32_MAX?UINT32_MAX:(unsigned)reload;
+}
+unsigned cp_timer_charge(cp_timer timer,unsigned counts,unsigned budget) {
+    if(!timer.scale || counts>cp_timer_load(timer,budget)) return budget;
+    const uint64_t q16=(uint64_t)counts*timer.scale;
+    return (unsigned)((q16+CP_CHARGE_UNIT-1)/CP_CHARGE_UNIT);
+}
+
 static unsigned bits(unsigned x) {
     unsigned n=0;
     for(;x;x&=x-1) ++n;
@@ -43,13 +80,15 @@ static void advance(cp_pool *p,uint64_t epoch) {
     p->reserved=0;
 }
 int cp_set_quota(cp_table *t,unsigned id,unsigned quota,unsigned flags,uint64_t now) {
-    if(!valid_id(id) || !quota || quota>bits(t->shared)*CP_MILLI ||
-       (flags&~CP_BORROW) || t->pools[id].kind==CP_DEDICATED) return 0;
+    if(!valid_id(id) || !quota || (flags&~CP_BORROW) || t->pools[id].kind==CP_DEDICATED) return 0;
     cp_pool p=t->pools[id];
+    const unsigned capacity=bits(t->shared)*CP_MILLI;
+    const int nonincreasing=p.kind==CP_QUOTA && quota<=p.next_quota;
     const uint64_t epoch=now/CP_PERIOD_NS;
     if(!p.kind) p=(cp_pool){.kind=CP_QUOTA,.quota=quota,.next_quota=quota,.epoch=epoch};
     else advance(&p,epoch);
-    if(quota_total(t,id)+maximum(p.quota,quota)>bits(t->shared)*CP_MILLI) return 0;
+    if(!nonincreasing &&
+       (quota>capacity || quota_total(t,id)+maximum(p.quota,quota)>capacity)) return 0;
     p.next_quota=quota;
     p.flags=flags;
     t->pools[id]=p;
@@ -67,7 +106,7 @@ unsigned cp_owner(const cp_table *t,unsigned slot) {
 }
 int cp_has_guarantee(cp_table *t,unsigned runnable,uint64_t now) {
     const uint64_t epoch=now/CP_PERIOD_NS;
-    if((CP_PERIOD_NS-now%CP_PERIOD_NS)/16<1000) return 0;
+    if((CP_PERIOD_NS-now%CP_PERIOD_NS)/CP_TICK_NS<1000) return 0;
     for(unsigned i=1;i<CP_POOLS;i++) if(runnable&(1u<<i)) {
         cp_pool *p=&t->pools[i];
         if(p->kind!=CP_QUOTA) continue;
@@ -87,7 +126,7 @@ int cp_offer(cp_table *t,unsigned id,unsigned idle,unsigned runnable,uint64_t no
     else {
         advance(p,epoch);
         const unsigned cap=p->quota*(CP_PERIOD_TICKS/CP_MILLI);
-        const unsigned before_boundary=(unsigned)((CP_PERIOD_NS-now%CP_PERIOD_NS)/16);
+        const unsigned before_boundary=(unsigned)((CP_PERIOD_NS-now%CP_PERIOD_NS)/CP_TICK_NS);
         if(p->epoch==epoch && p->reserved<cap) {
             if(ticks>cap-p->reserved) ticks=cap-p->reserved;
             if(ticks>before_boundary) ticks=before_boundary;

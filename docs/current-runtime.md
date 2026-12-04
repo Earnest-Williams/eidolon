@@ -11,6 +11,7 @@
 | `guest-native-direct` | Explicit fallback to the former native source profile. | Direct resident service and no broker receipt recovery. Do not use to retry uncertain writes. |
 | `guest-native-journal` | M90 opt-in native Luau client of the restartable broker. | Explicit `journal` under `/work/a`, with append IDs and receipts. Direct Luau draft mutations are refused. |
 | `guest-native-broker-fs` | Compatibility target name for the same M94 brokered build. | Seal in Luau, publish at the controller, query a durable commit receipt. No M90 `journal` in this image. |
+| `guest-native-smp-probe` | Opt-in Q35 native image with stored-program execution on application processors (APs), background launches, and core pools. The default image does not enable AP execution. | The boot processor retains ownership of storage and publication. Launches read through bounded file pins. |
 | `guest-broker-multi` | Separate two-client broker validation image. | Per-client namespaces, epoch-scoped handles, stable receipt keys, and isolated teardown. Not a Luau image. |
 | `guest-luau` | Earlier Linux-ABI experiment with a userspace compatibility personality. | Test fixture, not a general Linux distribution or the native runtime. |
 
@@ -50,6 +51,47 @@ Package loading uses the [shared lookup rules](shared-luau-package-loader-m60.md
 [profile-aware health gate](profile-aware-package-health-m66.md).
 In M92, Luau package resolution and verified source reads go through the broker, including the read-only health worker. Package ingress staged by Luau uses ordinary brokered `fs`. The controller still owns checked install, activation and other maintenance; their mutations are not covered by the native draft receipt ledger. See [M92](native-broker-parity-m92.md).
 
+## Processes, threads and core pools
+
+The [opt-in Q35 SMP image](native-processes-and-core-pools.md) lets native
+stored programs run ring-3 slices on APs, including concurrent threads in
+one sandbox. An AP can answer a granted clock read or a short,
+read-only virtual-memory query locally within its slice. Calls that
+change authority, mappings or storage still return to the boot processor,
+which serves the console, allocator, storage broker and filesystem.
+In this image, `run` and `start` both return to the console, and `jobs` lists
+the live launches. For an interactive launch use
+`run --grant input`. Send a line with `input JOB TEXT` or a key event with
+`key JOB CODE [ASCII]`. Normal console keystrokes stay with the controller;
+`start` does not grant input. When there is no work for the boot
+processor, it sleeps until AP completion, routed input, or a scheduler
+timer wake.
+
+The prototype has slots for up to 16 logical processors in total, eight
+children per launch tree (16 child entries system-wide), six extra threads
+per sandbox, and eight background roots. Up to 64 open file pins share a
+bounded extent table with 4,096 entries. The separate workspace snapshot
+and pinned launches can coexist; both retain their own storage views.
+The controller's Luau runtime can reserve only the capacity not already
+promised to launches. That memory reservation ends when the Luau session
+exits, even if it leaves a sealed workspace; the storage snapshot remains.
+Dedicated and shared pools reserve the boot physical core. One logical
+processor per eligible physical core runs work; its SMT siblings are
+not separately offerable. Each AP's local timer is calibrated against the
+boot reference clock before work is
+dispatched; quota accounting uses common time units instead of assuming
+QEMU's timer rate. Unsupported or unstable timers are refused. This is
+verified on Q35, not on physical hardware. Losing a core can reduce pool
+capacity below what was available when its quotas were admitted.
+
+An AP that has not returned its slice within 250 ms is permanently excluded
+from dispatch for the current boot. The affected sandbox is ended and the
+console keeps running. The kernel cannot assume an unacknowledged AP
+flushed its old mappings, so it retains the affected sandbox backing and
+any ancestor budget records needed to own it until reboot rather than
+scrubbing or reusing them. An ordinary acknowledged return restores the
+resident address space before the boot processor can reuse the backing.
+
 ## Memory contracts
 
 The frame model keeps separate owner, budget, access and lifecycle state.
@@ -78,8 +120,8 @@ linked-in image bytes, the common broker CR3 and upper tables, CPU context,
 trap stacks and filesystem staging remain supervisor-owned. Native codec
 jobs lease their scratch and a leaf table through a separate child
 reservation, within the resident paging hierarchy. This is a
-single-vCPU mapping boundary, not alias-wide W^X or a multicore revocation
-claim.
+single-vCPU mapping boundary for those helpers, not an alias-wide W^X or
+general multicore revocation claim.
 
 See [seed allocator](seed-allocator-m81.md),
 [native arena cutover](luau-seed-ownership-m82.md),

@@ -167,8 +167,7 @@ int ap_resident_submit(unsigned slot,ap_resident_work work,void *arg) {
     r->argument=arg;
     __atomic_store_n(&r->job,AP_JOB_SUBMITTED,__ATOMIC_RELEASE);
     volatile uint32_t *lapic=(volatile uint32_t *)(uintptr_t)0xfee00000u;
-    if(!send_ipi(lapic,&work_clock,r->id,AP_WORK_VECTOR)) eidolon_park();
-    return 1;
+    return send_ipi(lapic,&work_clock,r->id,AP_WORK_VECTOR)?1:-1;
 }
 int ap_resident_interrupt(unsigned slot) {
     if(slot>=nready) return 0;

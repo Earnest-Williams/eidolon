@@ -81,6 +81,7 @@ def main():
     with ThreadPoolExecutor(max_workers=3) as pool:
         for future in [pool.submit(exercise, args, code, variables, n) for n in (1, 2, 4)]:
             future.result()
+    exercise(args, code, variables, 16)
 
 
 if __name__ == "__main__":

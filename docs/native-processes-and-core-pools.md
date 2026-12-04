@@ -11,21 +11,25 @@ stored launches can create bounded child trees and secondary threads.
 The opt-in `guest-native-smp-probe` image brings up application processors
 after ExitBootServices and runs native ring-3 slices on them. The boot core
 owns the console and executes allocator, broker, filesystem and receipt
-work serially; APs execute only a bounded slice and return its trap. Jobs
+work serially. APs execute bounded slices, including authorized clocks
+and small read-only VM queries, and return effects to the boot processor. Jobs
 on separate APs can run concurrently, including sibling threads. Before
 dispatching a trap that could change sandbox mappings or grants, the
 resident interrupts and drains that sandbox's outstanding AP slices.
 The guest mappings are non-global and PCID is off: each AP's return to
 its resident CR3 invalidates the old translations before acknowledgment.
-A lost AP stalls with the backing retained. An isolated AP fixture also
-tests interrupt, invalidate and remap before test-page reuse.
+A non-acknowledging AP is removed from scheduling without halting the
+console or peers. Its sandbox ends; the unconfirmed backing, thread
+records and charged ancestry are kept until reboot. An isolated AP
+fixture also tests interrupt, invalidate and remap before test-page reuse.
 
 Pool topology is accepted only when the enabled CPUs report consistent
 physical-core groupings. The boot physical core is reserved; a pooled
 physical core currently runs one logical processor and parks its SMT
 siblings. Quotas use conservative, bounded APIC-timer reservations in
-100 ms periods and are validated on Q35; the prototype refuses an
-unsupported timer. There is no physical-machine or other hypervisor
+100 ms periods. Each xAPIC timer is measured against the boot reference
+clock; AP-local counts are converted to common charge units. Unreliable
+calibration is refused rather than assuming a QEMU timer frequency. There is no physical-machine or other hypervisor
 guarantee. A dedicated holder can carve a disjoint core subset; a sole
 quota holder can delegate a sub-quota effective from the next period.
 Nested mixed-kind pools, thread priorities and quota isolation are not

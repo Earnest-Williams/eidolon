@@ -19,6 +19,8 @@ PROGRAM = b"native> "
 def ended(s, command, status, reason, expected=()):
     """Run one controller command and read its end line, not just its start."""
     out = s.command(command, TOP)
+    if b"EIDOLON_LAUNCH_END" not in out and b"EIDOLON_BG_START" in out:
+        out += s.wait(b"EIDOLON_LAUNCH_END") + s.wait(b"\r\n")
     require(b"EIDOLON_LAUNCH_END" in out, f"{command}: no end line in {out!r}")
     require(f"status={status} reason={reason}".encode() in out,
             f"{command}: expected status={status} reason={reason} in {out!r}")
@@ -160,8 +162,22 @@ def exercise(args, code, variables, sector):
             receipts = s.command("launch receipts", TOP)
             for cause in (b"reason=timeout", b"reason=fault", b"reason=exit maps-denied=2"):
                 require(cause in receipts, f"receipts missing {cause!r}: {receipts!r}")
-            s.command("run --grant input --memory 8192 /work/bin/launch-safe.elf input-oom", b"eid-c> ")
-            out = s.command("next", TOP)
+            cmd = "run --grant input --memory 8192 /work/bin/launch-safe.elf input-oom"
+            if args.image == "guest-native-smp-probe":
+                out = s.command(cmd, TOP)
+                job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+                require(job is not None, f"interactive launch not queued: {out!r}")
+                if b"EIDOLON_JOB_INPUT line requested" not in out:
+                    s.wait(b"EIDOLON_JOB_INPUT line requested")
+                waiting = s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=1")
+                halts = re.search(rb"idle-halts=(\d+)", waiting)
+                require(halts is not None and int(halts.group(1)) > 0, repr(waiting))
+                out = s.command("input " + job.group(1).decode() + " next", TOP)
+                if b"EIDOLON_LAUNCH_END" not in out:
+                    out += s.wait(b"EIDOLON_LAUNCH_END") + s.wait(b"\r\n")
+            else:
+                s.command(cmd, b"eid-c> ")
+                out = s.command("next", TOP)
             require(b"LAUNCH BUDGET AFTER INPUT KEPT" in out and b"status=2 reason=exit" in out,
                     f"an input line refreshed the launch memory budget: {out!r}")
             require(frame_totals(s) == baseline, "an input launch leaked worker frames")
@@ -193,6 +209,10 @@ def exercise(args, code, variables, sector):
                     ap = args.smp - 1
                     ended(s, f"run --ap {ap} /work/bin/launch-safe.elf which-cpu", 2, "exit",
                           (f"LAUNCH LOCAL APIC {ap}".encode(), b"EIDOLON_NATIVE_AP_EXEC"))
+                    out = ended(s, "run --ap 1 --grant clock /work/bin/launch-safe.elf local-calls",
+                                2, "exit", (b"LAUNCH LOCAL FAST CALLS OK",))
+                    local = re.search(rb"ap-local-calls=(\d+)", out)
+                    require(local is not None and int(local.group(1)) >= 40, repr(out))
                     ended(s, "run --ap 1 /work/bin/launch-safe.elf fault", 0, "fault",
                           (b"EIDOLON_GUEST_REVOKED fault=06",))
                     ended(s, "run --ap 1 --time 120 /work/bin/launch-safe.elf spin", 0, "timeout",
@@ -203,6 +223,24 @@ def exercise(args, code, variables, sector):
                                                    b"PROCESS PREEMPT AND WAIT OK",
                                                    b"PROCESS TREE END RESTORED OK"))
                 require(frame_totals(s) == baseline, "a pinned AP launch left worker frames")
+                if args.smp >= 4 and sector == 512:
+                    ended(s, "run --ap 1 --time 5000 --grant threads /work/bin/launch-safe.elf "
+                          "capacity-threads", 2, "exit", (b"CAPACITY SIX THREADS OK",))
+                    ended(s, "run --child-ap 1 --time 14000 --memory 16777216 --grant "
+                          "spawn,random,file:/work/bin/launch-safe.elf /work/bin/launch-safe.elf "
+                          "capacity-children", 2, "exit", (b"CAPACITY EIGHT CHILDREN OK",))
+                    jobs = []
+                    for _ in range(8):
+                        out = s.command("start --ap 1 --memory 0 --time 8000 /work/bin/launch-safe.elf "
+                                        "spin", TOP)
+                        job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+                        require(job is not None, f"job capacity not available: {out!r}")
+                        jobs.append(job.group(1).decode())
+                    s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=8")
+                    refused(s, "start --ap 1 --memory 0 /work/bin/launch-safe.elf", b"background-slots")
+                    for job in jobs:
+                        s.command(f"end {job}", TOP, b"reason=ended-by-console")
+                    require(frame_totals(s) == baseline, "capacity tests left backing frames")
                 if args.smp > 1:
                     out = s.command("start --ap 1 --time 5000 /work/bin/launch-safe.elf spin", TOP)
                     job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)

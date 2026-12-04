@@ -1051,11 +1051,14 @@ $(OUT)/ap-exec/ap_trampoline.obj: src/ap_trampoline.S Makefile
 	mkdir -p $(@D)
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DEIDOLON_AP_EXEC=1 -c $< -o $@
 $(eval $(call build_native_broker,guest-native-smp-probe,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
+$(eval $(call build_native_broker,guest-native-smp-stall,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_AP_EXEC_TEST=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 .PHONY: check-native-smp-bringup
-check-native-smp-bringup: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
+check-native-smp-bringup: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest-native-smp-stall/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	@set -e; for n in 1 2 4; do \
 	  $(PYTHON) tools/check_guest_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)" --image guest-native-smp-probe --smp $$n; \
 	done
+	$(PYTHON) tools/check_ap_stall.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+	$(PYTHON) tools/check_guest_workspaces.py --smp-only --machine "$(MACHINE)" --build-dir "$(OUT)"
 .PHONY: check-native-smt
 check-native-smt: $(OUT)/guest-native-smp-probe/BOOTX64.EFI
 	$(PYTHON) tools/check_ap_probe.py --machine "$(MACHINE)" --build-dir "$(OUT)" --smt

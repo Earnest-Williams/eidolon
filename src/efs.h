@@ -21,7 +21,7 @@ typedef int (*efs_entropy)(void *, uint8_t [16]);
  * call back into the filesystem. */
 typedef uint64_t (*efs_clock)(void *);
 typedef struct { uint8_t uuid[16]; uint64_t gen; uint8_t digest[32]; } efs_pin;
-enum { EFS_FILE_LEASES=8 };
+enum { EFS_FILE_LEASES=64, EFS_LEASE_EXTENTS=2*EFS_EXTENTS };
 enum { EFS_FILE=1, EFS_DIR=2, EFS_STREAM_MAX=16*1024*1024 };
 enum efs_reason { EFS_DIAG_NONE, EFS_DIAG_ENTRIES, EFS_DIAG_DRAFT, EFS_DIAG_SPACE,
                   EFS_DIAG_EXTENTS, EFS_DIAG_GENERATION, EFS_DIAG_SIZE,
@@ -70,6 +70,12 @@ typedef struct { uint64_t gen; unsigned n, nobj, nrun, readonly; uint8_t id[16];
                  efs_binding bindings[EFS_ENTRIES]; efs_object objects[EFS_ENTRIES];
                  efs_run runs[EFS_EXTENTS]; } efs_root;
 typedef struct {
+    efs_object object;
+    efs_oid root_oid;
+    uint64_t gen, serial;
+    unsigned references, namespace_mode, times;
+} efs_file_lease;
+typedef struct {
     uint64_t object;
     uint32_t page;
     unsigned used;
@@ -89,11 +95,9 @@ typedef struct {
     efs_root leased;
     char lease_scope[EFS_PATH];
     uint64_t lease_serial, snapshot_serial;
-    struct {
-        efs_root view;
-        uint64_t serial;
-        unsigned references;
-    } files_held[EFS_FILE_LEASES];
+    efs_file_lease files_held[EFS_FILE_LEASES];
+    efs_run lease_runs[EFS_LEASE_EXTENTS];
+    unsigned nlease_runs;
     uint64_t mount_serial; /* lifetime of this zero-initialized efs object */
     uint64_t data_end;
     efs_pin pins[EFS_PIN_COUNT], retired[EFS_PIN_COUNT];
@@ -150,8 +154,8 @@ efs_rc efs_lease_read(efs *,uint64_t,uint64_t,void *,size_t,size_t *);
 efs_rc efs_lease_stat(const efs *,uint64_t,efs_info *);
 efs_rc efs_lease_retain(efs *,uint64_t);
 efs_rc efs_lease_close(efs *,uint64_t);
-/* Trusted resident only. A single boot-local immutable directory view is
-   exclusive of file leases. No payload is copied; extents stay reserved until
+/* Trusted resident only. A single boot-local immutable directory view can
+   coexist with file leases. No payload is copied; extents stay reserved until
    close, remount or uncertain publication. These calls never use live names. */
 efs_rc efs_snapshot_open(efs *,const char *,uint64_t *);
 efs_rc efs_snapshot_stat(const efs *,uint64_t,const char *,efs_info *);

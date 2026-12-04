@@ -244,10 +244,14 @@ static void reader_lease(void) {
     assert(efs_lease_read(&f,next,0,scratch,1,&got)==EFS_STALE);
     assert(!efs_lease_open(&f,"/work/model",&token,&info) && token!=next);
     assert(efs_lease_close(&f,next)==EFS_STALE);
+    uint64_t snapshot=0;
+    assert(!efs_snapshot_open(&f,"/work",&snapshot));
     assert(!efs_begin(&f,"/work") && !efs_replace(&f,"/work/model","x",1));
     fail_at=1;
     assert(efs_commit(&f,0,0)==EFS_IO);
-    assert(efs_lease_read(&f,token,0,scratch,1,&got)==EFS_STALE);
+    assert(efs_lease_read(&f,token,0,scratch,1,&got)==EFS_STALE && !got);
+    assert(efs_snapshot_read(&f,snapshot,"/work/model",0,scratch,1,&got)==EFS_STALE && !got);
+    assert(!f.nlease_runs && !f.leased.gen);
     restart();
     printf("EFS read lease: normal and contiguous allocators, root rotation, close/remount/fault invalidation PASS\n");
 }
@@ -266,7 +270,8 @@ static void directory_snapshot(void) {
     assert(efs_snapshot_stat(&f,token,"/work-other/private",&info)==EFS_PATH_ERROR);
     assert(efs_snapshot_stat(&f,token,"/work/../work-other/private",&info)==EFS_PATH_ERROR);
     assert(efs_lease_read(&f,token,0,scratch,1,&got)==EFS_STALE && !got);
-    assert(efs_lease_open(&f,"/work/model",&next,&info)==EFS_STATE);
+    assert(!efs_lease_open(&f,"/work/model",&next,&info) && next>token);
+    assert(!efs_lease_close(&f,next));
     /* Rotate the original root out, then continuously allocate/reclaim
        blocks. The live view changes; the base bytes remain readable. */
     assert(!efs_begin(&f,"/") && !efs_unlink(&f,"/work-other/private") && !efs_commit(&f,0,0));
@@ -977,11 +982,15 @@ static void namespace_random_read_lease(void) {
            !efs_lease_open(&f,"/old",&lease,&info));
     assert(!efs_begin(&f,"/") && !efs_unlink(&f,"/old") &&
            !efs_commit(&f,0,0) && !efs_checkpoint(&f));
-    const efs_root *held=&f.files_held[0].view;
+    const efs_file_lease *held=&f.files_held[0];
     assert(held->gen==2 && held->namespace_mode==EFS_NS_RANDOM128 &&
-           oid_eq(held->root_oid,root) && oid_eq(held->objects[0].oid,object));
+           oid_eq(held->root_oid,root) && oid_eq(held->object.oid,object));
     assert(!efs_lease_read(&f,lease,0,scratch,3,&got) && got==3 && !memcmp(scratch,"old",3));
-    assert(!efs_begin(&f,"/") && !efs_create(&f,"/new",EFS_FILE) &&
+    entropy_script collision={.id=object,.fail_after=8};
+    efs_set_entropy(&f,scripted_entropy,&collision);
+    assert(!efs_begin(&f,"/") && efs_create(&f,"/new",EFS_FILE)==EFS_IO);
+    efs_set_entropy(&f,host_entropy,0);
+    assert(!efs_create(&f,"/new",EFS_FILE) &&
            !efs_identity(&f,1,0,"/new",&fresh) && !oid_eq(fresh,object) &&
            !efs_commit(&f,0,0) && !efs_lease_close(&f,lease));
     puts("EFS random ID lease: retains mode, IDs and old bytes across root rotation PASS");
@@ -1000,7 +1009,7 @@ static void retained_file_leases(void) {
         if(i) assert(old[i]>old[i-1]);
     }
     assert(efs_lease_open(&f,"/shared",&fresh,&info)==EFS_LIMIT);
-    assert(efs_snapshot_open(&f,"/",&snapshot)==EFS_STATE);
+    assert(!efs_snapshot_open(&f,"/",&snapshot) && snapshot>old[EFS_FILE_LEASES-1]);
     assert(!efs_lease_retain(&f,old[0]));
     assert(!efs_lease_close(&f,old[0]));
     assert(!efs_lease_close(&f,old[1]));
@@ -1008,23 +1017,59 @@ static void retained_file_leases(void) {
     assert(!efs_begin(&f,"/") && !efs_unlink(&f,"/shared") &&
            !efs_create(&f,"/shared",EFS_FILE) && !efs_write(&f,"/shared",0,"new",3) &&
            !efs_commit(&f,0,0) && !efs_checkpoint(&f));
-    assert(!efs_lease_open(&f,"/shared",&fresh,&info) && fresh>old[EFS_FILE_LEASES-1]);
+    assert(!efs_lease_open(&f,"/shared",&fresh,&info) && fresh>snapshot);
     assert(!efs_lease_read(&f,fresh,0,scratch,3,&got) && got==3 && !memcmp(scratch,"new",3));
     for(unsigned i=0;i<24;i++) {
         assert(!efs_begin(&f,"/") && !efs_write(&f,"/shared",0,"now",3) && !efs_commit(&f,0,0));
         assert(!efs_lease_read(&f,old[0],0,scratch,3,&got) && got==3 && !memcmp(scratch,"old",3));
+        assert(!efs_snapshot_read(&f,snapshot,"/shared",0,scratch,3,&got) &&
+               got==3 && !memcmp(scratch,"old",3));
         assert(!efs_lease_read(&f,fresh,0,scratch,3,&got) && got==3 && !memcmp(scratch,"new",3));
     }
     assert(!efs_lease_close(&f,old[0]));
     assert(efs_lease_read(&f,old[0],0,scratch,3,&got)==EFS_STALE && got==0);
     for(unsigned i=2;i<EFS_FILE_LEASES;i++) assert(!efs_lease_close(&f,old[i]));
+    assert(!efs_snapshot_read(&f,snapshot,"/shared",0,scratch,3,&got) &&
+           got==3 && !memcmp(scratch,"old",3));
+    assert(!efs_lease_close(&f,snapshot));
+    assert(!efs_lease_read(&f,fresh,0,scratch,3,&got) && got==3 && !memcmp(scratch,"new",3));
     restart();
     assert(efs_lease_read(&f,fresh,0,scratch,3,&got)==EFS_STALE && got==0);
     assert(!efs_snapshot_open(&f,"/",&snapshot) && snapshot>fresh);
     assert(efs_lease_retain(&f,snapshot)==EFS_STALE);
-    assert(efs_lease_open(&f,"/shared",&fresh,&info)==EFS_STATE);
+    assert(!efs_lease_open(&f,"/shared",&fresh,&info) && fresh>snapshot);
     assert(!efs_lease_close(&f,snapshot));
-    puts("EFS file leases: independent old and new views, bounded slots, shared reference and remount revocation PASS");
+    assert(!efs_lease_close(&f,fresh) && f.nlease_runs==0);
+    puts("EFS file leases: independent file and workspace views, bounded slots, shared reference and remount revocation PASS");
+}
+
+static void file_lease_extent_pressure(void) {
+    enum { RUNS=EFS_RAM_PAGES+1, FULL=EFS_LEASE_EXTENTS/RUNS };
+    uint64_t tokens[FULL], refused=0, empty, new;
+    efs_info info;
+    size_t got;
+    format();
+    assert(!efs_begin(&f,"/") && !efs_create(&f,"/sparse",EFS_FILE) &&
+           !efs_create(&f,"/empty",EFS_FILE));
+    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+        assert(!efs_write(&f,"/sparse",2*EFS_BLOCK*i,"A",1));
+    assert(!efs_commit(&f,0,0) && !efs_begin(&f,"/") &&
+           !efs_write(&f,"/sparse",2*EFS_BLOCK*(RUNS-1),"Z",1) && !efs_commit(&f,0,0));
+    for(unsigned i=0;i<FULL;i++) assert(!efs_lease_open(&f,"/sparse",&tokens[i],&info));
+    assert(f.nlease_runs==FULL*RUNS && FULL<(unsigned)EFS_FILE_LEASES);
+    assert(efs_lease_open(&f,"/sparse",&refused,&info)==EFS_LIMIT && !refused);
+    assert(!efs_lease_open(&f,"/empty",&empty,&info) && !info.size);
+    assert(!efs_begin(&f,"/") && !efs_write(&f,"/sparse",2*EFS_BLOCK*(RUNS-1),"N",1) &&
+           !efs_commit(&f,0,0) && !efs_checkpoint(&f));
+    assert(!efs_lease_close(&f,tokens[FULL/2]));
+    assert(!efs_lease_open(&f,"/sparse",&new,&info));
+    assert(!efs_lease_read(&f,tokens[FULL-1],2*EFS_BLOCK*(RUNS-1)-1,scratch,2,&got) &&
+           got==2 && !scratch[0] && scratch[1]=='Z');
+    assert(!efs_lease_read(&f,new,2*EFS_BLOCK*(RUNS-1),scratch,1,&got) && got==1 && scratch[0]=='N');
+    assert(!efs_lease_read(&f,empty,0,scratch,1,&got) && !got);
+    for(unsigned i=FULL;i--;) if(i!=FULL/2) assert(!efs_lease_close(&f,tokens[i]));
+    assert(!efs_lease_close(&f,new) && !efs_lease_close(&f,empty) && !f.nlease_runs);
+    puts("EFS lease extent pressure: bounded refusal, empty files, compacted middle slot and reclaim PASS");
 }
 
 static void namespace_sequential_upgrade(void) {
@@ -1388,7 +1433,8 @@ int main(int argc,char **argv) {
     namespace_capacity(); namespace_rename_bounds(); namespace_accept_surviving(argc>=3?argv[2]:0);
     namespace_accept_legacy_survivor();
     namespace_accept_refuses_sequential();
-    namespace_random_ids(); namespace_random_read_lease(); retained_file_leases(); namespace_sequential_upgrade();
+    namespace_random_ids(); namespace_random_read_lease(); retained_file_leases(); file_lease_extent_pressure();
+    namespace_sequential_upgrade();
     namespace_object_target();
     namespace_bindings(argc>=2?argv[1]:0);
     timestamps(); timestamps_namespace(argc>=4?argv[3]:0);

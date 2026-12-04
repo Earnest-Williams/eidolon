@@ -137,6 +137,13 @@ CHECK --scope mapped`. A separate job runs `make check` and the gate's unit
 tests. Jobs use a `debian:trixie` container with QEMU TCG, Debian's 4 MiB
 OVMF and GCC 14. Each job uploads its JSON report and logs.
 
+For the opt-in SMP image, `native-smp-bringup` checks 1, 2 and 4 vCPUs
+with both 512-byte and 4 KiB NVMe sectors, workspace and launch coexistence,
+and an injected AP stall. `native-smt` checks Q35 physical-core grouping.
+`ap-probe` exercises isolated AP boot and shootdown at 1, 2, 4 and 16 vCPUs;
+`core-pools` checks timer normalization and pool policy on the host.
+These jobs come from the same register as the default native runtime.
+
 A sharded run reports `PARTIAL` per job, never `PASS`, and claims whose
 checks ran elsewhere are `not-run`. CI is a regression signal for pull
 requests, not a release verdict: a release still needs one full

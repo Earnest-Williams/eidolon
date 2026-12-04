@@ -165,6 +165,10 @@ static void sibling(uint64_t index) {
     else __atomic_store_n(&thread_ready[index],1,__ATOMIC_RELEASE);
     while(!__atomic_load_n(&thread_release,__ATOMIC_ACQUIRE)) __asm__ volatile("pause");
 }
+static void spin_thread(uint64_t unused) {
+    (void)unused;
+    for(;;) __asm__ volatile("pause");
+}
 static void sibling_fault(uint64_t unused) {
     (void)unused;
     __asm__ volatile("ud2");
@@ -277,6 +281,30 @@ _Noreturn void en_entry(uint64_t record) {
             require_child(c.reason==GU_CHILD_EXIT && c.status==23);
             say("SUBPOOL QUOTA EXCESS REFUSED CHILD EXIT OK\n");
         }
+        if(same(arg,"local-calls")) {
+            for(unsigned j=0;j<20;j++) {
+                gu_time t;
+                require_child(en_clock(GU_CLOCK_MONOTONIC,&t));
+                require_child(en_call(GU_VM_QUERY,(uintptr_t)&en_entry,1,GU_PERM_EXEC));
+            }
+            say("LAUNCH LOCAL FAST CALLS OK\n");
+        }
+        if(same(arg,"capacity-threads")) {
+            for(unsigned k=0;k<GU_EXTRA_THREADS;k++) require_child(en_thread_start(spin_thread,k));
+            require_child(!en_thread_start(spin_thread,GU_EXTRA_THREADS));
+            say("CAPACITY SIX THREADS OK\n");
+        }
+        if(same(arg,"capacity-children")) {
+            uint64_t children[8];
+            const gu_spawn_request q={1,1300,0,GU_CAP_RANDOM,{0,0},0,0,0};
+            for(unsigned k=0;k<8;k++) {
+                children[k]=en_spawn(&q);
+                require_child(children[k]!=0);
+            }
+            require_child(!en_spawn(&q));
+            for(unsigned k=0;k<8;k++) require_child(en_child_end(children[k]));
+            say("CAPACITY EIGHT CHILDREN OK\n");
+        }
         if(same(arg,"thread-test")) thread_probe();
         if(same(arg,"thread-unmap")) thread_unmap();
         if(same(arg,"thread-fault")) {
@@ -295,7 +323,10 @@ _Noreturn void en_entry(uint64_t record) {
             say("LAUNCH USER GS TRAP OK\n");
         }
         if(same(arg,"fault")) __asm__ volatile("ud2");
-        if(same(arg,"spin")) for(;;) __asm__ volatile("pause");
+        if(same(arg,"spin")) {
+            say("\n");
+            for(;;) __asm__ volatile("pause");
+        }
         if(same(arg,"input-oom")) {
             /* The budget covers the whole run: reading a line must not
                refresh it, unlike the embedded runtime's per-input work. */

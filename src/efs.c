@@ -420,6 +420,7 @@ static uint64_t boundary(const efs *f) {
     return ordinary_boundary(f)-(f->crash_reserved?EFS_CRASH_BLOCKS:0);
 }
 static int owns_from(const efs_root *r,uint64_t from);
+static int runs_own_from(const efs_run *,unsigned,uint64_t);
 /* Pins sit just below the last superblock, whether or not a crash area
    sits below them. */
 static uint64_t pin_base(const efs *f,unsigned i) {
@@ -503,10 +504,8 @@ static void load_pins(efs *f) {
 static void invalidate_leases(efs *f) {
     f->leased.gen=0;
     f->snapshot_serial=0;
-    for(unsigned i=0;i<EFS_FILE_LEASES;i++) {
-        f->files_held[i].view.gen=0;
-        f->files_held[i].references=0;
-    }
+    f->nlease_runs=0;
+    for(unsigned i=0;i<EFS_FILE_LEASES;i++) f->files_held[i].references=0;
 }
 efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     f->ready=f->editing=f->touched=f->stream.state=0; f->dev=d; zero(&f->diag,sizeof(f->diag));
@@ -631,7 +630,7 @@ efs_rc efs_begin(efs *f,const char *scope) {
         int owned=owns_from(&f->roots[0],f->data_end) || owns_from(&f->roots[1],f->data_end) ||
                   owns_from(&f->leased,f->data_end);
         for(unsigned i=0;i<EFS_PIN_COUNT;i++) owned|=owns_from(&f->archived[i],f->data_end);
-        for(unsigned i=0;i<EFS_FILE_LEASES;i++) owned|=owns_from(&f->files_held[i].view,f->data_end);
+        owned|=runs_own_from(f->lease_runs,f->nlease_runs,f->data_end);
         if(!owned) f->overlay.incompat|=EFS_FEATURE_CRASH;
     }
     for(unsigned i=0;i<EFS_RAM_PAGES;i++) f->dirty[i].used=0;
@@ -682,7 +681,12 @@ static efs_rc new_oid(const efs *f,efs_oid *out,const efs_oid *staged,unsigned n
            oid_retained(&f->leased,&id)) continue;
         unsigned used=0;
         for(unsigned k=0;k<EFS_PIN_COUNT;k++) used|=oid_retained(&f->archived[k],&id);
-        for(unsigned k=0;k<EFS_FILE_LEASES;k++) used|=oid_retained(&f->files_held[k].view,&id);
+        for(unsigned k=0;k<EFS_FILE_LEASES;k++) {
+            const efs_file_lease *held=&f->files_held[k];
+            if(held->references && held->namespace_mode==EFS_NS_RANDOM128)
+                used|=same(held->root_oid.bytes,id.bytes,sizeof(id.bytes)) ||
+                      same(held->object.oid.bytes,id.bytes,sizeof(id.bytes));
+        }
         for(unsigned k=0;k<n;k++) used|=same(staged[k].bytes,id.bytes,sizeof(id.bytes));
         if(!used) { *out=id; return EFS_OK; }
     }
@@ -773,11 +777,13 @@ efs_rc efs_times_enable(efs *f) {
     f->touched=1;
     return EFS_OK;
 }
-static int owns_from(const efs_root *r,uint64_t from) {
-    if(!r->gen) return 0;
-    for(unsigned i=0;i<r->nrun;i++)
-        if(r->runs[i].physical+r->runs[i].count>from) return 1;
+static int runs_own_from(const efs_run *runs,unsigned nr,uint64_t from) {
+    for(unsigned i=0;i<nr;i++)
+        if(runs[i].physical+runs[i].count>from) return 1;
     return 0;
+}
+static int owns_from(const efs_root *r,uint64_t from) {
+    return r->gen && runs_own_from(r->runs,r->nrun,from);
 }
 efs_rc efs_crash_enable(efs *f) {
     if(!f->ready || !f->editing || f->stream.state) return EFS_STATE;
@@ -798,7 +804,7 @@ efs_rc efs_crash_enable(efs *f) {
     int owned=owns_from(&f->roots[0],end) || owns_from(&f->roots[1],end) ||
               owns_from(r,end) || owns_from(&f->leased,end);
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) owned|=owns_from(&f->archived[i],end);
-    for(unsigned i=0;i<EFS_FILE_LEASES;i++) owned|=owns_from(&f->files_held[i].view,end);
+    owned|=runs_own_from(f->lease_runs,f->nlease_runs,end);
     if(owned) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,EFS_CRASH_BLOCKS,0);
     r->incompat|=EFS_FEATURE_CRASH;
     /* This draft allocates below the area; discarding it restores the
@@ -958,19 +964,22 @@ static efs_dirty *dirty_at(efs *f,uint64_t object,uint32_t page) {
             return &f->dirty[i];
     return 0;
 }
-static uint64_t mapped(const efs_root *r,const efs_object *a,uint32_t page) {
+static uint64_t runs_mapped(const efs_run *runs,const efs_object *a,uint32_t page) {
     unsigned lo=0, hi=a->nr;
     while(lo<hi) {
         unsigned mid=lo+(hi-lo)/2;
-        const efs_run *x=&r->runs[a->first+mid];
+        const efs_run *x=&runs[a->first+mid];
         if(page<x->logical) { hi=mid; continue; }
         lo=mid+1;
         if(page>=x->logical && page-x->logical<x->count) return x->physical+(page-x->logical);
     }
     return 0;
 }
-static int read_page(efs *f,const efs_root *r,const efs_object *a,uint32_t page,uint8_t *b) {
-    uint64_t p=mapped(r,a,page);
+static uint64_t mapped(const efs_root *r,const efs_object *a,uint32_t page) {
+    return runs_mapped(r->runs,a,page);
+}
+static int read_page(efs *f,const efs_run *runs,const efs_object *a,uint32_t page,uint8_t *b) {
+    uint64_t p=runs_mapped(runs,a,page);
     if(p) return f->dev.read(f->dev.ctx,p,b);
     zero(b,EFS_BLOCK); return 1;
 }
@@ -1023,7 +1032,7 @@ efs_rc efs_published(const efs *f,uint64_t version,uint64_t *out) {
     if(!r->times) return EFS_UNSUPPORTED;
     *out=r->published; return EFS_OK;
 }
-static efs_rc read_object(efs *f,unsigned work,const efs_root *r,const efs_object *a,
+static efs_rc read_object(efs *f,unsigned work,const efs_run *runs,const efs_object *a,
                           uint64_t pos,void *out,size_t n,size_t *got) {
     if(!got || (!out && n)) return EFS_STATE;
     *got=0;
@@ -1036,7 +1045,7 @@ static efs_rc read_object(efs *f,unsigned work,const efs_root *r,const efs_objec
         efs_dirty *d=work?dirty_at(f,a->id,page):0;
         if(!d) {
             int ok=work && f->stream.state==2 && a->id==f->stream.object?
-                f->dev.read(f->dev.ctx,f->stream.base+page,f->buf):read_page(f,r,a,page,f->buf);
+                f->dev.read(f->dev.ctx,f->stream.base+page,f->buf):read_page(f,runs,a,page,f->buf);
             if(!ok) return EFS_IO;
         }
         move((uint8_t *)out+*got,(d?f->pages[d-f->dirty]:f->buf)+off,take);
@@ -1054,7 +1063,7 @@ static efs_rc read_view(efs *f,unsigned work,uint64_t version,const char *path,u
     if(!r) return EFS_STALE;
     const efs_object *a=lookup(r,path);
     if(!a) return EFS_MISSING;
-    return read_object(f,work,r,a,pos,out,n,got);
+    return read_object(f,work,r->runs,a,pos,out,n,got);
 }
 /* Boot-history images have a fixed slot size and no capability consumer. */
 #ifndef EIDOLON_BOOTFS
@@ -1140,7 +1149,7 @@ efs_rc efs_target_read(efs *f,const efs_target *target,uint64_t pos,
     const efs_root *r;
     const efs_object *o;
     efs_rc rc=target_object(f,target,&r,&o);
-    return rc?rc:read_object(f,0,r,o,pos,out,n,got);
+    return rc?rc:read_object(f,0,r->runs,o,pos,out,n,got);
 }
 #endif
 efs_rc efs_read(efs *f,unsigned work,const char *path,uint64_t pos,void *out,size_t n,size_t *got) {
@@ -1161,7 +1170,7 @@ efs_rc efs_read_pin(efs *f,const efs_pin *pin,const char *path,uint64_t pos,
 efs_rc efs_lease_open(efs *f,const char *path,uint64_t *serial,efs_info *info) {
     efs_rc rc=path_check(f,0,path);
     if(rc) return rc;
-    if(!serial || !info || f->editing || f->leased.gen) return EFS_STATE;
+    if(!serial || !info || f->editing) return EFS_STATE;
     if(f->lease_serial==UINT64_MAX) return EFS_LIMIT;
     const efs_root *root=&f->roots[f->active];
     const efs_object *item=lookup(root,path);
@@ -1169,19 +1178,18 @@ efs_rc efs_lease_open(efs *f,const char *path,uint64_t *serial,efs_info *info) {
     if(item->kind!=EFS_FILE) return EFS_KIND;
     unsigned slot=0;
     while(slot<EFS_FILE_LEASES && f->files_held[slot].references) ++slot;
-    if(slot==EFS_FILE_LEASES) return EFS_LIMIT;
-    efs_root *held=&f->files_held[slot].view;
-    held->objects[0]=*item;
-    held->objects[0].first=0;
-    held->n=0; held->nobj=1;
+    if(slot==EFS_FILE_LEASES || item->nr>EFS_LEASE_EXTENTS-f->nlease_runs) return EFS_LIMIT;
+    efs_file_lease *held=&f->files_held[slot];
+    held->object=*item;
+    held->object.first=f->nlease_runs;
     held->namespace_mode=root->namespace_mode;
     held->root_oid=root->root_oid;
-    held->nrun=item->nr;
-    move(held->runs,root->runs+item->first,item->nr*sizeof(efs_run));
+    move(f->lease_runs+f->nlease_runs,root->runs+item->first,item->nr*sizeof(efs_run));
+    f->nlease_runs+=item->nr;
     held->gen=root->gen;
     held->times=root->times;
-    f->files_held[slot].serial=*serial=++f->lease_serial;
-    f->files_held[slot].references=1;
+    held->serial=*serial=++f->lease_serial;
+    held->references=1;
     *info=(efs_info){item->size,item->kind,item->created,item->modified,root->times};
     return EFS_OK;
 }
@@ -1194,17 +1202,16 @@ static unsigned file_lease_slot(const efs *f,uint64_t serial) {
 efs_rc efs_lease_read(efs *f,uint64_t serial,uint64_t pos,void *out,size_t n,size_t *got) {
     const unsigned i=file_lease_slot(f,serial);
     if(i==EFS_FILE_LEASES) { if(got) *got=0; return EFS_STALE; }
-    const efs_root *r=&f->files_held[i].view;
-    return read_object(f,0,r,&r->objects[0],pos,out,n,got);
+    return read_object(f,0,f->lease_runs,&f->files_held[i].object,pos,out,n,got);
 }
 efs_rc efs_lease_stat(const efs *f,uint64_t serial,efs_info *info) {
     if(!info) return EFS_STATE;
     *info=(efs_info){0};
     const unsigned i=file_lease_slot(f,serial);
     if(i==EFS_FILE_LEASES) return EFS_STALE;
-    const efs_root *r=&f->files_held[i].view;
-    const efs_object *o=&r->objects[0];
-    *info=(efs_info){o->size,o->kind,o->created,o->modified,r->times};
+    const efs_file_lease *held=&f->files_held[i];
+    const efs_object *o=&held->object;
+    *info=(efs_info){o->size,o->kind,o->created,o->modified,held->times};
     return EFS_OK;
 }
 efs_rc efs_lease_retain(efs *f,uint64_t serial) {
@@ -1222,7 +1229,17 @@ efs_rc efs_lease_close(efs *f,uint64_t serial) {
     }
     const unsigned i=file_lease_slot(f,serial);
     if(i==EFS_FILE_LEASES) return EFS_STALE;
-    if(!--f->files_held[i].references) f->files_held[i].view.gen=0;
+    efs_file_lease *held=&f->files_held[i];
+    if(!--held->references && held->object.nr) {
+        const unsigned first=held->object.first, nr=held->object.nr, after=first+nr;
+        move(f->lease_runs+first,f->lease_runs+after,(f->nlease_runs-after)*sizeof(efs_run));
+        f->nlease_runs-=nr;
+        for(unsigned j=0;j<EFS_FILE_LEASES;j++) {
+            efs_file_lease *other=&f->files_held[j];
+            if(other->references && other->object.nr && other->object.first>=after)
+                other->object.first-=nr;
+        }
+    }
     return EFS_OK;
 }
 #ifndef EIDOLON_BOOTFS
@@ -1231,8 +1248,6 @@ efs_rc efs_snapshot_open(efs *f,const char *path,uint64_t *serial) {
     if(rc) return rc;
     if(!serial || f->editing || f->leased.gen) return EFS_STATE;
     if(f->lease_serial==UINT64_MAX) return EFS_LIMIT;
-    for(unsigned i=0;i<EFS_FILE_LEASES;i++)
-        if(f->files_held[i].references) return EFS_STATE;
     const efs_root *root=&f->roots[f->active];
     if(path[1]) {
         const efs_object *o=lookup(root,path);
@@ -1284,7 +1299,7 @@ efs_rc efs_snapshot_read(efs *f,uint64_t serial,const char *path,uint64_t pos,
     if(rc) return rc;
     if(info.kind!=EFS_FILE) return EFS_KIND;
     const efs_root *r=&f->leased;
-    return read_object(f,0,r,lookup(r,path),pos,out,n,got);
+    return read_object(f,0,r->runs,lookup(r,path),pos,out,n,got);
 }
 #endif
 static efs_rc write_object(efs *f,efs_object *a,uint64_t pos,const void *in,size_t n) {
@@ -1314,7 +1329,7 @@ static efs_rc write_object(efs *f,efs_object *a,uint64_t pos,const void *in,size
             d=&f->dirty[i];
             uint64_t start=(uint64_t)page*EFS_BLOCK;
             if(pos>start || pos+n<start+EFS_BLOCK) {
-                if(!read_page(f,r,a,page,f->pages[d-f->dirty])) { rc=EFS_IO; break; }
+                if(!read_page(f,r->runs,a,page,f->pages[d-f->dirty])) { rc=EFS_IO; break; }
                 unsigned tail=(unsigned)(a->size%EFS_BLOCK);
                 if(tail && page==a->size/EFS_BLOCK) zero(f->pages[d-f->dirty]+tail,EFS_BLOCK-tail);
             }
@@ -1460,15 +1475,17 @@ efs_rc efs_resize(efs *f,const char *path,uint64_t size) {
     }
     a->size=size; f->touched=1; return EFS_OK;
 }
-static uint64_t after_occupied(const efs_root *r,uint64_t p) {
+static uint64_t after_occupied_runs(const efs_run *runs,unsigned nr,uint64_t p) {
     uint64_t end=p;
-    if(r->gen)
-        for(unsigned j=0;j<r->nrun;j++) {
-            const efs_run *x=&r->runs[j];
-            if(p>=x->physical && p-x->physical<x->count &&
-               end<x->physical+x->count) end=x->physical+x->count;
-        }
+    for(unsigned j=0;j<nr;j++) {
+        const efs_run *x=&runs[j];
+        if(p>=x->physical && p-x->physical<x->count &&
+           end<x->physical+x->count) end=x->physical+x->count;
+    }
     return end;
+}
+static uint64_t after_occupied(const efs_root *r,uint64_t p) {
+    return r->gen?after_occupied_runs(r->runs,r->nrun,p):p;
 }
 static uint64_t skip_occupied(const efs *f,uint64_t p) {
     uint64_t q=after_occupied(&f->roots[0],p);
@@ -1476,7 +1493,7 @@ static uint64_t skip_occupied(const efs *f,uint64_t p) {
     for(unsigned i=0;q==p && i<EFS_PIN_COUNT;i++)
         q=after_occupied(&f->archived[i],p);
     if(q==p) q=after_occupied(&f->leased,p);
-    for(unsigned i=0;q==p && i<EFS_FILE_LEASES;i++) q=after_occupied(&f->files_held[i].view,p);
+    if(q==p) q=after_occupied_runs(f->lease_runs,f->nlease_runs,p);
     return q;
 }
 static efs_rc unknown(efs *f,efs_rc ret,enum efs_reason stage) {
@@ -1484,11 +1501,13 @@ static efs_rc unknown(efs *f,efs_rc ret,enum efs_reason stage) {
     f->diag.must_remount=1; f->diag.draft_retained=0;
     f->ready=0; invalidate_leases(f); efs_discard(f); return ret;
 }
-static uint64_t next_occupied(const efs_root *r,uint64_t from,uint64_t end) {
-    if(r->gen)
-        for(unsigned i=0;i<r->nrun;i++)
-            if(r->runs[i].physical>from && r->runs[i].physical<end) end=r->runs[i].physical;
+static uint64_t next_occupied_runs(const efs_run *runs,unsigned nr,uint64_t from,uint64_t end) {
+    for(unsigned i=0;i<nr;i++)
+        if(runs[i].physical>from && runs[i].physical<end) end=runs[i].physical;
     return end;
+}
+static uint64_t next_occupied(const efs_root *r,uint64_t from,uint64_t end) {
+    return r->gen?next_occupied_runs(r->runs,r->nrun,from,end):end;
 }
 efs_rc efs_stream_begin(efs *f,const char *path,uint64_t size) {
     efs_object *a;
@@ -1505,7 +1524,7 @@ efs_rc efs_stream_begin(efs *f,const char *path,uint64_t size) {
         q=next_occupied(&f->roots[1],p,q);
         for(unsigned i=0;i<EFS_PIN_COUNT;i++) q=next_occupied(&f->archived[i],p,q);
         q=next_occupied(&f->leased,p,q);
-        for(unsigned i=0;i<EFS_FILE_LEASES;i++) q=next_occupied(&f->files_held[i].view,p,q);
+        q=next_occupied_runs(f->lease_runs,f->nlease_runs,p,q);
         if(q-p>=need) {
             f->stream.state=1; f->stream.base=p; f->stream.size=size; f->stream.written=0;
             f->stream.object=a->id; return EFS_OK;

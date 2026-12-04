@@ -52,13 +52,27 @@ static fp_lease *lease_slot(gu_address_space *space, uint64_t virt) {
     return &space->leases[i];
 }
 static int backing_begin(gu_address_space *space,fp_pool *p,unsigned fixed,
-                         uint64_t parent,unsigned pages,unsigned total_budget) {
+                         uint64_t parent,unsigned pages,unsigned total_budget,int stored) {
     if(!p || space->active_owner || space->live_pages || space->image_pages || space->stack_pages || space->stack_pt || space->control_frames || space->root_pt)
         return 0;
     if(pages>BACKING_PAGES) pages=BACKING_PAGES;
     if(total_budget && (fixed>total_budget || pages>total_budget-fixed)) return 0;
     const unsigned budget=total_budget?total_budget:fixed+pages;
-    if(!fp_open_incarnation(p,parent,budget,budget,fixed,&space->active_owner,space->image_leases))
+    unsigned reservation=budget;
+#ifdef EIDOLON_AP_EXEC
+    /* The controller owns the only embedded worker. Give it the remaining
+       reservation without taking promises held by existing launch trees.
+       On return to the controller its frame reservation is released, even
+       if it left a sealed workspace snapshot. */
+    if(!stored) {
+        fp_usage available;
+        if(!fp_usage_read(p,parent,&available)) return 0;
+        if(available.reserve<reservation) reservation=available.reserve;
+    }
+#else
+    (void)stored;
+#endif
+    if(!fp_open_incarnation(p,parent,budget,reservation,fixed,&space->active_owner,space->image_leases))
         return 0;
     space->peak_pages=0;
     space->spans_touched=0;
@@ -388,7 +402,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
     }
     if(!required || required>FP_NATIVE_IMAGE_FRAMES) return GU_PREPARE_PLAN;
     fp_pool *pool=frame_seed_pool();
-    if(!backing_begin(space,pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES,parent,pages,total_budget)) return GU_PREPARE_MEMORY;
+    if(!backing_begin(space,pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES,parent,pages,total_budget,stored)) return GU_PREPARE_MEMORY;
     control_map(space,pool,space->image_leases+required+FP_NATIVE_STACK_FRAMES);
     int read_failed=0;
 #else
@@ -451,8 +465,8 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
 }
 #ifdef EIDOLON_RT_DEMAND
 int gu_rt_prepare(gu_address_space *space, const uint8_t *elf,size_t size,gu_image_start *start) {
-    return elf && prepare_image(RT_SPACE span_read,(void *)elf,size,start,0,FRAME_SEED_NATIVE_PARENT,
-                                BACKING_PAGES,BACKING_PAGES+FP_NATIVE_FIXED_FRAMES)==GU_PREPARE_OK;
+    return elf?prepare_image(RT_SPACE span_read,(void *)elf,size,start,0,FRAME_SEED_NATIVE_PARENT,
+                             BACKING_PAGES,BACKING_PAGES+FP_NATIVE_FIXED_FRAMES):GU_PREPARE_PLAN;
 }
 int gu_rt_prepare_read(gu_address_space *space,gu_elf_read reader,void *ctx,size_t size,gu_image_start *start,
                        uint64_t parent,unsigned pages,unsigned total_budget) {

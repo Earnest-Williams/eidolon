@@ -29,7 +29,7 @@ typedef struct {
     uint64_t base;
     uint8_t first, last;
 } eidolon_ecam;
-enum { EIDOLON_APIC_LIMIT=8 };
+enum { EIDOLON_APIC_LIMIT=16 };
 typedef struct {
     uint64_t trampoline;
     uint32_t lapic_base;
