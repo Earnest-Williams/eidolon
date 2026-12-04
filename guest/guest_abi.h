@@ -12,6 +12,12 @@ enum { GU_SERVICE=1, GU_LINE, GU_OUTPUT, GU_EXIT, GU_BUDGET, GU_HEALTH_INIT, GU_
    the caller is a package health check, which must not depend on time or
    chance. */
 enum { GU_CLOCK=8, GU_RANDOM, GU_KEY, GU_CAP_READ };
+/* GU_PUBLISH asks the controller to publish the worker's sealed draft. The
+   resident pauses the worker, asks the person at the console, and publishes
+   only on their answer; the worker cannot answer for them. Returns 1 when a
+   new generation was published, else 0. The worker keeps running either way,
+   with a fresh storage session after a publication. */
+enum { GU_PUBLISH=12 };
 enum { GU_CLOCK_MONOTONIC, GU_CLOCK_WALL, GU_RANDOM_MAX=64 };
 typedef struct { int64_t seconds; uint32_t nanoseconds; } gu_time;
 /* GU_KEY (RDI = GU_KEY_*): CAPTURE (RSI 1 on, 0 off) returns 1 when a

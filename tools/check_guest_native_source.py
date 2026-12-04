@@ -107,7 +107,8 @@ def exercise(args, code, variables, sector):
                       'assert(table.concat(k,",")=="clock,date,difftime,time" and io==nil and fs.commit==nil); '
                       'print("scope")',PROMPT,b"scope")
             s.command('fs.begin(); fs.write("failed","return 314159"); fs.seal()',PROMPT)
-            s.command(":run failed",PROMPT,b"stored source not run")
+            # Read your own writes: the shell runs its sealed, unpublished draft.
+            s.command(":run failed",PROMPT,b"314159\r\n")
             s.command("local =",PROMPT,b"Compile error:")
             s.command(":run compiler-error.luau",PROMPT,b"continue statement")
             s.command(expr,PROMPT,result)

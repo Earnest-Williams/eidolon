@@ -9,4 +9,6 @@ enum usb_keyboard_state usb_keyboard_init(int (*outside_ram)(uint64_t,uint64_t))
    -1 = the live device was stopped; release its remembered keys. */
 int usb_keyboard_poll(uint8_t report[USB_BOOT_REPORT]);
 int usb_keyboard_active(void);
+/* The bound keyboard's service period in ns, or 0 with no keyboard. */
+uint64_t usb_keyboard_period_ns(void);
 #endif

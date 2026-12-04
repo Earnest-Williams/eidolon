@@ -802,9 +802,11 @@ check-guest-native-source: guest-native-source $(OUT)/guest-native-abi-demand/BO
 check-guest-native-console: guest-native-source
 	$(PYTHON) tools/check_guest_native_console.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
+# all, serial, ps2 or usb: which devices type the roguelike session.
+ROGUELIKE_INPUT ?= all
 .PHONY: check-guest-roguelike
 check-guest-roguelike: guest-native-source
-	$(PYTHON) tools/check_guest_roguelike.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+	$(PYTHON) tools/check_guest_roguelike.py --machine "$(MACHINE)" --build-dir "$(OUT)" --input "$(ROGUELIKE_INPUT)"
 
 # M78: opt-in memory diagnostics; the ordinary source profile has no counters.
 $(OUT)/guest/native-memory-blob.obj: guest/worker_blob.S $(OUT)/guest/native-memory.elf Makefile

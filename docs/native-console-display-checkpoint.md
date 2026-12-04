@@ -55,10 +55,14 @@ luau> :paste game.luau
 local a = 2
 return a + 3
 :end
-luau> :quit
-eidolon> commit
-eidolon> eid
 luau> :run game.luau
+5
+luau> :commit
+EIDOLON_PUBLISH_REQUEST the worker asks to publish its sealed draft
+publish? [y/N] y
+...
+published
+luau>
 ```
 
 `:paste` accepts printable ASCII and literal tabs. A tab is stored and
@@ -79,7 +83,9 @@ expression. The input is not evaluated
 during paste: it is staged through the normal scoped filesystem, sent
 in chunks of at most 4 KiB, and sealed. Only the controller can publish.
 A successful paste starts its own draft; it does not replace an open or
-sealed transaction. `:run` reads published source. Sandboxed RAM and
+sealed transaction. `:run` reads the shell's draft when it has one, so
+pasted source runs before publication; otherwise it reads published source.
+`:commit` asks the console to publish; declining keeps the draft. Sandboxed RAM and
 compiler quotas are unchanged. The 1 MiB proposal is not implemented.
 
 The separate `display-probe` image captures the active linear GOP mode in

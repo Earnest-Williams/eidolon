@@ -24,7 +24,7 @@ static _Alignas(PAGE) volatile uint8_t data[PAGE], report_dma[PAGE];
 static struct {
     pci_address pci;
     uint64_t base,op,intr,door;
-    unsigned ci,ei,ti,cycle,stride,slots,port,slot,dci,ii,ic,pending,active,quarantine;
+    unsigned ci,ei,ti,cycle,stride,slots,port,slot,dci,ii,ic,pending,active,quarantine,interval;
     uint64_t expected;
 } hc;
 static const char *phase;
@@ -175,7 +175,7 @@ static int bind_keyboard(unsigned port,unsigned speed) {
     if(received<0) return -1;
     usb_boot_ep r;
     if((unsigned)received!=n || !usb_boot_recipe(data,(unsigned)received,speed,&r)) goto skip;
-    hc.dci=(r.address&15)*2+1;
+    hc.dci=(r.address&15)*2+1; hc.interval=r.interval;
     clear_words(dma.input+hc.stride*2,(sizeof(dma.input)/4)-hc.stride*2);
     dma.input[1]=1u|(UINT32_C(1)<<hc.dci);
     sc[0]=(sc[0]&0x07ffffffu)|(hc.dci<<27);
@@ -345,6 +345,12 @@ enum usb_keyboard_state usb_keyboard_init(int (*outside_ram)(uint64_t,uint64_t))
 }
 
 int usb_keyboard_active(void) { return hc.active!=0; }
+/* The xHCI endpoint interval is an exponent: the controller services the
+   keyboard every 2^interval * 125 us, and completes at most one report per
+   outstanding transfer. */
+uint64_t usb_keyboard_period_ns(void) {
+    return hc.active?UINT64_C(125000)<<(hc.interval<15?hc.interval:15):0;
+}
 static int poll_report(uint8_t buf[USB_BOOT_REPORT]) {
     if((rd(hc.op+4)&(HALTED|FAULT)) || !(rd(port_reg(hc.port))&CCS)) goto failed;
     struct trb r;

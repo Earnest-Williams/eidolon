@@ -26,8 +26,12 @@ At the controller prompt, `eid` starts the native guest. `luau>` accepts
 statements, expressions and multiline input; `:run path` compiles stored
 source, `:cancel` abandons incomplete input, and `:quit` returns control.
 `fs.begin(); fs.write("notes","example"); fs.seal()` prepares a draft.
-In the brokered profile, exit to the controller and run `commit 73` (choose a fresh ID).
-After a lost reply use `receipt 73`. `fs.commit` is intentionally
+`:run` reads the shell's own draft first. `:commit` asks the controller to
+publish a sealed draft: the worker pauses, the console asks `publish? [y/N]`
+on its own prompt, and the same shell continues with a fresh session. It is
+refused under a `run` launch, during a health check, and in a capability
+session. For an operation ID, exit to the controller and run `commit 73`
+(choose a fresh ID). After a lost reply use `receipt 73`. `fs.commit` is intentionally
 unavailable. For options and limits see [M91](native-broker-fs-m91.md).
 
 The native runtime maps a bounded included ELF, checks segment ranges and

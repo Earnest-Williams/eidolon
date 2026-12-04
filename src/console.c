@@ -135,6 +135,7 @@ unsigned console_usb_init(int (*outside_ram)(uint64_t,uint64_t)) {
     return usb_keyboard_init(outside_ram);
 }
 int console_usb_keyboard(void) { return usb_keyboard_active(); }
+uint64_t console_usb_period_ns(void) { return usb_keyboard_period_ns(); }
 int console_keyboard_ready(void) { return status.keyboard==CK_READY || console_usb_keyboard(); }
 
 void console_service(void) {

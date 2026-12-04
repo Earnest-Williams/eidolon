@@ -13,12 +13,17 @@ from check_trial import require
 from mkefs import build_image
 
 PROMPT = b"luau> "
+REFUSED = b"EIDOLON_PUBLISH_REFUSED capability sessions publish from the controller"
 
 
 def stage(s, path="/work/start", expression='fs.write_at_cap(h,1,"BC")'):
     s.command(f"eid-cap-rw {path}", PROMPT, b"SOURCE CPL3")
     s.command(f"h=fs.granted(); {expression}; fs.seal_cap(h); print('sealed')",
               PROMPT, b"sealed\r\n")
+    # A capability session publishes only through `commit ID` at the console.
+    out = s.command(":commit", PROMPT, REFUSED)
+    require(out.endswith(b"not published\r\n" + PROMPT) and b"publish?" not in out,
+            f"a capability session reached the publish prompt: {out!r}")
     s.command(":quit", TOP, b"DRAFT_READY")
 
 

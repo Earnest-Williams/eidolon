@@ -1536,6 +1536,7 @@ static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
     }
 }
 #endif
+static void controller_commit(void);
 static int worker_draft_pending(void) {
     return tx.value
 #ifdef EIDOLON_NATIVE_BROKER_FS
@@ -1543,6 +1544,54 @@ static int worker_draft_pending(void) {
 #endif
         ;
 }
+#ifdef EIDOLON_GUEST_NATIVE
+/* GU_PUBLISH: the worker asks; the person at the console decides. The worker
+   is stopped while the resident owns the console, so it cannot type the
+   answer, and input typed before the question is dropped rather than taken
+   as one. Approval runs exactly the controller's `commit`, then gives the
+   same worker a fresh storage session so the shell carries on. */
+static int shell_publish(const gu_health *health) {
+    worker_line_end();
+    if(health) return 0;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    if(launch.active) { launch_denied("publish","controller"); return 0; }
+#endif
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    if(file_grant.restricted) {
+        serial_write("EIDOLON_PUBLISH_REFUSED capability sessions publish from the controller\n");
+        return 0;
+    }
+#endif
+    if(!tx.value || !sealed) {
+        serial_write("EIDOLON_PUBLISH_REFUSED no sealed draft\n");
+        return 0;
+    }
+    /* The answer comes from the line editor even if the program captured
+       raw keys; the capture is given back if the draft is kept. */
+    const int captured=console_captured();
+    if(captured) console_capture(0);
+    while(input_byte()>=0) {}
+    serial_write("EIDOLON_PUBLISH_REQUEST the worker asks to publish its sealed draft\n");
+    char answer[8];
+    const unsigned n=line(answer,sizeof(answer),console_echo,0,"publish? [y/N] ");
+    const int approved=n<sizeof(answer) && (equals(answer,"y") || equals(answer,"yes"));
+    if(!approved) {
+        if(captured) console_capture(1);
+        serial_write("EIDOLON_PUBLISH_DECLINED draft kept\n");
+        return 0;
+    }
+    const uint64_t before=efs_generation(&fs);
+    controller_commit();
+    const int published=efs_generation(&fs)>before;
+    /* A publication or a refused draft ended the session (revoke()); the
+       shell keeps running with a new one. A draft kept after a failure keeps
+       its session. */
+    if(!tx.value && es_grant(&svc,owner,"/work",0))
+        serial_write("EIDOLON_PUBLISH_SESSION unavailable\n");
+    else if(tx.value && captured) console_capture(1);
+    return published;
+}
+#endif
 #ifdef EIDOLON_RT_DEMAND
 /* A resident copy, never mapped in a worker. There is only one runner. */
 static gu_mail mail_snapshot;
@@ -1814,6 +1863,9 @@ static int worker_inner(const gu_health *health) {
 #endif
             if(!health && n<=GU_RANDOM_MAX && ent_fill(&boot_entropy,m->q.bytes,(size_t)n)==ENT_OK)
                 gu_process.rax=1;
+        } else if(op==GU_PUBLISH) {
+            gu_process.rax=(uint64_t)shell_publish(health);
+            ticks=TICKS; calls=0; budget=GU_CONSOLE_BYTES; /* waited on a person */
         } else if(op==GU_KEY && !health) {
 #ifdef EIDOLON_LAUNCH_RESIDENT
             if(!LAUNCH_ALLOWED(GU_CAP_INPUT)) {
@@ -2938,15 +2990,22 @@ static void entropy_report(const char *prefix) {
 /* Sleep until any interrupt, or about 30 ms: HPET timer 0 when it is
    routed, else a local APIC one-shot. A tick that expires as the timer is
    stopped is taken here, in kernel mode, so it cannot end a program's next
-   slice. */
+   slice. A USB keyboard raises no interrupt and the controller completes
+   one report per read, so while one is bound the sleep is cut to its
+   service period (at least 1 ms): otherwise typing faster than one key
+   event per 30 ms overruns the device's queue and keys are lost. */
+enum { IDLE_SLEEP_NS=30000000, IDLE_MIN_NS=1000000, IDLE_APIC_COUNT=2000000 };
 static void timed_sleep(void) {
+    uint64_t ns=IDLE_SLEEP_NS;
+    const uint64_t usb=console_usb_period_ns();
+    if(usb && usb<ns) ns=usb<IDLE_MIN_NS?IDLE_MIN_NS:usb;
     if(hpet_ready) {
-        hpet_arm(&hpet,30000000);
+        hpet_arm(&hpet,ns);
         __asm__ volatile("sti; hlt; cli":::"memory");
         hpet_disarm(&hpet);
     } else {
         apic[0x320/4]=64;
-        apic[0x380/4]=2000000;
+        apic[0x380/4]=(uint32_t)(IDLE_APIC_COUNT*ns/IDLE_SLEEP_NS);
         __asm__ volatile("sti; hlt; cli":::"memory");
         apic[0x380/4]=0;
     }
@@ -4361,6 +4420,23 @@ static void identity_command(const char *path) {
 #else
 #define NATIVE_HELP ""
 #endif
+/* The controller's `commit`: publish the worker's sealed draft and end its
+   storage session. A worker's in-shell publish request reaches the same code
+   only after the person at the console approves it. */
+static void controller_commit(void) {
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    KLOG_BEGIN(LOG_RECEIPTS,LOG_INFO);
+    native_fs_command("commit");
+    KLOG_END();
+#else
+    int rc=tx.value && sealed?es_publish(&svc,owner,tx,0,0):ES_DENIED;
+    KLOG_BEGIN(LOG_STORAGE,rc?LOG_WARN:LOG_INFO);
+    if(rc) { serial_write("EIDOLON_GUEST_NOT_PUBLISHED rc="); serial_hex_width((unsigned)rc,2); serial_write("\n"); }
+    else { serial_write("EIDOLON_GUEST_PUBLISHED generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n"); }
+    KLOG_END();
+    revoke();
+#endif
+}
 void efs_fixture(efs_device d,const uint8_t id[16]) {
 #ifdef EIDOLON_GUEST_NATIVE
     native_time_boot();
@@ -4540,21 +4616,14 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"help")) serial_write("echo on / off | eid | commit | discard | generation" NATIVE_HELP " | reboot\n");
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
-        else if(equals(cmd,"commit") || equals(cmd,"lineage") ||
-                prefix(cmd,"commit ") || prefix(cmd,"receipt ")) {
+        else if(equals(cmd,"commit")) controller_commit();
+        else if(equals(cmd,"lineage") || prefix(cmd,"commit ") || prefix(cmd,"receipt ")) {
             KLOG_BEGIN(LOG_RECEIPTS,LOG_INFO);
             native_fs_command(cmd);
             KLOG_END();
         }
 #else
-        else if(equals(cmd,"commit")) {
-            int rc=tx.value && sealed?es_publish(&svc,owner,tx,0,0):ES_DENIED;
-            KLOG_BEGIN(LOG_STORAGE,rc?LOG_WARN:LOG_INFO);
-            if(rc) { serial_write("EIDOLON_GUEST_NOT_PUBLISHED rc="); serial_hex_width((unsigned)rc,2); serial_write("\n"); }
-            else { serial_write("EIDOLON_GUEST_PUBLISHED generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n"); }
-            KLOG_END();
-            revoke();
-        }
+        else if(equals(cmd,"commit")) controller_commit();
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
         else if(equals(cmd,"time")) time_report("time ");

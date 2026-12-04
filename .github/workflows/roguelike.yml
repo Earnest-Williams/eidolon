@@ -2,6 +2,12 @@ name: QEMU Luau roguelike
 
 on:
   workflow_dispatch:
+    inputs:
+      input:
+        description: Device that types the session
+        type: choice
+        options: [all, serial, ps2, usb]
+        default: all
 
 permissions:
   contents: read
@@ -24,9 +30,12 @@ jobs:
           persist-credentials: false
       - name: Run headless Q35 playthroughs
         shell: bash
+        env:
+          ROGUELIKE_INPUT: ${{ inputs.input }}
         run: |
           mkdir -p roguelike-report
-          make -j4 OUT=build PYTHON='python3 -O' MACHINE=pc-q35-7.2 check-guest-roguelike \
+          make -j4 OUT=build PYTHON='python3 -O' MACHINE=pc-q35-7.2 \
+            ROGUELIKE_INPUT="$ROGUELIKE_INPUT" check-guest-roguelike \
             2>&1 | tee roguelike-report/run.log
       - name: Upload build log and guest serial transcripts
         if: always()
