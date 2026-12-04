@@ -35,17 +35,13 @@ It reports success and the byte count separately, so a read at the end of the
 file succeeds with zero bytes instead of looking like a refusal.
 The pathname in `argv[0]` is an inert label, not a namespace grant.
 
-A file grant names an object, not a frozen copy of its bytes. Each read finds
-that object by identity in the current committed root: a rename keeps the
-grant, and a file deleted and recreated is a new object, so the old grant
-reads as stale and is refused instead of reaching the new file. The bytes
-cannot change during a launch: the controller is blocked until the program
-ends, and a launched program has no storage session, so nothing can publish
-while it runs. Concurrent launches or delegated grants will need grants
-pinned like the executable, which needs more than the filesystem's single
-read lease; that is recorded as follow-up work. A `GU_SERVICE`
-request — the path-based storage call the embedded images use — is refused for
-a launched program, because a path is not authority.
+A file grant reads the committed version pinned at launch. Opening a new
+file at the old name or replacing the existing object cannot change the grant's
+bytes. Each file and the executable hold a separate boot-local lease. The
+filesystem retains their extents across publications until the last reference
+closes or the mount is invalidated. A directory workspace snapshot still excludes
+file leases. A `GU_SERVICE` request, the path-based storage call embedded images
+use, remains refused for a launched program because a path is not authority.
 
 **The default grant is console output only.** `--grant` adds to it:
 `console`, `input`, `clock`, `random`, and `file:/work/PATH`.

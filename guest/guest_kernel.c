@@ -102,7 +102,7 @@ typedef struct {
     uint64_t time_ms, memory_bytes, granted, deadline_ns;
     gu_cap caps[GU_LAUNCH_CAPS_MAX];
     unsigned ncaps;
-    struct { uint64_t handle; efs_target target; } files[GU_LAUNCH_FILES_MAX];
+    struct { uint64_t handle, lease; } files[GU_LAUNCH_FILES_MAX];
     unsigned nfiles;
     unsigned status;
     const char *reason;
@@ -1215,7 +1215,7 @@ static uint64_t launch_read(gu_sandbox *sandbox,uint64_t handle,uint64_t offset,
     for(unsigned i=0;i<sandbox->launch.nfiles;i++) {
         if(sandbox->launch.files[i].handle!=handle) continue;
         size_t got=0;
-        if(efs_target_read(&fs,&sandbox->launch.files[i].target,offset,m->q.bytes,(size_t)n,&got)!=EFS_OK) return 0;
+        if(efs_lease_read(&fs,sandbox->launch.files[i].lease,offset,m->q.bytes,(size_t)n,&got)!=EFS_OK) return 0;
         /* Success and length are separate, so a read at the end of the
            file (0 bytes) is not mistaken for a refusal. */
         m->q.n=(unsigned)got;
@@ -3835,6 +3835,16 @@ static void launch_receipts_command(void) {
 static void launch_usage(void) {
     serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]\n");
 }
+static int launch_release_files(gu_sandbox *sandbox) {
+    int ok=1;
+    while(sandbox->launch.nfiles) {
+        const unsigned i=--sandbox->launch.nfiles;
+        if(efs_lease_close(&fs,sandbox->launch.files[i].lease)!=EFS_OK) ok=0;
+        sandbox->launch.files[i].lease=0;
+        sandbox->launch.files[i].handle=0;
+    }
+    return ok;
+}
 static void run_command(const char *cmd) {
     char path[GU_ARG_BYTES_MAX+1];
     char argument[GU_ARG_COUNT_MAX][GU_ARG_BYTES_MAX+1];
@@ -3965,16 +3975,16 @@ static void run_command(const char *cmd) {
         return;
     }
     for(unsigned i=0;i<nfiles;i++) {
-        efs_target target;
+        uint64_t file_lease=0;
         efs_info info;
-        if(!prefix(file_path[i],"/work/") || efs_target_file(&fs,file_path[i],&target) ||
-           efs_target_stat(&fs,&target,&info) || info.kind!=EFS_FILE) {
+        if(!prefix(file_path[i],"/work/") || efs_lease_open(&fs,file_path[i],&file_lease,&info)!=EFS_OK) {
+            (void)launch_release_files(&worker_sandbox);
             (void)efs_lease_close(&fs,lease);
             launch_refused("capability-not-granted");
             return;
         }
-        worker_sandbox.launch.files[worker_sandbox.launch.nfiles].handle=worker_sandbox.launch.nfiles+1;
-        worker_sandbox.launch.files[worker_sandbox.launch.nfiles].target=target;
+        worker_sandbox.launch.files[i].handle=i+1;
+        worker_sandbox.launch.files[i].lease=file_lease;
         ++worker_sandbox.launch.nfiles;
     }
     static const uint64_t order[]={GU_CAP_CONSOLE,GU_CAP_INPUT,GU_CAP_CLOCK,GU_CAP_RANDOM};
@@ -3999,6 +4009,7 @@ static void run_command(const char *cmd) {
     const uint64_t now_ns=clk_monotonic_ns(&boot_clock);
     const uint64_t interval_ns=time_ms*UINT64_C(1000000);
     if(interval_ns>UINT64_MAX-now_ns) {
+        (void)launch_release_files(&worker_sandbox);
         (void)efs_lease_close(&fs,lease);
         launch_refused("time-budget-unavailable");
         return;
@@ -4016,7 +4027,8 @@ static void run_command(const char *cmd) {
     KLOG_END();
     worker(0);
     worker_sandbox.launch.active=0;
-    const int closed=(efs_lease_close(&fs,lease)!=EFS_OK);
+    const int released=launch_release_files(&worker_sandbox);
+    const int closed=(efs_lease_close(&fs,lease)!=EFS_OK) || !released;
     if(closed && !worker_sandbox.launch.reason) worker_sandbox.launch.reason="storage-error";
     launch_report(&worker_sandbox,generation);
     if(closed) {
