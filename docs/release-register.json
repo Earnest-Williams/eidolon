@@ -159,10 +159,45 @@
       "expect": {
         "host": "Native launch loader: pinned-file frames equal the span load, and a refusal changes no table PASS",
         "host-contract": "Native launch contract: arguments, budgets and capability handles copied into the program stack PASS",
-        "512": "Q35 stored launch guest-native-launch 512:.*full frame return PASS",
-        "4096": "Q35 stored launch guest-native-launch 4096:.*full frame return PASS",
-        "default-512": "Q35 stored launch guest-native-source 512:.*full frame return PASS",
-        "default-4096": "Q35 stored launch guest-native-source 4096:.*full frame return PASS"
+        "512": "Q35 1 vCPU stored launch guest-native-launch 512:.*full frame return PASS",
+        "4096": "Q35 1 vCPU stored launch guest-native-launch 4096:.*full frame return PASS",
+        "default-512": "Q35 1 vCPU stored launch guest-native-source 512:.*full frame return PASS",
+        "default-4096": "Q35 1 vCPU stored launch guest-native-source 4096:.*full frame return PASS"
+      }
+    },
+    "native-smp-bringup": {
+      "target": "check-native-smp-bringup",
+      "expect": {
+        "1-vcpu-512": "Q35 1 vCPU stored launch guest-native-smp-probe 512:.*full frame return PASS",
+        "1-vcpu-4096": "Q35 1 vCPU stored launch guest-native-smp-probe 4096:.*full frame return PASS",
+        "2-vcpu-512": "Q35 2 vCPU stored launch guest-native-smp-probe 512:.*full frame return PASS",
+        "2-vcpu-4096": "Q35 2 vCPU stored launch guest-native-smp-probe 4096:.*full frame return PASS",
+        "4-vcpu-512": "Q35 4 vCPU stored launch guest-native-smp-probe 512:.*full frame return PASS",
+        "4-vcpu-4096": "Q35 4 vCPU stored launch guest-native-smp-probe 4096:.*full frame return PASS",
+        "stalled-ap": "Q35 stalled AP: console and peer alive, backing quarantined, core remains offline PASS",
+        "workspace-512": "SMP workspace 512: background pin, sealed workspace, foreground launch and publication coexist PASS",
+        "workspace-4096": "SMP workspace 4096: background pin, sealed workspace, foreground launch and publication coexist PASS"
+      }
+    },
+    "native-smt": {
+      "target": "check-native-smt",
+      "expect": {
+        "two-cores": "Q35 two SMT cores: BSP siblings reserved, second core offered as one unit PASS"
+      }
+    },
+    "ap-probe": {
+      "target": "check-ap-probe",
+      "expect": {
+        "1-vcpu": "Q35 1 vCPU: 0 distinct APs ran a private-stack test after ExitBootServices PASS",
+        "2-vcpu": "Q35 2 vCPU: 1 distinct APs ran a private-stack test after ExitBootServices PASS",
+        "4-vcpu": "Q35 4 vCPU: 3 distinct APs ran a private-stack test after ExitBootServices PASS",
+        "16-vcpu": "Q35 16 vCPU: 15 distinct APs ran a private-stack test after ExitBootServices PASS"
+      }
+    },
+    "core-pools": {
+      "target": "check-core-pools",
+      "expect": {
+        "host-policy": "Core pools: timer normalization, reserve, separation, quotas, live resize, isolated and owner-lending policy PASS"
       }
     },
     "compat-luau": {
@@ -554,6 +589,26 @@
     "native-stored-launch": {
       "claim": "M107: on Q35 the default native image's controller runs one committed EidolonFS file under /work with bounded arguments, a time and memory budget and capability handles instead of namespace authority. The default grant is console output, launches have private leased memory and an immutable executable view without writable filesystem authority, changed pins are refused, the memory budget limits live memory without ending the program, input waits end at the deadline, and exit, fault and timeout return every leased frame on both NVMe sector sizes and after a cold reboot.",
       "checks": ["native-loader", "native-stored-elf", "native-launch"]
+    },
+    "native-ap-bootstrap": {
+      "claim": "On Q35 at 1, 2, 4 and 16 vCPUs, the isolated AP probe enumerates and starts distinct APs on private stacks after ExitBootServices; with an AP present it checks interrupt, flush and remap before reusing a test page.",
+      "checks": ["ap-probe"]
+    },
+    "native-smp-launch": {
+      "claim": "On Q35 with 1, 2 and 4 vCPUs and both NVMe sector sizes, the opt-in native SMP image runs bounded sandbox trees and threads and delivers explicit per-job input without taking over the controller. With APs present it exercises pinned AP execution, local clock and virtual-memory queries, background console access, grant revocation and core pools; at 4 vCPUs it also exercises parallel threads and live unmap.",
+      "checks": ["native-smp-bringup"]
+    },
+    "native-ap-stall-isolation": {
+      "claim": "On Q35 an injected AP that does not acknowledge the end of its slice is taken out of service without halting the controller or another launch. The stranded backing is not reused.",
+      "checks": ["native-smp-bringup"]
+    },
+    "native-smp-workspace-coexistence": {
+      "claim": "On Q35 with both NVMe sector sizes, a workspace can be sealed and published while a background launch retains a pinned file view, and another stored program can start while the workspace is sealed.",
+      "checks": ["native-smp-bringup"]
+    },
+    "native-core-pool-policy": {
+      "claim": "Core pools normalize measured AP timer rates into common accounting units, preserve the boot core reserve, separate dedicated and shared capacity, and enforce quota admission, live resize, isolation and owner lending. The Q35 SMT test reserves the boot core's siblings and assigns the other physical core as one unit.",
+      "checks": ["core-pools", "native-smt", "native-smp-bringup"]
     },
     "shared-loader": {
       "claim": "Verified imports, view-keyed caching, and failed-module cleanup.",

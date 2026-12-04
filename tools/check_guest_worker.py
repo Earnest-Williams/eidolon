@@ -89,7 +89,7 @@ def command(args, code, variables, root, disk, logical):
     if qmp:
         for suffix in (".in", ".out"):
             os.mkfifo(str(qmp) + suffix, 0o600)
-    return [args.qemu,"-machine",args.machine,"-accel","tcg","-cpu",getattr(args,"cpu","Haswell"),"-smp","1","-m",str(getattr(args,"memory",512)),
+    return [args.qemu,"-machine",args.machine,"-accel","tcg","-cpu",getattr(args,"cpu","Haswell"),"-smp",str(getattr(args,"smp",1)),"-m",str(getattr(args,"memory",512)),
          "-nodefaults","-display","none","-monitor","none","-nic","none",
          "-serial","stdio",
          "-drive",f"if=pflash,format=raw,unit=0,readonly=on,file={code}",

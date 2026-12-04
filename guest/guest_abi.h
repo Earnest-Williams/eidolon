@@ -5,6 +5,9 @@
 #define GU_MAIL UINT64_C(0x100204000)
 #define GU_STACK UINT64_C(0x100209000)
 #define GU_STACK_END UINT64_C(0x10020d000)
+#define GU_THREAD_BASE UINT64_C(0x100340000)
+#define GU_THREAD_STRIDE UINT64_C(0x20000)
+enum { GU_EXTRA_THREADS=6, GU_THREAD_MAIL_PAGES=2, GU_THREAD_STACK_FIRST=3, GU_THREAD_STACK_PAGES=16 };
 enum { GU_SERVICE=1, GU_LINE, GU_OUTPUT, GU_EXIT, GU_BUDGET, GU_HEALTH_INIT, GU_PASTE_LINE };
 /* GU_CLOCK (RDI = GU_CLOCK_*) writes a gu_time to the mailbox; GU_RANDOM
    (RDI = byte count, at most GU_RANDOM_MAX) writes that many conditioned
@@ -17,7 +20,7 @@ enum { GU_CLOCK=8, GU_RANDOM, GU_KEY, GU_CAP_READ };
    only on their answer; the worker cannot answer for them. Returns 1 when a
    new generation was published, else 0. The worker keeps running either way,
    with a fresh storage session after a publication. */
-enum { GU_PUBLISH=12 };
+enum { GU_PUBLISH=12, GU_SPAWN, GU_CHILD_WAIT, GU_CHILD_END, GU_CHILD_CLOSE, GU_VM_MAP_REQUIRED, GU_THREAD_START, GU_THREAD_EXIT };
 enum { GU_CLOCK_MONOTONIC, GU_CLOCK_WALL, GU_RANDOM_MAX=64 };
 typedef struct { int64_t seconds; uint32_t nanoseconds; } gu_time;
 /* GU_KEY (RDI = GU_KEY_*): CAPTURE (RSI 1 on, 0 off) returns 1 when a

@@ -22,6 +22,8 @@ static const char *cap_name(uint64_t kind) {
         case GU_CAP_CLOCK: return "clock";
         case GU_CAP_RANDOM: return "random";
         case GU_CAP_FILE_READ: return "file";
+        case GU_CAP_SPAWN: return "spawn";
+        case GU_CAP_THREADS: return "threads";
     }
     return "unknown";
 }
@@ -49,10 +51,166 @@ static void probe_file(uint64_t handle) {
         say(en_cap_read(handle,got,probe,sizeof(probe),&more) && !more?" EOF":" EOF-REFUSED");
     } else say("DENIED");
 }
+static unsigned local_apic(void) {
+    unsigned a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
+    return b>>24;
+}
+static void require_child(int ok) {
+    if(!ok) { say("PROCESS CHECK FAILED\n"); en_exit(29); }
+}
+static gu_child_status collect(uint64_t handle) {
+    gu_child_status status={0,0,0};
+    require_child(handle && en_child_wait(handle,1200,&status)==GU_CHILD_COMPLETE);
+    require_child(status.receipt==handle && en_child_close(handle));
+    return status;
+}
+static _Noreturn void child_main(const gu_startup *startup) {
+    uint64_t unused;
+    const int clock=en_cap(startup,GU_CAP_CLOCK,&unused), random=en_cap(startup,GU_CAP_RANDOM,&unused);
+    if(clock && random) {
+        (void)en_call(GU_VM_MAP_REQUIRED,GU_ANON_LOW,EN_PAGE,0);
+        en_exit(28);
+    }
+    if(clock) __asm__ volatile("ud2");
+    if(en_cap(startup,GU_CAP_SPAWN,&unused)) {
+        const gu_spawn_request nested={1,400,0,GU_CAP_RANDOM,{0,0},0,0,0};
+        const uint64_t grandchild=en_spawn(&nested);
+        if(!grandchild) en_exit(27);
+        for(;;) __asm__ volatile("pause");
+    }
+    if(random) for(;;) __asm__ volatile("pause");
+    if(en_cap(startup,GU_CAP_FILE_READ,&unused)) {
+        char data[20];
+        size_t got=0;
+        gu_time t;
+        const gu_spawn_request forbidden={1,50,0,0,{0,0},0,0,0};
+        if(!en_cap_read(unused,0,data,sizeof(data),&got) || got!=14 ||
+           data[0]!='g' || data[13]!='\n' ||
+           en_cap_read(2,0,data,sizeof(data),&got) || en_clock(GU_CLOCK_MONOTONIC,&t) ||
+           en_spawn(&forbidden)) en_exit(26);
+    }
+    if(en_cap(startup,GU_CAP_CONSOLE,&unused)) {
+        const unsigned cpu=local_apic();
+        if(cpu==2) say("SUBPOOL CHILD APIC 2\n");
+        else if(cpu==1) say("SUBPOOL CHILD APIC 1\n");
+        else say("SUBPOOL CHILD UNEXPECTED CPU\n");
+    }
+    en_exit(23);
+}
+static void process_probe(void) {
+    gu_spawn_request q={1,350,0,0,{2,0},0,0,0};
+    gu_child_status status={0,0,0};
+    q.capabilities=GU_CAP_INPUT;
+    require_child(!en_spawn(&q));
+    q.capabilities=0;
+    q.executable=3;
+    require_child(!en_spawn(&q));
+    q.executable=1;
+    q.files[0]=3;
+    require_child(!en_spawn(&q));
+    q.files[0]=2;
+    q.time_ms=60000;
+    require_child(!en_spawn(&q));
+    q.time_ms=350;
+    q.memory_bytes=40*1024*1024;
+    require_child(!en_spawn(&q));
+    q.memory_bytes=0;
+    const uint64_t ok=en_spawn(&q);
+    status=collect(ok);
+    require_child(status.reason==GU_CHILD_EXIT && status.status==23);
+    require_child(en_child_wait(ok,0,&status)==GU_CHILD_REFUSED);
+    say("PROCESS SUBSET EXIT STALE OK\n");
+    q.files[0]=0;
+    q.capabilities=GU_CAP_CLOCK;
+    status=collect(en_spawn(&q));
+    require_child(status.reason==GU_CHILD_FAULT);
+    q.capabilities=GU_CAP_CLOCK|GU_CAP_RANDOM;
+    status=collect(en_spawn(&q));
+    require_child(status.reason==GU_CHILD_OOM);
+    say("PROCESS FAULT OOM OK\n");
+    q.capabilities=GU_CAP_RANDOM;
+    q.time_ms=100;
+    const uint64_t spinning=en_spawn(&q);
+    require_child(spinning && en_child_wait(spinning,0,&status)==GU_CHILD_PENDING);
+    require_child(en_child_wait(spinning,1,&status)==GU_CHILD_PENDING);
+    status=collect(spinning);
+    require_child(status.reason==GU_CHILD_TIMEOUT);
+    say("PROCESS PREEMPT AND WAIT OK\n");
+    q.capabilities=GU_CAP_SPAWN|GU_CAP_RANDOM;
+    q.files[0]=1;
+    q.time_ms=900;
+    q.memory_bytes=2*1024*1024;
+    const uint64_t tree=en_spawn(&q);
+    require_child(tree);
+    require_child(en_child_wait(tree,30,&status)==GU_CHILD_PENDING);
+    require_child(en_child_end(tree));
+    status=collect(tree);
+    require_child(status.reason==GU_CHILD_ENDED);
+    q.capabilities=0;
+    q.files[0]=2;
+    q.time_ms=350;
+    status=collect(en_spawn(&q));
+    require_child(status.reason==GU_CHILD_EXIT && status.status==23);
+    say("PROCESS TREE END RESTORED OK\n");
+}
+static unsigned thread_ready[2], thread_release, thread_failed;
+static void sibling(uint64_t index) {
+    char text[24];
+    gu_time t;
+    size_t got=0;
+    if(index>=2 || !en_clock(GU_CLOCK_MONOTONIC,&t) ||
+       !en_cap_read(1,index,text,sizeof(text),&got) || got!=14-index ||
+       text[0]!=(index?'r':'g')) __atomic_store_n(&thread_failed,1,__ATOMIC_RELEASE);
+    else __atomic_store_n(&thread_ready[index],1,__ATOMIC_RELEASE);
+    while(!__atomic_load_n(&thread_release,__ATOMIC_ACQUIRE)) __asm__ volatile("pause");
+}
+static void spin_thread(uint64_t unused) {
+    (void)unused;
+    for(;;) __asm__ volatile("pause");
+}
+static void sibling_fault(uint64_t unused) {
+    (void)unused;
+    __asm__ volatile("ud2");
+}
+static unsigned readers_started;
+static void sibling_read_mapping(uint64_t address) {
+    const volatile uint8_t *p=(const volatile uint8_t *)(uintptr_t)address;
+    if(*p!=0x5a) en_exit(31);
+    __atomic_fetch_add(&readers_started,1,__ATOMIC_RELEASE);
+    for(;;) if(*p!=0x5a) en_exit(32);
+}
+static _Noreturn void thread_unmap(void) {
+    uint8_t *p=en_map(GU_ANON_LOW,EN_PAGE);
+    require_child(p!=0);
+    *p=0x5a;
+    require_child(en_thread_start(sibling_read_mapping,(uintptr_t)p));
+    require_child(en_thread_start(sibling_read_mapping,(uintptr_t)p));
+    while(__atomic_load_n(&readers_started,__ATOMIC_ACQUIRE)<2) __asm__ volatile("pause");
+    say("THREAD READERS LIVE\n");
+    require_child(en_unmap(p,EN_PAGE));
+    for(;;) __asm__ volatile("pause");
+}
+static void thread_probe(void) {
+    require_child(en_thread_start(sibling,0) && en_thread_start(sibling,1));
+    while(!__atomic_load_n(&thread_failed,__ATOMIC_ACQUIRE) &&
+          (!__atomic_load_n(&thread_ready[0],__ATOMIC_ACQUIRE) ||
+           !__atomic_load_n(&thread_ready[1],__ATOMIC_ACQUIRE))) __asm__ volatile("pause");
+    require_child(!__atomic_load_n(&thread_failed,__ATOMIC_ACQUIRE) && !en_thread_start(sibling,0));
+    require_child(!en_map(GU_ANON_LOW,EN_PAGE));
+    __atomic_store_n(&thread_release,1,__ATOMIC_RELEASE);
+    unsigned char *p;
+    while(!(p=en_map(GU_ANON_LOW,EN_PAGE))) __asm__ volatile("pause");
+    p[0]=0x5a;
+    require_child(en_unmap(p,EN_PAGE));
+    require_child(en_thread_start(sibling,0));
+    say("THREAD SHARED MEMORY MAILBOX SLOTS BUDGET OK\n");
+}
 _Noreturn void en_entry(uint64_t record) {
     gu_startup startup;
     if(!en_startup(record,&startup)) { say("LAUNCH STARTUP REFUSED\n"); en_exit(10); }
     const volatile uint64_t *argv=(const volatile uint64_t *)(uintptr_t)startup.argv;
+    if(startup.argc==1 && argv[0] && same((const char *)(uintptr_t)argv[0],"<child>")) child_main(&startup);
     say("LAUNCH ARGS ");
     number(startup.argc);
     for(unsigned i=0;i<startup.argc;i++) {
@@ -92,8 +250,83 @@ _Noreturn void en_entry(uint64_t record) {
     for(unsigned i=0;i<startup.argc;i++) {
         const char *arg=(const char *)(uintptr_t)argv[i];
         if(!arg) continue;
+        if(same(arg,"process-tree")) process_probe();
+        if(same(arg,"which-cpu")) {
+            say("LAUNCH LOCAL APIC "); number(local_apic()); say("\n");
+        }
+        if(same(arg,"subpool")) {
+            gu_spawn_request q={1,400,0,GU_CAP_CONSOLE,{0,0},6,2,0};
+            require_child(!en_spawn(&q));
+            q.dedicated_subset=8;
+            require_child(!en_spawn(&q));
+            q.dedicated_subset=4;
+            const gu_child_status c=collect(en_spawn(&q));
+            require_child(c.reason==GU_CHILD_EXIT && c.status==23);
+            say("SUBPOOL EXCESS REFUSED CHILD EXIT OK\n");
+        }
+        if(same(arg,"revoke-test")) {
+            char data[20];
+            size_t got=0;
+            require_child(en_cap_read(1,0,data,sizeof(data),&got));
+            say("FILE BEFORE LIVE REVOKE\n");
+            while(en_cap_read(1,0,data,sizeof(data),&got))
+                for(volatile unsigned j=0;j<4000;j++) __asm__ volatile("pause");
+            say("FILE REFUSED AFTER LIVE REVOKE\n");
+        }
+        if(same(arg,"quota-subpool")) {
+            gu_spawn_request q={1,600,0,0,{0,0},0,0,600};
+            require_child(!en_spawn(&q));
+            q.quota_subset=200;
+            const gu_child_status c=collect(en_spawn(&q));
+            require_child(c.reason==GU_CHILD_EXIT && c.status==23);
+            say("SUBPOOL QUOTA EXCESS REFUSED CHILD EXIT OK\n");
+        }
+        if(same(arg,"local-calls")) {
+            for(unsigned j=0;j<20;j++) {
+                gu_time t;
+                require_child(en_clock(GU_CLOCK_MONOTONIC,&t));
+                require_child(en_call(GU_VM_QUERY,(uintptr_t)&en_entry,1,GU_PERM_EXEC));
+            }
+            say("LAUNCH LOCAL FAST CALLS OK\n");
+        }
+        if(same(arg,"capacity-threads")) {
+            for(unsigned k=0;k<GU_EXTRA_THREADS;k++) require_child(en_thread_start(spin_thread,k));
+            require_child(!en_thread_start(spin_thread,GU_EXTRA_THREADS));
+            say("CAPACITY SIX THREADS OK\n");
+        }
+        if(same(arg,"capacity-children")) {
+            uint64_t children[8];
+            const gu_spawn_request q={1,1300,0,GU_CAP_RANDOM,{0,0},0,0,0};
+            for(unsigned k=0;k<8;k++) {
+                children[k]=en_spawn(&q);
+                require_child(children[k]!=0);
+            }
+            require_child(!en_spawn(&q));
+            for(unsigned k=0;k<8;k++) require_child(en_child_end(children[k]));
+            say("CAPACITY EIGHT CHILDREN OK\n");
+        }
+        if(same(arg,"thread-test")) thread_probe();
+        if(same(arg,"thread-unmap")) thread_unmap();
+        if(same(arg,"thread-fault")) {
+            require_child(en_thread_start(sibling_fault,0));
+            for(;;) __asm__ volatile("pause");
+        }
+        if(same(arg,"parent-exit")) {
+            const gu_spawn_request child={1,900,2*1024*1024,GU_CAP_SPAWN|GU_CAP_RANDOM,{1,0},0,0,0};
+            gu_child_status result={0,0,0};
+            const uint64_t token=en_spawn(&child);
+            require_child(token && en_child_wait(token,30,&result)==GU_CHILD_PENDING);
+            say("PROCESS PARENT EXITS WITH DESCENDANTS\n");
+        }
+        if(same(arg,"user-gs")) {
+            __asm__ volatile("xor %%eax,%%eax; movw %%ax,%%gs":::"rax");
+            say("LAUNCH USER GS TRAP OK\n");
+        }
         if(same(arg,"fault")) __asm__ volatile("ud2");
-        if(same(arg,"spin")) for(;;) __asm__ volatile("pause");
+        if(same(arg,"spin")) {
+            say("\n");
+            for(;;) __asm__ volatile("pause");
+        }
         if(same(arg,"input-oom")) {
             /* The budget covers the whole run: reading a line must not
                refresh it, unlike the embedded runtime's per-input work. */
@@ -145,6 +378,17 @@ _Noreturn void en_entry(uint64_t record) {
             const int ok=en_call(GU_PUBLISH,0,0,0)!=0;
             say("\nLAUNCH FORCE PUBLISH ");
             say(ok?"ALLOWED":"REFUSED");
+        }
+        if(same(arg,"publish-flood")) {
+            /* A refused publish is not input: it must not renew the output
+               budget, so 100 KiB written around refusals is cut off. */
+            static char row[1024];
+            for(unsigned i=0;i<sizeof(row);i++) row[i]=i%64==63?'\n':'.';
+            for(unsigned i=0;i<100;i++) {
+                (void)en_write(row,sizeof(row));
+                (void)en_call(GU_PUBLISH,0,0,0);
+            }
+            say("LAUNCH PUBLISH FLOOD UNBOUNDED\n");
         }
         if(same(arg,"force-storage")) {
             ei_request q;

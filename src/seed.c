@@ -76,6 +76,14 @@ efi_status efi_main(efi_handle image, efi_system_table *st) {
 #ifdef EIDOLON_SEED_ECAM
     (void)acpi_pci_ecam(st, &handoff.ecam);
 #endif
+#ifdef EIDOLON_AP_PROBE
+    if(acpi_processor_boot(st,&handoff.processors) && handoff.processors.count>1) {
+        uint64_t low=UINT64_C(0x9ffff);
+        if(st->boot_services->allocate_pages(1,2,1,&low)==EFI_SUCCESS &&
+           low>=4096 && low<=UINT64_C(0x9f000) && !(low&4095))
+            handoff.processors.trampoline=low;
+    }
+#endif
     for (uint32_t attempt = 1; attempt <= MAX_ATTEMPTS; ++attempt) {
         size_t key;
         handoff.exit_attempt = attempt;

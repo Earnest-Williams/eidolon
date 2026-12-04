@@ -35,17 +35,102 @@ It reports success and the byte count separately, so a read at the end of the
 file succeeds with zero bytes instead of looking like a refusal.
 The pathname in `argv[0]` is an inert label, not a namespace grant.
 
-A file grant names an object, not a frozen copy of its bytes. Each read finds
-that object by identity in the current committed root: a rename keeps the
-grant, and a file deleted and recreated is a new object, so the old grant
-reads as stale and is refused instead of reaching the new file. The bytes
-cannot change during a launch: the controller is blocked until the program
-ends, and a launched program has no storage session, so nothing can publish
-while it runs. Concurrent launches or delegated grants will need grants
-pinned like the executable, which needs more than the filesystem's single
-read lease; that is recorded as follow-up work. A `GU_SERVICE`
-request — the path-based storage call the embedded images use — is refused for
-a launched program, because a path is not authority.
+A file grant reads the committed version pinned at launch. Opening a new
+file at the old name or replacing the existing object cannot change the grant's
+bytes. Each file and the executable hold a separate boot-local lease. The
+filesystem retains their extents across publications until the last reference
+closes or the mount is invalidated. A directory workspace snapshot can be
+retained at the same time. A `GU_SERVICE` request, the path-based storage call embedded images
+use, remains refused for a launched program because a path is not authority.
+
+### One-core child sandboxes
+
+The console adds the right to create a child with `--grant spawn`. The
+program passes an executable file handle it already holds, explicit file
+handles to share, a subset of its capability bits, and bounded time and
+anonymous-memory allowances. The child's image, stack and page-table frames
+also come out of the parent's backing budget. It begins with the inert
+`<child>` label, not a path, and no storage session.
+
+The resident alternates runnable members of the foreground process tree at
+trap and local-APIC slice boundaries. A borrowed CPU allowance returns only
+its unused part. A child handle is local to the parent: wait with zero to
+poll, wait within a positive timeout, request termination, or close a
+terminal handle. Completion is recorded after descendant cleanup, frame
+reclamation and lease release. Ordinary `GU_VM_MAP` can still refuse
+without ending a program; `GU_VM_MAP_REQUIRED` requests an out-of-memory
+end on refusal. Ending a parent ends all descendants before the parent.
+
+Each tree can hold eight child entries, including uncollected terminal
+handles, within a 16-entry system table and the frame and CPU budgets.
+In the one-core build, raw key reads are nonblocking while peers are live
+and blocking line input is refused in that case. The one-core console
+does not run concurrently with its foreground tree.
+
+### Threads on one core
+
+The console adds the right to create secondary threads with `--grant threads`.
+`en_thread_start` gives a thread its own saved registers, a guarded stack,
+and a separate resident mailbox connection, inside the sandbox's shared
+address space. Use the native SDK on the assigned stack for mailbox calls.
+A sandbox may have six secondary threads live. Their stacks and mailboxes
+are charged to the common memory budget, and APIC/CPU time and the wall
+deadline are common too. Returning from a secondary thread frees its own
+frames; a fault in any thread ends the sandbox when all its threads are
+stopped. Threads in one sandbox are not security compartments.
+
+### Q35 AP and pool console
+
+The opt-in `guest-native-smp-probe` image schedules `run` and `start` as
+jobs and returns the console prompt immediately, including when a job
+runs on the boot processor. Both accept `--ap N` or `--pool ID`.
+`run --grant input` can accept virtual input supplied by the controller:
+`input JOB TEXT` answers a pending line read; `key JOB CODE [ASCII]` sends
+a key-down event to a job that has requested key capture. The job does
+not take over the controller's keyboard. `start` does not accept an input
+grant. Output is buffered per sandbox into bounded lines.
+
+`jobs`, `end JOB`, and `revoke JOB HANDLE` list jobs, retire a tree, and
+invalidate an explicit file grant and its derived grants. All are controller
+operations. Launch file pins coexist with a retained workspace snapshot;
+publication still requires the controller and never exposes staged bytes
+to a stored launch's committed view.
+
+An AP that does not acknowledge departure within the watchdog window is
+removed from scheduling. The affected sandbox ends with `core-offline`;
+unconfirmed register images, page tables, mapped frames and their ancestor
+accounts are quarantined until reboot. The console and unaffected APs
+continue. Any quota guarantees relying on the lost shared capacity are
+degraded until the operator changes the configuration. The resident does
+not infer safety from a late AP return.
+
+`pool show` lists the usable worker-core mask, the shared set, and pool
+configuration. Masks in commands are decimal bitsets: `2` is worker slot
+1, `4` is slot 2, and `6` is both. Bit 0 is not assignable. Commands:
+
+- `pool dedicated ID MASK [isolated|fixed|lend|borrow]`; absent a flag,
+  lending and borrowing are both enabled.
+- `pool shared MASK` chooses the common quota set.
+- `pool quota ID MILLICORES [fixed]`; a fixed quota does not borrow.
+  Updates to a live quota take effect at the next period.
+- `pool move JOB ID`, `pool weight JOB WEIGHT`, and `pool drop ID`.
+  Live moves and resizes take effect at a slice boundary. A busy pool
+  cannot be dropped. A resize cannot displace an active dedicated carve.
+
+A parent in a dedicated pool may set the spawn request's
+`dedicated_subset` to a proper subset of the cores available to it.
+The child uses only that carve, and the parent cannot run there while
+the carve is live. A sole quota holder can set `quota_subset` instead, in
+millicores. The delegated quota takes effect at the next period and is
+subtracted from the parent's allowance while the child lives. Moves or
+quota changes that could invalidate a live sub-quota are refused. A nonzero
+child `weight` sets its weight within the pool. Nothing about placement grants storage, publication or input access.
+APs calibrate the local xAPIC timer against the reference clock and bill
+a common time unit. They can answer authorized clock calls and small
+read-only VM queries within the admitted slice. The boot processor
+continues to own effectful system calls, storage, and publication and
+sleeps interruptibly when waiting for background work. The ordinary
+one-core image keeps its existing foreground behavior.
 
 **The default grant is console output only.** `--grant` adds to it:
 `console`, `input`, `clock`, `random`, and `file:/work/PATH`.

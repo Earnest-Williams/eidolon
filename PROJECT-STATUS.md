@@ -1,6 +1,8 @@
 # EidolonOS: M107 stored programs
 
-**Reference:** 3 December 2026, x86-64 UEFI, single-vCPU QEMU Q35 under TCG.
+**Reference:** 4 December 2026, x86-64 UEFI, QEMU Q35 under TCG. The default
+native image uses one vCPU. The opt-in SMP runtime is tested at 1, 2 and 4
+vCPUs, and the isolated AP bootstrap is tested up to 16 vCPUs.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
 selects supported bindings from discovered hardware, runs a native Luau shell
 in ring 3, and persists explicitly approved changes on EidolonFS over NVMe.
@@ -27,6 +29,18 @@ budget that also bounds input waits, a live-memory budget, and capability
 handles instead of paths; console output is the only default grant. Every
 refusal is named, every end leaves a boot-local receipt, and all frames
 return. `mkefs` now formats new volumes with stable 128-bit identities.
+
+**Processes, threads and core pools:** The opt-in
+[`guest-native-smp-probe` image](docs/native-processes-and-core-pools.md)
+runs bounded native sandbox trees and threads on additional processors.
+`run` and `start` return to the controller; to send input to a program
+with an input grant, address its job explicitly. The boot processor
+keeps control of kernel services and sleeps between scheduler wakes
+rather than polling at full load.
+An AP that does not return a slice within 250 ms is taken out of service for
+this boot and its sandbox is ended without halting the console. Backing that
+the AP may still access is retained until reboot. Quotas use per-AP timer
+calibration validated on Q35; this is not a physical-hardware SMP claim.
 
 **M106:** [Static ELF from storage: validation first](docs/native-static-elf-inspection.md)
 checks the layout of one committed file through a read lease, without
@@ -68,7 +82,8 @@ machine, image, and failure cases named.
 | --- | --- | --- |
 | UEFI seed and boot | Default bring-up image exits firmware, transfers a bounded handoff, inventories the machine, and emits a composition plan. Separate selector images exercise boot trials and paired rollback. | No unified installer or general signed update/recovery system. |
 | Hardware and code adaptation | x64 CPU/PCI discovery, read-only/reference peripheral probes, safe candidate recipes, and separate architecture experiments. | No arbitrary driver synthesis, generic hotplug, or physical certification. |
-| Memory | Q35 frame ownership, limits/reservations/delegation, 16 recovery frames, default on-demand native arenas, leased Luau executable and user stack pages, DMA quarantine, and leased broker task memory. | Not all fixed objects or legacy profiles use the pool. No SMP or IOMMU claim. |
+| Memory | Q35 frame ownership, limits/reservations/delegation, 16 recovery frames, default on-demand native arenas, leased Luau executable and user stack pages, DMA quarantine, and leased broker task memory. In the SMP image, reusing a sandbox's backing requires acknowledgment from every AP that was still using its mappings. | Not all fixed objects or legacy profiles use the pool. No general SMP memory-management or IOMMU claim. |
+| Processes and cores | Bounded stored-program children and threads, plus opt-in Q35 AP execution, background jobs and dedicated/shared core pools. | Boot-core kernel services and fixed prototype limits. Calibrated quotas have no physical-hardware verification. |
 | Native shell | Ring-3 Luau source compiler, interpreter, REPL, stored source and package loading; the `os` library over kernel clocks (M98). | No JIT, general process ABI, POSIX shell or pipeline system. |
 | Storage | Resident 4 KiB CoW EidolonFS, scoped drafts, explicit controller publication, pins, streamed unpublished objects, and native NVMe recovery. | A bounded prototype, not a general-purpose VFS, native content-chunked filesystem, or GPU mapping stack. |
 | Broker | Standalone counter/scoped/multi-client variants; M90 opt-in journal; M91 opt-in ordinary `fs` dispatch with controller receipts; M92 brokers Luau package lookup and source reads; M93 rotates ordinary commit receipts without admitting old IDs; M94 makes this the default native path. | Direct storage remains an explicit diagnostic fallback. Controller package commands are fenced but keep their own publication protocol. |

@@ -1,7 +1,7 @@
 #ifndef EIDOLON_FRAME_POOL_H
 #define EIDOLON_FRAME_POOL_H
 #include <stdint.h>
-enum { FP_BYTES=4096, FP_FRAMES=8, FP_ACCOUNTS=16, FP_CAPACITY=5120, FP_NATIVE_IMAGE_FRAMES=1024,
+enum { FP_BYTES=4096, FP_FRAMES=8, FP_ACCOUNTS=32, FP_CAPACITY=5120, FP_NATIVE_IMAGE_FRAMES=1024,
        FP_NATIVE_STACK_FRAMES=256, FP_NATIVE_MAIL_FRAMES=2,
        FP_NATIVE_TABLE_FRAMES=8+24,
        FP_NATIVE_FIXED_FRAMES=FP_NATIVE_IMAGE_FRAMES+FP_NATIVE_STACK_FRAMES+
@@ -61,7 +61,8 @@ int fp_close_budget(fp_pool *,uint64_t);
  * No state changes on refusal. The caller supplies a fresh, monotonically
  * increasing incarnation identity. */
 int fp_renew_root(fp_pool *,uint64_t old_owner,uint64_t new_owner);
-/* Atomically admit a new leaf and grant its fixed frames. Refusal changes
+/* Atomically admit a new child and grant its fixed frames. Its parent
+ * can itself be a dynamic incarnation. Refusal changes
  * neither budget, identity counter, nor output. IDs are never recycled. */
 int fp_open_incarnation(fp_pool *,uint64_t parent,unsigned limit,unsigned reserve,
                         unsigned fixed,uint64_t *owner,fp_lease *out);

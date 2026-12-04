@@ -84,6 +84,8 @@ properly.
 
 ### F2. Running programs: one native execution model (L)
 
+[Process, thread and core-pool specification](native-processes-and-core-pools.md).
+
 **Where it stands:** Compiled programs already run. Since M54
 ([note](native-executable-abi-m54.md)) the kernel has a native loader: it
 validates an ELF program's whole layout before mapping anything, keeps code
@@ -93,9 +95,8 @@ serial input and output, scoped storage and exit. Eidolon's Luau
 interpreter is itself such a compiled program. What is missing is
 generality:
 
-- Programs must be built into the boot image; none can be loaded from
-  EidolonFS at run time.
-- A program receives no arguments, environment or capabilities at start.
+- M107 loads a bounded static ELF from EidolonFS with explicit arguments,
+  capabilities and finite budgets. It does not provide a general environment.
 - No program can start another, and the only processes are fixed roles
   (the worker and the broker).
 - The native call surface is too small for tools such as a compiler.
@@ -873,14 +874,18 @@ time.
 
 ## 8. Multiprocessor support and an IOMMU (L)
 
+[Process, thread and core-pool specification](native-processes-and-core-pools.md).
+
 **Goal:** Use more than one CPU, and stop devices from reaching memory they
 were not granted.
 
-**Where it stands:** Every image runs on a single virtual CPU. The runtime
-docs state there is no multicore TLB revocation and no IOMMU DMA boundary.
-The kernel's frame pool, EidolonFS service and broker all assume one CPU.
-DMA is managed by quarantine and careful ownership (M87, M88), not by
-hardware.
+**Where it stands:** The standard image still uses one virtual CPU. The opt-in
+Q35 SMP image runs stored native sandboxes and sibling threads on APs under
+dedicated or quota pools. The boot processor serializes filesystem, frame-pool
+and receipt mutations; the APs do not call those services. Mapping changes
+first stop the sandbox on all participating CPUs and confirm the non-global
+guest mappings were detached. IOMMU DMA isolation is not part of this image:
+DMA is still managed by quarantine and ownership (M87, M88).
 
 **Approach, multiprocessor:**
 

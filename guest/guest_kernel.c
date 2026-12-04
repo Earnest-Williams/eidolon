@@ -1,3 +1,7 @@
+#ifdef EIDOLON_AP_EXEC
+#include "../src/ap_probe.h"
+#include "../src/core_pool.h"
+#endif
 #include "guest_abi.h"
 #include "console_invisible.h"
 #ifdef EIDOLON_NATIVE_BROKER_FS
@@ -80,55 +84,130 @@ static _Alignas(PAGE) uint8_t code[4*PAGE],user_stack[4*PAGE];
 #ifndef EIDOLON_BROKER
 static efs fs;
 static efs_service svc;
-static ei_reply reply;
-static uint64_t owner;
-static es_transaction tx;
-static int sealed;
 #ifdef EIDOLON_NATIVE_BROKER_FS
-/* Only the controller resolves an absolute grant path. Worker names
- * are checked relative operands, never independent authority. */
-static struct {
-    efs_target target;
-    uint64_t session;
-    unsigned restricted, writable, directory;
-    char anchor[EFS_PATH];
-} file_grant;
-/* One bounded mutation. Until the worker exits successfully this is private
-   staging; the controller alone may put a sealed draft on disk. */
-static struct {
-    efs_target target;
-    uint64_t offset;
-    unsigned op, n, sealed;
-    uint8_t data[EI_DATA], digest[32];
-} file_draft;
 _Static_assert((int)EI_PATH==(int)EFS_PATH,"directory operand bounds");
-enum { DIR_DRAFT_OPS=8 };
+enum { DIR_DRAFT_OPS=8, NATIVE_FS_COMMIT=0x100 };
 #define WORKSPACE_FILE "/system/native-workspace"
 typedef struct {
     unsigned op,n;
     char name[EI_PATH];
-    uint8_t data[EI_DATA]; /* bytes, or a rename destination and its trailing NUL */
+    uint8_t data[EI_DATA];
 } dir_edit;
-static struct {
-    efs_target target;
-    char anchor[EFS_PATH];
-    unsigned count,sealed,saved;
-    dir_edit edit[DIR_DRAFT_OPS];
-    uint8_t digest[32];
-} dir_draft;
-static uint64_t workspace_snapshot; /* resident-only lease, never a worker handle */
-static uint8_t draft_digest[32];
-enum { NATIVE_FS_COMMIT=0x100 };
+#endif
+#if defined(EIDOLON_GUEST_NATIVE) && defined(EIDOLON_LAUNCH) && defined(EIDOLON_RT_DEMAND)
+#define EIDOLON_LAUNCH_RESIDENT 1
+typedef struct {
+    unsigned active;
+    void *root;
+#ifdef EIDOLON_AP_EXEC
+    void *parent;
+#endif
+    gu_elf_read read;
+    void *ctx;
+    size_t size;
+    const char *const *args;
+    unsigned argc;
+    uint64_t time_ms, memory_bytes, granted, deadline_ns;
+    uint64_t frame_parent, exec_lease, cpu_left_ns;
+    unsigned managed;
+#ifdef EIDOLON_AP_EXEC
+    unsigned ap_slot, child_ap, ap_reported, bsp_overlap, detached;
+    unsigned pool, weight, cores_used, borrowed_slices, borrowed_mask, reserved_ticks, parallel, running_cpus, carved;
+    unsigned stranded, retain_frames, virtual_capture, queued_key;
+    gu_key virtual_key;
+    unsigned reserved_fast, local_calls, out_line_n;
+    uint8_t out_line[512];
+    uint64_t virtual_time, tree_virtual_time, ap_ticks;
+    uint64_t quota_epoch, quota_start;
+    unsigned quota_share, quota_used;
+#endif
+    gu_cap caps[GU_LAUNCH_CAPS_MAX];
+    unsigned ncaps;
+    struct { uint64_t handle, lease; } files[GU_LAUNCH_FILES_MAX];
+    unsigned nfiles;
+    unsigned status;
+    const char *reason;
+    uint64_t maps_denied; /* maps the memory budget refused; not fatal */
+} launch_state;
+#endif
+typedef struct {
+    ei_reply reply;
+    uint64_t owner;
+    es_transaction tx;
+    int sealed, output_mid_line;
+    unsigned call_count, output_budget, cpu_ticks, thread_cursor;
+#ifdef EIDOLON_GUEST_NATIVE
+    uint64_t map_budget;
+#endif
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    launch_state launch;
+#endif
+#ifdef EIDOLON_GUEST_NATIVE
+    uint64_t input_deadline_ns;
+    unsigned key_captured;
+#endif
+#ifdef EIDOLON_RT_DEMAND
+    gu_address_space address_space;
+    gu_mail mail_snapshot;
+#endif
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    struct {
+        efs_target target;
+        uint64_t session;
+        unsigned restricted, writable, directory;
+        char anchor[EFS_PATH];
+    } file_grant;
+    struct {
+        efs_target target;
+        uint64_t offset;
+        unsigned op, n, sealed;
+        uint8_t data[EI_DATA], digest[32];
+    } file_draft;
+    struct {
+        efs_target target;
+        char anchor[EFS_PATH];
+        unsigned count,sealed,saved;
+        dir_edit edit[DIR_DRAFT_OPS];
+        uint8_t digest[32];
+    } dir_draft;
+    uint64_t workspace_snapshot;
+    uint8_t draft_digest[32];
 #endif
 #ifdef EIDOLON_GUEST_LUAU
-/* One sequential transfer for the one active worker. This is verified
-   source, not the VM's executed-module cache or package scratch space. */
-static struct {
-    uint8_t data[PK_SOURCE];
-    char leaf[PK_FILE+1];
-    unsigned view;
-    size_t size, next;
-} package_source;
+    struct {
+        uint8_t data[PK_SOURCE];
+        char leaf[PK_FILE+1];
+        unsigned view;
+        size_t size, next;
+    } package_source;
+    pkg_ref package_views[PK_VIEWS];
+    unsigned nview, invalid_views, health_init, health_reads;
+#endif
+} gu_sandbox;
+static gu_sandbox worker_sandbox;
+#ifdef EIDOLON_GUEST_NATIVE
+static gu_sandbox *key_capture_owner;
+static int sandbox_capture(gu_sandbox *sandbox,int on) {
+    if(on) {
+        if(key_capture_owner && key_capture_owner!=sandbox) return 0;
+        key_capture_owner=sandbox;
+    } else if(key_capture_owner==sandbox) {
+        key_capture_owner=0;
+    } else {
+        return 1;
+    }
+    sandbox->key_captured=(unsigned)(on!=0);
+    console_capture(on);
+    return 1;
+}
+#endif
+#ifdef EIDOLON_RT_DEMAND
+#define SPACE_ARGS(sandbox) &(sandbox)->address_space,
+#else
+#define SPACE_ARGS(sandbox)
+#endif
+static uint64_t storage_session_serial;
+#ifdef EIDOLON_GUEST_LUAU
 static uint64_t package_verified,package_continued;
 #endif
 #endif
@@ -228,7 +307,7 @@ static int hpet_advances(void) {
     return 0;
 }
 static int64_t hpet_ppm;
-static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply);
+static uint64_t key_call(gu_sandbox *sandbox,uint64_t op,uint64_t arg,uint8_t *reply);
 #endif
 #ifndef EIDOLON_GUEST_NATIVE
 _Noreturn void gu_crash(const struct frame *t) {
@@ -253,9 +332,53 @@ static int gk_irq_exit(uint64_t vec) {
 #endif
     return 0;
 }
-struct frame gu_process;
-uint64_t gu_saved_rsp,gu_old_cr3;
-_Alignas(16) uint8_t gu_kernel_fx[512],gu_user_fx[512];
+typedef struct {
+    uint64_t address, elapsed_ns;
+    unsigned programmed, remaining, entered, charged, refused, fast_calls, fast_only;
+} worker_slice;
+
+typedef struct {
+    struct frame regs;
+    _Alignas(16) uint8_t fx[512];
+    uint64_t fs_base;
+    unsigned slice_ticks;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    uint64_t waiting_for, wait_until;
+#endif
+#ifdef EIDOLON_RT_DEMAND
+    gu_mail *mail_snapshot;
+    unsigned mail_pending, mail_index;
+#ifdef EIDOLON_AP_EXEC
+    worker_slice ap_result;
+    unsigned ap_ready, input_op;
+    uint64_t input_until;
+#endif
+#endif
+#if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
+    struct frame saved_exception;
+    uint64_t image_entry;
+    unsigned handling;
+#endif
+} gu_thread;
+_Static_assert(offsetof(gu_thread,regs)==0 && offsetof(gu_thread,fx)==176 &&
+               offsetof(gu_thread,fs_base)==688 && _Alignof(gu_thread)>=16,"thread trap ABI");
+typedef struct {
+    gu_thread *running;
+    uint64_t saved_rsp, old_cr3, kernel_fs;
+    _Alignas(16) uint8_t kernel_fx[512];
+} gu_cpu_context;
+_Static_assert(offsetof(gu_cpu_context,saved_rsp)==8 && offsetof(gu_cpu_context,old_cr3)==16 &&
+               offsetof(gu_cpu_context,kernel_fs)==24 && offsetof(gu_cpu_context,kernel_fx)==32,
+               "CPU trap ABI");
+static gu_cpu_context boot_cpu_context;
+#ifdef EIDOLON_AP_EXEC
+enum { IRQ_AP_PREEMPT=243 };
+void gu_irq_ap_preempt(void);
+#endif
+unsigned gu_boot_apic_id;
+#ifndef EIDOLON_BROKER
+static gu_thread worker_thread;
+#endif
 extern const uint8_t gu_blob_start[],gu_blob_end[];
 #if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
 extern const uint8_t gu_personality_blob[],gu_personality_blob_end[];
@@ -268,7 +391,7 @@ _Static_assert(GU_STACK+GU_RUNTIME_STACK+PAGE<=GU_PERSONALITY_CODE &&
                "personality code, event and stack mapping bounds");
 #endif
 void gu_install(const struct table *,const struct table *);
-void gu_resume(struct frame *,uint64_t cr3);
+void gu_resume(gu_thread *,uint64_t cr3);
 void gu_gp(void),gu_pf(void),gu_ud(void),gu_default(void),gu_othererr(void),gu_sys(void),gu_irq(void),gu_spurious(void),
      gu_irq_keyboard(void),gu_irq_serial(void),gu_irq_nvme(void),gu_irq_hpet(void);
 
@@ -399,6 +522,13 @@ static int platform(void) {
     gate(8,gu_df,0); idt[8].ist=1;
     struct table gd={sizeof(gdt)-1,(uintptr_t)gdt},id={sizeof(idt)-1,(uintptr_t)idt};
     gu_install(&gd,&id);
+    gu_boot_apic_id=features(1,0,1)>>24;
+#ifdef EIDOLON_AP_EXEC
+    gate(0xf2,ap_work_wake,0);
+    gate(IRQ_AP_PREEMPT,gu_irq_ap_preempt,0);
+#endif
+    set_msr(0xc0000101,(uintptr_t)&boot_cpu_context);
+    set_msr(0xc0000102,0);
     x86_out8(0x21,0xff); x86_out8(0xa1,0xff);
     apic[0x80/4]=0; apic[0xf0/4]=0x1ff;
     apic[0x320/4]=0x10040; apic[0x3e0/4]=3;
@@ -470,21 +600,17 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
 
     /* Use the resident codec/broker tables, not a native caller's private
        CR3. On compatibility builds, hide the shared low user subtree. */
-    uint64_t caller_low=pdpt[1],caller_high=up[1],caller_fs=gu_user_fs;
+    uint64_t caller_low=pdpt[1],caller_high=up[1];
     pdpt[1]&=~(uint64_t)US; /* includes native image and arenas */
     up[1]=(uintptr_t)codec_pt|P|RW|US;
-    struct frame caller,job;
-    uint8_t caller_fx[512];
-    bytes(&caller,&gu_process,sizeof(caller)); bytes(caller_fx,gu_user_fx,sizeof(caller_fx));
-    gu_user_fs=0;
-    clear(gu_user_fx,sizeof(gu_user_fx));
-    gu_user_fx[0]=0x7f; gu_user_fx[1]=3; gu_user_fx[24]=0x80; gu_user_fx[25]=0x1f;
+    gu_thread job;
     clear(&job,sizeof(job));
-    job.rip=GU_CODE; job.rsp=GU_STACK_END-8;
-    job.cs=0x23; job.ss=0x1b; job.flags=0x202;
-    job.rdi=mode; job.rsi=n; job.rdx=want;
+    job.fx[0]=0x7f; job.fx[1]=3; job.fx[24]=0x80; job.fx[25]=0x1f;
+    job.regs.rip=GU_CODE; job.regs.rsp=GU_STACK_END-8;
+    job.regs.cs=0x23; job.regs.ss=0x1b; job.regs.flags=0x202;
+    job.regs.rdi=mode; job.regs.rsi=n; job.regs.rdx=want;
 #if EIDOLON_PKG_TEST
-    job.rcx=codec_spin; codec_spin=0;
+    job.regs.rcx=codec_spin; codec_spin=0;
 #endif
     unsigned ticks=8000000;
     int rc=OC_TRAP;
@@ -493,23 +619,21 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
         apic[0x380/4]=ticks;
         gu_resume(&job,(uintptr_t)pml4);
         ticks=apic[0x390/4]; apic[0x380/4]=0;
-        if(gu_process.vec==64) {
+        if(job.regs.vec==64) {
             apic[0xb0/4]=0;
             rc=OC_TIMER;
             break;
         }
-        const int interrupted=gk_irq_exit(gu_process.vec); /* always EOI */
+        const int interrupted=gk_irq_exit(job.regs.vec); /* always EOI */
         if(!ticks || interrupted) {
             if(!ticks) ticks=1;
-            bytes(&job,&gu_process,sizeof(job));
             continue;
         }
-        if(gu_process.vec==128 && gu_process.rax==OC_FINISH)
-            rc=gu_process.rdx==UINT64_MAX?OC_FORMAT:gu_process.rdx!=want?OC_LENGTH:OC_OK;
+        if(job.regs.vec==128 && job.regs.rax==OC_FINISH)
+            rc=job.regs.rdx==UINT64_MAX?OC_FORMAT:job.regs.rdx!=want?OC_LENGTH:OC_OK;
         break;
     }
-    pdpt[1]=caller_low; up[1]=caller_high; gu_user_fs=caller_fs;
-    bytes(&gu_process,&caller,sizeof(caller)); bytes(gu_user_fx,caller_fx,sizeof(caller_fx));
+    pdpt[1]=caller_low; up[1]=caller_high;
     /* An invalid result cannot leave a prefix in the caller's buffer. */
 #ifdef EIDOLON_RT_DEMAND
     if(rc==OC_OK) for(unsigned i=0;want;i++) {
@@ -552,10 +676,9 @@ static int input_byte(void) {
    budget; the worker then reports the timeout. */
 enum { INPUT_EXPIRED=0x100 };
 #ifdef EIDOLON_GUEST_NATIVE
-static uint64_t input_deadline_ns;
 static int input_expired(void) {
-    return input_deadline_ns && boot_clock.calibrated &&
-           clk_monotonic_ns(&boot_clock)>=input_deadline_ns;
+    return worker_sandbox.input_deadline_ns && boot_clock.calibrated &&
+           clk_monotonic_ns(&boot_clock)>=worker_sandbox.input_deadline_ns;
 }
 #else
 static int input_expired(void) { return 0; }
@@ -565,11 +688,18 @@ static int input_expired(void) { return 0; }
    if every input source can raise one, otherwise spin politely. The check
    and the HLT run with interrupts off, and STI's one-instruction shadow
    covers the HLT, so an interrupt in between still wakes it. */
+#ifdef EIDOLON_AP_EXEC
+static int background_tick(void);
+static void background_idle(void);
+#endif
 static void input_idle(void) {
     console_flush();
+#ifdef EIDOLON_AP_EXEC
+    if(background_tick()) { background_idle(); return; }
+#endif
     if(irq_idle && !(x86_in8(0x3fd)&1) && !console_input_pending()) {
         /* A pending deadline needs a timed wake to be noticed. */
-        if(console_usb_keyboard() || input_deadline_ns) timed_sleep();
+        if(console_usb_keyboard() || worker_sandbox.input_deadline_ns) timed_sleep();
         else __asm__ volatile("sti; hlt; cli":::"memory");
     }
     else __asm__ volatile("pause");
@@ -974,12 +1104,7 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
     if(!t->mail || !n || n>FP_NATIVE_BROKER_CODE_FRAMES) eidolon_park();
     uint64_t *broker_pt=(uint64_t *)(void *)fp_map(p,t->leases[B_TASK_PT]);
     if(!broker_pt) eidolon_park();
-    const uint64_t caller_low=pdpt[1], caller_high=up[1], caller_fs=gu_user_fs;
-    struct frame caller;
-    uint8_t caller_fx[512];
-    bytes(&caller,&gu_process,sizeof(caller));
-    bytes(caller_fx,gu_user_fx,sizeof(caller_fx));
-    gu_user_fs=0;
+    const uint64_t caller_low=pdpt[1], caller_high=up[1];
     pdpt[1]&=~(uint64_t)US;
     up[1]=(uintptr_t)broker_pt|P|RW|US;
     for(unsigned i=0;i<n;i++) {
@@ -1009,7 +1134,10 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
     map_user(GU_MAIL,t->mail,2,RW|NX);
     map_user(GU_STACK,t->stack,4,RW|NX);
 #endif
-    bytes(gu_user_fx,t->fx,sizeof(t->fx));
+    gu_thread context;
+    bytes(&context.regs,&t->frame,sizeof(t->frame));
+    bytes(context.fx,t->fx,sizeof(t->fx));
+    context.fs_base=0;
     apic[0x320/4]=64;
     /* The supervisor supplies the remaining time for this input/request.
        On expiry, drain the physical timer before switching tasks. */
@@ -1017,23 +1145,22 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
     int expired=0;
     for(;;) {
         apic[0x380/4]=ticks;
-        gu_resume(&t->frame,(uintptr_t)pml4);
+        gu_resume(&context,(uintptr_t)pml4);
         ticks=apic[0x390/4];
         apic[0x380/4]=0;
-        if(gu_process.vec==64) { apic[0xb0/4]=0; expired=1; break; }
-        const int interrupted=gk_irq_exit(gu_process.vec);
+        if(context.regs.vec==64) { apic[0xb0/4]=0; expired=1; break; }
+        const int interrupted=gk_irq_exit(context.regs.vec);
         if(!ticks) expired=1;
         if(!expired && !interrupted) break;
         if(expired) ticks=1; /* drain only; no software trap is accepted after expiry */
-        bytes(&t->frame,&gu_process,sizeof(t->frame));
     }
-    bytes(&t->frame,&gu_process,sizeof(t->frame));
-    bytes(t->fx,gu_user_fx,sizeof(t->fx));
+    bytes(&t->frame,&context.regs,sizeof(t->frame));
+    bytes(t->fx,context.fx,sizeof(t->fx));
 #ifdef EIDOLON_NATIVE_BROKER
     /* gu_resume returned on host CR3. These PTEs are non-global and
        platform() refuses PCID. Remove the leaf and its mappings before
        acknowledging CPU detach; b_stop can then retire the whole slot. */
-    pdpt[1]=caller_low; up[1]=caller_high; gu_user_fs=caller_fs;
+    pdpt[1]=caller_low; up[1]=caller_high;
     for(unsigned i=0;i<n;i++) broker_pt[((GU_CODE>>12)&511)+i]=0;
 #endif
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
@@ -1051,10 +1178,6 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
 #endif
     for(unsigned i=0;i<count;i++)
         if(!fp_unmapped(p,t->leases[i])) eidolon_park();
-#endif
-#ifdef EIDOLON_NATIVE_BROKER
-    bytes(&gu_process,&caller,sizeof(caller));
-    bytes(gu_user_fx,caller_fx,sizeof(caller_fx));
 #endif
     *remaining=expired?0:ticks;
     return expired?64:(int)t->frame.vec;
@@ -1116,42 +1239,39 @@ static int equals(const char *a,const char *b) {
     return *a==*b;
 }
 #ifdef EIDOLON_NATIVE_BROKER_FS
-static void workspace_close(void) {
-    if(workspace_snapshot) (void)efs_lease_close(&fs,workspace_snapshot);
-    workspace_snapshot=0;
+static void workspace_close(gu_sandbox *sandbox) {
+    if(sandbox->workspace_snapshot) (void)efs_lease_close(&fs,sandbox->workspace_snapshot);
+    sandbox->workspace_snapshot=0;
 }
 #endif
 /* A worker's last output byte was not a newline. Resident lines that
    follow (denials, revocations, exits) must start on their own row, so a
    program's text never fuses with an EIDOLON_* line a reader parses. */
-static int worker_mid_line;
-static void worker_line_end(void) {
-    if(worker_mid_line) { serial_write("\n"); worker_mid_line=0; }
+#ifdef EIDOLON_AP_EXEC
+static int worker_output_line(gu_sandbox *sandbox) {
+    launch_state *l=&sandbox->launch;
+    int ok=1;
+    for(unsigned i=0;i<l->out_line_n;i++)
+        if(!serial_put_checked(l->out_line[i])) { ok=0; break; }
+    l->out_line_n=0;
+    return serial_put_checked('\n') && ok;
 }
-#if defined(EIDOLON_GUEST_NATIVE) && defined(EIDOLON_LAUNCH) && defined(EIDOLON_RT_DEMAND)
-#define EIDOLON_LAUNCH_RESIDENT 1
+#endif
+static void worker_line_end(gu_sandbox *sandbox) {
+#ifdef EIDOLON_AP_EXEC
+    if(sandbox->launch.detached && sandbox->launch.out_line_n) {
+        (void)worker_output_line(sandbox);
+        return;
+    }
+#endif
+    if(sandbox->output_mid_line) { serial_write("\n"); sandbox->output_mid_line=0; }
+}
+#ifdef EIDOLON_LAUNCH_RESIDENT
 #if EIDOLON_LAUNCH_TEST
 static unsigned launch_fixture_payload_fail,launch_payload_reads;
 #endif
-_Static_assert(GU_LAUNCH_CAPS_MAX>=4+GU_LAUNCH_FILES_MAX,"capability table fits every grant");
+_Static_assert(GU_LAUNCH_CAPS_MAX>=6+GU_LAUNCH_FILES_MAX,"capability table fits every grant");
 _Static_assert(GU_LAUNCH_MEMORY_MAX==GU_NATIVE_MAP_BUDGET,"launch memory cap is the anonymous window");
-typedef struct {
-    unsigned active;
-    gu_elf_read read;
-    void *ctx;
-    size_t size;
-    const char *const *args;
-    unsigned argc;
-    uint64_t time_ms, memory_bytes, granted, deadline_ns;
-    gu_cap caps[GU_LAUNCH_CAPS_MAX];
-    unsigned ncaps;
-    struct { uint64_t handle; efs_target target; } files[GU_LAUNCH_FILES_MAX];
-    unsigned nfiles;
-    unsigned status;
-    const char *reason;
-    uint64_t maps_denied; /* maps the memory budget refused; not fatal */
-} launch_state;
-static launch_state launch;
 typedef struct {
     uint64_t serial, maps_denied;
     unsigned status, generation;
@@ -1159,32 +1279,32 @@ typedef struct {
 } launch_receipt;
 static launch_receipt launch_receipts[GU_LAUNCH_RECEIPTS];
 static uint64_t launch_serial;
-static int launch_allowed(uint64_t kind) {
-    return !launch.active || (launch.granted&kind)!=0;
+static int launch_allowed(gu_sandbox *sandbox,uint64_t kind) {
+    return !sandbox->launch.active || (sandbox->launch.granted&kind)!=0;
 }
-#define LAUNCH_ALLOWED(kind) launch_allowed(kind)
-static void launch_denied(const char *what,const char *capability) {
-    worker_line_end();
+#define LAUNCH_ALLOWED(sandbox,kind) launch_allowed(sandbox,kind)
+static void launch_denied(gu_sandbox *sandbox,const char *what,const char *capability) {
+    worker_line_end(sandbox);
     KLOG_BEGIN(LOG_KERNEL,LOG_WARN);
     serial_write("EIDOLON_LAUNCH_DENIED op="); serial_write(what);
     serial_write(" capability="); serial_write(capability); serial_write("\n");
     KLOG_END();
 }
-static uint64_t launch_read(uint64_t handle,uint64_t offset,uint64_t n,gu_mail *m) {
-    if(!n || n>EI_DATA) return 0;
-    for(unsigned i=0;i<launch.nfiles;i++) {
-        if(launch.files[i].handle!=handle) continue;
+static uint64_t launch_read(gu_sandbox *sandbox,uint64_t handle,uint64_t offset,uint64_t n,gu_mail *m) {
+    if(!handle || !n || n>EI_DATA) return 0;
+    for(unsigned i=0;i<sandbox->launch.nfiles;i++) {
+        if(sandbox->launch.files[i].handle!=handle) continue;
         size_t got=0;
-        if(efs_target_read(&fs,&launch.files[i].target,offset,m->q.bytes,(size_t)n,&got)!=EFS_OK) return 0;
+        if(efs_lease_read(&fs,sandbox->launch.files[i].lease,offset,m->q.bytes,(size_t)n,&got)!=EFS_OK) return 0;
         /* Success and length are separate, so a read at the end of the
            file (0 bytes) is not mistaken for a refusal. */
         m->q.n=(unsigned)got;
         return 1;
     }
-    launch_denied("read","file");
+    launch_denied(sandbox,"read","file");
     return 0;
 }
-static int launch_storage_session(void) { return !launch.active; }
+static int launch_storage_session(gu_sandbox *sandbox) { return !sandbox->launch.active; }
 static int elf_check_read(void *,uint64_t,void *,size_t);
 static int launch_payload_reader(void *ctx,uint64_t offset,void *out,size_t n) {
 #if EIDOLON_LAUNCH_TEST
@@ -1196,100 +1316,105 @@ static int launch_payload_reader(void *ctx,uint64_t offset,void *out,size_t n) {
     return elf_check_read(ctx,offset,out,n);
 }
 #else
-#define LAUNCH_ALLOWED(kind) 1
-#define launch_storage_session() 1
+#define LAUNCH_ALLOWED(sandbox,kind) 1
+#define launch_storage_session(sandbox) 1
 #endif
 #ifdef EIDOLON_GUEST_LUAU
-static int resident_prepare(gu_image_start *image) {
+static int resident_prepare(gu_sandbox *sandbox,gu_image_start *image) {
 #ifdef EIDOLON_LAUNCH_RESIDENT
-    if(launch.active) return gu_rt_prepare_read(launch.read,launch.ctx,launch.size,image);
+    if(sandbox->launch.active) {
+        const launch_state *l=&sandbox->launch;
+        return gu_rt_prepare_read(&sandbox->address_space,l->read,l->ctx,l->size,image,
+                                  l->frame_parent,(unsigned)(l->memory_bytes/PAGE),0);
+    }
 #endif
 #if defined(EIDOLON_RT_DEMAND)
-    return gu_rt_prepare(gu_blob_start,(uintptr_t)gu_blob_end-(uintptr_t)gu_blob_start,image)?
-           GU_PREPARE_OK:GU_PREPARE_PLAN;
+    return gu_rt_prepare(&sandbox->address_space,gu_blob_start,(uintptr_t)gu_blob_end-(uintptr_t)gu_blob_start,image);
 #else
+    (void)sandbox;
     return gu_rt_prepare(gu_blob_start,(uintptr_t)gu_blob_end-(uintptr_t)gu_blob_start,
                          low[1],pages,user_stack,image)?GU_PREPARE_OK:GU_PREPARE_PLAN;
 #endif
 }
 #ifdef EIDOLON_LAUNCH_RESIDENT
-static uint64_t resident_startup(gu_image_start *image) {
-    const gu_startup_spec spec={launch.args,launch.argc,launch.time_ms,launch.memory_bytes,
-                                launch.caps,launch.ncaps};
-    return gu_rt_startup(&spec,image);
+static uint64_t resident_startup(gu_sandbox *sandbox,gu_image_start *image) {
+    const gu_startup_spec spec={sandbox->launch.args,sandbox->launch.argc,sandbox->launch.time_ms,sandbox->launch.memory_bytes,
+                                sandbox->launch.caps,sandbox->launch.ncaps};
+    return gu_rt_startup(SPACE_ARGS(sandbox) &spec,image);
 }
 #endif
 #endif /* EIDOLON_GUEST_LUAU */
-static void revoke(void) {
+static void sandbox_discard(gu_sandbox *sandbox) {
 #ifdef EIDOLON_GUEST_LUAU
-    package_source.view=0;
+    sandbox->package_source.view=0;
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
-    console_capture(0); /* keys go back to the line editor */
+    (void)sandbox_capture(sandbox,0);
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
-    workspace_close();
-    clear(&file_draft,sizeof(file_draft));
-    clear(&dir_draft,sizeof(dir_draft));
+    workspace_close(sandbox);
+    clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
+    clear(&sandbox->dir_draft,sizeof(sandbox->dir_draft));
 #endif
-    es_disconnect(&svc,owner); tx.value=0; sealed=0;
+    es_disconnect(&svc,sandbox->owner); sandbox->tx.value=0; sandbox->sealed=0;
 }
-static inline int launch_expired(void) {
+static inline int launch_expired(gu_sandbox *sandbox) {
 #ifdef EIDOLON_LAUNCH_RESIDENT
-    return launch.active && launch.deadline_ns && boot_clock.calibrated &&
-           clk_monotonic_ns(&boot_clock)>=launch.deadline_ns;
+    return sandbox->launch.active && sandbox->launch.deadline_ns && boot_clock.calibrated &&
+           clk_monotonic_ns(&boot_clock)>=sandbox->launch.deadline_ns;
 #else
+    (void)sandbox;
     return 0;
 #endif
 }
-static void fault(const char *reason) {
-    worker_line_end();
+static void fault(gu_sandbox *sandbox,const char *reason) {
+    worker_line_end(sandbox);
 #ifdef EIDOLON_LAUNCH_RESIDENT
-    if(launch.active) launch.reason=reason;
+    if(sandbox->launch.active) sandbox->launch.reason=reason;
 #endif
-    revoke();
+    sandbox_discard(sandbox);
     KLOG_BEGIN(LOG_KERNEL,LOG_WARN);
     serial_write("EIDOLON_GUEST_REVOKED "); serial_write(reason); serial_write("\n");
     KLOG_END();
 }
-static void done(void) {
-    worker_line_end();
-    if((tx.value && sealed)
+static void done(gu_sandbox *sandbox) {
+    worker_line_end(sandbox);
+    if((sandbox->tx.value && sandbox->sealed)
 #ifdef EIDOLON_NATIVE_BROKER_FS
-       || file_draft.sealed || dir_draft.sealed
+       || sandbox->file_draft.sealed || sandbox->dir_draft.sealed
 #endif
     ) serial_write("EIDOLON_GUEST_DRAFT_READY controller commit or discard\n");
-    else { revoke(); serial_write("EIDOLON_GUEST_EXIT no sealed draft\n"); }
+    else { sandbox_discard(sandbox); serial_write("EIDOLON_GUEST_EXIT no sealed draft\n"); }
 }
 #ifdef EIDOLON_GUEST_LUAU
-static void package_slice(unsigned draft,const pkg_ref *ref,unsigned view,const ei_request *q,
+static void package_slice(gu_sandbox *sandbox,unsigned draft,const pkg_ref *ref,unsigned view,const ei_request *q,
                           size_t length,ei_reply *out) {
     if(length>PK_FILE || !q->n || q->n>EI_DATA) {
-        package_source.view=0; out->rc=ES_PATH; return;
+        sandbox->package_source.view=0; out->rc=ES_PATH; return;
     }
     if(!q->offset) {
         size_t got=0;
         uint64_t total=0;
-        package_source.view=0;
-        out->rc=pkg_read_ref(&fs,draft,ref,length?q->path:0,0,package_source.data,
-                            sizeof(package_source.data),&got,&total);
+        sandbox->package_source.view=0;
+        out->rc=pkg_read_ref(&fs,draft,ref,length?q->path:0,0,sandbox->package_source.data,
+                            sizeof(sandbox->package_source.data),&got,&total);
         if(out->rc) return;
         if(total!=got) { out->rc=ES_FORMAT; return; }
-        bytes(package_source.leaf,q->path,length+1);
-        package_source.size=got;
-        package_source.next=0;
-        package_source.view=view;
+        bytes(sandbox->package_source.leaf,q->path,length+1);
+        sandbox->package_source.size=got;
+        sandbox->package_source.next=0;
+        sandbox->package_source.view=view;
         if(package_verified!=UINT64_MAX) ++package_verified;
-    } else if(package_source.view!=view || package_source.next!=q->offset ||
-              !equals(package_source.leaf,q->path)) {
-        package_source.view=0; out->rc=ES_STALE; return;
+    } else if(sandbox->package_source.view!=view || sandbox->package_source.next!=q->offset ||
+              !equals(sandbox->package_source.leaf,q->path)) {
+        sandbox->package_source.view=0; out->rc=ES_STALE; return;
     } else if(package_continued!=UINT64_MAX) ++package_continued;
-    const size_t left=package_source.size-package_source.next;
+    const size_t left=sandbox->package_source.size-sandbox->package_source.next;
     const size_t n=left<q->n?left:q->n;
-    bytes(out->bytes,package_source.data+package_source.next,n);
-    out->rc=ES_OK; out->n=(unsigned)n; out->value=package_source.size;
-    package_source.next+=n;
-    if(n==left) package_source.view=0;
+    bytes(out->bytes,sandbox->package_source.data+sandbox->package_source.next,n);
+    out->rc=ES_OK; out->n=(unsigned)n; out->value=sandbox->package_source.size;
+    sandbox->package_source.next+=n;
+    if(n==left) sandbox->package_source.view=0;
 }
 #endif
 #ifdef EIDOLON_NATIVE_BROKER
@@ -1374,11 +1499,11 @@ static int cap_request(unsigned op) {
 /* Resolve the private name backwards through the bounded edit log. A
  * rename moves a name, not the underlying bytes. Only create/replace records
  * own payloads, and unchanged bytes are read directly from the snapshot. */
-static efs_rc workspace_lookup(const char *name,char path[EFS_PATH],
+static efs_rc workspace_lookup(gu_sandbox *sandbox,const char *name,char path[EFS_PATH],
                                const dir_edit **payload,efs_info *info) {
     *payload=0;
-    for(unsigned i=dir_draft.count;i;i--) {
-        const dir_edit *e=&dir_draft.edit[i-1];
+    for(unsigned i=sandbox->dir_draft.count;i;i--) {
+        const dir_edit *e=&sandbox->dir_draft.edit[i-1];
         if(e->op==EI_DIR_RENAME) {
             if(equals(name,(const char *)e->data)) name=e->name;
             else if(equals(name,e->name)) return EFS_MISSING;
@@ -1388,14 +1513,14 @@ static efs_rc workspace_lookup(const char *name,char path[EFS_PATH],
             return EFS_OK;
         }
     }
-    if(!dir_child(file_grant.anchor,name,dir_name_length(name),path)) return EFS_PATH_ERROR;
-    return efs_snapshot_stat(&fs,workspace_snapshot,path,info);
+    if(!dir_child(sandbox->file_grant.anchor,name,dir_name_length(name),path)) return EFS_PATH_ERROR;
+    return efs_snapshot_stat(&fs,sandbox->workspace_snapshot,path,info);
 }
-static efs_rc workspace_edit(const ei_request *q,const char *child) {
+static efs_rc workspace_edit(gu_sandbox *sandbox,const ei_request *q,const char *child) {
     const dir_edit *payload;
     efs_info info;
     char path[EFS_PATH],dest[EI_PATH];
-    efs_rc rc=workspace_lookup(q->path,path,&payload,&info);
+    efs_rc rc=workspace_lookup(sandbox,q->path,path,&payload,&info);
     if(q->op==EI_DIR_CREATE) {
         if(rc!=EFS_MISSING) return rc?rc:EFS_EXISTS;
     } else {
@@ -1404,7 +1529,7 @@ static efs_rc workspace_edit(const ei_request *q,const char *child) {
         if(q->op==EI_DIR_REPLACE) return EFS_OK;
         bytes(dest,q->bytes,q->n); dest[q->n]=0;
         if(equals(q->path,dest)) return EFS_OK;
-        rc=workspace_lookup(dest,path,&payload,&info);
+        rc=workspace_lookup(sandbox,dest,path,&payload,&info);
         if(rc!=EFS_MISSING) return rc?rc:EFS_EXISTS;
     }
     /* The log never mutates directories. An immutable directory at the
@@ -1413,18 +1538,18 @@ static efs_rc workspace_edit(const ei_request *q,const char *child) {
     while(n && child[n-1]!='/') --n;
     if(n<=1) return EFS_PATH_ERROR;
     bytes(path,child,n-1); path[n-1]=0;
-    rc=efs_snapshot_stat(&fs,workspace_snapshot,path,&info);
+    rc=efs_snapshot_stat(&fs,sandbox->workspace_snapshot,path,&info);
     return rc?rc:info.kind!=EFS_DIR?EFS_KIND:EFS_OK;
 }
-static void workspace_read(const ei_request *q,ei_reply *a) {
+static void workspace_read(gu_sandbox *sandbox,const ei_request *q,ei_reply *a) {
     const dir_edit *payload;
     efs_info info;
     char path[EFS_PATH];
-    a->rc=workspace_lookup(q->path,path,&payload,&info);
+    a->rc=workspace_lookup(sandbox,q->path,path,&payload,&info);
     if(a->rc) return;
     if(info.kind!=EFS_FILE) { a->rc=ES_KIND; return; }
     size_t got=0;
-    if(!payload) a->rc=efs_snapshot_read(&fs,workspace_snapshot,path,q->offset,a->bytes,q->n,&got);
+    if(!payload) a->rc=efs_snapshot_read(&fs,sandbox->workspace_snapshot,path,q->offset,a->bytes,q->n,&got);
     else if(q->offset<payload->n) {
         got=payload->n-q->offset;
         if(got>q->n) got=q->n;
@@ -1432,70 +1557,70 @@ static void workspace_read(const ei_request *q,ei_reply *a) {
     }
     if(!a->rc) a->n=(unsigned)got;
 }
-static void dispatch_directory(const ei_request *q,ei_reply *a) {
+static void dispatch_directory(gu_sandbox *sandbox,const ei_request *q,ei_reply *a) {
     if(q->op<EI_DIR_READ || q->op>EI_DIR_SEAL) return;
-    a->rc=efs_directory_current(&fs,file_grant.anchor,&file_grant.target);
+    a->rc=efs_directory_current(&fs,sandbox->file_grant.anchor,&sandbox->file_grant.target);
     if(a->rc) return;
-    if(workspace_snapshot) {
+    if(sandbox->workspace_snapshot) {
         efs_info anchor;
-        a->rc=efs_snapshot_stat(&fs,workspace_snapshot,file_grant.anchor,&anchor);
+        a->rc=efs_snapshot_stat(&fs,sandbox->workspace_snapshot,sandbox->file_grant.anchor,&anchor);
         if(a->rc) return;
     }
     a->rc=ES_DENIED;
     if(q->op==EI_DIR_SEAL) {
-        if(!dir_draft.count || dir_draft.sealed) return;
-        dir_draft.sealed=1; a->rc=ES_OK; return;
+        if(!sandbox->dir_draft.count || sandbox->dir_draft.sealed) return;
+        sandbox->dir_draft.sealed=1; a->rc=ES_OK; return;
     }
     char child[EFS_PATH];
     const size_t len=dir_name_length(q->path);
-    if(!dir_child(file_grant.anchor,q->path,len,child)) { a->rc=ES_PATH; return; }
+    if(!dir_child(sandbox->file_grant.anchor,q->path,len,child)) { a->rc=ES_PATH; return; }
     if(q->op==EI_DIR_READ) {
-        if(workspace_snapshot) { workspace_read(q,a); return; }
+        if(sandbox->workspace_snapshot) { workspace_read(sandbox,q,a); return; }
         size_t got=0;
         a->rc=efs_single_file(&fs,0,child);
         if(!a->rc) a->rc=efs_read(&fs,0,child,q->offset,a->bytes,q->n,&got);
         if(!a->rc) a->n=(unsigned)got;
         return;
     }
-    if(dir_draft.sealed) return;
+    if(sandbox->dir_draft.sealed) return;
     if(q->op==EI_DIR_RENAME && (q->n>=EI_PATH ||
-       !dir_child(file_grant.anchor,(const char *)q->bytes,q->n,child))) {
+       !dir_child(sandbox->file_grant.anchor,(const char *)q->bytes,q->n,child))) {
         a->rc=ES_PATH; return;
     }
-    if(dir_draft.count==DIR_DRAFT_OPS) { a->rc=ES_LIMIT; return; }
-    if(workspace_snapshot) {
-        a->rc=workspace_edit(q,child);
+    if(sandbox->dir_draft.count==DIR_DRAFT_OPS) { a->rc=ES_LIMIT; return; }
+    if(sandbox->workspace_snapshot) {
+        a->rc=workspace_edit(sandbox,q,child);
         if(a->rc) return;
     }
-    if(!dir_draft.count) {
-        dir_draft.target=file_grant.target;
-        bytes(dir_draft.anchor,file_grant.anchor,dir_name_length(file_grant.anchor)+1);
-        nf_dir_seed(dir_draft.digest,&dir_draft.target,dir_draft.anchor,workspace_snapshot!=0);
+    if(!sandbox->dir_draft.count) {
+        sandbox->dir_draft.target=sandbox->file_grant.target;
+        bytes(sandbox->dir_draft.anchor,sandbox->file_grant.anchor,dir_name_length(sandbox->file_grant.anchor)+1);
+        nf_dir_seed(sandbox->dir_draft.digest,&sandbox->dir_draft.target,sandbox->dir_draft.anchor,sandbox->workspace_snapshot!=0);
     }
-    dir_edit *e=&dir_draft.edit[dir_draft.count++];
+    dir_edit *e=&sandbox->dir_draft.edit[sandbox->dir_draft.count++];
     e->op=q->op; e->n=q->n;
     bytes(e->name,q->path,len+1); bytes(e->data,q->bytes,q->n);
-    nf_dir_digest(dir_draft.digest,e->op,e->name,e->data,e->n);
+    nf_dir_digest(sandbox->dir_draft.digest,e->op,e->name,e->data,e->n);
     a->rc=ES_OK;
 }
-static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
+static void dispatch_file_grant(gu_sandbox *sandbox,const ei_request *q,ei_reply *a) {
     a->rc=ES_DENIED;
-    if(!file_grant.session || file_grant.session!=owner || q->n>EI_DATA) return;
+    if(!sandbox->file_grant.session || sandbox->file_grant.session!=sandbox->owner || q->n>EI_DATA) return;
     if(q->op==EI_CAP_GRANTED) {
-        a->rc=ES_OK; a->value=file_grant.session; return;
+        a->rc=ES_OK; a->value=sandbox->file_grant.session; return;
     }
-    if(q->capability!=file_grant.session) return;
+    if(q->capability!=sandbox->file_grant.session) return;
     if(q->op==EI_CAP_CLOSE) {
-        file_grant.session=0;
-        workspace_close();
-        clear(&file_draft,sizeof(file_draft));
-        clear(&dir_draft,sizeof(dir_draft));
+        sandbox->file_grant.session=0;
+        workspace_close(sandbox);
+        clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
+        clear(&sandbox->dir_draft,sizeof(sandbox->dir_draft));
         a->rc=ES_OK;
-    } else if(file_grant.directory) {
-        dispatch_directory(q,a);
+    } else if(sandbox->file_grant.directory) {
+        dispatch_directory(sandbox,q,a);
     } else if(q->op==EI_CAP_STAT) {
         efs_info info;
-        a->rc=efs_target_stat(&fs,&file_grant.target,&info);
+        a->rc=efs_target_stat(&fs,&sandbox->file_grant.target,&info);
         if(!a->rc) {
             a->kind=info.kind; a->value=info.size;
             /* Same encoding as the path stat reply on a timed volume. */
@@ -1509,38 +1634,38 @@ static void dispatch_file_grant(const ei_request *q,ei_reply *a) {
         }
     } else if(q->op==EI_CAP_READ) {
         size_t got=0;
-        a->rc=efs_target_read(&fs,&file_grant.target,q->offset,a->bytes,q->n,&got);
+        a->rc=efs_target_read(&fs,&sandbox->file_grant.target,q->offset,a->bytes,q->n,&got);
         if(!a->rc) a->n=(unsigned)got;
-    } else if(file_grant.writable && !file_draft.sealed) {
-        if(q->op==EI_CAP_SEAL && file_draft.op) {
-            if(!efs_lineage_current(&fs,file_draft.target.lineage)) { a->rc=ES_STALE; return; }
-            nf_target_digest(file_draft.digest,&file_draft.target,file_draft.op,
-                             file_draft.offset,file_draft.data,file_draft.n);
-            file_draft.sealed=1; a->rc=ES_OK;
-        } else if((q->op==EI_CAP_WRITE || q->op==EI_CAP_WRITE_AT) && !file_draft.op) {
+    } else if(sandbox->file_grant.writable && !sandbox->file_draft.sealed) {
+        if(q->op==EI_CAP_SEAL && sandbox->file_draft.op) {
+            if(!efs_lineage_current(&fs,sandbox->file_draft.target.lineage)) { a->rc=ES_STALE; return; }
+            nf_target_digest(sandbox->file_draft.digest,&sandbox->file_draft.target,sandbox->file_draft.op,
+                             sandbox->file_draft.offset,sandbox->file_draft.data,sandbox->file_draft.n);
+            sandbox->file_draft.sealed=1; a->rc=ES_OK;
+        } else if((q->op==EI_CAP_WRITE || q->op==EI_CAP_WRITE_AT) && !sandbox->file_draft.op) {
             const uint64_t limit=(uint64_t)UINT32_MAX*4096;
             if(q->op==EI_CAP_WRITE_AT && (!q->n || q->offset>=limit || q->n>limit-q->offset)) {
                 a->rc=ES_LIMIT; return;
             }
             efs_info info;
-            a->rc=efs_target_stat(&fs,&file_grant.target,&info);
+            a->rc=efs_target_stat(&fs,&sandbox->file_grant.target,&info);
             if(a->rc) return;
-            if(!nf_target_writable(&fs,&file_grant.target)) { a->rc=ES_DENIED; return; }
-            file_draft.target=file_grant.target;
-            a->rc=efs_lineage(&fs,file_draft.target.lineage,0);
+            if(!nf_target_writable(&fs,&sandbox->file_grant.target)) { a->rc=ES_DENIED; return; }
+            sandbox->file_draft.target=sandbox->file_grant.target;
+            a->rc=efs_lineage(&fs,sandbox->file_draft.target.lineage,0);
             if(a->rc) return;
-            file_draft.offset=q->op==EI_CAP_WRITE_AT?q->offset:0;
-            bytes(file_draft.data,q->bytes,q->n);
-            file_draft.n=q->n; file_draft.op=q->op;
+            sandbox->file_draft.offset=q->op==EI_CAP_WRITE_AT?q->offset:0;
+            bytes(sandbox->file_draft.data,q->bytes,q->n);
+            sandbox->file_draft.n=q->n; sandbox->file_draft.op=q->op;
         }
     }
 }
 #endif
 static void controller_commit(void);
-static int worker_draft_pending(void) {
-    return tx.value
+static int worker_draft_pending(gu_sandbox *sandbox) {
+    return sandbox->tx.value
 #ifdef EIDOLON_NATIVE_BROKER_FS
-        || file_draft.sealed || dir_draft.sealed
+        || sandbox->file_draft.sealed || sandbox->dir_draft.sealed
 #endif
         ;
 }
@@ -1550,62 +1675,67 @@ static int worker_draft_pending(void) {
    answer, and input typed before the question is dropped rather than taken
    as one. Approval runs exactly the controller's `commit`, then gives the
    same worker a fresh storage session so the shell carries on. */
-static int shell_publish(const gu_health *health) {
-    worker_line_end();
+static int shell_publish(gu_sandbox *sandbox,const gu_health *health,int *answered) {
+    *answered=0;
+    worker_line_end(sandbox);
     if(health) return 0;
 #ifdef EIDOLON_LAUNCH_RESIDENT
-    if(launch.active) { launch_denied("publish","controller"); return 0; }
+    if(sandbox->launch.active) { launch_denied(sandbox,"publish","controller"); return 0; }
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
-    if(file_grant.restricted) {
+    if(sandbox->file_grant.restricted) {
         serial_write("EIDOLON_PUBLISH_REFUSED capability sessions publish from the controller\n");
         return 0;
     }
 #endif
-    if(!tx.value || !sealed) {
+    if(!sandbox->tx.value || !sandbox->sealed) {
         serial_write("EIDOLON_PUBLISH_REFUSED no sealed draft\n");
         return 0;
     }
     /* The answer comes from the line editor even if the program captured
        raw keys; the capture is given back if the draft is kept. */
-    const int captured=console_captured();
-    if(captured) console_capture(0);
+    const int captured=sandbox->key_captured!=0;
+    if(captured) (void)sandbox_capture(sandbox,0);
     while(input_byte()>=0) {}
     serial_write("EIDOLON_PUBLISH_REQUEST the worker asks to publish its sealed draft\n");
     char answer[8];
     const unsigned n=line(answer,sizeof(answer),console_echo,0,"publish? [y/N] ");
+    *answered=1;
     const int approved=n<sizeof(answer) && (equals(answer,"y") || equals(answer,"yes"));
     if(!approved) {
-        if(captured) console_capture(1);
+        if(captured) (void)sandbox_capture(sandbox,1);
         serial_write("EIDOLON_PUBLISH_DECLINED draft kept\n");
         return 0;
     }
     const uint64_t before=efs_generation(&fs);
     controller_commit();
     const int published=efs_generation(&fs)>before;
-    /* A publication or a refused draft ended the session (revoke()); the
+    /* A publication or a refused draft ended the session (sandbox_discard()); the
        shell keeps running with a new one. A draft kept after a failure keeps
        its session. */
-    if(!tx.value && es_grant(&svc,owner,"/work",0))
+    if(!sandbox->tx.value && es_grant(&svc,sandbox->owner,"/work",0))
         serial_write("EIDOLON_PUBLISH_SESSION unavailable\n");
-    else if(tx.value && captured) console_capture(1);
+    else if(sandbox->tx.value && captured) (void)sandbox_capture(sandbox,1);
     return published;
 }
 #endif
-#ifdef EIDOLON_RT_DEMAND
-/* A resident copy, never mapped in a worker. There is only one runner. */
-static gu_mail mail_snapshot;
+enum { WORKER_EXIT, WORKER_HEALTHY, WORKER_RESUME, WORKER_THREAD_EXIT, WORKER_PENDING, WORKER_SUBMITTED };
+#ifdef EIDOLON_GUEST_LUAU
+enum { WORKER_TICKS=90000000, WORKER_CALLS=16384 };
+#else
+enum { WORKER_TICKS=8000000, WORKER_CALLS=EI_MAX_REQUESTS };
 #endif
-static int worker_inner(const gu_health *health) {
-    if(worker_draft_pending()) { serial_write("commit or discard the sealed draft first\n"); return 0; }
+static int worker_begin(gu_sandbox *sandbox,gu_thread *thread,const gu_health *health) {
+    struct frame *regs=&thread->regs;
+    if(worker_draft_pending(sandbox)) { serial_write("commit or discard the sealed draft first\n"); return 0; }
     if(!health) {
-        if(owner==UINT64_MAX) { serial_write("worker unavailable\n"); return 0; }
-        ++owner;
+        if(storage_session_serial==UINT64_MAX) { serial_write("worker unavailable\n"); return 0; }
+        sandbox->owner=++storage_session_serial;
 #ifdef EIDOLON_NATIVE_BROKER_FS
-        if(file_grant.restricted) file_grant.session=owner;
+        if(sandbox->file_grant.restricted) sandbox->file_grant.session=sandbox->owner;
         else
 #endif
-        if(launch_storage_session() && es_grant(&svc,owner,"/work",0)) {
+        if(launch_storage_session(sandbox) && es_grant(&svc,sandbox->owner,"/work",0)) {
             serial_write("worker unavailable\n"); return 0;
         }
     }
@@ -1613,502 +1743,1107 @@ static int worker_inner(const gu_health *health) {
     clear(mail,sizeof(mail));
     clear(user_stack,sizeof(user_stack));
 #endif
-    clear(&gu_process,sizeof(gu_process));
-    clear(gu_user_fx,sizeof(gu_user_fx)); gu_user_fx[0]=0x7f; gu_user_fx[1]=3;
-    gu_user_fx[24]=0x80; gu_user_fx[25]=0x1f;
+    clear(thread,sizeof(*thread));
+    thread->fx[0]=0x7f; thread->fx[1]=3;
+    thread->fx[24]=0x80; thread->fx[25]=0x1f;
+#ifdef EIDOLON_RT_DEMAND
+    thread->mail_snapshot=&sandbox->mail_snapshot;
+#endif
+    sandbox->thread_cursor=0;
 #ifdef EIDOLON_GUEST_LUAU
     _Static_assert(sizeof(health->package)==PK_LABEL+1,"health package name");
-    enum { TICKS=90000000, CALLS=16384 };
-    unsigned health_init=0,health_reads=0;
-    pkg_ref views[PK_VIEWS];
-    unsigned nview=0, invalid_views=0;
-    package_source.view=0;
+    sandbox->health_init=sandbox->health_reads=sandbox->nview=sandbox->invalid_views=0;
+    sandbox->package_source.view=0;
     gu_image_start image;
-    const int prepared=resident_prepare(&image);
+    const int prepared=resident_prepare(sandbox,&image);
     if(prepared!=GU_PREPARE_OK) {
-        fault(prepared==GU_PREPARE_MEMORY?"out-of-memory":
+        fault(sandbox,prepared==GU_PREPARE_MEMORY?"out-of-memory":
               prepared==GU_PREPARE_IO?"storage-error":"runtime-image");
         return 0;
     }
 #ifdef EIDOLON_GUEST_NATIVE
-    gu_process.rip=image.entry;
+    regs->rip=image.entry;
 #ifdef EIDOLON_LAUNCH_RESIDENT
-    if(launch.active) {
-        const uint64_t record=resident_startup(&image);
-        if(!record) { fault("runtime-image"); return 0; }
-        gu_process.rsp=record;
-        gu_process.rdi=record;
+    if(sandbox->launch.active) {
+        const uint64_t record=resident_startup(sandbox,&image);
+        if(!record) { fault(sandbox,"runtime-image"); return 0; }
+        regs->rsp=record;
+        regs->rdi=record;
     } else
 #endif
-    gu_process.rsp=image.stack_top-8; /* SysV x86-64 C entry alignment; no argv / auxv. */
+    regs->rsp=image.stack_top-8; /* SysV x86-64 C entry alignment; no argv / auxv. */
 #else
-    unsigned handling=GU_EVENT_STARTUP;
-    struct frame trapped;
+    thread->handling=GU_EVENT_STARTUP;
+    thread->image_entry=image.entry;
     gu_event *event=(gu_event *)(void *)personality_event;
     clear(personality_event,sizeof(personality_event));
     clear(personality_stack,sizeof(personality_stack));
     event->kind=GU_EVENT_STARTUP;
     bytes(&event->image,&image,sizeof(image));
-    gu_process.rip=GU_PERSONALITY_CODE;
-    gu_process.rsp=GU_PERSONALITY_STACK+GU_PERSONALITY_STACK_BYTES-8;
+    regs->rip=GU_PERSONALITY_CODE;
+    regs->rsp=GU_PERSONALITY_STACK+GU_PERSONALITY_STACK_BYTES-8;
 #endif
 #else
-    gu_process.rip=GU_CODE; gu_process.rsp=GU_STACK_END-8;
-    enum { TICKS=8000000, CALLS=EI_MAX_REQUESTS };
+    regs->rip=GU_CODE; regs->rsp=GU_STACK_END-8;
 #endif
-    gu_process.cs=0x23; gu_process.ss=0x1b; gu_process.flags=0x202;
+    regs->cs=0x23; regs->ss=0x1b; regs->flags=0x202;
+    sandbox->output_budget=GU_CONSOLE_BYTES;
+#ifdef EIDOLON_GUEST_NATIVE
+    sandbox->map_budget=GU_NATIVE_MAP_BUDGET; /* the embedded runtime's per-input work */
+#endif
+    sandbox->cpu_ticks=WORKER_TICKS;
+#ifdef EIDOLON_AP_EXEC
+    if(sandbox->launch.managed)
+        sandbox->cpu_ticks=(unsigned)(sandbox->launch.time_ms*UINT64_C(1000000)/CP_TICK_NS);
+#endif
+    sandbox->call_count=0;
+    return 1;
+}
+#ifdef EIDOLON_LAUNCH_RESIDENT
+enum { PROCESS_CHILDREN=16, PROCESS_TREE_CHILDREN=8, DETACHED_ROOTS=8, PROCESS_QUANTUM=125000 };
+_Static_assert(sizeof(gu_spawn_request)<=EI_DATA && sizeof(gu_child_status)<=EI_DATA,"process mailbox");
+static void process_request(gu_sandbox *,gu_thread *,uint64_t,gu_mail *);
+static int process_has_peers(const gu_sandbox *);
+static uint64_t process_thread_start(gu_sandbox *,const struct frame *);
+static int process_schedule(gu_sandbox *,gu_thread *);
+#endif
+#ifdef EIDOLON_AP_EXEC
+enum { AP_TIMER_UNAVAILABLE=1, AP_TIMER_BUDGET };
+typedef struct {
+    gu_cpu_context cpu;
+    gu_sandbox *owner;
+    gu_thread *thread;
+    uint64_t cr3, submitted, reserved_ns;
+    worker_slice result;
+    unsigned initialized, executing, stop, slot, last_pool, recalling, offline, stall_test, fast_allowance;
+    cp_timer timer;
+    uint64_t incarnation, last_incarnation;
+    cp_slice pool_slice;
+    gu_sandbox *quota_account;
+} ap_slice;
+static ap_slice ap_slices[EIDOLON_APIC_LIMIT];
+static cp_table core_pools;
+static cp_timer bsp_worker_timer;
+static unsigned stall_test_slot;
+static uint64_t background_halts;
+#define AP_LEASE_TIMEOUT_NS UINT64_C(250000000)
+static unsigned pool_runnable_mask(void);
+static unsigned pool_affinity(const gu_sandbox *,int *);
+static gu_sandbox *pool_quota_owner(gu_sandbox *);
+static unsigned pool_quota_capacity(gu_sandbox *,unsigned,uint64_t);
+static int pool_has_quota_carve(unsigned,const gu_sandbox *);
+static int pool_other_holder(unsigned,const gu_sandbox *);
+static unsigned worker_pool(const gu_sandbox *s) {
+    const gu_sandbox *root=s->launch.root;
+    return root?root->launch.pool:0;
+}
+static void worker_timer_check(cp_timer *timer,const unsigned *stop) {
+    if(!boot_clock.calibrated) return;
+    cp_timer_sample samples[CP_TIMER_SAMPLES];
+    apic[0x320/4]=0x10040;
+    for(unsigned n=0;n<CP_TIMER_SAMPLES;n++) {
+        if(stop && __atomic_load_n(stop,__ATOMIC_ACQUIRE)) break;
+        apic[0x380/4]=UINT32_MAX;
+        const uint64_t start=clk_monotonic_ns(&boot_clock);
+        const unsigned initial=apic[0x390/4];
+        for(unsigned spin=0;spin<500000;spin++) {
+            if(clk_monotonic_ns(&boot_clock)-start>=UINT64_C(1000000)) break;
+            __asm__ volatile("pause");
+        }
+        const unsigned current=apic[0x390/4];
+        const uint64_t elapsed=clk_monotonic_ns(&boot_clock)-start;
+        apic[0x380/4]=0;
+        samples[n]=(cp_timer_sample){elapsed,current && current<initial?initial-current:0};
+        if(n && cp_timer_calibrate(timer,samples,n+1)) break;
+    }
+}
+static void worker_ap_bill(ap_slice *job) {
+    if(!job->pool_slice.id) return;
+    const unsigned used=job->result.programmed-job->result.remaining;
+    cp_return(&core_pools,&job->pool_slice,used,clk_monotonic_ns(&boot_clock));
+    if(job->quota_account && job->quota_account->launch.quota_epoch==job->pool_slice.epoch) {
+        launch_state *account=&job->quota_account->launch;
+        if(account->quota_used<job->pool_slice.ticks) eidolon_park();
+        account->quota_used-=job->pool_slice.ticks-used;
+    }
+    job->quota_account=0;
+    gu_sandbox *s=job->owner;
+    gu_sandbox *root=s->launch.root;
+    s->launch.ap_ticks+=used;
+    if(s->launch.weight)
+        s->launch.virtual_time+=job->result.elapsed_ns*1024u/s->launch.weight+1;
+    if(root && root->launch.weight)
+        root->launch.tree_virtual_time+=job->result.elapsed_ns*1024u/root->launch.weight+1;
+    job->pool_slice=(cp_slice){0};
+}
+
+static void worker_ap_enter(void *arg) {
+    ap_slice *job=arg;
+    if(!job->initialized) {
+        const struct table desc={sizeof(idt)-1,(uintptr_t)idt};
+        __asm__ volatile("lidt %0"::"m"(desc):"memory");
+        set_msr(0xc0000101,(uintptr_t)&job->cpu);
+        set_msr(0xc0000102,0);
+        apic[0x3e0/4]=3;
+        job->initialized=1;
+    }
+    if(!job->timer.scale) worker_timer_check(&job->timer,&job->stop);
+    if(job->last_pool!=job->pool_slice.id || job->incarnation!=job->last_incarnation) {
+        if(features(0,0,0)>=7 && (features(7,0,3)&(1u<<26))) set_msr(0x49,1);
+        job->last_pool=job->pool_slice.id;
+        job->last_incarnation=job->incarnation;
+    }
+    if(__atomic_load_n(&job->stop,__ATOMIC_ACQUIRE) || !job->timer.scale) {
+        job->result.remaining=job->result.programmed;
+        if(!job->timer.scale && !__atomic_load_n(&job->stop,__ATOMIC_ACQUIRE))
+            job->result.refused=AP_TIMER_UNAVAILABLE;
+        return;
+    }
+    unsigned programmed=job->result.programmed;
+    const int guaranteed=job->pool_slice.quota && !job->pool_slice.borrowed;
+    if(guaranteed) {
+        const uint64_t now=clk_monotonic_ns(&boot_clock);
+        const uint64_t before_boundary=CP_PERIOD_NS-now%CP_PERIOD_NS;
+        const unsigned guard_ns=2000;
+        if(now/CP_PERIOD_NS!=job->pool_slice.epoch || before_boundary<1000u*CP_TICK_NS+guard_ns) {
+            job->result.remaining=programmed;
+            return;
+        }
+        const unsigned avail=(unsigned)((before_boundary-guard_ns)/CP_TICK_NS);
+        if(programmed>avail) programmed=avail;
+    }
+    const unsigned reload=cp_timer_load(job->timer,programmed);
+    if(!reload) {
+        job->result.remaining=job->result.programmed;
+        job->result.refused=AP_TIMER_BUDGET;
+        return;
+    }
+    const uint64_t started=clk_monotonic_ns(&boot_clock);
+    apic[0x320/4]=64;
+    apic[0x380/4]=reload;
+    if(guaranteed) {
+        const unsigned armed=apic[0x390/4];
+        const uint64_t now=clk_monotonic_ns(&boot_clock);
+        const unsigned avail=(unsigned)((CP_PERIOD_NS-now%CP_PERIOD_NS)/CP_TICK_NS);
+        if(now/CP_PERIOD_NS!=job->pool_slice.epoch || !armed ||
+           armed>cp_timer_load(job->timer,avail)) {
+            apic[0x380/4]=0;
+            job->result.remaining=job->result.programmed;
+            return;
+        }
+    }
+    if(__atomic_fetch_add(&job->owner->launch.running_cpus,1u,__ATOMIC_ACQ_REL))
+        __atomic_store_n(&job->owner->launch.parallel,1u,__ATOMIC_RELEASE);
+    __atomic_store_n(&job->executing,1u,__ATOMIC_RELEASE);
+    gu_resume(job->thread,job->cr3);
+    job->result.entered=1;
+    __atomic_store_n(&job->executing,0u,__ATOMIC_RELEASE);
+    __atomic_fetch_sub(&job->owner->launch.running_cpus,1u,__ATOMIC_ACQ_REL);
+    const unsigned remaining=apic[0x390/4];
+    apic[0x380/4]=0;
+    const unsigned counts=remaining<=reload?reload-remaining:reload;
+    job->result.remaining=job->result.programmed-cp_timer_charge(job->timer,counts,programmed);
+    if(job->thread->regs.vec==64 || job->thread->regs.vec==IRQ_AP_PREEMPT) apic[0xb0/4]=0;
+    if(job->thread->regs.vec==14)
+        __asm__ volatile("mov %%cr2,%0":"=r"(job->result.address));
+    job->result.elapsed_ns=clk_monotonic_ns(&boot_clock)-started;
+}
+static ap_slice *worker_ap_thread(const gu_sandbox *sandbox,const gu_thread *thread) {
+    const unsigned count=ap_resident_count();
+    for(unsigned i=0;i<count;i++)
+        if(!ap_slices[i].offline && ap_slices[i].owner==sandbox &&
+           (!thread || ap_slices[i].thread==thread)) return &ap_slices[i];
+    return 0;
+}
+static void worker_ap_offline(ap_slice *job) {
+    if(job->offline) return;
+    gu_sandbox *s=job->owner;
+    job->offline=1;
+    const unsigned bit=1u<<job->slot;
+    core_pools.usable&=~bit;
+    core_pools.shared&=~bit;
+    for(unsigned i=1;i<CP_POOLS;i++) core_pools.pools[i].mask&=~bit;
+    __atomic_store_n(&job->stop,1u,__ATOMIC_RELEASE);
+    s->launch.stranded=1;
+    s->launch.reason="core-offline";
+    for(gu_sandbox *p=s;p;p=p->launch.parent) p->launch.retain_frames=1;
+    /* This AP may still read its job, register image and address space.
+       None of those objects or their backing/account records may be reused. */
+    serial_write("EIDOLON_AP_OFFLINE slot=");
+    serial_hex_width(job->slot,2);
+    serial_write(" backing-retained\n");
+}
+static int worker_ap_take(ap_slice *job) {
+    if(job->offline) return -1;
+    if(ap_resident_take(job->slot-1)) return 1;
+    if(clk_monotonic_ns(&boot_clock)-job->submitted<AP_LEASE_TIMEOUT_NS) return 0;
+    worker_ap_offline(job);
+    return -1;
+}
+static int worker_ap_local(ap_slice *job) {
+    gu_thread *t=job->thread;
+    struct frame *f=&t->regs;
+    gu_sandbox *s=job->owner;
+    if(f->vec!=128) return 0;
+    if(f->rax==GU_VM_QUERY && f->rsi<=PAGE) {
+        f->rax=f->rdx<=3 && gu_rt_span(&s->address_space,f->rdi,f->rsi,(unsigned)f->rdx);
+        return 1;
+    }
+    if(f->rax!=GU_CLOCK || !(s->launch.granted&GU_CAP_CLOCK)) return 0;
+    gu_time time;
+    clear(&time,sizeof(time));
+    f->rax=0;
+    if(f->rdi==GU_CLOCK_MONOTONIC && boot_clock.calibrated) {
+        const uint64_t ns=clk_monotonic_ns(&boot_clock);
+        time.seconds=(int64_t)(ns/UINT64_C(1000000000));
+        time.nanoseconds=(uint32_t)(ns%UINT64_C(1000000000));
+        f->rax=1;
+    } else if(f->rdi==GU_CLOCK_WALL) f->rax=clk_wall(&boot_clock,&time.seconds,&time.nanoseconds);
+    /* APs own this thread's resident mailbox. Other workers can run, but
+       no address-space mappings are changed until the BSP drains us. */
+    gu_rt_mail_copy(&s->address_space,t->mail_index,t->mail_snapshot,0);
+    bytes(t->mail_snapshot->q.bytes,&time,sizeof(time));
+    gu_rt_mail_copy(&s->address_space,t->mail_index,t->mail_snapshot,1);
+    return 1;
+}
+static void worker_ap_call(void *arg) {
+    ap_slice *job=arg;
+    if(job->stall_test) {
+        /* Emulate a core that cannot acknowledge, without using guest code. */
+        while(job->stall_test) __asm__ volatile("pause":::"memory");
+    }
+    const unsigned original=job->result.programmed;
+    unsigned remaining=original, local=0, fast_only=0;
+    uint64_t elapsed=0;
+    do {
+        job->result=(worker_slice){.programmed=remaining};
+        worker_ap_enter(job);
+        remaining=job->result.remaining;
+        elapsed+=job->result.elapsed_ns;
+        if(!job->result.entered) {
+            if(fast_only) job->result.refused=0;
+            break;
+        }
+        fast_only=0;
+        if(!remaining || local>=job->fast_allowance ||
+           __atomic_load_n(&job->stop,__ATOMIC_ACQUIRE)) break;
+        const uint64_t service_start=clk_monotonic_ns(&boot_clock);
+        if(!worker_ap_local(job)) break;
+        const uint64_t service=clk_monotonic_ns(&boot_clock)-service_start;
+        elapsed+=service;
+        const uint64_t charged=service/CP_TICK_NS+(service%CP_TICK_NS!=0);
+        remaining=charged<remaining?remaining-(unsigned)charged:0;
+        ++local;
+        fast_only=1;
+    } while(remaining && local<job->fast_allowance);
+    job->result.programmed=original;
+    job->result.remaining=remaining;
+    job->result.elapsed_ns=elapsed;
+    job->result.fast_calls=local;
+    job->result.fast_only=fast_only;
+}
+static void worker_ap_collect(ap_slice *job) {
+    gu_sandbox *s=job->owner;
+    gu_thread *t=job->thread;
+    worker_slice *r=&job->result;
+    if(r->remaining>r->programmed || r->programmed>s->launch.reserved_ticks ||
+       r->programmed-r->remaining>s->cpu_ticks || t->ap_ready) eidolon_park();
+    if(r->fast_calls>job->fast_allowance || job->fast_allowance>s->launch.reserved_fast)
+        eidolon_park();
+    s->launch.reserved_fast-=job->fast_allowance;
+    s->launch.local_calls+=r->fast_calls;
+    s->call_count+=r->fast_calls;
+    s->launch.reserved_ticks-=r->programmed;
+    s->cpu_ticks-=r->programmed-r->remaining;
+    const uint64_t spent=r->elapsed_ns;
+    uint64_t *left=&s->launch.cpu_left_ns;
+    if(spent<job->reserved_ns) *left+=job->reserved_ns-spent;
+    else {
+        const uint64_t excess=spent-job->reserved_ns;
+        *left=excess<*left?*left-excess:0;
+    }
+    r->charged=1;
+    worker_ap_bill(job);
+    if((r->entered && !r->fast_only) || r->refused) {
+        t->ap_result=*r;
+        t->ap_ready=1;
+    } else --s->call_count;
+    job->owner=0;
+}
+static void worker_ap_quiesce(gu_sandbox *sandbox,int discard) {
+    const unsigned count=ap_resident_count();
+    for(unsigned i=0;i<count;i++) {
+        ap_slice *job=&ap_slices[i];
+        if(job->owner!=sandbox || job->offline) continue;
+        __atomic_store_n(&job->stop,1u,__ATOMIC_RELEASE);
+        if(!ap_resident_done(i) && !ap_resident_interrupt(i)) worker_ap_offline(job);
+    }
+    for(unsigned i=0;i<count;i++) {
+        ap_slice *job=&ap_slices[i];
+        if(job->owner!=sandbox || job->offline) continue;
+        int taken;
+        while(!(taken=worker_ap_take(job))) background_idle();
+        if(taken<0) continue;
+        worker_ap_collect(job);
+        if(discard) {
+            job->thread->ap_ready=0;
+            serial_write("EIDOLON_NATIVE_AP_DRAIN slot=");
+            serial_hex_width(job->slot,2); serial_write("\n");
+        }
+    }
+}
+#endif
+
+static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t cr3,
+                                worker_slice *result) {
+    *result=(worker_slice){0};
+#ifdef EIDOLON_AP_EXEC
+    unsigned slot=sandbox->launch.ap_slot;
+    const unsigned pool=worker_pool(sandbox);
+    if(sandbox->launch.stranded) return WORKER_EXIT;
+    ap_slice *done=worker_ap_thread(sandbox,thread);
+    if(done) {
+        const int taken=worker_ap_take(done);
+        if(taken<=0) return taken<0?WORKER_EXIT:WORKER_PENDING;
+        worker_ap_collect(done);
+    }
+    if(thread->ap_ready) {
+        /* Do not inspect payloads or edit the shared CR3 until every CPU
+           using this sandbox has acknowledged departure to its kernel CR3. */
+        worker_ap_quiesce(sandbox,0);
+        if(sandbox->launch.stranded) return WORKER_EXIT;
+        *result=thread->ap_result;
+        thread->ap_ready=0;
+        if(result->refused) { fault(sandbox,result->refused==AP_TIMER_BUDGET?"timeout":"ap-timer-unsupported"); return WORKER_EXIT; }
+        return WORKER_RESUME;
+    }
+    if((slot || pool) && sandbox->launch.reserved_ticks &&
+       (!sandbox->launch.cpu_left_ns || sandbox->launch.reserved_ticks>=sandbox->cpu_ticks))
+        return WORKER_PENDING;
+#endif
+    result->programmed=sandbox->cpu_ticks;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    const int scheduled=sandbox->launch.managed;
+    uint64_t cpu_start=0;
+    if(scheduled) {
+        if(launch_expired(sandbox) || !sandbox->launch.cpu_left_ns) {
+#ifdef EIDOLON_AP_EXEC
+            worker_ap_quiesce(sandbox,1);
+            if(sandbox->launch.stranded) return WORKER_EXIT;
+#endif
+            fault(sandbox,"timeout"); return WORKER_EXIT;
+        }
+        if(result->programmed>PROCESS_QUANTUM) result->programmed=PROCESS_QUANTUM;
+    }
+#endif
+#ifdef EIDOLON_AP_EXEC
+    cp_slice offer={0};
+    gu_sandbox *quota_account=0;
+    if(pool || slot) {
+        if(sandbox->launch.reserved_ticks>=sandbox->cpu_ticks) return WORKER_PENDING;
+        const unsigned available=sandbox->cpu_ticks-sandbox->launch.reserved_ticks;
+        if(result->programmed>available) result->programmed=available;
+        const uint64_t allotted=sandbox->launch.cpu_left_ns/CP_TICK_NS;
+        if(result->programmed>allotted) result->programmed=(unsigned)allotted;
+        if(!result->programmed) { fault(sandbox,"timeout"); return WORKER_EXIT; }
+    }
+    if(pool) {
+        unsigned idle=0;
+        for(unsigned i=0;i<ap_resident_count();i++) if(!ap_slices[i].owner) idle|=1u<<(i+1);
+        const uint64_t now=clk_monotonic_ns(&boot_clock);
+        int lendable=1;
+        idle&=pool_affinity(sandbox,&lendable);
+        const int partitioned=pool_has_quota_carve(pool,sandbox->launch.root);
+        if(partitioned) lendable=0;
+        if(!cp_offer(&core_pools,pool,idle,pool_runnable_mask(),now,lendable,&offer)) return WORKER_PENDING;
+        slot=offer.slot;
+        if(result->programmed>offer.ticks) result->programmed=offer.ticks;
+        if(offer.quota && !offer.borrowed) {
+            quota_account=pool_quota_owner(sandbox);
+            launch_state *q=&quota_account->launch;
+            if(q->quota_epoch!=offer.epoch) { q->quota_epoch=offer.epoch; q->quota_used=0; }
+            if(partitioned) {
+                const unsigned cap=pool_quota_capacity(quota_account,pool,offer.epoch);
+                if(q->quota_used>=cap || cap-q->quota_used<1000) {
+                    cp_return(&core_pools,&offer,0,now);
+                    return WORKER_PENDING;
+                }
+                if(result->programmed>cap-q->quota_used) result->programmed=cap-q->quota_used;
+            }
+            cp_return(&core_pools,&offer,result->programmed,now);
+            offer.ticks=result->programmed;
+        }
+    } else if(slot) {
+        if((core_pools.shared&(1u<<slot)) || cp_owner(&core_pools,slot)) {
+            fault(sandbox,"pinned-core-reassigned"); return WORKER_EXIT;
+        }
+        if(ap_slices[slot-1].offline) { fault(sandbox,"core-offline"); return WORKER_EXIT; }
+        if(ap_slices[slot-1].owner) return WORKER_PENDING;
+    }
+#endif
+#ifdef EIDOLON_AP_EXEC
+    if(slot && sandbox->call_count<WORKER_CALLS &&
+       sandbox->launch.reserved_fast>=WORKER_CALLS-sandbox->call_count) {
+        if(offer.id) cp_return(&core_pools,&offer,0,clk_monotonic_ns(&boot_clock));
+        return WORKER_PENDING;
+    }
+#endif
+    if(sandbox->call_count++>=WORKER_CALLS) {
+#ifdef EIDOLON_AP_EXEC
+        if(offer.id) cp_return(&core_pools,&offer,0,clk_monotonic_ns(&boot_clock));
+        worker_ap_quiesce(sandbox,1);
+        if(sandbox->launch.stranded) return WORKER_EXIT;
+#endif
+        fault(sandbox,"request-limit"); return WORKER_EXIT;
+    }
 #ifdef EIDOLON_RT_DEMAND
-    gu_mail *m=&mail_snapshot;
-    const uint64_t worker_cr3=gu_rt_cr3();
-    unsigned mail_pending=0;
+    if(thread->mail_pending) {
+        gu_rt_mail_copy(SPACE_ARGS(sandbox) thread->mail_index,thread->mail_snapshot,1);
+        thread->mail_pending=0;
+    }
+#endif
+#ifdef EIDOLON_AP_EXEC
+    if(slot) {
+        ap_slice *job=&ap_slices[slot-1];
+        job->owner=sandbox;
+        job->thread=thread;
+        job->slot=slot;
+        job->pool_slice=offer;
+        job->quota_account=quota_account;
+        if(quota_account) quota_account->launch.quota_used+=offer.ticks;
+        job->incarnation=gu_rt_backing_owner(&sandbox->address_space);
+        job->recalling=0;
+        job->reserved_ns=(uint64_t)result->programmed*CP_TICK_NS;
+        sandbox->launch.cpu_left_ns-=job->reserved_ns;
+        sandbox->launch.reserved_ticks+=result->programmed;
+        sandbox->launch.cores_used|=1u<<slot;
+        if(offer.borrowed) {
+            ++sandbox->launch.borrowed_slices;
+            if(!(sandbox->launch.borrowed_mask&(1u<<slot))) {
+                sandbox->launch.borrowed_mask|=1u<<slot;
+                worker_line_end(sandbox);
+                serial_write("EIDOLON_POOL_BORROW slot=");
+                serial_hex_width(slot,2); serial_write("\n");
+            }
+        }
+        job->cr3=cr3;
+        job->submitted=clk_monotonic_ns(&boot_clock);
+        job->result=*result;
+        __atomic_store_n(&job->stop,0u,__ATOMIC_RELAXED);
+        job->fast_allowance=WORKER_CALLS-sandbox->call_count-sandbox->launch.reserved_fast;
+        if(job->fast_allowance>8) job->fast_allowance=8;
+        sandbox->launch.reserved_fast+=job->fast_allowance;
+        job->stall_test=stall_test_slot==slot;
+        if(job->stall_test) stall_test_slot=0;
+        if(ap_resident_submit(slot-1,worker_ap_call,job)!=1) {
+            worker_ap_offline(job);
+            return WORKER_EXIT;
+        }
+        if(!sandbox->launch.ap_reported++) {
+            worker_line_end(sandbox);
+            serial_write("EIDOLON_NATIVE_AP_EXEC slot="); serial_hex_width(slot,2); serial_write("\n");
+        }
+        return WORKER_SUBMITTED;
+    }
+    if(sandbox->launch.child_ap && !sandbox->launch.bsp_overlap) {
+        ap_slice *child_job=&ap_slices[sandbox->launch.child_ap-1];
+        if(__atomic_load_n(&child_job->executing,__ATOMIC_ACQUIRE)) sandbox->launch.bsp_overlap=1;
+    }
+#endif
+    unsigned reload=result->programmed;
+#ifdef EIDOLON_AP_EXEC
+    if(scheduled) {
+        if(!bsp_worker_timer.scale) worker_timer_check(&bsp_worker_timer,0);
+        if(!bsp_worker_timer.scale) { fault(sandbox,"bsp-timer-unsupported"); return WORKER_EXIT; }
+        const uint64_t allotted=sandbox->launch.cpu_left_ns/CP_TICK_NS;
+        if(result->programmed>allotted) result->programmed=(unsigned)allotted;
+        reload=cp_timer_load(bsp_worker_timer,result->programmed);
+        if(!reload || launch_expired(sandbox)) { fault(sandbox,"timeout"); return WORKER_EXIT; }
+    }
+#endif
+    apic[0x320/4]=64;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    if(scheduled) cpu_start=clk_monotonic_ns(&boot_clock);
+#endif
+    apic[0x380/4]=reload;
+    gu_resume(thread,cr3);
+    const unsigned remaining=apic[0x390/4];
+    apic[0x380/4]=0;
+#ifdef EIDOLON_AP_EXEC
+    if(scheduled) {
+        const unsigned counts=remaining<=reload?reload-remaining:reload;
+        result->remaining=result->programmed-cp_timer_charge(bsp_worker_timer,counts,result->programmed);
+    } else
+#endif
+    result->remaining=remaining;
+    if(thread->regs.vec==64) apic[0xb0/4]=0;
+    if(thread->regs.vec==14) __asm__ volatile("mov %%cr2,%0":"=r"(result->address));
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    if(scheduled) result->elapsed_ns=clk_monotonic_ns(&boot_clock)-cpu_start;
+#endif
+    return WORKER_RESUME;
+}
+
+static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *health) {
+    struct frame *regs=&thread->regs;
+#ifdef EIDOLON_RT_DEMAND
+    gu_mail *m=thread->mail_snapshot;
+    const uint64_t worker_cr3=gu_rt_cr3(&sandbox->address_space);
 #else
     gu_mail *m=(gu_mail *)(void *)mail;
     const uint64_t worker_cr3=(uintptr_t)pml4;
 #endif
-    unsigned budget=GU_CONSOLE_BYTES;
-#ifdef EIDOLON_GUEST_NATIVE
-    uint64_t map_budget=GU_NATIVE_MAP_BUDGET; /* the embedded runtime's per-input work */
-#endif
-    unsigned ticks=TICKS;
-    unsigned calls=0;
-    for(;;) {
-        if(calls++>=CALLS) { fault("request-limit"); return 0; }
-        apic[0x320/4]=64;
-        apic[0x380/4]=ticks;
-#ifdef EIDOLON_RT_DEMAND
-        if(mail_pending) { gu_rt_mail_copy(m,1); mail_pending=0; }
-#endif
-        gu_resume(&gu_process,worker_cr3);
-        ticks=apic[0x390/4];
-        apic[0x380/4]=0;
-        /* Acknowledge whatever interrupt ended the slice before any exit:
-           leaving the timer or a device vector in service would block the
-           NVMe completions the next launch waits for. */
-        if(gu_process.vec==64) {
-            apic[0xb0/4]=0;
-            fault(launch_expired()?"timeout":"timer"); return 0;
-        }
-        /* Consume an expired interrupt before allowing another worker. */
-        if(gk_irq_exit(gu_process.vec)) {
-            if(launch_expired()) { fault("timeout"); return 0; }
-            /* Not a request: do not charge it against the call budget. */
-            --calls;
-            if(!ticks) ticks=1;
-            continue;
-        }
-        if(launch_expired()) { fault("timeout"); return 0; }
-        if(!ticks) { ticks=1; continue; }
 #if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
-        /* Deliver an admissible user exception without interpreting its
-           opcode or deciding what the trapped registers mean. */
-        if(gu_process.vec==6 && !handling && gu_rt_span(gu_process.rip,1,GU_PERM_EXEC)) {
-            bytes(&trapped,&gu_process,sizeof(trapped));
-            bytes(&event->trapped,&trapped,sizeof(trapped));
-            gu_process.rip=GU_PERSONALITY_CODE;
-            gu_process.rsp=GU_PERSONALITY_STACK+GU_PERSONALITY_STACK_BYTES-8;
-            gu_process.flags=0x202;
-            event->kind=handling=GU_EVENT_EXCEPTION;
-            continue;
-        }
-        if(handling && gu_process.vec==128) {
-            uint64_t op=gu_process.rax,a=gu_process.rdi,b=gu_process.rsi,c=gu_process.rdx;
-            const uint64_t ip=gu_process.rip;
-            if(ip<=GU_PERSONALITY_CODE || ip>=GU_PERSONALITY_CODE+sizeof(personality_code)) {
-                fault("event-context"); return 0;
-            }
-            if(op==GU_EVENT_LAUNCH && handling==GU_EVENT_STARTUP) {
-                if(a<GU_STACK || a>=GU_STACK+GU_RUNTIME_STACK || a%16) {
-                    fault("event-stack"); return 0;
-                }
-                clear(&gu_process,sizeof(gu_process));
-                gu_process.rip=image.entry; gu_process.rsp=a;
-                gu_process.cs=0x23; gu_process.ss=0x1b; gu_process.flags=0x202;
-                handling=0;
-                continue;
-            }
-            if(op==GU_EVENT_EXIT) {
-                if(a || handling!=GU_EVENT_EXCEPTION) { fault("runtime-error"); return 0; }
-                if(health) return health_init!=0;
-                done(); return 0;
-            }
-            if(op==GU_EVENT_DONE && handling==GU_EVENT_EXCEPTION) {
-                if(!gu_rt_span(event->next,1,GU_PERM_EXEC)) { fault("event-resume"); return 0; }
-                bytes(&gu_process,&trapped,sizeof(trapped));
-                gu_process.rax=event->value; gu_process.rip=event->next;
-                gu_process.rcx=event->clobber0; gu_process.r11=event->clobber1;
-                handling=0;
-                continue;
-            }
-            if(op==GU_EVENT_REFUSE && handling==GU_EVENT_EXCEPTION) {
-                bytes(&gu_process,&trapped,sizeof(trapped));
-                handling=0; /* report the original exception */
-            } else if(op==GU_VM_QUERY) {
-                gu_process.rax=c<=3 && gu_rt_span(a,b,(unsigned)c);
-                continue;
-            } else if(op==GU_VM_MAP || op==GU_VM_UNMAP || op==GU_VM_READONLY) {
-                gu_process.rax=gu_rt_pages((unsigned)op,a,b);
-                continue;
-            } else if(op==GU_VM_TLS) {
-                gu_process.rax=0;
-                if(!gu_user_fs && gu_rt_span(a,1,GU_PERM_WRITE)) { gu_user_fs=a; gu_process.rax=1; }
-                continue;
-            } else if(op!=GU_OUTPUT) {
-                fault("event-operation"); return 0;
-            }
-        }
+    gu_event *event=(gu_event *)(void *)personality_event;
 #endif
-        if(gu_process.vec!=128) {
-            uint64_t address=0;
-            if(gu_process.vec==14) {
-                __asm__ volatile("mov %%cr2,%0":"=r"(address));
-                if(address>=GU_STACK-PAGE && address<GU_STACK) {
-                    fault("stack-overflow"); return 0;
-                }
-            }
-            worker_line_end();
-            revoke();
+    worker_slice result;
+    const int entered=worker_hardware_step(sandbox,thread,worker_cr3,&result);
+    if(entered!=WORKER_RESUME) return entered;
+    if(result.remaining>result.programmed || (!result.charged && result.programmed>sandbox->cpu_ticks))
+        eidolon_park();
+    thread->slice_ticks=result.remaining;
+    if(!result.charged) sandbox->cpu_ticks-=result.programmed-result.remaining;
 #ifdef EIDOLON_LAUNCH_RESIDENT
-            if(launch.active) launch.reason="trap";
+    const int scheduled=sandbox->launch.managed;
+    if(scheduled && !result.charged) {
+        uint64_t *left=&sandbox->launch.cpu_left_ns;
+        *left=result.elapsed_ns<*left?*left-result.elapsed_ns:0;
+    }
 #endif
-            KLOG_BEGIN(LOG_KERNEL,LOG_ERROR);
-            serial_write("EIDOLON_GUEST_REVOKED fault=");
-            serial_hex_width(gu_process.vec,2); serial_write(" error=");
-            serial_hex_width(gu_process.error,4); serial_write(" rip="); serial_hex(gu_process.rip);
-            if(gu_process.vec==14) { serial_write(" cr2="); serial_hex(address); }
-            serial_write("\n");
-            KLOG_END();
-            return 0;
+    if(regs->vec==64) {
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        if(scheduled && sandbox->cpu_ticks && sandbox->launch.cpu_left_ns && !launch_expired(sandbox)) {
+            --sandbox->call_count;
+            return WORKER_RESUME;
         }
-        uint64_t op=gu_process.rax;
+#endif
+        fault(sandbox,launch_expired(sandbox)?"timeout":"timer"); return 0;
+    }
+    /* Consume an expired interrupt before allowing another worker. */
+    if(
+#ifdef EIDOLON_AP_EXEC
+       ((sandbox->launch.ap_slot || worker_pool(sandbox))?(regs->vec==255 || regs->vec==IRQ_AP_PREEMPT):
+#endif
+       gk_irq_exit(regs->vec)
+#ifdef EIDOLON_AP_EXEC
+       )
+#endif
+    ) {
+        if(launch_expired(sandbox)) { fault(sandbox,"timeout"); return 0; }
+        /* Not a request: do not charge it against the call budget. */
+        --sandbox->call_count;
+        if(!sandbox->cpu_ticks) sandbox->cpu_ticks=1;
+        return WORKER_RESUME;
+    }
+    if(launch_expired(sandbox)
+#ifdef EIDOLON_LAUNCH_RESIDENT
+       || (scheduled && !sandbox->launch.cpu_left_ns)
+#endif
+    ) { fault(sandbox,"timeout"); return 0; }
+    if(!sandbox->cpu_ticks) { sandbox->cpu_ticks=1; return WORKER_RESUME; }
+#if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
+    /* Deliver an admissible user exception without interpreting its
+       opcode or deciding what the trapped registers mean. */
+    if(regs->vec==6 && !thread->handling && gu_rt_span(SPACE_ARGS(sandbox) regs->rip,1,GU_PERM_EXEC)) {
+        bytes(&thread->saved_exception,regs,sizeof(thread->saved_exception));
+        bytes(&event->trapped,&thread->saved_exception,sizeof(thread->saved_exception));
+        regs->rip=GU_PERSONALITY_CODE;
+        regs->rsp=GU_PERSONALITY_STACK+GU_PERSONALITY_STACK_BYTES-8;
+        regs->flags=0x202;
+        event->kind=thread->handling=GU_EVENT_EXCEPTION;
+        return WORKER_RESUME;
+    }
+    if(thread->handling && regs->vec==128) {
+        uint64_t op=regs->rax,a=regs->rdi,b=regs->rsi,c=regs->rdx;
+        const uint64_t ip=regs->rip;
+        if(ip<=GU_PERSONALITY_CODE || ip>=GU_PERSONALITY_CODE+sizeof(personality_code)) {
+            fault(sandbox,"event-context"); return 0;
+        }
+        if(op==GU_EVENT_LAUNCH && thread->handling==GU_EVENT_STARTUP) {
+            if(a<GU_STACK || a>=GU_STACK+GU_RUNTIME_STACK || a%16) {
+                fault(sandbox,"event-stack"); return 0;
+            }
+            clear(regs,sizeof(*regs));
+            regs->rip=thread->image_entry; regs->rsp=a;
+            regs->cs=0x23; regs->ss=0x1b; regs->flags=0x202;
+            thread->handling=0;
+            return WORKER_RESUME;
+        }
+        if(op==GU_EVENT_EXIT) {
+            if(a || thread->handling!=GU_EVENT_EXCEPTION) { fault(sandbox,"runtime-error"); return 0; }
+            if(health) return sandbox->health_init!=0;
+            done(sandbox); return 0;
+        }
+        if(op==GU_EVENT_DONE && thread->handling==GU_EVENT_EXCEPTION) {
+            if(!gu_rt_span(SPACE_ARGS(sandbox) event->next,1,GU_PERM_EXEC)) { fault(sandbox,"event-resume"); return 0; }
+            bytes(regs,&thread->saved_exception,sizeof(thread->saved_exception));
+            regs->rax=event->value; regs->rip=event->next;
+            regs->rcx=event->clobber0; regs->r11=event->clobber1;
+            thread->handling=0;
+            return WORKER_RESUME;
+        }
+        if(op==GU_EVENT_REFUSE && thread->handling==GU_EVENT_EXCEPTION) {
+            bytes(regs,&thread->saved_exception,sizeof(thread->saved_exception));
+            thread->handling=0; /* report the original exception */
+        } else if(op==GU_VM_QUERY) {
+            regs->rax=c<=3 && gu_rt_span(SPACE_ARGS(sandbox) a,b,(unsigned)c);
+            return WORKER_RESUME;
+        } else if(op==GU_VM_MAP || op==GU_VM_UNMAP || op==GU_VM_READONLY) {
+            regs->rax=gu_rt_pages(SPACE_ARGS(sandbox) (unsigned)op,a,b);
+            return WORKER_RESUME;
+        } else if(op==GU_VM_TLS) {
+            regs->rax=0;
+            if(!thread->fs_base && gu_rt_span(SPACE_ARGS(sandbox) a,1,GU_PERM_WRITE)) { thread->fs_base=a; regs->rax=1; }
+            return WORKER_RESUME;
+        } else if(op!=GU_OUTPUT) {
+            fault(sandbox,"event-operation"); return 0;
+        }
+    }
+#endif
+    if(regs->vec!=128) {
+        const uint64_t address=result.address;
+        if(regs->vec==14) {
+            const uint64_t guard=
 #ifdef EIDOLON_RT_DEMAND
-        if(op==GU_LINE || op==GU_PASTE_LINE || op==GU_HEALTH_INIT || op==GU_CLOCK ||
-           op==GU_RANDOM || op==GU_KEY || op==GU_OUTPUT || op==GU_SERVICE
-#ifdef EIDOLON_LAUNCH_RESIDENT
-           || op==GU_CAP_READ
+                thread->mail_index?GU_THREAD_BASE+(thread->mail_index-1)*GU_THREAD_STRIDE+
+                    (GU_THREAD_STACK_FIRST-1)*PAGE:
 #endif
-        ) {
-            gu_rt_mail_copy(m,0);
-            mail_pending=1;
+                GU_STACK-PAGE;
+            if(address>=guard && address<guard+PAGE) {
+                fault(sandbox,"stack-overflow"); return 0;
+            }
         }
+        worker_line_end(sandbox);
+        sandbox_discard(sandbox);
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        if(sandbox->launch.active) sandbox->launch.reason="trap";
 #endif
-        gu_process.rax=0;
-        if(op==GU_LINE
+        KLOG_BEGIN(LOG_KERNEL,LOG_ERROR);
+        serial_write("EIDOLON_GUEST_REVOKED fault=");
+        serial_hex_width(regs->vec,2); serial_write(" error=");
+        serial_hex_width(regs->error,4); serial_write(" rip="); serial_hex(regs->rip);
+        if(regs->vec==14) { serial_write(" cr2="); serial_hex(address); }
+        serial_write("\n");
+        KLOG_END();
+        return 0;
+    }
+    uint64_t op=regs->rax;
+#ifdef EIDOLON_RT_DEMAND
+    if(op==GU_LINE || op==GU_PASTE_LINE || op==GU_HEALTH_INIT || op==GU_CLOCK ||
+       op==GU_RANDOM || op==GU_KEY || op==GU_OUTPUT || op==GU_SERVICE
+#ifdef EIDOLON_LAUNCH_RESIDENT
+       || op==GU_CAP_READ || (op>=GU_SPAWN && op<=GU_CHILD_CLOSE)
+#endif
+    ) {
+        gu_rt_mail_copy(SPACE_ARGS(sandbox) thread->mail_index,m,0);
+        thread->mail_pending=1;
+    }
+#endif
+    regs->rax=0;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    if(op==GU_THREAD_START) {
+        if(sandbox->launch.active && (sandbox->launch.granted&GU_CAP_THREADS))
+            regs->rax=process_thread_start(sandbox,regs);
+        return WORKER_RESUME;
+    }
+    if(op==GU_THREAD_EXIT) {
+        if(thread->mail_index) return WORKER_THREAD_EXIT;
+        return WORKER_RESUME;
+    }
+    if(op>=GU_SPAWN && op<=GU_CHILD_CLOSE) {
+        if(sandbox->launch.active && sandbox->launch.managed) process_request(sandbox,thread,op,m);
+        return WORKER_RESUME;
+    }
+#endif
+    if(op==GU_LINE
 #if defined(EIDOLON_GUEST_LUAU) && defined(EIDOLON_GUEST_NATIVE)
-           || op==GU_PASTE_LINE
+       || op==GU_PASTE_LINE
 #endif
-        ) {
-            if(health) { fault("health-interactive"); return 0; }
+    ) {
+        if(health) { fault(sandbox,"health-interactive"); return 0; }
 #ifdef EIDOLON_LAUNCH_RESIDENT
-            if(!LAUNCH_ALLOWED(GU_CAP_INPUT)) {
-                launch_denied("input","input");
-                gu_process.rax=GU_LINE_REJECTED(GU_LINE_BYTES);
-                continue;
-            }
+        if(!LAUNCH_ALLOWED(sandbox,GU_CAP_INPUT)) {
+            launch_denied(sandbox,"input","input");
+            regs->rax=GU_LINE_REJECTED(GU_LINE_BYTES);
+            return WORKER_RESUME;
+        }
+#ifdef EIDOLON_AP_EXEC
+        if(sandbox->launch.detached) {
+            thread->input_op=(unsigned)op;
+            worker_line_end(sandbox);
+            serial_write("EIDOLON_JOB_INPUT line requested\n");
+            return WORKER_RESUME;
+        }
+#endif
+        if(scheduled && process_has_peers(sandbox)) {
+            regs->rax=GU_LINE_REJECTED(GU_LINE_BYTES);
+            return WORKER_RESUME;
+        }
 #endif
 #ifdef EIDOLON_GUEST_LUAU
-            package_source.view=0;
+        sandbox->package_source.view=0;
 #endif
-            const int paste=op==GU_PASTE_LINE;
+        const int paste=op==GU_PASTE_LINE;
 #ifdef EIDOLON_LAUNCH_RESIDENT
-            input_deadline_ns=launch.active?launch.deadline_ns:0;
+        sandbox->input_deadline_ns=sandbox->launch.active?sandbox->launch.deadline_ns:0;
 #endif
-            gu_process.rax=line((char *)m->q.bytes,paste?EI_DATA:GU_LINE_BYTES,console_echo,paste,paste?0:line_prompt(gu_process.rdi));
+        regs->rax=line((char *)m->q.bytes,paste?EI_DATA:GU_LINE_BYTES,console_echo,paste,paste?0:line_prompt(regs->rdi));
 #ifdef EIDOLON_LAUNCH_RESIDENT
-            input_deadline_ns=0;
+        sandbox->input_deadline_ns=0;
 #endif
-            worker_mid_line=0; /* the editor ends the input row itself */
-            if(launch_expired()) { fault("timeout"); return 0; }
-            ticks=TICKS; calls=0; budget=GU_CONSOLE_BYTES;
+        sandbox->output_mid_line=0; /* the editor ends the input row itself */
+        if(launch_expired(sandbox)) { fault(sandbox,"timeout"); return 0; }
+        sandbox->cpu_ticks=WORKER_TICKS; sandbox->call_count=0; sandbox->output_budget=GU_CONSOLE_BYTES;
 #ifdef EIDOLON_GUEST_NATIVE
-            /* Fresh per-input work for the embedded runtime. A launch is
-               limited by live memory instead, which input cannot reset. */
-            map_budget=GU_NATIVE_MAP_BUDGET;
+        /* Fresh per-input work for the embedded runtime. A launch is
+           limited by live memory instead, which input cannot reset. */
+        sandbox->map_budget=GU_NATIVE_MAP_BUDGET;
 #endif
-        }
+    }
 #ifdef EIDOLON_GUEST_LUAU
-        else if(op==GU_HEALTH_INIT) {
-            if(health) {
-                if(health_init++) { fault("health-restart"); return 0; }
-                bytes(&m->health,health,sizeof(*health));
-                gu_process.rax=1;
-            }
+    else if(op==GU_HEALTH_INIT) {
+        if(health) {
+            if(sandbox->health_init++) { fault(sandbox,"health-restart"); return 0; }
+            bytes(&m->health,health,sizeof(*health));
+            regs->rax=1;
         }
-        else if(op==GU_BUDGET) gu_process.rax=ticks;
+    }
+    else if(op==GU_BUDGET) regs->rax=sandbox->cpu_ticks;
 #ifdef EIDOLON_GUEST_NATIVE
-        else if(op==GU_CLOCK) {
-            gu_time t={0,0};
+    else if(op==GU_CLOCK) {
+        gu_time t={0,0};
 #ifdef EIDOLON_LAUNCH_RESIDENT
-            if(!LAUNCH_ALLOWED(GU_CAP_CLOCK)) {
-                launch_denied("clock","clock");
-                continue;
-            }
-#endif
-            if(health) { /* package health checks stay independent of time */ }
-            else if(gu_process.rdi==GU_CLOCK_MONOTONIC && boot_clock.calibrated) {
-                const uint64_t ns=clk_monotonic_ns(&boot_clock);
-                t.seconds=(int64_t)(ns/UINT64_C(1000000000));
-                t.nanoseconds=(uint32_t)(ns%UINT64_C(1000000000));
-                gu_process.rax=1;
-            } else if(gu_process.rdi==GU_CLOCK_WALL)
-                gu_process.rax=(uint64_t)clk_wall(&boot_clock,&t.seconds,&t.nanoseconds);
-            _Static_assert(sizeof(t)<=sizeof(m->q.bytes),"clock reply fits the mailbox");
-            bytes(m->q.bytes,&t,sizeof(t));
-        } else if(op==GU_RANDOM) {
-            const uint64_t n=gu_process.rdi;
-#ifdef EIDOLON_LAUNCH_RESIDENT
-            if(!LAUNCH_ALLOWED(GU_CAP_RANDOM)) {
-                launch_denied("random","random");
-                continue;
-            }
-#endif
-            if(!health && n<=GU_RANDOM_MAX && ent_fill(&boot_entropy,m->q.bytes,(size_t)n)==ENT_OK)
-                gu_process.rax=1;
-        } else if(op==GU_PUBLISH) {
-            gu_process.rax=(uint64_t)shell_publish(health);
-            ticks=TICKS; calls=0; budget=GU_CONSOLE_BYTES; /* waited on a person */
-        } else if(op==GU_KEY && !health) {
-#ifdef EIDOLON_LAUNCH_RESIDENT
-            if(!LAUNCH_ALLOWED(GU_CAP_INPUT)) {
-                launch_denied("key","input");
-                continue;
-            }
-#endif
-#ifdef EIDOLON_LAUNCH_RESIDENT
-            input_deadline_ns=launch.active?launch.deadline_ns:0;
-#endif
-            gu_process.rax=key_call(gu_process.rdi,gu_process.rsi,m->q.bytes);
-#ifdef EIDOLON_LAUNCH_RESIDENT
-            input_deadline_ns=0;
-#endif
-            if(launch_expired()) { fault("timeout"); return 0; }
-        }
-        else if(op==GU_VM_QUERY) {
-            uint64_t perm=gu_process.rdx;
-            gu_process.rax=perm<=3 && gu_rt_span(gu_process.rdi,gu_process.rsi,(unsigned)perm);
-        } else if(op==GU_VM_MAP) {
-            const uint64_t n=gu_process.rsi;
-#ifdef EIDOLON_LAUNCH_RESIDENT
-            if(launch.active) {
-                /* A launch's budget limits live anonymous memory: an unmap
-                   gives its pages back. Past it a map fails and the
-                   program carries on; only failed admission ends a run. */
-                unsigned live=0, peak=0;
-                uint32_t touched=0;
-                gu_rt_backing_stats(&live,&peak,&touched);
-                const uint64_t live_bytes=(uint64_t)live*4096u;
-                const int fits=n<=launch.memory_bytes && live_bytes<=launch.memory_bytes-n;
-                if(!fits) ++launch.maps_denied;
-                else if(n<=GU_NATIVE_MAP_BATCH && gu_rt_pages(GU_VM_MAP,gu_process.rdi,n))
-                    gu_process.rax=1;
-            } else
-#endif
-            if(n<=GU_NATIVE_MAP_BATCH && n<=map_budget && gu_rt_pages(GU_VM_MAP,gu_process.rdi,n)) {
-                map_budget-=n;
-                gu_process.rax=1;
-            }
-        } else if(op==GU_VM_UNMAP) {
-            gu_process.rax=gu_rt_pages(GU_VM_UNMAP,gu_process.rdi,gu_process.rsi);
+        if(!LAUNCH_ALLOWED(sandbox,GU_CAP_CLOCK)) {
+            launch_denied(sandbox,"clock","clock");
+            return WORKER_RESUME;
         }
 #endif
-#endif
-        else if(op==GU_OUTPUT) {
-            unsigned n=m->q.n;
-            if(n>EI_DATA || n>budget) { fault("output-limit"); return 0; }
+        if(health) { /* package health checks stay independent of time */ }
+        else if(regs->rdi==GU_CLOCK_MONOTONIC && boot_clock.calibrated) {
+            const uint64_t ns=clk_monotonic_ns(&boot_clock);
+            t.seconds=(int64_t)(ns/UINT64_C(1000000000));
+            t.nanoseconds=(uint32_t)(ns%UINT64_C(1000000000));
+            regs->rax=1;
+        } else if(regs->rdi==GU_CLOCK_WALL)
+            regs->rax=(uint64_t)clk_wall(&boot_clock,&t.seconds,&t.nanoseconds);
+        _Static_assert(sizeof(t)<=sizeof(m->q.bytes),"clock reply fits the mailbox");
+        bytes(m->q.bytes,&t,sizeof(t));
+    } else if(op==GU_RANDOM) {
+        const uint64_t n=regs->rdi;
 #ifdef EIDOLON_LAUNCH_RESIDENT
-            if(!LAUNCH_ALLOWED(GU_CAP_CONSOLE)) {
-                launch_denied("output","console");
-                gu_process.rax=1; /* GU_OUTPUT reports failure as nonzero */
+        if(!LAUNCH_ALLOWED(sandbox,GU_CAP_RANDOM)) {
+            launch_denied(sandbox,"random","random");
+            return WORKER_RESUME;
+        }
+#endif
+        if(!health && n<=GU_RANDOM_MAX && ent_fill(&boot_entropy,m->q.bytes,(size_t)n)==ENT_OK)
+            regs->rax=1;
+    } else if(op==GU_PUBLISH) {
+        int answered;
+        regs->rax=(uint64_t)shell_publish(sandbox,health,&answered);
+        /* An answer is input, like a line: renew the per-input budgets.
+           A refusal asked nobody, so it renews nothing; otherwise a
+           program could loop on refusals to escape every budget. */
+        if(answered) {
+            sandbox->cpu_ticks=WORKER_TICKS;
+            sandbox->call_count=0;
+            sandbox->output_budget=GU_CONSOLE_BYTES;
+        }
+    } else if(op==GU_KEY && !health) {
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        if(!LAUNCH_ALLOWED(sandbox,GU_CAP_INPUT)) {
+            launch_denied(sandbox,"key","input");
+            return WORKER_RESUME;
+        }
+#endif
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        sandbox->input_deadline_ns=sandbox->launch.active?sandbox->launch.deadline_ns:0;
+#endif
+#ifdef EIDOLON_AP_EXEC
+        if(sandbox->launch.detached) {
+            launch_state *l=&sandbox->launch;
+            if(regs->rdi==GU_KEY_LAYOUT) regs->rax=console_layout()==KBD_UK;
+            else if(regs->rdi==GU_KEY_CAPTURE) {
+                l->virtual_capture=regs->rsi!=0;
+                l->queued_key=0;
+                regs->rax=1;
+            } else if(regs->rdi==GU_KEY_NEXT && l->virtual_capture && regs->rsi<=GU_KEY_WAIT_MAX) {
+                if(l->queued_key) {
+                    bytes(m->q.bytes,&l->virtual_key,sizeof(l->virtual_key));
+                    l->queued_key=0;
+                    regs->rax=1;
+                } else if(regs->rsi) {
+                    const uint64_t now=clk_monotonic_ns(&boot_clock);
+                    const uint64_t span=regs->rsi*UINT64_C(1000000);
+                    thread->input_until=(now<l->deadline_ns && span<l->deadline_ns-now)?
+                        now+span:l->deadline_ns;
+                    thread->input_op=GU_KEY;
+                }
+            }
+            sandbox->input_deadline_ns=0;
+            return WORKER_RESUME;
+        }
+#endif
+        uint64_t key_arg=regs->rsi;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        if(scheduled && regs->rdi==GU_KEY_NEXT && process_has_peers(sandbox)) key_arg=0;
+#endif
+        regs->rax=key_call(sandbox,regs->rdi,key_arg,m->q.bytes);
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        sandbox->input_deadline_ns=0;
+#endif
+        if(launch_expired(sandbox)) { fault(sandbox,"timeout"); return 0; }
+    }
+    else if(op==GU_VM_QUERY) {
+        uint64_t perm=regs->rdx;
+        regs->rax=perm<=3 && gu_rt_span(SPACE_ARGS(sandbox) regs->rdi,regs->rsi,(unsigned)perm);
+    } else if(op==GU_VM_MAP || op==GU_VM_MAP_REQUIRED) {
+        const uint64_t n=regs->rsi;
+        if(op==GU_VM_MAP_REQUIRED && launch_storage_session(sandbox)) return WORKER_RESUME;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        if(sandbox->launch.active) {
+            /* A launch's budget limits live anonymous memory: an unmap
+               gives its pages back. Past it a map fails and the
+               program carries on; only failed admission ends a run. */
+            unsigned live=0, peak=0;
+            uint32_t touched=0;
+            gu_rt_backing_stats(SPACE_ARGS(sandbox) &live,&peak,&touched);
+            const uint64_t live_bytes=(uint64_t)(live+gu_rt_thread_frames(&sandbox->address_space))*PAGE;
+            const int fits=n<=sandbox->launch.memory_bytes && live_bytes<=sandbox->launch.memory_bytes-n;
+            if(!fits) ++sandbox->launch.maps_denied;
+            else if(n<=GU_NATIVE_MAP_BATCH && gu_rt_pages(SPACE_ARGS(sandbox) GU_VM_MAP,regs->rdi,n))
+                regs->rax=1;
+        } else
+#endif
+        if(n<=GU_NATIVE_MAP_BATCH && n<=sandbox->map_budget && gu_rt_pages(SPACE_ARGS(sandbox) GU_VM_MAP,regs->rdi,n)) {
+            sandbox->map_budget-=n;
+            regs->rax=1;
+        }
+        if(op==GU_VM_MAP_REQUIRED && !regs->rax) {
+            fault(sandbox,"out-of-memory"); return WORKER_EXIT;
+        }
+    } else if(op==GU_VM_UNMAP) {
+        regs->rax=gu_rt_pages(SPACE_ARGS(sandbox) GU_VM_UNMAP,regs->rdi,regs->rsi);
+    }
+#endif
+#endif
+    else if(op==GU_OUTPUT) {
+        unsigned n=m->q.n;
+        if(n>EI_DATA || n>sandbox->output_budget) { fault(sandbox,"output-limit"); return 0; }
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        if(!LAUNCH_ALLOWED(sandbox,GU_CAP_CONSOLE)) {
+            launch_denied(sandbox,"output","console");
+            regs->rax=1; /* GU_OUTPUT reports failure as nonzero */
+            return WORKER_RESUME;
+        }
+#endif
+        sandbox->output_budget-=n;
+        for(unsigned i=0;i<n;i++) {
+            unsigned c=m->q.bytes[i];
+            const uint8_t safe=c=='\n'||c=='\t'||(c>=32 && c<127)?(uint8_t)c:(uint8_t)'?';
+#ifdef EIDOLON_AP_EXEC
+            if(sandbox->launch.detached) {
+                launch_state *l=&sandbox->launch;
+                if(c!='\n') l->out_line[l->out_line_n++]=safe;
+                if((c=='\n' || l->out_line_n==sizeof(l->out_line)) && !worker_output_line(sandbox)) {
+                    regs->rax=1; break;
+                }
                 continue;
             }
 #endif
-            budget-=n;
-            for(unsigned i=0;i<n;i++) {
-                unsigned c=m->q.bytes[i];
-                if(!serial_put_checked(c=='\n'||c=='\t'||(c>=32 && c<127)?(uint8_t)c:(uint8_t)'?')) { gu_process.rax=1; break; }
-                worker_mid_line=c!='\n';
-            }
+            if(!serial_put_checked(safe)) { regs->rax=1; break; }
+            sandbox->output_mid_line=c!='\n';
+        }
 #ifdef EIDOLON_LAUNCH_RESIDENT
-        } else if(op==GU_CAP_READ) {
-            gu_process.rax=launch_read(gu_process.rdi,gu_process.rsi,gu_process.rdx,m);
-        } else if(op==GU_SERVICE) {
-            clear(&reply,sizeof(reply));
-            if(launch.active) {
-                launch_denied("service","path");
-                reply.rc=ES_DENIED;
-                bytes(&m->a,&reply,sizeof(reply));
-                continue;
-            }
+    } else if(op==GU_CAP_READ) {
+        regs->rax=launch_read(sandbox,regs->rdi,regs->rsi,regs->rdx,m);
+    } else if(op==GU_SERVICE) {
+        clear(&sandbox->reply,sizeof(sandbox->reply));
+        if(sandbox->launch.active) {
+            launch_denied(sandbox,"service","path");
+            sandbox->reply.rc=ES_DENIED;
+            bytes(&m->a,&sandbox->reply,sizeof(sandbox->reply));
+            return WORKER_RESUME;
+        }
 #else
-        } else if(op==GU_SERVICE) {
-            /* The sole worker is stopped and cannot change this mailbox
-               during dispatch. No user pointer is dereferenced. */
-            clear(&reply,sizeof(reply));
+    } else if(op==GU_SERVICE) {
+        /* The sole worker is stopped and cannot change this mailbox
+           during dispatch. No user pointer is dereferenced. */
+        clear(&sandbox->reply,sizeof(sandbox->reply));
 #endif
 #ifdef EIDOLON_NATIVE_BROKER
-            if(((m->q.op>=EI_JOURNAL_AVAILABLE && m->q.op<=EI_JOURNAL_CLOSE) ||
-                (m->q.op>=EI_JOURNAL_FRESH && m->q.op<=EI_JOURNAL_SCOPE))
+        if(((m->q.op>=EI_JOURNAL_AVAILABLE && m->q.op<=EI_JOURNAL_CLOSE) ||
+            (m->q.op>=EI_JOURNAL_FRESH && m->q.op<=EI_JOURNAL_SCOPE))
 #ifdef EIDOLON_NATIVE_BROKER_FS
-               && !file_grant.restricted
+           && !sandbox->file_grant.restricted
 #endif
-            ) {
-                if(health) reply.rc=EJ_REFUSED;
-                else native_journal(&m->q,&reply);
-                bytes(&m->a,&reply,sizeof(reply));
-                continue;
-            }
+        ) {
+            if(health) sandbox->reply.rc=EJ_REFUSED;
+            else native_journal(&m->q,&sandbox->reply);
+            bytes(&m->a,&sandbox->reply,sizeof(sandbox->reply));
+            return WORKER_RESUME;
+        }
 #ifndef EIDOLON_NATIVE_BROKER_FS
-            /* No resident draft may coexist with broker publication/remount. */
-            if(m->q.op==EI_BEGIN || m->q.op==EI_WRITE || m->q.op==EI_WRITE_AT ||
-               m->q.op==EI_MKDIR || m->q.op==EI_SEAL || m->q.op==EI_DISCARD) {
-                reply.rc=ES_DENIED;
-                bytes(&m->a,&reply,sizeof(reply));
-                continue;
-            }
+        /* No resident draft may coexist with broker publication/remount. */
+        if(m->q.op==EI_BEGIN || m->q.op==EI_WRITE || m->q.op==EI_WRITE_AT ||
+           m->q.op==EI_MKDIR || m->q.op==EI_SEAL || m->q.op==EI_DISCARD) {
+            sandbox->reply.rc=ES_DENIED;
+            bytes(&m->a,&sandbox->reply,sizeof(sandbox->reply));
+            return WORKER_RESUME;
+        }
 #endif
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
-            unsigned cut=0;
-            const unsigned request=m->q.op;
-            if((file_grant.restricted!=0) != cap_request(request)) {
-                reply.rc=ES_DENIED;
-                bytes(&m->a,&reply,sizeof(reply));
-                continue;
-            }
-            const uint64_t before=efs_generation(&fs);
+        unsigned cut=0;
+        const unsigned request=m->q.op;
+        if((sandbox->file_grant.restricted!=0) != cap_request(request)) {
+            sandbox->reply.rc=ES_DENIED;
+            bytes(&m->a,&sandbox->reply,sizeof(sandbox->reply));
+            return WORKER_RESUME;
+        }
+        const uint64_t before=efs_generation(&fs);
 #if EIDOLON_NATIVE_BROKER_TEST
-            if(request==EI_WRITE && fs_cut) { cut=fs_cut; fs_cut=0; }
-            if(request==EI_CAP_READ && fs_cap_cut) { cut=fs_cap_cut; fs_cap_cut=0; }
-            if(request==EI_PACKAGE_READ && fs_package_cut) { cut=fs_package_cut; fs_package_cut=0; }
+        if(request==EI_WRITE && fs_cut) { cut=fs_cut; fs_cut=0; }
+        if(request==EI_CAP_READ && fs_cap_cut) { cut=fs_cap_cut; fs_cap_cut=0; }
+        if(request==EI_PACKAGE_READ && fs_package_cut) { cut=fs_package_cut; fs_package_cut=0; }
 #endif
-            if(!b_service_fs_begin(request,cut)) {
-                reply.rc=ES_IO;
-                bytes(&m->a,&reply,sizeof(reply));
-                continue;
-            }
-            if(before!=efs_generation(&fs)) {
-                package_source.view=0;
-                /* Do not reuse an old ID for a new package in this VM. */
-                invalid_views=nview;
-            }
-            if((health || tx.value) && !fs.editing) {
-                if(tx.value) { (void)es_abort(&svc,owner,tx); tx.value=0; sealed=0; }
-                reply.rc=ES_STALE;
-                (void)b_service_fs_end(request,0);
-                bytes(&m->a,&reply,sizeof(reply));
-                continue;
-            }
+        if(!b_service_fs_begin(request,cut)) {
+            sandbox->reply.rc=ES_IO;
+            bytes(&m->a,&sandbox->reply,sizeof(sandbox->reply));
+            return WORKER_RESUME;
+        }
+        if(before!=efs_generation(&fs)) {
+            sandbox->package_source.view=0;
+            /* Do not reuse an old ID for a new package in this VM. */
+            sandbox->invalid_views=sandbox->nview;
+        }
+        if((health || sandbox->tx.value) && !fs.editing) {
+            if(sandbox->tx.value) { (void)es_abort(&svc,sandbox->owner,sandbox->tx); sandbox->tx.value=0; sandbox->sealed=0; }
+            sandbox->reply.rc=ES_STALE;
+            (void)b_service_fs_end(request,0);
+            bytes(&m->a,&sandbox->reply,sizeof(sandbox->reply));
+            return WORKER_RESUME;
+        }
 #endif
 #ifdef EIDOLON_GUEST_LUAU
-            if(m->q.op!=EI_PACKAGE_READ) package_source.view=0;
-            if(m->q.op==EI_PACKAGE_RESOLVE || m->q.op==EI_PACKAGE_READ) {
-                if(health && health_reads++>=512) {
+        if(m->q.op!=EI_PACKAGE_READ) sandbox->package_source.view=0;
+        if(m->q.op==EI_PACKAGE_RESOLVE || m->q.op==EI_PACKAGE_READ) {
+            if(health && sandbox->health_reads++>=512) {
 #ifdef EIDOLON_NATIVE_BROKER_FS
-                    (void)b_service_fs_end(request,0);
+                (void)b_service_fs_end(request,0);
 #endif
-                    fault("health-read-limit"); return 0;
-                }
-                unsigned end=0;
-                while(end<EI_PATH && m->q.path[end]) ++end;
-                reply.rc=ES_PATH;
-                if(end<EI_PATH && m->q.op==EI_PACKAGE_RESOLVE && m->q.offset<=nview &&
-                   (!m->q.offset || m->q.offset>invalid_views)) {
-                    const pkg_ref *from=m->q.offset?&views[m->q.offset-1]:0;
-                    pkg_ref next;
-                    reply.rc=pkg_resolve(&fs,health!=0,from,m->q.path,&next);
-                    if(!reply.rc) {
-                        unsigned i=invalid_views;
-                        while(i<nview && (!equals(views[i].name,next.name) ||
-                              !equals(views[i].version,next.version))) ++i;
-                        if(i==nview) {
-                            if(i==PK_VIEWS) reply.rc=ES_LIMIT;
-                            else { bytes(&views[nview],&next,sizeof(next)); ++nview; }
-                        } else {
-                            for(unsigned j=0;j<32;j++) if(views[i].hash[j]!=next.hash[j]) {
-                                reply.rc=ES_STALE; break;
-                            }
+                fault(sandbox,"health-read-limit"); return 0;
+            }
+            unsigned end=0;
+            while(end<EI_PATH && m->q.path[end]) ++end;
+            sandbox->reply.rc=ES_PATH;
+            if(end<EI_PATH && m->q.op==EI_PACKAGE_RESOLVE && m->q.offset<=sandbox->nview &&
+               (!m->q.offset || m->q.offset>sandbox->invalid_views)) {
+                const pkg_ref *from=m->q.offset?&sandbox->package_views[m->q.offset-1]:0;
+                pkg_ref next;
+                sandbox->reply.rc=pkg_resolve(&fs,health!=0,from,m->q.path,&next);
+                if(!sandbox->reply.rc) {
+                    unsigned i=sandbox->invalid_views;
+                    while(i<sandbox->nview && (!equals(sandbox->package_views[i].name,next.name) ||
+                          !equals(sandbox->package_views[i].version,next.version))) ++i;
+                    if(i==sandbox->nview) {
+                        if(i==PK_VIEWS) sandbox->reply.rc=ES_LIMIT;
+                        else { bytes(&sandbox->package_views[sandbox->nview],&next,sizeof(next)); ++sandbox->nview; }
+                    } else {
+                        for(unsigned j=0;j<32;j++) if(sandbox->package_views[i].hash[j]!=next.hash[j]) {
+                            sandbox->reply.rc=ES_STALE; break;
                         }
-                        if(!reply.rc) reply.value=i+1;
                     }
-                } else if(end<EI_PATH && m->q.op==EI_PACKAGE_READ && m->q.n<=EI_DATA) {
-                    unsigned id=m->q.bytes[0];
-                    if(id>invalid_views && id<=nview) package_slice(health!=0,&views[id-1],id,&m->q,end,&reply);
+                    if(!sandbox->reply.rc) sandbox->reply.value=i+1;
                 }
-                if(reply.rc) package_source.view=0;
-            } else if(m->q.op==EI_PACKAGE) {
-                if(health && health_reads++>=512) {
+            } else if(end<EI_PATH && m->q.op==EI_PACKAGE_READ && m->q.n<=EI_DATA) {
+                unsigned id=m->q.bytes[0];
+                if(id>sandbox->invalid_views && id<=sandbox->nview) package_slice(sandbox,health!=0,&sandbox->package_views[id-1],id,&m->q,end,&sandbox->reply);
+            }
+            if(sandbox->reply.rc) sandbox->package_source.view=0;
+        } else if(m->q.op==EI_PACKAGE) {
+            if(health && sandbox->health_reads++>=512) {
 #ifdef EIDOLON_NATIVE_BROKER_FS
-                    (void)b_service_fs_end(request,0);
+                (void)b_service_fs_end(request,0);
 #endif
-                    fault("health-read-limit"); return 0;
-                }
-                unsigned end=0,slash=EI_PATH;
-                while(end<EI_PATH && m->q.path[end]) {
-                    if(m->q.path[end]=='/' && slash==EI_PATH) slash=end;
-                    ++end;
-                }
-                char *module=0;
-                if(slash<end) { m->q.path[slash]=0; module=m->q.path+slash+1; }
-                size_t got=0;
-                reply.rc=end<EI_PATH && m->q.n<=EI_DATA?
-                    pkg_read(&fs,health!=0,m->q.path,module,m->q.offset,reply.bytes,m->q.n,&got,&reply.value):ES_PATH;
-                reply.n=(unsigned)got;
-            } else if(health) reply.rc=ES_DENIED;
+                fault(sandbox,"health-read-limit"); return 0;
+            }
+            unsigned end=0,slash=EI_PATH;
+            while(end<EI_PATH && m->q.path[end]) {
+                if(m->q.path[end]=='/' && slash==EI_PATH) slash=end;
+                ++end;
+            }
+            char *module=0;
+            if(slash<end) { m->q.path[slash]=0; module=m->q.path+slash+1; }
+            size_t got=0;
+            sandbox->reply.rc=end<EI_PATH && m->q.n<=EI_DATA?
+                pkg_read(&fs,health!=0,m->q.path,module,m->q.offset,sandbox->reply.bytes,m->q.n,&got,&sandbox->reply.value):ES_PATH;
+            sandbox->reply.n=(unsigned)got;
+        } else if(health) sandbox->reply.rc=ES_DENIED;
+        else
+#endif
+#ifdef EIDOLON_NATIVE_BROKER_FS
+            if(sandbox->file_grant.restricted) dispatch_file_grant(sandbox,&m->q,&sandbox->reply);
             else
 #endif
+            eid_dispatch(&fs,&svc,sandbox->owner,"/work",&sandbox->tx,&sandbox->sealed,&m->q,&sandbox->reply);
 #ifdef EIDOLON_NATIVE_BROKER_FS
-                if(file_grant.restricted) dispatch_file_grant(&m->q,&reply);
-                else
+        if(!sandbox->reply.rc && request==EI_BEGIN) clear(sandbox->draft_digest,sizeof(sandbox->draft_digest));
+        if(sandbox->tx.value && m->q.n<=EI_DATA &&
+           (request==EI_WRITE || request==EI_WRITE_AT || request==EI_MKDIR))
+            nf_digest(sandbox->draft_digest,&m->q);
+        (void)b_service_fs_end(request,cut);
+        if(sandbox->tx.value && !fs.editing) {
+            (void)es_abort(&svc,sandbox->owner,sandbox->tx); sandbox->tx.value=0; sandbox->sealed=0;
+        }
 #endif
-                eid_dispatch(&fs,&svc,owner,"/work",&tx,&sealed,&m->q,&reply);
-#ifdef EIDOLON_NATIVE_BROKER_FS
-            if(!reply.rc && request==EI_BEGIN) clear(draft_digest,sizeof(draft_digest));
-            if(tx.value && m->q.n<=EI_DATA &&
-               (request==EI_WRITE || request==EI_WRITE_AT || request==EI_MKDIR))
-                nf_digest(draft_digest,&m->q);
-            (void)b_service_fs_end(request,cut);
-            if(tx.value && !fs.editing) {
-                (void)es_abort(&svc,owner,tx); tx.value=0; sealed=0;
-            }
-#endif
-            bytes(&m->a,&reply,sizeof(reply));
-        } else if(op==GU_EXIT) {
+        bytes(&m->a,&sandbox->reply,sizeof(sandbox->reply));
+    } else if(op==GU_EXIT) {
 #ifdef EIDOLON_GUEST_NATIVE
 #ifdef EIDOLON_LAUNCH_RESIDENT
-            if(launch.active) {
-                if(gu_process.rdi>255) { fault("exit-status"); return 0; }
-                launch.status=(unsigned)gu_process.rdi;
-                launch.reason=0;
-                done();
-                return 0;
-            }
-#endif
-            if(gu_process.rdi) { fault("runtime-error"); return 0; }
-            if(health) return health_init!=0;
-            done();
-#elif defined(EIDOLON_GUEST_LUAU)
-            fault("wrong-exit-abi");
-#else
-            done();
-#endif
+        if(sandbox->launch.active) {
+            if(regs->rdi>255) { fault(sandbox,"exit-status"); return 0; }
+            sandbox->launch.status=(unsigned)regs->rdi;
+            sandbox->launch.reason=0;
+            done(sandbox);
             return 0;
-        } else { fault("bad-call"); return 0; }
-    }
+        }
+#endif
+        if(regs->rdi) { fault(sandbox,"runtime-error"); return 0; }
+        if(health) return sandbox->health_init!=0;
+        done(sandbox);
+#elif defined(EIDOLON_GUEST_LUAU)
+        fault(sandbox,"wrong-exit-abi");
+#else
+        done(sandbox);
+#endif
+        return 0;
+    } else { fault(sandbox,"bad-call"); return 0; }
+    return WORKER_RESUME;
 }
-static int worker(const gu_health *health) {
-    int result=worker_inner(health);
+static void worker_release(gu_sandbox *sandbox,const gu_health *health) {
+    (void)sandbox; (void)health;
+#ifdef EIDOLON_AP_EXEC
+    if(sandbox->launch.retain_frames) {
+        serial_write("EIDOLON_AP_QUARANTINE retained until reboot\n");
+        return;
+    }
+    if(__atomic_load_n(&sandbox->launch.running_cpus,__ATOMIC_ACQUIRE) ||
+       sandbox->launch.reserved_ticks || worker_ap_thread(sandbox,0)) eidolon_park();
+#endif
 #ifdef EIDOLON_NATIVE_BROKER
-    if(!health) b_service_forget_handles(0);
+    if(!health && launch_storage_session(sandbox)) b_service_forget_handles(0);
 #endif
 #ifdef EIDOLON_RT_DEMAND
     unsigned live,peak,left;
     uint32_t touched;
-    uint64_t incarnation=gu_rt_backing_owner();
-    unsigned image_frames=gu_rt_image_frames(), stack_frames=gu_rt_stack_frames();
-    unsigned control_frames=gu_rt_control_frames();
-    clear(&mail_snapshot,sizeof(mail_snapshot));
-    gu_rt_backing_stats(&live,&peak,&touched);
-    gu_rt_backing_reclaim();
-    gu_rt_backing_stats(&left,&peak,&touched);
+    uint64_t incarnation=gu_rt_backing_owner(&sandbox->address_space);
+    unsigned image_frames=gu_rt_image_frames(&sandbox->address_space), stack_frames=gu_rt_stack_frames(&sandbox->address_space);
+    unsigned control_frames=gu_rt_control_frames(&sandbox->address_space);
+    clear(&sandbox->mail_snapshot,sizeof(sandbox->mail_snapshot));
+    gu_rt_backing_stats(SPACE_ARGS(sandbox) &live,&peak,&touched);
+    gu_rt_backing_reclaim(&sandbox->address_space);
+    gu_rt_backing_stats(SPACE_ARGS(sandbox) &left,&peak,&touched);
     if(incarnation) {
         serial_write("EIDOLON_BACKING_RELEASE before=");
         serial_hex(live);
@@ -2122,7 +2857,7 @@ static int worker(const gu_health *health) {
         serial_write("EIDOLON_IMAGE_FRAMES_RELEASE before=");
         serial_hex(image_frames);
         serial_write(" after=");
-        serial_hex(gu_rt_image_frames());
+        serial_hex(gu_rt_image_frames(&sandbox->address_space));
         serial_write(" owner=");
         serial_hex(incarnation);
         serial_write("\n");
@@ -2131,7 +2866,7 @@ static int worker(const gu_health *health) {
         serial_write("EIDOLON_STACK_FRAMES_RELEASE before=");
         serial_hex(stack_frames);
         serial_write(" after=");
-        serial_hex(gu_rt_stack_frames());
+        serial_hex(gu_rt_stack_frames(&sandbox->address_space));
         serial_write(" owner=");
         serial_hex(incarnation);
         serial_write("\n");
@@ -2140,13 +2875,28 @@ static int worker(const gu_health *health) {
         serial_write("EIDOLON_CONTROL_FRAMES_RELEASE before=");
         serial_hex(control_frames);
         serial_write(" after=");
-        serial_hex(gu_rt_control_frames());
+        serial_hex(gu_rt_control_frames(&sandbox->address_space));
         serial_write(" owner=");
         serial_hex(incarnation);
         serial_write("\n");
     }
-    if(left || gu_rt_image_frames() || gu_rt_stack_frames() || gu_rt_control_frames() || gu_rt_cr3()) eidolon_park();
+    if(left || gu_rt_image_frames(&sandbox->address_space) || gu_rt_stack_frames(&sandbox->address_space) || gu_rt_control_frames(&sandbox->address_space) || gu_rt_cr3(&sandbox->address_space)) eidolon_park();
 #endif
+}
+static int worker(const gu_health *health) {
+    gu_sandbox *sandbox=&worker_sandbox;
+    int result=WORKER_EXIT;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    if(sandbox->launch.managed) return process_schedule(sandbox,&worker_thread);
+#endif
+    if(worker_begin(sandbox,&worker_thread,health))
+        do {
+#ifdef EIDOLON_AP_EXEC
+            (void)background_tick();
+#endif
+            result=worker_step(sandbox,&worker_thread,health);
+        } while(result==WORKER_RESUME);
+    worker_release(sandbox,health);
     return result;
 }
 #ifdef EIDOLON_GUEST_LUAU
@@ -2232,7 +2982,7 @@ static void package_retire(char *cmd) {
     int rc=ES_PATH;
     if(*version) {
         *version++=0;
-        if(worker_draft_pending()) { rc=ES_STATE; why="worker-draft-pending"; }
+        if(worker_draft_pending(&worker_sandbox)) { rc=ES_STATE; why="worker-draft-pending"; }
         else rc=pkg_retire(&fs,cmd,version,&why,&blocker);
     }
     if(rc) {
@@ -2260,7 +3010,7 @@ static void object_command(const char *arg,unsigned op,int cut) {
     unsigned mode=0;
     int rc=EFS_PATH_ERROR;
     const char *event="refused";
-    if(worker_draft_pending()) rc=EFS_STATE;
+    if(worker_draft_pending(&worker_sandbox)) rc=EFS_STATE;
     else if(op==3) {
         mode=held_object.mode;
         rc=eo_hold_finish(&fs,&held_object,object_plain,sizeof(object_plain));
@@ -2328,7 +3078,7 @@ static void package_command(char *cmd,int cut,int activate,int checked) {
         char *check=version;
         while(*check && *check!=' ') ++check;
         if(checked && *check) *check++=0;
-        if(worker_draft_pending()) { reason="worker-draft-pending"; rc=ES_STATE; }
+        if(worker_draft_pending(&worker_sandbox)) { reason="worker-draft-pending"; rc=ES_STATE; }
         else {
             efs_prepublished hook=0;
 #if EIDOLON_PKG_TEST
@@ -2405,41 +3155,41 @@ static int request_parse(const char *s,native_request *req) {
     return !*s;
 }
 static void native_cap_worker(const char *path,unsigned writable) {
-    if(worker_draft_pending()) { serial_write("commit or discard the sealed draft first\n"); return; }
+    if(worker_draft_pending(&worker_sandbox)) { serial_write("commit or discard the sealed draft first\n"); return; }
     if(!b_service_fs_ready()) { serial_write("file grant storage unavailable\n"); return; }
     uint8_t lineage[16];
     efs_rc rc=efs_lineage(&fs,lineage,0);
-    if(!rc) rc=efs_target_file(&fs,path,&file_grant.target);
+    if(!rc) rc=efs_target_file(&fs,path,&worker_sandbox.file_grant.target);
     if(!rc && writable && (!prefix(path,"/work/") || !fs.dev.write || !fs.dev.flush ||
-                           !nf_target_writable(&fs,&file_grant.target)))
+                           !nf_target_writable(&fs,&worker_sandbox.file_grant.target)))
         rc=EFS_DENIED;
     if(rc) {
         serial_write("file grant refused rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
         return;
     }
-    file_grant.restricted=1; file_grant.writable=writable;
+    worker_sandbox.file_grant.restricted=1; worker_sandbox.file_grant.writable=writable;
     worker(0);
-    clear(&file_grant,sizeof(file_grant));
+    clear(&worker_sandbox.file_grant,sizeof(worker_sandbox.file_grant));
 }
 static void native_dir_worker(const char *path,unsigned workspace) {
-    if(worker_draft_pending()) { serial_write("commit or discard the sealed draft first\n"); return; }
+    if(worker_draft_pending(&worker_sandbox)) { serial_write("commit or discard the sealed draft first\n"); return; }
     if(!b_service_fs_ready()) { serial_write("directory grant storage unavailable\n"); return; }
     uint8_t lineage[16];
     efs_rc rc=efs_lineage(&fs,lineage,0);
     if(!rc && ((!equals(path,"/work") && !prefix(path,"/work/")) ||
                !fs.dev.write || !fs.dev.flush)) rc=EFS_DENIED;
-    if(!rc) rc=efs_target_directory(&fs,path,&file_grant.target);
-    if(!rc && workspace) rc=efs_snapshot_open(&fs,path,&workspace_snapshot);
+    if(!rc) rc=efs_target_directory(&fs,path,&worker_sandbox.file_grant.target);
+    if(!rc && workspace) rc=efs_snapshot_open(&fs,path,&worker_sandbox.workspace_snapshot);
     if(rc) {
         serial_write("directory grant refused rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
         return;
     }
-    bytes(file_grant.anchor,path,dir_name_length(path)+1);
-    file_grant.restricted=1; file_grant.directory=1;
+    bytes(worker_sandbox.file_grant.anchor,path,dir_name_length(path)+1);
+    worker_sandbox.file_grant.restricted=1; worker_sandbox.file_grant.directory=1;
     worker(0);
     /* Also cover setup failures before there was a worker to revoke. */
-    if(!dir_draft.sealed) workspace_close();
-    clear(&file_grant,sizeof(file_grant));
+    if(!worker_sandbox.dir_draft.sealed) workspace_close(&worker_sandbox);
+    clear(&worker_sandbox.file_grant,sizeof(worker_sandbox.file_grant));
 }
 static void serial_utc(int64_t);
 static void native_lineage_hex(const uint8_t lineage[16]) {
@@ -2499,13 +3249,13 @@ static int native_fs_prepared_cut(void *unused) {
 }
 #endif
 static int native_cap_publish(const native_request *req,efs_prepublished hook) {
-    if(!efs_lineage_current(&fs,file_draft.target.lineage) ||
-       !nf_target_writable(&fs,&file_draft.target) || !fs.dev.write || !fs.dev.flush ||
+    if(!efs_lineage_current(&fs,worker_sandbox.file_draft.target.lineage) ||
+       !nf_target_writable(&fs,&worker_sandbox.file_draft.target) || !fs.dev.write || !fs.dev.flush ||
        efs_begin(&fs,"/")) return 0;
-    int rc=file_draft.op==EI_CAP_WRITE
-        ?efs_target_replace(&fs,&file_draft.target,file_draft.data,file_draft.n)
-        :efs_target_write(&fs,&file_draft.target,file_draft.offset,file_draft.data,file_draft.n);
-    if(!rc && nf_receipt_stage(&fs,req->lineage,req->id,file_draft.digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK)
+    int rc=worker_sandbox.file_draft.op==EI_CAP_WRITE
+        ?efs_target_replace(&fs,&worker_sandbox.file_draft.target,worker_sandbox.file_draft.data,worker_sandbox.file_draft.n)
+        :efs_target_write(&fs,&worker_sandbox.file_draft.target,worker_sandbox.file_draft.offset,worker_sandbox.file_draft.data,worker_sandbox.file_draft.n);
+    if(!rc && nf_receipt_stage(&fs,req->lineage,req->id,worker_sandbox.file_draft.digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK)
         rc=efs_commit(&fs,hook,0);
     else rc=EFS_STATE;
     efs_discard(&fs);
@@ -2513,7 +3263,7 @@ static int native_cap_publish(const native_request *req,efs_prepublished hook) {
 }
 static efs_rc native_directory_edit(const dir_edit *e) {
     char path[EFS_PATH],dest[EFS_PATH];
-    if(!dir_child(dir_draft.anchor,e->name,dir_name_length(e->name),path)) return EFS_PATH_ERROR;
+    if(!dir_child(worker_sandbox.dir_draft.anchor,e->name,dir_name_length(e->name),path)) return EFS_PATH_ERROR;
     if(e->op==EI_DIR_CREATE) {
         efs_rc rc=efs_create(&fs,path,EFS_FILE);
         return !rc && e->n?efs_replace(&fs,path,e->data,e->n):rc;
@@ -2521,7 +3271,7 @@ static efs_rc native_directory_edit(const dir_edit *e) {
     efs_rc rc=efs_single_file(&fs,1,path);
     if(rc) return rc;
     if(e->op==EI_DIR_REPLACE) return efs_replace(&fs,path,e->data,e->n);
-    if(e->op!=EI_DIR_RENAME || !dir_child(dir_draft.anchor,(const char *)e->data,e->n,dest))
+    if(e->op!=EI_DIR_RENAME || !dir_child(worker_sandbox.dir_draft.anchor,(const char *)e->data,e->n,dest))
         return EFS_PATH_ERROR;
     return efs_rename(&fs,path,dest);
 }
@@ -2543,18 +3293,18 @@ static int native_directory_publish(const native_request *req,efs_prepublished h
     const char *why=0;
     efs_info snapshot;
     if(!fs.dev.write || !fs.dev.flush) why="not-writable";
-    else if(efs_directory_current(&fs,dir_draft.anchor,&dir_draft.target)) why="stale-grant";
-    else if(workspace_snapshot && efs_snapshot_stat(&fs,workspace_snapshot,dir_draft.anchor,&snapshot))
+    else if(efs_directory_current(&fs,worker_sandbox.dir_draft.anchor,&worker_sandbox.dir_draft.target)) why="stale-grant";
+    else if(worker_sandbox.workspace_snapshot && efs_snapshot_stat(&fs,worker_sandbox.workspace_snapshot,worker_sandbox.dir_draft.anchor,&snapshot))
         why="stale-workspace";
-    else if(efs_generation(&fs)!=dir_draft.target.minimum_generation+dir_draft.saved)
+    else if(efs_generation(&fs)!=worker_sandbox.dir_draft.target.minimum_generation+worker_sandbox.dir_draft.saved)
         why="stale-generation";
     else if(efs_begin(&fs,"/")) why="draft-unavailable";
     if(why) {
         serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason="); serial_write(why); serial_write("\n");
         return 0;
     }
-    for(unsigned i=0;i<dir_draft.count;i++) {
-        const dir_edit *e=&dir_draft.edit[i];
+    for(unsigned i=0;i<worker_sandbox.dir_draft.count;i++) {
+        const dir_edit *e=&worker_sandbox.dir_draft.edit[i];
         efs_rc rc=native_directory_edit(e);
         if(!rc) continue;
         efs_discard(&fs);
@@ -2565,12 +3315,12 @@ static int native_directory_publish(const native_request *req,efs_prepublished h
         return 0;
     }
     /* Consume the checkpoint in the same root as its edits and receipt. */
-    if(dir_draft.saved && efs_unlink(&fs,WORKSPACE_FILE)) {
+    if(worker_sandbox.dir_draft.saved && efs_unlink(&fs,WORKSPACE_FILE)) {
         efs_discard(&fs);
         serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason=checkpoint-unavailable\n");
         return 0;
     }
-    const unsigned receipt=nf_receipt_stage(&fs,req->lineage,req->id,dir_draft.digest,gk_wall_ns(&boot_clock));
+    const unsigned receipt=nf_receipt_stage(&fs,req->lineage,req->id,worker_sandbox.dir_draft.digest,gk_wall_ns(&boot_clock));
     if(receipt!=NF_RECEIPT_OK) {
         efs_discard(&fs);
         serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason=receipt-unavailable rc=");
@@ -2601,28 +3351,28 @@ static int native_lineage_required(const native_request *req) {
 }
 static void native_fs_commit_ready(native_request req,int automatic) {
     if(!automatic && native_lineage_required(&req)) return;
-    const int directory=dir_draft.sealed;
-    const int capable=file_draft.sealed;
-    const uint8_t *cap_lineage=directory?dir_draft.target.lineage:capable?file_draft.target.lineage:0;
-    const int has_draft=cap_lineage || (tx.value && sealed);
+    const int directory=worker_sandbox.dir_draft.sealed;
+    const int capable=worker_sandbox.file_draft.sealed;
+    const uint8_t *cap_lineage=directory?worker_sandbox.dir_draft.target.lineage:capable?worker_sandbox.file_draft.target.lineage:0;
+    const int has_draft=cap_lineage || (worker_sandbox.tx.value && worker_sandbox.sealed);
     /* Retire a stale sealed draft before allowing any newer publication. */
     if(has_draft && !(cap_lineage?efs_lineage_current(&fs,cap_lineage):
-                             es_transaction_current(&svc,owner,tx))) {
+                             es_transaction_current(&svc,worker_sandbox.owner,worker_sandbox.tx))) {
         if(cap_lineage) bytes(req.lineage,cap_lineage,16);
-        else (void)es_transaction_lineage(&svc,owner,tx,req.lineage);
-        revoke();
+        else (void)es_transaction_lineage(&svc,worker_sandbox.owner,worker_sandbox.tx,req.lineage);
+        sandbox_discard(&worker_sandbox);
         native_lineage_stale(&req); return;
     }
     if(automatic && efs_lineage(&fs,req.lineage,0)) {
         native_fs_status("EIDOLON_NATIVE_FS_LINEAGE_UNAVAILABLE",&req,0); return;
     }
-    const uint8_t *digest=directory?dir_draft.digest:capable?file_draft.digest:has_draft?draft_digest:0;
+    const uint8_t *digest=directory?worker_sandbox.dir_draft.digest:capable?worker_sandbox.file_draft.digest:has_draft?worker_sandbox.draft_digest:0;
     uint64_t generation,highest,time;
     unsigned rc=nf_receipt(&fs,req.lineage,req.id,digest,&generation,&highest,&time);
     const int current=efs_lineage_current(&fs,req.lineage);
     if(rc==NF_RECEIPT_OK) {
         native_receipt_status("EIDOLON_NATIVE_FS_RECEIPT",&req,generation,rc,time);
-        if(has_draft && current) revoke();
+        if(has_draft && current) sandbox_discard(&worker_sandbox);
         return;
     }
     if(rc==NF_RECEIPT_CONFLICT) {
@@ -2637,7 +3387,7 @@ static void native_fs_commit_ready(native_request req,int automatic) {
         native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED no authorized sealed draft or storage unavailable",&req,0);
         return;
     }
-    if(!dir_draft.saved) {
+    if(!worker_sandbox.dir_draft.saved) {
         /* Do not let another draft take the checkpoint's receipt ID.
            Lookup/replay above stays available without altering the disk. */
         efs_info checkpoint;
@@ -2660,9 +3410,9 @@ static void native_fs_commit_ready(native_request req,int automatic) {
     }
     int published=directory?native_directory_publish(&req,hook):capable?native_cap_publish(&req,hook):
         nf_receipt_stage(&fs,req.lineage,req.id,digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK &&
-        !es_publish(&svc,owner,tx,hook,0);
+        !es_publish(&svc,worker_sandbox.owner,worker_sandbox.tx,hook,0);
     int acknowledged=b_service_fs_end(NATIVE_FS_COMMIT,cut);
-    revoke();
+    sandbox_discard(&worker_sandbox);
     if(!acknowledged || !efs_generation(&fs))
         native_fs_status("EIDOLON_NATIVE_FS_QUERY_REQUIRED",&req,0);
     else if(!published) native_fs_status("EIDOLON_NATIVE_FS_NOT_PUBLISHED",&req,0);
@@ -2723,17 +3473,17 @@ static int ws_same(const uint8_t *p,const uint8_t *q,size_t n) {
 }
 static size_t workspace_encode(uint64_t id) {
     uint8_t *b=workspace_record;
-    const efs_target *t=&dir_draft.target;
+    const efs_target *t=&worker_sandbox.dir_draft.target;
     clear(b,WS_MAX);
     bytes(b,"EIDWSP01",8);
     ws_put(b+8,8,id); ws_put(b+16,8,t->minimum_generation);
     bytes(b+24,t->volume,16); bytes(b+40,t->lineage,16);
     bytes(b+56,t->root.bytes,16); bytes(b+72,t->object.bytes,16);
-    bytes(b+88,dir_draft.anchor,dir_name_length(dir_draft.anchor)+1);
+    bytes(b+88,worker_sandbox.dir_draft.anchor,dir_name_length(worker_sandbox.dir_draft.anchor)+1);
     /* Anchor occupies 72 bytes: count is implied by the exact size. */
     unsigned pos=WS_HEADER;
-    for(unsigned i=0;i<dir_draft.count;i++) {
-        const dir_edit *e=&dir_draft.edit[i];
+    for(unsigned i=0;i<worker_sandbox.dir_draft.count;i++) {
+        const dir_edit *e=&worker_sandbox.dir_draft.edit[i];
         ws_put(b+pos,4,e->op==EI_DIR_CREATE?1:e->op==EI_DIR_REPLACE?2:3);
         ws_put(b+pos+4,4,e->n);
         bytes(b+pos+8,e->name,dir_name_length(e->name)+1);
@@ -2773,9 +3523,9 @@ static efs_rc workspace_load(uint64_t *id,efs_target *t,char anchor[EI_PATH],int
     bytes(t->volume,b+24,16); bytes(t->lineage,b+40,16);
     bytes(t->root.bytes,b+56,16); bytes(t->object.bytes,b+72,16);
     if(stage) {
-        dir_draft.target=*t;
-        bytes(dir_draft.anchor,anchor,len+1);
-        nf_dir_seed(dir_draft.digest,t,anchor,1);
+        worker_sandbox.dir_draft.target=*t;
+        bytes(worker_sandbox.dir_draft.anchor,anchor,len+1);
+        nf_dir_seed(worker_sandbox.dir_draft.digest,t,anchor,1);
     }
     unsigned count=0;
     for(unsigned pos=WS_HEADER;pos<end;count++) {
@@ -2790,17 +3540,17 @@ static efs_rc workspace_load(uint64_t *id,efs_target *t,char anchor[EI_PATH],int
            (tag==3 && (n>=EI_PATH || !dir_child(anchor,data,(size_t)n,child))))
             return EFS_FORMAT;
         if(stage) {
-            dir_edit *e=&dir_draft.edit[count];
+            dir_edit *e=&worker_sandbox.dir_draft.edit[count];
             e->op=tag==1?EI_DIR_CREATE:tag==2?EI_DIR_REPLACE:EI_DIR_RENAME;
             e->n=(unsigned)n;
             bytes(e->name,name,len+1); bytes(e->data,data,(size_t)n);
-            nf_dir_digest(dir_draft.digest,e->op,e->name,e->data,e->n);
+            nf_dir_digest(worker_sandbox.dir_draft.digest,e->op,e->name,e->data,e->n);
         }
         pos+=WS_EDIT+(unsigned)n;
     }
     if(stage) {
-        dir_draft.count=count;
-        dir_draft.sealed=dir_draft.saved=1;
+        worker_sandbox.dir_draft.count=count;
+        worker_sandbox.dir_draft.sealed=worker_sandbox.dir_draft.saved=1;
     }
     return EFS_OK;
 }
@@ -2850,8 +3600,8 @@ static efs_rc workspace_commit(void) {
 }
 static void workspace_save(const native_request *req) {
     efs_info info;
-    if(!workspace_snapshot || !dir_draft.sealed || !workspace_base_current(&dir_draft.target,dir_draft.anchor,0) ||
-       efs_snapshot_stat(&fs,workspace_snapshot,dir_draft.anchor,&info)) {
+    if(!worker_sandbox.workspace_snapshot || !worker_sandbox.dir_draft.sealed || !workspace_base_current(&worker_sandbox.dir_draft.target,worker_sandbox.dir_draft.anchor,0) ||
+       efs_snapshot_stat(&fs,worker_sandbox.workspace_snapshot,worker_sandbox.dir_draft.anchor,&info)) {
         workspace_refused("no-current-sealed-workspace",EFS_STALE); return;
     }
     if(!efs_lineage_current(&fs,req->lineage)) { native_lineage_stale(req); return; }
@@ -2860,7 +3610,7 @@ static void workspace_save(const native_request *req) {
         workspace_refused(rc?"checkpoint-unavailable":"checkpoint-exists",rc?rc:EFS_EXISTS); return;
     }
     uint64_t gen,highest,time;
-    if(nf_receipt(&fs,req->lineage,req->id,dir_draft.digest,&gen,&highest,&time)!=NF_RECEIPT_ABSENT) {
+    if(nf_receipt(&fs,req->lineage,req->id,worker_sandbox.dir_draft.digest,&gen,&highest,&time)!=NF_RECEIPT_ABSENT) {
         workspace_refused("operation-id-unavailable",EFS_STATE); return;
     }
     const size_t n=workspace_encode(req->id);
@@ -2878,10 +3628,10 @@ static void workspace_save(const native_request *req) {
     }
     clear(workspace_record,sizeof(workspace_record));
     if(!rc) {
-        revoke();
+        sandbox_discard(&worker_sandbox);
         native_fs_status("EIDOLON_WORKSPACE_SAVED",req,efs_generation(&fs));
     } else if(!efs_generation(&fs)) {
-        revoke(); /* save might have reached disk: do not leave a live twin */
+        sandbox_discard(&worker_sandbox); /* save might have reached disk: do not leave a live twin */
         native_fs_status("EIDOLON_WORKSPACE_SAVE_UNKNOWN use workspace status",req,0);
     } else workspace_refused(why,rc);
 }
@@ -2894,7 +3644,7 @@ static void workspace_command(const char *cmd) {
         return;
     }
     const int status=equals(cmd,"workspace status");
-    if(!status && worker_draft_pending()) { workspace_refused("other-draft-pending",EFS_STATE); return; }
+    if(!status && worker_draft_pending(&worker_sandbox)) { workspace_refused("other-draft-pending",EFS_STATE); return; }
     if(equals(cmd,"workspace drop")) {
         /* A damaged record is droppable, but this command is not a
            generic unlink for an unexpected namespace binding. */
@@ -2935,7 +3685,7 @@ static void workspace_command(const char *cmd) {
         workspace_refused("different-operation",EFS_DENIED);
     else if(!workspace_base_current(&target,anchor,1)) workspace_refused("stale-base",EFS_STALE);
     else native_fs_commit_ready(req,0);
-    if(!status) clear(&dir_draft,sizeof(dir_draft));
+    if(!status) clear(&worker_sandbox.dir_draft,sizeof(worker_sandbox.dir_draft));
 }
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
@@ -3006,20 +3756,32 @@ static void timed_sleep(void) {
     __asm__ volatile("sti; nop; cli":::"memory");
 }
 /* storage.interrupts applies once routing is known. */
+#ifdef EIDOLON_AP_EXEC
+static void background_idle(void) {
+    /* AP completion IPIs wake this early; the timer also services polled
+       input, pool-period rollover and AP watchdogs without busy polling. */
+    apic[0x320/4]=64;
+    apic[0x380/4]=30000;
+    ++background_halts;
+    __asm__ volatile("sti; hlt; cli":::"memory");
+    apic[0x380/4]=0;
+    __asm__ volatile("sti; nop; cli":::"memory");
+}
+#endif
 static void storage_interrupts(unsigned on) {
     if(!irq_ready) return;
     nvme_idle=timed_sleep;
     (void)nvme_irq_set((int)on);
 }
 /* GU_KEY for a native program (see guest_abi.h). */
-static uint64_t key_call(uint64_t op,uint64_t arg,uint8_t *reply) {
+static uint64_t key_call(gu_sandbox *sandbox,uint64_t op,uint64_t arg,uint8_t *reply) {
     if(op==GU_KEY_LAYOUT) return console_layout()==KBD_UK;
     if(op==GU_KEY_CAPTURE) {
         const int ready=console_keyboard_ready();
-        console_capture(ready && arg);
-        return ready;
+        const int routed=sandbox_capture(sandbox,ready && arg);
+        return (uint64_t)(ready && routed);
     }
-    if(op!=GU_KEY_NEXT || arg>GU_KEY_WAIT_MAX || !console_captured()) return 0;
+    if(op!=GU_KEY_NEXT || arg>GU_KEY_WAIT_MAX || !sandbox->key_captured) return 0;
     const uint64_t wait_ns=arg*UINT64_C(1000000);
     const uint64_t start=boot_clock.calibrated?clk_monotonic_ns(&boot_clock):0;
     kbd_event e;
@@ -3574,7 +4336,7 @@ static void namespace_enable(void) {
     efs_oid root;
     const char *why=0;
     efs_rc rc=EFS_OK;
-    if(worker_draft_pending()) why="worker-draft-pending";
+    if(worker_draft_pending(&worker_sandbox)) why="worker-draft-pending";
 #ifdef EIDOLON_NATIVE_BROKER_FS
     else if(!b_service_fs_ready()) why="storage-unavailable";
 #endif
@@ -3606,7 +4368,7 @@ static void timestamps_enable(void) {
     const char *why=0;
     efs_rc rc=EFS_OK;
     uint64_t published=0;
-    if(worker_draft_pending()) why="worker-draft-pending";
+    if(worker_draft_pending(&worker_sandbox)) why="worker-draft-pending";
 #ifdef EIDOLON_NATIVE_BROKER_FS
     else if(!b_service_fs_ready()) why="storage-unavailable";
 #endif
@@ -3671,12 +4433,6 @@ static void elf_check_command(const char *path) {
     uint64_t lease=0;
     efs_info file;
     const efs_rc rc=efs_lease_open(&fs,path,&lease,&file);
-#ifdef EIDOLON_NATIVE_BROKER_FS
-    if(rc==EFS_STATE && efs_generation(&fs) && workspace_snapshot) {
-        serial_write("EIDOLON_ELF_REFUSED reason=workspace-busy resolve the sealed workspace first\n");
-        return;
-    }
-#endif
     if(rc) {
         serial_write("EIDOLON_ELF_REFUSED reason=file-unavailable rc=");
         serial_hex_width((unsigned)rc,2); serial_write("\n");
@@ -3740,7 +4496,7 @@ static int launch_changed(const launch_pin *pin,const char *path) {
 static const char *launch_end_name(const char *why) {
     if(!why) return "exit";
     if(equals(why,"timer") || equals(why,"timeout")) return "timeout";
-    if(equals(why,"out-of-memory") || equals(why,"runtime-image") ||
+    if(equals(why,"core-offline") || equals(why,"ended-by-console") || equals(why,"out-of-memory") || equals(why,"runtime-image") ||
        equals(why,"storage-error") || equals(why,"exit-status")) return why;
     return "fault";
 }
@@ -3755,22 +4511,36 @@ static int launch_decimal(const char *s,unsigned n,uint64_t *out) {
     *out=v;
     return 1;
 }
-static void launch_report(uint64_t generation) {
-    const char *name=launch_end_name(launch.reason);
+static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
+    const char *name=launch_end_name(sandbox->launch.reason);
     launch_receipt *r=&launch_receipts[launch_serial%GU_LAUNCH_RECEIPTS];
     r->serial=++launch_serial;
-    r->status=launch.status;
+    r->status=sandbox->launch.status;
     r->generation=(unsigned)generation;
     r->reason=name;
-    r->maps_denied=launch.maps_denied;
+    r->maps_denied=sandbox->launch.maps_denied;
     KLOG_BEGIN(LOG_RECEIPTS,LOG_INFO);
-    serial_write("EIDOLON_LAUNCH_END status="); serial_dec(launch.status,1);
+    serial_write("EIDOLON_LAUNCH_END status="); serial_dec(sandbox->launch.status,1);
     serial_write(" reason="); serial_write(name);
-    if(launch.reason && equals(name,"fault")) {
-        serial_write(" detail="); serial_write(launch.reason);
+    if(sandbox->launch.reason && equals(name,"fault")) {
+        serial_write(" detail="); serial_write(sandbox->launch.reason);
     }
-    if(launch.maps_denied) {
-        serial_write(" maps-denied="); serial_dec(launch.maps_denied,1);
+#ifdef EIDOLON_AP_EXEC
+    if(sandbox->launch.local_calls) {
+        serial_write(" ap-local-calls="); serial_dec(sandbox->launch.local_calls,1);
+    }
+    if(sandbox->launch.bsp_overlap) serial_write(" bsp-ap-overlap=1");
+    if(__atomic_load_n(&sandbox->launch.parallel,__ATOMIC_ACQUIRE)) serial_write(" parallel-threads=1");
+    if(sandbox->launch.cores_used) {
+        serial_write(" ap-mask="); serial_hex_width(sandbox->launch.cores_used,sandbox->launch.cores_used>255?4:2);
+        if(sandbox->launch.ap_ticks) { serial_write(" ap-ticks="); serial_dec(sandbox->launch.ap_ticks,1); }
+        if(sandbox->launch.borrowed_slices) {
+            serial_write(" borrowed="); serial_dec(sandbox->launch.borrowed_slices,1);
+        }
+    }
+#endif
+    if(sandbox->launch.maps_denied) {
+        serial_write(" maps-denied="); serial_dec(sandbox->launch.maps_denied,1);
     }
     serial_write(" generation="); serial_hex_width(generation,4);
     serial_write(" receipt="); serial_dec(r->serial,1);
@@ -3795,7 +4565,793 @@ static void launch_receipts_command(void) {
 static void launch_usage(void) {
     serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]\n");
 }
-static void run_command(const char *cmd) {
+static int launch_release_files(gu_sandbox *sandbox) {
+    int ok=1;
+    while(sandbox->launch.nfiles) {
+        const unsigned i=--sandbox->launch.nfiles;
+        if(sandbox->launch.files[i].lease && efs_lease_close(&fs,sandbox->launch.files[i].lease)!=EFS_OK) ok=0;
+        sandbox->launch.files[i].lease=0;
+        sandbox->launch.files[i].handle=0;
+    }
+    return ok;
+}
+static void launch_caps(launch_state *l) {
+    static const uint64_t order[]={GU_CAP_CONSOLE,GU_CAP_INPUT,GU_CAP_CLOCK,GU_CAP_RANDOM,GU_CAP_SPAWN,GU_CAP_THREADS};
+    l->ncaps=0;
+    for(unsigned i=0;i<sizeof(order)/sizeof(order[0]);i++)
+        if(l->granted&order[i]) l->caps[l->ncaps++]=(gu_cap){order[i],0};
+    for(unsigned i=0;i<l->nfiles;i++)
+        l->caps[l->ncaps++]=(gu_cap){GU_CAP_FILE_READ,l->files[i].handle};
+}
+enum { CHILD_FREE, CHILD_LIVE, CHILD_ENDED, CHILD_QUARANTINED };
+typedef struct {
+    gu_sandbox sandbox;
+    gu_thread thread;
+    gu_sandbox *parent;
+    uint64_t handle;
+    gu_child_status result;
+    unsigned state;
+} process_child;
+static process_child process_children[PROCESS_CHILDREN];
+static uint64_t process_serial;
+typedef struct { gu_thread thread; gu_mail liaison; gu_sandbox *sandbox; } process_thread;
+static process_thread process_threads[(PROCESS_CHILDREN+DETACHED_ROOTS+1)*GU_EXTRA_THREADS];
+static uint64_t thread_serial;
+static process_thread *process_find_thread(const gu_sandbox *sandbox,unsigned index) {
+    for(unsigned i=0;i<sizeof(process_threads)/sizeof(*process_threads);i++)
+        if(process_threads[i].sandbox==sandbox && process_threads[i].thread.mail_index==index)
+            return &process_threads[i];
+    return 0;
+}
+static uint64_t process_thread_start(gu_sandbox *sandbox,const struct frame *regs) {
+    if(thread_serial==UINT64_MAX ||
+       !gu_rt_span(&sandbox->address_space,regs->rdi,1,GU_PERM_EXEC) ||
+       !gu_rt_span(&sandbox->address_space,regs->rdx,1,GU_PERM_EXEC)) return 0;
+    unsigned slot=0;
+    while(slot<GU_EXTRA_THREADS && process_find_thread(sandbox,slot+1)) ++slot;
+    if(slot==GU_EXTRA_THREADS) return 0;
+    unsigned i=0;
+    while(i<sizeof(process_threads)/sizeof(*process_threads) && process_threads[i].sandbox) ++i;
+    if(i==sizeof(process_threads)/sizeof(*process_threads)) return 0;
+    const uint64_t top=gu_rt_thread_create(&sandbox->address_space,slot);
+    if(!top) return 0;
+    process_thread *entry=&process_threads[i];
+    clear(entry,sizeof(*entry));
+    gu_thread *t=&entry->thread;
+    t->mail_snapshot=&entry->liaison;
+    t->mail_index=slot+1;
+    t->fx[0]=0x7f; t->fx[1]=3; t->fx[24]=0x80; t->fx[25]=0x1f;
+    t->regs.rip=regs->rdi;
+    t->regs.rdi=regs->rsi;
+    t->regs.rsi=regs->rdx;
+    t->regs.rsp=top-8;
+    t->regs.cs=0x23; t->regs.ss=0x1b; t->regs.flags=0x202;
+    entry->sandbox=sandbox;
+    return ++thread_serial;
+}
+static void process_end_thread(gu_sandbox *sandbox,unsigned index) {
+    process_thread *t=process_find_thread(sandbox,index);
+    if(!t) eidolon_park();
+    gu_rt_thread_release(&sandbox->address_space,index-1);
+    clear(t,sizeof(*t));
+}
+static void process_drop_threads(gu_sandbox *sandbox) {
+#ifdef EIDOLON_AP_EXEC
+    if(sandbox->launch.stranded) return;
+#endif
+    for(unsigned i=1;i<=GU_EXTRA_THREADS;i++)
+        if(process_find_thread(sandbox,i)) process_end_thread(sandbox,i);
+}
+
+#ifdef EIDOLON_AP_EXEC
+static unsigned pool_affinity(const gu_sandbox *sandbox,int *lendable) {
+    unsigned allowed=UINT32_MAX;
+    const gu_sandbox *toward=0;
+    for(const gu_sandbox *s=sandbox;s;toward=s,s=s->launch.parent) {
+        if(s->launch.carved) {
+            allowed&=s->launch.carved;
+            *lendable=0;
+        }
+        for(unsigned i=0;i<PROCESS_CHILDREN;i++) {
+            const process_child *c=&process_children[i];
+            if(c->state==CHILD_LIVE && c->parent==s && &c->sandbox!=toward && c->sandbox.launch.carved) {
+                allowed&=~c->sandbox.launch.carved;
+                *lendable=0;
+            }
+        }
+    }
+    return allowed;
+}
+static unsigned pool_carves(unsigned id,const gu_sandbox *root) {
+    unsigned mask=0;
+    for(unsigned i=0;i<PROCESS_CHILDREN;i++) {
+        const process_child *c=&process_children[i];
+        if(c->state==CHILD_LIVE && (!root || c->sandbox.launch.root==root) &&
+           worker_pool(&c->sandbox)==id)
+            mask|=c->sandbox.launch.carved;
+    }
+    return mask;
+}
+static gu_sandbox *pool_quota_owner(gu_sandbox *s) {
+    while(s->launch.parent && !s->launch.quota_share) s=s->launch.parent;
+    return s;
+}
+static unsigned pool_quota_children(const gu_sandbox *parent,uint64_t epoch) {
+    unsigned quota=0;
+    for(unsigned i=0;i<PROCESS_CHILDREN;i++) {
+        const process_child *c=&process_children[i];
+        if(c->state==CHILD_LIVE && c->parent==parent && c->sandbox.launch.quota_start<=epoch)
+            quota+=c->sandbox.launch.quota_share;
+    }
+    return quota;
+}
+static unsigned pool_quota_capacity(gu_sandbox *account,unsigned pool,uint64_t epoch) {
+    const launch_state *l=&account->launch;
+    if(epoch<l->quota_start) return 0;
+    const unsigned assigned=l->quota_share?l->quota_share:core_pools.pools[pool].quota;
+    const unsigned children=pool_quota_children(account,epoch);
+    return children<assigned?(assigned-children)*(CP_PERIOD_TICKS/CP_MILLI):0;
+}
+static int pool_has_quota_carve(unsigned id,const gu_sandbox *root) {
+    for(unsigned i=0;i<PROCESS_CHILDREN;i++) {
+        const process_child *c=&process_children[i];
+        if(c->state==CHILD_LIVE && c->sandbox.launch.quota_share &&
+           (!root || c->sandbox.launch.root==root) && worker_pool(&c->sandbox)==id)
+            return 1;
+    }
+    return 0;
+}
+#endif
+static process_child *process_find(const gu_sandbox *parent,uint64_t handle) {
+    for(unsigned i=0;i<PROCESS_CHILDREN;i++) {
+        process_child *c=&process_children[i];
+        if(c->state!=CHILD_FREE && c->parent==parent && c->handle==handle) return c;
+    }
+    return 0;
+}
+static int process_has_peers(const gu_sandbox *sandbox) {
+    if(sandbox!=&worker_sandbox) return 1;
+    for(unsigned i=1;i<=GU_EXTRA_THREADS;i++) if(process_find_thread(sandbox,i)) return 1;
+    for(unsigned i=0;i<PROCESS_CHILDREN;i++) if(process_children[i].state==CHILD_LIVE) return 1;
+    return 0;
+}
+static int process_has_live_child(const gu_sandbox *sandbox) {
+    for(unsigned i=0;i<PROCESS_CHILDREN;i++)
+        if(process_children[i].state==CHILD_LIVE && process_children[i].parent==sandbox) return 1;
+    return 0;
+}
+static uint64_t process_file(const launch_state *l,uint64_t handle) {
+    if(!handle) return 0;
+    for(unsigned i=0;i<l->nfiles;i++) if(l->files[i].handle==handle) return l->files[i].lease;
+    return 0;
+}
+static void process_finish(process_child *,uint64_t);
+static void process_drop_children(gu_sandbox *sandbox) {
+    for(unsigned i=0;i<PROCESS_CHILDREN;i++) {
+        process_child *c=&process_children[i];
+        if(c->state==CHILD_FREE || c->parent!=sandbox) continue;
+        if(c->state==CHILD_LIVE) process_finish(c,GU_CHILD_ENDED);
+#ifdef EIDOLON_AP_EXEC
+        c->state=c->sandbox.launch.retain_frames?CHILD_QUARANTINED:CHILD_FREE;
+#else
+        c->state=CHILD_FREE;
+#endif
+        c->parent=0;
+        c->handle=0;
+    }
+}
+static uint64_t process_reason(const char *why) {
+    if(!why) return GU_CHILD_EXIT;
+    if(equals(why,"timeout") || equals(why,"timer")) return GU_CHILD_TIMEOUT;
+    if(equals(why,"out-of-memory")) return GU_CHILD_OOM;
+    return GU_CHILD_FAULT;
+}
+static void process_finish(process_child *c,uint64_t outcome) {
+    gu_sandbox *sandbox=&c->sandbox;
+    launch_state *l=&sandbox->launch;
+#ifdef EIDOLON_AP_EXEC
+    worker_ap_quiesce(sandbox,1);
+    if(sandbox->launch.stranded) outcome=GU_CHILD_FAULT;
+#endif
+    process_drop_children(sandbox);
+    process_drop_threads(sandbox);
+    worker_line_end(sandbox);
+    sandbox_discard(sandbox);
+    worker_release(sandbox,0);
+#ifdef EIDOLON_AP_EXEC
+    if(l->quota_share && l->quota_epoch==clk_monotonic_ns(&boot_clock)/CP_PERIOD_NS) {
+        launch_state *parent=&c->parent->launch;
+        if(parent->quota_epoch!=l->quota_epoch) { parent->quota_epoch=l->quota_epoch; parent->quota_used=0; }
+        parent->quota_used+=l->quota_used;
+    }
+#endif
+    const int file_ok=launch_release_files(sandbox);
+    const int exec_ok=efs_lease_close(&fs,l->exec_lease)==EFS_OK;
+    if((!file_ok || !exec_ok) && outcome==GU_CHILD_EXIT) outcome=GU_CHILD_FAULT;
+    c->parent->launch.cpu_left_ns+=l->cpu_left_ns;
+    c->result=(gu_child_status){c->handle,outcome,l->status};
+#ifdef EIDOLON_AP_EXEC
+    if(!l->retain_frames)
+#endif
+        clear(l,sizeof(*l));
+    c->state=CHILD_ENDED;
+}
+static uint64_t process_spawn(gu_sandbox *parent,const gu_spawn_request *request) {
+    launch_state *p=&parent->launch;
+    const uint64_t caps=GU_CAP_CONSOLE|GU_CAP_INPUT|GU_CAP_CLOCK|GU_CAP_RANDOM|GU_CAP_SPAWN|GU_CAP_THREADS;
+    if(!(p->granted&GU_CAP_SPAWN) || request->capabilities&~(caps&p->granted) ||
+       !request->time_ms || request->time_ms>GU_LAUNCH_TIME_MAX_MS ||
+       request->memory_bytes%PAGE || request->memory_bytes>GU_LAUNCH_MEMORY_MAX ||
+       request->weight>1024 || process_serial==UINT64_MAX) return 0;
+#ifdef EIDOLON_AP_EXEC
+    const unsigned own_pool=worker_pool(parent);
+    if(request->quota_subset) {
+        if(request->dedicated_subset || !own_pool || core_pools.pools[own_pool].kind!=CP_QUOTA ||
+           pool_quota_owner(parent)!=parent || pool_other_holder(own_pool,p->root) || request->time_ms<=100)
+            return 0;
+        unsigned capacity=p->quota_share;
+        if(!capacity) {
+            const cp_pool *pool=&core_pools.pools[own_pool];
+            capacity=pool->quota<pool->next_quota?pool->quota:pool->next_quota;
+        }
+        const unsigned lent=pool_quota_children(parent,UINT64_MAX);
+        if(lent>=capacity || request->quota_subset>=capacity-lent) return 0;
+    }
+    if(request->dedicated_subset) {
+        const unsigned pool=own_pool;
+        int lendable=0;
+        if(!pool || request->dedicated_subset>UINT32_MAX || pool_other_holder(pool,p->root) ||
+           core_pools.pools[pool].kind!=CP_DEDICATED) return 0;
+        const unsigned available=core_pools.pools[pool].mask&pool_affinity(parent,&lendable);
+        if((request->dedicated_subset&~available) || request->dedicated_subset==available) return 0;
+    }
+#else
+    if(request->dedicated_subset || request->weight || request->quota_subset) return 0;
+#endif
+    const uint64_t cpu=request->time_ms*UINT64_C(1000000);
+    if(cpu>p->cpu_left_ns) return 0;
+    const uint64_t now=clk_monotonic_ns(&boot_clock);
+    if(now>=p->deadline_ns || cpu>p->deadline_ns-now) return 0;
+    const uint64_t executable=process_file(p,request->executable);
+    efs_info info;
+    if(!executable || efs_lease_stat(&fs,executable,&info)!=EFS_OK ||
+       info.size>GU_RT_STATIC_ELF_FILE_MAX) return 0;
+    uint64_t files[GU_LAUNCH_FILES_MAX]={0};
+    for(unsigned i=0;i<GU_LAUNCH_FILES_MAX;i++) {
+        if(!request->files[i]) continue;
+        files[i]=process_file(p,request->files[i]);
+        if(!files[i]) return 0;
+        for(unsigned j=0;j<i;j++) if(request->files[j]==request->files[i]) return 0;
+    }
+    unsigned used_children=0;
+    for(unsigned i=0;i<PROCESS_CHILDREN;i++)
+        if((process_children[i].state==CHILD_LIVE || process_children[i].state==CHILD_ENDED) &&
+           process_children[i].parent && process_children[i].parent->launch.root==p->root)
+            ++used_children;
+    if(used_children>=PROCESS_TREE_CHILDREN) return 0;
+    unsigned at=0;
+    while(at<PROCESS_CHILDREN && process_children[at].state!=CHILD_FREE) ++at;
+    if(at==PROCESS_CHILDREN || efs_lease_retain(&fs,executable)!=EFS_OK) return 0;
+    process_child *c=&process_children[at];
+    launch_state *l=&c->sandbox.launch;
+    clear(l,sizeof(*l));
+    l->exec_lease=executable;
+    for(unsigned i=0;i<GU_LAUNCH_FILES_MAX;i++) if(files[i]) {
+        if(efs_lease_retain(&fs,files[i])!=EFS_OK) goto refuse;
+        l->files[l->nfiles].lease=files[i];
+        l->files[l->nfiles].handle=l->nfiles+1;
+        ++l->nfiles;
+    }
+    static const char *const child_argv[]={"<child>"};
+    l->read=elf_check_read;
+    l->ctx=&l->exec_lease;
+    l->size=(size_t)info.size;
+    l->args=child_argv;
+    l->argc=1;
+    l->time_ms=request->time_ms;
+    l->memory_bytes=request->memory_bytes;
+    l->deadline_ns=now+cpu;
+    l->cpu_left_ns=cpu;
+    l->frame_parent=gu_rt_backing_owner(&parent->address_space);
+    l->granted=request->capabilities|(l->nfiles?GU_CAP_FILE_READ:0);
+    l->active=l->managed=1;
+    l->root=p->root;
+#ifdef EIDOLON_AP_EXEC
+    l->ap_slot=l->child_ap=p->child_ap;
+    l->detached=p->detached;
+    l->weight=request->weight?(unsigned)request->weight:1;
+    l->virtual_time=p->virtual_time;
+    l->parent=parent;
+    l->carved=(unsigned)request->dedicated_subset;
+    l->quota_share=(unsigned)request->quota_subset;
+    if(l->quota_share) l->quota_start=now/CP_PERIOD_NS+1;
+#endif
+    launch_caps(l);
+    if(!worker_begin(&c->sandbox,&c->thread,0)) {
+        worker_release(&c->sandbox,0);
+        goto refuse;
+    }
+    p->cpu_left_ns-=cpu;
+    c->parent=parent;
+    c->handle=++process_serial;
+    c->state=CHILD_LIVE;
+    return c->handle;
+refuse:
+    (void)launch_release_files(&c->sandbox);
+    (void)efs_lease_close(&fs,executable);
+    clear(l,sizeof(*l));
+    return 0;
+}
+static void process_request(gu_sandbox *sandbox,gu_thread *thread,uint64_t op,gu_mail *mailbox) {
+    struct frame *regs=&thread->regs;
+    if(op==GU_SPAWN) {
+        gu_spawn_request q;
+        bytes(&q,mailbox->q.bytes,sizeof(q));
+        regs->rax=process_spawn(sandbox,&q);
+        return;
+    }
+    process_child *c=process_find(sandbox,regs->rdi);
+    if(!c) return;
+    if(op==GU_CHILD_END) {
+        if(c->state==CHILD_LIVE) process_finish(c,GU_CHILD_ENDED);
+        regs->rax=1;
+    } else if(op==GU_CHILD_CLOSE) {
+        if(c->state==CHILD_ENDED) {
+#ifdef EIDOLON_AP_EXEC
+            c->state=c->sandbox.launch.retain_frames?CHILD_QUARANTINED:CHILD_FREE;
+#else
+            c->state=CHILD_FREE;
+#endif
+            c->parent=0;
+            c->handle=0;
+            regs->rax=1;
+        }
+    } else if(op==GU_CHILD_WAIT && regs->rsi<=GU_LAUNCH_TIME_MAX_MS) {
+        if(c->state==CHILD_ENDED) {
+            bytes(mailbox->q.bytes,&c->result,sizeof(c->result));
+            regs->rax=GU_CHILD_COMPLETE;
+        } else {
+            regs->rax=GU_CHILD_PENDING;
+            if(regs->rsi) {
+                launch_state *l=&sandbox->launch;
+                const uint64_t now=clk_monotonic_ns(&boot_clock);
+                const uint64_t wait=regs->rsi*UINT64_C(1000000);
+                thread->waiting_for=c->handle;
+                thread->wait_until=(now<l->deadline_ns && wait<l->deadline_ns-now)?now+wait:l->deadline_ns;
+            }
+        }
+    }
+}
+static int process_ready(gu_sandbox *s,gu_thread *thread) {
+    launch_state *l=&s->launch;
+    if(launch_expired(s)) return 1;
+#ifdef EIDOLON_AP_EXEC
+    if(thread->input_op) {
+        if(thread->input_op!=GU_KEY || clk_monotonic_ns(&boot_clock)<thread->input_until) return 0;
+        thread->input_op=0;
+    }
+#endif
+    if(thread->waiting_for) {
+        process_child *c=process_find(s,thread->waiting_for);
+        if(c && c->state==CHILD_ENDED) {
+            bytes(thread->mail_snapshot->q.bytes,&c->result,sizeof(c->result));
+            thread->regs.rax=GU_CHILD_COMPLETE;
+        } else if(c && clk_monotonic_ns(&boot_clock)<thread->wait_until) return 0;
+        else if(!c) thread->regs.rax=GU_CHILD_REFUSED;
+        thread->waiting_for=0;
+    }
+    return l->cpu_left_ns || !process_has_live_child(s);
+}
+static gu_thread *process_select_thread(gu_sandbox *s,gu_thread *primary) {
+#ifdef EIDOLON_AP_EXEC
+    if(s->launch.stranded) return primary;
+#endif
+    for(unsigned k=0;k<=GU_EXTRA_THREADS;k++) {
+        const unsigned at=s->thread_cursor;
+        s->thread_cursor=(at+1)%(GU_EXTRA_THREADS+1);
+        process_thread *secondary=at?process_find_thread(s,at):0;
+        gu_thread *candidate=at?(secondary?&secondary->thread:0):primary;
+        if(!candidate) continue;
+#ifdef EIDOLON_AP_EXEC
+        if(candidate->ap_ready) return candidate;
+        ap_slice *job=worker_ap_thread(s,candidate);
+        if(job) {
+            if(ap_resident_done(job->slot-1)) return candidate;
+            if(clk_monotonic_ns(&boot_clock)-job->submitted>=AP_LEASE_TIMEOUT_NS) {
+                worker_ap_offline(job);
+                return primary;
+            }
+            continue;
+        }
+#endif
+        if(process_ready(s,candidate)) return candidate;
+    }
+    return 0;
+}
+static void process_end_root(gu_sandbox *root) {
+#ifdef EIDOLON_AP_EXEC
+    worker_ap_quiesce(root,1);
+#endif
+    process_drop_children(root);
+    process_drop_threads(root);
+    worker_release(root,0);
+}
+static int process_tick(gu_sandbox *root,gu_thread *primary,unsigned *cursor) {
+    unsigned tried=0;
+    for(unsigned attempt=0;attempt<=PROCESS_CHILDREN;attempt++) {
+        unsigned chosen=PROCESS_CHILDREN+1;
+#ifdef EIDOLON_AP_EXEC
+        uint64_t minimum=UINT64_MAX;
+#endif
+        for(unsigned j=0;j<=PROCESS_CHILDREN;j++) {
+            const unsigned slot=(*cursor+j)%(PROCESS_CHILDREN+1);
+            if(tried&(1u<<slot)) continue;
+            const process_child *c=slot?&process_children[slot-1]:0;
+            if(c && (c->state!=CHILD_LIVE || c->sandbox.launch.root!=root)) continue;
+#ifdef EIDOLON_AP_EXEC
+            if(root->launch.pool) {
+                const gu_sandbox *s=c?&c->sandbox:root;
+                if(chosen==PROCESS_CHILDREN+1 || s->launch.virtual_time<minimum) {
+                    minimum=s->launch.virtual_time;
+                    chosen=slot;
+                }
+                continue;
+            }
+#endif
+            chosen=slot;
+            break;
+        }
+        if(chosen==PROCESS_CHILDREN+1) return 0;
+        tried|=1u<<chosen;
+        *cursor=(chosen+1)%(PROCESS_CHILDREN+1);
+        process_child *c=chosen?&process_children[chosen-1]:0;
+        gu_sandbox *s=c?&c->sandbox:root;
+        gu_thread *t=process_select_thread(s,c?&c->thread:primary);
+        if(!t) continue;
+        const int outcome=worker_step(s,t,0);
+        if(outcome==WORKER_PENDING) continue;
+        if(outcome==WORKER_SUBMITTED) return 1;
+        if(outcome==WORKER_RESUME) {
+#ifdef EIDOLON_AP_EXEC
+            if(!s->launch.detached)
+#endif
+                if(process_has_peers(s)) worker_line_end(s);
+            return 1;
+        }
+        if(outcome==WORKER_THREAD_EXIT) {
+            process_end_thread(s,t->mail_index);
+            return 1;
+        }
+        if(c) process_finish(c,process_reason(c->sandbox.launch.reason));
+        else {
+            process_end_root(root);
+            return -1;
+        }
+        return 1;
+    }
+    return 0;
+}
+static int process_schedule(gu_sandbox *root,gu_thread *thread) {
+    if(!worker_begin(root,thread,0)) {
+        worker_release(root,0);
+        return WORKER_EXIT;
+    }
+    unsigned cursor=0,idle=0;
+    for(;;) {
+#ifdef EIDOLON_AP_EXEC
+        (void)background_tick();
+#endif
+        const int result=process_tick(root,thread,&cursor);
+        if(result<0) return WORKER_EXIT;
+        if(result) idle=0;
+        else if(++idle>=PROCESS_CHILDREN+1) { timed_sleep(); idle=0; }
+    }
+}
+
+#ifdef EIDOLON_AP_EXEC
+typedef struct {
+    gu_sandbox sandbox;
+    gu_thread thread;
+    uint64_t id,generation;
+    unsigned cursor;
+} detached_root;
+static detached_root background[DETACHED_ROOTS];
+static unsigned background_cursor;
+static uint64_t background_serial;
+static void background_finish(detached_root *root) {
+    gu_sandbox *s=&root->sandbox;
+    worker_line_end(s);
+    const int closed=efs_lease_close(&fs,s->launch.exec_lease)==EFS_OK;
+    const int released=launch_release_files(s);
+    if((!closed || !released) && !s->launch.reason) s->launch.reason="storage-error";
+    serial_write("EIDOLON_BG_END id="); serial_dec(root->id,1); serial_write("\n");
+    launch_report(s,root->generation);
+    if(!s->launch.retain_frames) clear(&s->launch,sizeof(s->launch));
+    root->id=0;
+}
+static unsigned pool_runnable_mask(void) {
+    unsigned mask=0;
+    if(worker_sandbox.launch.active && worker_sandbox.launch.pool)
+        mask|=1u<<worker_sandbox.launch.pool;
+    for(unsigned i=0;i<DETACHED_ROOTS;i++)
+        if(background[i].id && background[i].sandbox.launch.pool)
+            mask|=1u<<background[i].sandbox.launch.pool;
+    return mask;
+}
+static void pool_recall(void) {
+    const unsigned eligible=pool_runnable_mask();
+    for(unsigned i=0;i<ap_resident_count();i++) {
+        ap_slice *job=&ap_slices[i];
+        if(!job->owner || job->offline || job->recalling || !job->pool_slice.id) continue;
+        const unsigned owner=cp_owner(&core_pools,job->slot);
+        const cp_pool *p=&core_pools.pools[job->pool_slice.id];
+        const unsigned bit=1u<<job->slot;
+        const int reassigned=!job->pool_slice.borrowed &&
+            ((p->kind==CP_DEDICATED && !(p->mask&bit)) ||
+             (p->kind==CP_QUOTA && !(core_pools.shared&bit)));
+        const int owed=job->pool_slice.borrowed && (core_pools.shared&bit) &&
+                       cp_has_guarantee(&core_pools,eligible,clk_monotonic_ns(&boot_clock));
+        if(!reassigned && !(job->pool_slice.borrowed && ((owner && (eligible&(1u<<owner))) || owed)))
+            continue;
+        job->recalling=1;
+        __atomic_store_n(&job->stop,1u,__ATOMIC_RELEASE);
+        if(!ap_resident_done(i) && !ap_resident_interrupt(i)) worker_ap_offline(job);
+        serial_write("EIDOLON_POOL_RECALL slot=");
+        serial_hex_width(job->slot,2);
+        serial_write("\n");
+    }
+}
+static int background_tick(void) {
+    pool_recall();
+    unsigned tried=0,active_count=0;
+    for(unsigned i=0;i<DETACHED_ROOTS;i++) {
+        unsigned chosen=DETACHED_ROOTS;
+        for(unsigned j=0;j<DETACHED_ROOTS;j++) {
+            const unsigned at=(background_cursor+j)%DETACHED_ROOTS;
+            if((tried&(1u<<at)) || !background[at].id) continue;
+            if(chosen==DETACHED_ROOTS ||
+               background[at].sandbox.launch.tree_virtual_time<background[chosen].sandbox.launch.tree_virtual_time)
+                chosen=at;
+        }
+        if(chosen==DETACHED_ROOTS) break;
+        tried|=1u<<chosen;
+        ++active_count;
+        detached_root *root=&background[chosen];
+        if(process_tick(&root->sandbox,&root->thread,&root->cursor)<0) background_finish(root);
+    }
+    background_cursor=(background_cursor+1)%DETACHED_ROOTS;
+    return active_count!=0;
+}
+static int pool_other_holder(unsigned id,const gu_sandbox *root) {
+    if(root!=&worker_sandbox && worker_sandbox.launch.active && worker_sandbox.launch.pool==id)
+        return 1;
+    for(unsigned i=0;i<DETACHED_ROOTS;i++)
+        if(background[i].id && &background[i].sandbox!=root && background[i].sandbox.launch.pool==id)
+            return 1;
+    return 0;
+}
+static void pool_changed(const char *action) {
+    serial_write("EIDOLON_POOL_CHANGED ");
+    serial_write(action);
+    serial_write(" time-ns=");
+    serial_dec(clk_monotonic_ns(&boot_clock),1);
+    serial_write("\n");
+}
+static unsigned pool_value(const char **at,uint64_t *value) {
+    const char *p=*at;
+    while(*p==' ') ++p;
+    const char *end=p;
+    while(*end && *end!=' ') ++end;
+    if(!launch_decimal(p,(unsigned)(end-p),value)) return 0;
+    while(*end==' ') ++end;
+    *at=end;
+    return 1;
+}
+static void pool_command(const char *cmd) {
+    if(equals(cmd,"show")) {
+        serial_write("EIDOLON_POOL_CORES usable=");
+        serial_hex_width(core_pools.usable,core_pools.usable>255?4:2);
+        serial_write(" shared="); serial_hex_width(core_pools.shared,core_pools.shared>255?4:2); serial_write("\n");
+        for(unsigned i=1;i<CP_POOLS;i++) {
+            const cp_pool *p=&core_pools.pools[i];
+            if(!p->kind) continue;
+            serial_write("EIDOLON_POOL id="); serial_dec(i,1);
+            if(p->kind==CP_DEDICATED) {
+                serial_write(" dedicated="); serial_hex_width(p->mask,p->mask>255?4:2);
+            } else {
+                serial_write(" milli="); serial_dec(p->quota,1);
+                serial_write(" next="); serial_dec(p->next_quota,1);
+            }
+            serial_write(" flags="); serial_dec(p->flags,1); serial_write("\n");
+        }
+        return;
+    }
+    const char *p=cmd;
+    while(*p && *p!=' ') ++p;
+    const unsigned verb=(unsigned)(p-cmd);
+    uint64_t a=0,b=0;
+    if(!pool_value(&p,&a)) goto refuse;
+    if(launch_is(cmd,verb,"shared") && !*p) {
+        if(a<=UINT32_MAX && cp_set_shared(&core_pools,(unsigned)a)) { pool_changed("shared"); return; }
+        goto refuse;
+    }
+    if(launch_is(cmd,verb,"drop") && !*p) {
+        if(!a || a>=CP_POOLS || (pool_runnable_mask()&(1u<<(unsigned)a))) goto refuse;
+        for(unsigned i=0;i<ap_resident_count();i++) if(ap_slices[i].owner && ap_slices[i].pool_slice.id==a)
+            goto refuse;
+        if(cp_drop(&core_pools,(unsigned)a)) { pool_changed("drop"); return; }
+        goto refuse;
+    }
+    if(!pool_value(&p,&b)) goto refuse;
+    if((launch_is(cmd,verb,"move") || launch_is(cmd,verb,"weight")) && !*p) {
+        if(!a || !b) goto refuse;
+        for(unsigned i=0;i<DETACHED_ROOTS;i++) if(background[i].id==a) {
+            launch_state *l=&background[i].sandbox.launch;
+            if(!l->pool) goto refuse;
+            if(launch_is(cmd,verb,"move")) {
+                if(b>=CP_POOLS || !core_pools.pools[b].kind ||
+                   pool_has_quota_carve(l->pool,&background[i].sandbox) ||
+                   pool_has_quota_carve((unsigned)b,0) || pool_carves((unsigned)b,0)) goto refuse;
+                const unsigned carved=pool_carves(l->pool,&background[i].sandbox);
+                if(carved && (core_pools.pools[b].kind!=CP_DEDICATED ||
+                              pool_other_holder((unsigned)b,&background[i].sandbox) ||
+                              (carved&~core_pools.pools[b].mask) || carved==core_pools.pools[b].mask))
+                    goto refuse;
+                l->pool=(unsigned)b;
+                pool_changed("move");
+                return;
+            }
+            if(b>1024) goto refuse;
+            l->weight=(unsigned)b;
+            pool_changed("weight");
+            return;
+        }
+        goto refuse;
+    }
+    if(!a || a>=CP_POOLS || b>UINT32_MAX) goto refuse;
+    if(launch_is(cmd,verb,"dedicated")) {
+        const unsigned flags=!*p?CP_LEND|CP_BORROW:
+                             equals(p,"isolated")?CP_ISOLATED:equals(p,"fixed")?0:
+                             equals(p,"lend")?CP_LEND:equals(p,"borrow")?CP_BORROW:UINT32_MAX;
+        const unsigned carved=pool_carves((unsigned)a,0);
+        if((!carved || ((carved&~(unsigned)b)==0 && carved!=(unsigned)b)) &&
+           cp_set_dedicated(&core_pools,(unsigned)a,(unsigned)b,flags)) {
+            pool_changed("dedicated");
+            return;
+        }
+    } else if(launch_is(cmd,verb,"quota")) {
+        if(pool_has_quota_carve((unsigned)a,0)) goto refuse;
+        const unsigned flags=!*p?CP_BORROW:equals(p,"fixed")?0:UINT32_MAX;
+        if(cp_set_quota(&core_pools,(unsigned)a,(unsigned)b,flags,clk_monotonic_ns(&boot_clock))) {
+            pool_changed("quota");
+            return;
+        }
+    }
+refuse:
+    serial_write("EIDOLON_POOL_REFUSED invalid-or-busy\n");
+}
+static void background_list(void) {
+    unsigned active_count=0;
+    for(unsigned i=0;i<DETACHED_ROOTS;i++) if(background[i].id) {
+        ++active_count;
+        serial_write("EIDOLON_BG_JOB id="); serial_dec(background[i].id,1); serial_write("\n");
+    }
+    serial_write("EIDOLON_BG_JOBS live="); serial_dec(active_count,1);
+    serial_write(" idle-halts="); serial_dec(background_halts,1); serial_write("\n");
+}
+static void revoke_file_lease(gu_sandbox *s,uint64_t serial) {
+    for(unsigned i=0;i<s->launch.nfiles;i++) {
+        if(s->launch.files[i].lease!=serial) continue;
+        s->launch.files[i].handle=0;
+        s->launch.files[i].lease=0;
+        (void)efs_lease_close(&fs,serial);
+    }
+}
+static void background_revoke(const char *arg) {
+    uint64_t id=0,handle=0;
+    if(!pool_value(&arg,&id) || !pool_value(&arg,&handle) || *arg || !id || !handle) goto refuse;
+    for(unsigned i=0;i<DETACHED_ROOTS;i++) if(background[i].id==id) {
+        gu_sandbox *root=&background[i].sandbox;
+        const uint64_t serial=process_file(&root->launch,handle);
+        if(!serial) goto refuse;
+        worker_ap_quiesce(root,0);
+        for(unsigned j=0;j<PROCESS_CHILDREN;j++) {
+            process_child *c=&process_children[j];
+            if(c->state!=CHILD_LIVE || c->sandbox.launch.root!=root) continue;
+            worker_ap_quiesce(&c->sandbox,0);
+        }
+        for(unsigned j=0;j<PROCESS_CHILDREN;j++) {
+            process_child *c=&process_children[j];
+            if(c->state==CHILD_LIVE && c->sandbox.launch.root==root) revoke_file_lease(&c->sandbox,serial);
+        }
+        revoke_file_lease(root,serial);
+        serial_write("EIDOLON_BG_GRANT_REVOKED\n");
+        return;
+    }
+refuse:
+    serial_write("EIDOLON_BG_REFUSED unknown-job-or-grant\n");
+}
+static gu_thread *input_waiter(gu_sandbox *s,gu_thread *primary,int key) {
+    if(primary->input_op && ((primary->input_op==GU_KEY)==key)) return primary;
+    for(unsigned i=1;i<=GU_EXTRA_THREADS;i++) {
+        process_thread *t=process_find_thread(s,i);
+        if(t && t->thread.input_op && ((t->thread.input_op==GU_KEY)==key)) return &t->thread;
+    }
+    return 0;
+}
+static void background_input(const char *arg,int key) {
+    uint64_t id=0,code=0;
+    const char *separator=arg;
+    while(*separator && *separator!=' ') ++separator;
+    if(!launch_decimal(arg,(unsigned)(separator-arg),&id) || !id) goto refuse;
+    arg=*separator?separator+1:separator;
+    if(key && (!pool_value(&arg,&code) || !code || code>UINT16_MAX ||
+               (arg[0] && (arg[1] || (unsigned char)arg[0]<32 || (unsigned char)arg[0]>=127))))
+        goto refuse;
+    for(unsigned i=0;i<DETACHED_ROOTS;i++) if(background[i].id==id) {
+        detached_root *root=&background[i];
+        gu_sandbox *owner=&root->sandbox;
+        gu_thread *t=input_waiter(owner,&root->thread,key);
+        for(unsigned j=0;!t && j<PROCESS_CHILDREN;j++) {
+            process_child *c=&process_children[j];
+            if(c->state!=CHILD_LIVE || c->sandbox.launch.root!=&root->sandbox) continue;
+            t=input_waiter(&c->sandbox,&c->thread,key);
+            if(t) owner=&c->sandbox;
+        }
+        if(!(owner->launch.granted&GU_CAP_INPUT) || owner->launch.stranded) goto refuse;
+        if(key) {
+            if(!owner->launch.virtual_capture) goto refuse;
+            gu_key evt={.key=(uint16_t)code,.down=1,.text_len=arg[0]!=0,
+                         .text={(uint8_t)arg[0]},.name="console"};
+            if(t) {
+                bytes(t->mail_snapshot->q.bytes,&evt,sizeof(evt));
+                t->regs.rax=1;
+            } else {
+                if(owner->launch.queued_key) goto refuse;
+                owner->launch.virtual_key=evt;
+                owner->launch.queued_key=1;
+            }
+        } else {
+            if(!t) goto refuse;
+            const size_t limit=t->input_op==GU_PASTE_LINE?EI_DATA:GU_LINE_BYTES;
+            size_t n=0;
+            while(arg[n] && n<limit) ++n;
+            if(n>=limit) goto refuse;
+            if(t->input_op==GU_PASTE_LINE)
+                for(size_t j=0;j<n;j++) if(unsupported_byte((uint8_t)arg[j])) goto refuse;
+            bytes(t->mail_snapshot->q.bytes,arg,n+1);
+            t->regs.rax=n;
+        }
+        if(t) t->input_op=0;
+        serial_write("EIDOLON_JOB_INPUT accepted\n");
+        return;
+    }
+refuse:
+    serial_write("EIDOLON_JOB_INPUT refused\n");
+}
+static void background_end(const char *arg) {
+    unsigned len=0;
+    while(arg[len]) ++len;
+    uint64_t id=0;
+    if(launch_decimal(arg,len,&id) && id)
+        for(unsigned i=0;i<DETACHED_ROOTS;i++) if(background[i].id==id) {
+            detached_root *root=&background[i];
+            root->sandbox.launch.reason="ended-by-console";
+            process_end_root(&root->sandbox);
+            sandbox_discard(&root->sandbox);
+            background_finish(root);
+            return;
+        }
+    serial_write("EIDOLON_BG_REFUSED unknown-job\n");
+}
+#endif
+static void run_command(const char *cmd,int detach) {
+    gu_sandbox *s=&worker_sandbox;
+#ifdef EIDOLON_AP_EXEC
+    detached_root *root=0;
+#else
+    (void)detach;
+#endif
     char path[GU_ARG_BYTES_MAX+1];
     char argument[GU_ARG_COUNT_MAX][GU_ARG_BYTES_MAX+1];
     const char *argv[GU_ARG_COUNT_MAX];
@@ -3805,7 +5361,9 @@ static void run_command(const char *cmd) {
     uint64_t granted=GU_CAP_CONSOLE;
     const char *p=cmd;
     int have_path=0;
-    clear(&launch,sizeof(launch));
+#ifdef EIDOLON_AP_EXEC
+    unsigned ap_slot=0,child_ap=0,pool=0;
+#endif
     for(;;) {
         while(*p==' ') ++p;
         if(!*p) break;
@@ -3830,6 +5388,8 @@ static void run_command(const char *cmd) {
                     else if(launch_is(item,len,"input")) granted|=GU_CAP_INPUT;
                     else if(launch_is(item,len,"clock")) granted|=GU_CAP_CLOCK;
                     else if(launch_is(item,len,"random")) granted|=GU_CAP_RANDOM;
+                    else if(launch_is(item,len,"spawn")) granted|=GU_CAP_SPAWN;
+                    else if(launch_is(item,len,"threads")) granted|=GU_CAP_THREADS;
                     else if(len>5 && launch_is(item,5,"file:")) {
                         const unsigned fn=len-5;
                         if(!fn || fn>GU_ARG_BYTES_MAX || nfiles==GU_LAUNCH_FILES_MAX) {
@@ -3841,6 +5401,20 @@ static void run_command(const char *cmd) {
                     } else { launch_refused("capability-not-granted"); return; }
                 }
                 if(!vn) { launch_refused("capability-not-granted"); return; }
+#ifdef EIDOLON_AP_EXEC
+            } else if(launch_is(p,n,"--pool")) {
+                uint64_t parsed=0;
+                if(!launch_decimal(value,vn,&parsed) || !parsed || parsed>=CP_POOLS ||
+                   !core_pools.pools[parsed].kind) { launch_refused("core-pool-unavailable"); return; }
+                pool=(unsigned)parsed;
+            } else if(launch_is(p,n,"--ap") || launch_is(p,n,"--child-ap")) {
+                uint64_t parsed=0;
+                if(!launch_decimal(value,vn,&parsed) || !parsed || parsed>ap_resident_count() || !(core_pools.usable&(1u<<(unsigned)parsed))) {
+                    launch_refused("application-processor-unavailable"); return;
+                }
+                if(launch_is(p,n,"--ap")) ap_slot=(unsigned)parsed;
+                else child_ap=(unsigned)parsed;
+#endif
             } else if(launch_is(p,n,"--time") || launch_is(p,n,"--memory")) {
                 uint64_t parsed=0;
                 const uint64_t limit=launch_is(p,n,"--time")?GU_LAUNCH_TIME_MAX_MS:
@@ -3871,17 +5445,30 @@ static void run_command(const char *cmd) {
         p=at;
     }
     if(!have_path) { launch_usage(); return; }
+#ifdef EIDOLON_AP_EXEC
+    {
+        for(unsigned i=0;i<DETACHED_ROOTS;i++)
+            if(!background[i].id && !background[i].sandbox.launch.retain_frames) {
+                root=&background[i];
+                break;
+            }
+        if(!root || background_serial==UINT64_MAX) { launch_refused("background-slots"); return; }
+        s=&root->sandbox;
+    }
+    if(pool && (pool_has_quota_carve(pool,0) || pool_carves(pool,0))) {
+        launch_refused("core-pool-has-live-carve"); return;
+    }
+    if(pool && (ap_slot || child_ap)) { launch_refused("conflicting-cpu-placement"); return; }
+    if(detach && (granted&GU_CAP_INPUT)) { launch_refused("use-run-for-interactive-input"); return; }
+#endif
+    clear(&s->launch,sizeof(s->launch));
     if(!prefix(path,"/work/")) { launch_refused("path-outside-work"); return; }
     if(!boot_clock.calibrated) { launch_refused("time-source-unavailable"); return; }
-    if(worker_draft_pending()) { launch_refused("worker-draft-pending"); return; }
+    if(worker_draft_pending(s)) { launch_refused("worker-draft-pending"); return; }
     uint64_t lease=0;
     efs_info file;
     const efs_rc opened=efs_lease_open(&fs,path,&lease,&file);
-#ifdef EIDOLON_NATIVE_BROKER_FS
-    if(opened==EFS_STATE && efs_generation(&fs) && workspace_snapshot) {
-        launch_refused("workspace-busy"); return;
-    }
-#endif
+
     if(opened) {
         launch_refused(opened==EFS_STATE?"storage-unavailable":"file-unavailable");
         return;
@@ -3925,71 +5512,104 @@ static void run_command(const char *cmd) {
         return;
     }
     for(unsigned i=0;i<nfiles;i++) {
-        efs_target target;
+        uint64_t file_lease=0;
         efs_info info;
-        if(!prefix(file_path[i],"/work/") || efs_target_file(&fs,file_path[i],&target) ||
-           efs_target_stat(&fs,&target,&info) || info.kind!=EFS_FILE) {
+        if(!prefix(file_path[i],"/work/") || efs_lease_open(&fs,file_path[i],&file_lease,&info)!=EFS_OK) {
+            (void)launch_release_files(s);
             (void)efs_lease_close(&fs,lease);
             launch_refused("capability-not-granted");
             return;
         }
-        launch.files[launch.nfiles].handle=launch.nfiles+1;
-        launch.files[launch.nfiles].target=target;
-        ++launch.nfiles;
+        s->launch.files[i].handle=i+1;
+        s->launch.files[i].lease=file_lease;
+        ++s->launch.nfiles;
     }
-    static const uint64_t order[]={GU_CAP_CONSOLE,GU_CAP_INPUT,GU_CAP_CLOCK,GU_CAP_RANDOM};
-    for(unsigned i=0;i<sizeof(order)/sizeof(order[0]);i++)
-        if(granted&order[i]) launch.caps[launch.ncaps++]=(gu_cap){order[i],0};
-    for(unsigned i=0;i<launch.nfiles;i++)
-        launch.caps[launch.ncaps++]=(gu_cap){GU_CAP_FILE_READ,launch.files[i].handle};
 #if EIDOLON_LAUNCH_TEST
     launch_payload_reads=0;
 #endif
-    launch.read=launch_payload_reader;
-    launch.ctx=&lease;
-    launch.size=(size_t)file.size;
-    launch.args=argv;
-    launch.argc=argc;
-    launch.time_ms=time_ms;
-    launch.memory_bytes=memory;
-    launch.granted=granted|(launch.nfiles?GU_CAP_FILE_READ:0);
-    launch.status=0;
-    launch.reason=0;
-    launch.maps_denied=0;
+    s->launch.read=launch_payload_reader;
+    s->launch.exec_lease=lease;
+    s->launch.ctx=&s->launch.exec_lease;
+    s->launch.size=(size_t)file.size;
+    s->launch.args=argv;
+    s->launch.argc=argc;
+    s->launch.time_ms=time_ms;
+    s->launch.memory_bytes=memory;
+    s->launch.granted=granted|(s->launch.nfiles?GU_CAP_FILE_READ:0);
+    s->launch.frame_parent=FRAME_SEED_NATIVE_PARENT;
+    s->launch.managed=(granted&(GU_CAP_SPAWN|GU_CAP_THREADS))!=0;
+#ifdef EIDOLON_AP_EXEC
+    s->launch.ap_slot=ap_slot;
+    s->launch.child_ap=child_ap?child_ap:ap_slot;
+    if(ap_slot || pool) s->launch.managed=1;
+    s->launch.pool=pool;
+    s->launch.weight=1;
+    s->launch.detached=(unsigned)(root!=0);
+    if(root) s->launch.managed=1;
+#endif
+    launch_caps(&s->launch);
+    s->launch.status=0;
+    s->launch.reason=0;
+    s->launch.maps_denied=0;
     const uint64_t now_ns=clk_monotonic_ns(&boot_clock);
     const uint64_t interval_ns=time_ms*UINT64_C(1000000);
     if(interval_ns>UINT64_MAX-now_ns) {
+        (void)launch_release_files(s);
         (void)efs_lease_close(&fs,lease);
         launch_refused("time-budget-unavailable");
         return;
     }
-    launch.deadline_ns=now_ns+interval_ns;
-    launch.active=1;
+    s->launch.deadline_ns=now_ns+interval_ns;
+    s->launch.cpu_left_ns=interval_ns;
+    s->launch.active=1;
+    s->launch.root=s;
     const uint64_t generation=pin.generation;
     KLOG_BEGIN(LOG_KERNEL,LOG_INFO);
     serial_write("EIDOLON_LAUNCH_BEGIN path="); serial_write(path);
     serial_write(" argc="); serial_dec(argc,1);
     serial_write(" pages="); serial_dec(layout.mapped_pages,1);
-    serial_write(" caps="); serial_dec(launch.ncaps,1);
+    serial_write(" caps="); serial_dec(s->launch.ncaps,1);
     serial_write(" generation="); serial_hex_width(generation,4);
     serial_write("\n");
     KLOG_END();
+#ifdef EIDOLON_AP_EXEC
+    if(root) {
+        root->cursor=0;
+        uint64_t lead=UINT64_MAX;
+        for(unsigned i=0;i<DETACHED_ROOTS;i++)
+            if(background[i].id && background[i].sandbox.launch.pool==pool &&
+               background[i].sandbox.launch.tree_virtual_time<lead)
+                lead=background[i].sandbox.launch.tree_virtual_time;
+        if(lead!=UINT64_MAX) s->launch.tree_virtual_time=lead;
+        root->generation=generation;
+        root->id=++background_serial;
+        if(!worker_begin(s,&root->thread,0)) {
+            worker_release(s,0);
+            background_finish(root);
+            return;
+        }
+        s->launch.args=0;
+        serial_write("EIDOLON_BG_START id="); serial_dec(root->id,1); serial_write("\n");
+        return;
+    }
+#endif
     worker(0);
-    launch.active=0;
-    const int closed=(efs_lease_close(&fs,lease)!=EFS_OK);
-    if(closed && !launch.reason) launch.reason="storage-error";
-    launch_report(generation);
+    s->launch.active=0;
+    const int released=launch_release_files(s);
+    const int closed=(efs_lease_close(&fs,lease)!=EFS_OK) || !released;
+    if(closed && !s->launch.reason) s->launch.reason="storage-error";
+    launch_report(s,generation);
     if(closed) {
         KLOG_BEGIN(LOG_STORAGE,LOG_WARN);
         serial_write("EIDOLON_LAUNCH_PIN_LOST reason=storage-error\n");
         KLOG_END();
     }
-    clear(&launch,sizeof(launch));
+    clear(&s->launch,sizeof(s->launch));
 }
 #endif /* EIDOLON_LAUNCH_RESIDENT */
 /* Controller maintenance: why storage cannot take a change now, or 0. */
 static const char *maintenance_fenced(void) {
-    if(worker_draft_pending()) return "worker-draft-pending";
+    if(worker_draft_pending(&worker_sandbox)) return "worker-draft-pending";
 #ifdef EIDOLON_NATIVE_BROKER_FS
     if(!b_service_fs_ready()) return "storage-unavailable";
 #endif
@@ -4423,12 +6043,12 @@ static void controller_commit(void) {
     native_fs_command("commit");
     KLOG_END();
 #else
-    int rc=tx.value && sealed?es_publish(&svc,owner,tx,0,0):ES_DENIED;
+    int rc=worker_sandbox.tx.value && worker_sandbox.sealed?es_publish(&svc,worker_sandbox.owner,worker_sandbox.tx,0,0):ES_DENIED;
     KLOG_BEGIN(LOG_STORAGE,rc?LOG_WARN:LOG_INFO);
     if(rc) { serial_write("EIDOLON_GUEST_NOT_PUBLISHED rc="); serial_hex_width((unsigned)rc,2); serial_write("\n"); }
     else { serial_write("EIDOLON_GUEST_PUBLISHED generation="); serial_hex_width(efs_generation(&fs),4); serial_write("\n"); }
     KLOG_END();
-    revoke();
+    sandbox_discard(&worker_sandbox);
 #endif
 }
 void efs_fixture(efs_device d,const uint8_t id[16]) {
@@ -4452,6 +6072,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
     gk_bind_storage(&fs);
 #endif
     es_bind(&svc,&fs);
+#ifdef EIDOLON_AP_EXEC
+    core_pools.usable=ap_pool_mask();
+#endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
     serial_write("EIDOLON_NATIVE_STORAGE brokered receipts=rolling-64\n");
 #elif defined(EIDOLON_GUEST_NATIVE) && !defined(EIDOLON_NATIVE_BROKER)
@@ -4459,6 +6082,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #endif
     serial_write("EIDOLON_GUEST_READY x64 serial controller\n");
     while(1) {
+#ifdef EIDOLON_AP_EXEC
+        (void)background_tick();
+#endif
         char cmd[GU_LINE_BYTES];
         unsigned n=line(cmd,sizeof(cmd),console_echo,0,"eidolon> ");
         if(n==GU_LINE_BYTES) { serial_write("line too long\n"); continue; }
@@ -4515,7 +6141,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"fs-dir-test-rebind")) {
             /* Independently publish a replacement binding while the trusted
                controller is retaining a sealed, memory-only directory log. */
-            int rc=!dir_draft.sealed || !b_service_fs_ready()?EFS_STATE:efs_begin(&fs,"/");
+            int rc=!worker_sandbox.dir_draft.sealed || !b_service_fs_ready()?EFS_STATE:efs_begin(&fs,"/");
             if(!rc) {
                 rc=efs_rename(&fs,"/work/project","/work/retired");
                 if(!rc) rc=efs_create(&fs,"/work/project",EFS_DIR);
@@ -4530,7 +6156,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"fs-cap-test-rebind")) {
             /* Test image only. Publish a separate namespace generation so
                receipt replay is tested against a genuinely changed binding. */
-            int rc=worker_draft_pending() || !b_service_fs_ready()?EFS_STATE:efs_begin(&fs,"/");
+            int rc=worker_draft_pending(&worker_sandbox) || !b_service_fs_ready()?EFS_STATE:efs_begin(&fs,"/");
             if(!rc) {
                 rc=efs_rename(&fs,"/work/start","/work/moved");
                 if(!rc) rc=efs_create(&fs,"/work/start",EFS_FILE);
@@ -4633,7 +6259,27 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(prefix(cmd,"elf check ")) elf_check_command(cmd+10);
 #ifdef EIDOLON_LAUNCH_RESIDENT
         else if(equals(cmd,"run")) launch_usage();
-        else if(prefix(cmd,"run ")) run_command(cmd+4);
+        else if(prefix(cmd,"run ")) run_command(cmd+4,0);
+#ifdef EIDOLON_AP_EXEC
+        else if(prefix(cmd,"start ")) run_command(cmd+6,1);
+        else if(equals(cmd,"jobs")) background_list();
+        else if(prefix(cmd,"pool ")) pool_command(cmd+5);
+#ifdef EIDOLON_AP_EXEC_TEST
+        else if(prefix(cmd,"test-ap-stall ")) {
+            uint64_t slot=0;
+            const char *arg=cmd+14;
+            if(pool_value(&arg,&slot) && !*arg && slot && slot<=ap_resident_count() &&
+               !ap_slices[slot-1].offline && !ap_slices[slot-1].owner) {
+                stall_test_slot=(unsigned)slot;
+                serial_write("EIDOLON_AP_STALL_ARMED\n");
+            } else serial_write("EIDOLON_AP_STALL_REFUSED\n");
+        }
+#endif
+        else if(prefix(cmd,"end ")) background_end(cmd+4);
+        else if(prefix(cmd,"revoke ")) background_revoke(cmd+7);
+        else if(prefix(cmd,"input ")) background_input(cmd+6,0);
+        else if(prefix(cmd,"key ")) background_input(cmd+4,1);
+#endif
         else if(equals(cmd,"launch receipts")) launch_receipts_command();
 #if EIDOLON_LAUNCH_TEST
         else if(equals(cmd,"launch-cut-rebind")) {
@@ -4657,11 +6303,11 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"keyboard layout")) keyboard_command("");
         else if(prefix(cmd,"keyboard layout ")) keyboard_command(cmd+16);
 #endif
-        else if(equals(cmd,"discard")) { revoke(); serial_write("draft discarded\n"); }
+        else if(equals(cmd,"discard")) { sandbox_discard(&worker_sandbox); serial_write("draft discarded\n"); }
         else if(equals(cmd,"generation")) {
             serial_write("generation "); serial_hex_width(efs_generation(&fs),4); serial_write("\n");
         } else if(equals(cmd,"reboot")) {
-            revoke();
+            sandbox_discard(&worker_sandbox);
 #ifdef EIDOLON_GUEST_NATIVE
             if(setting_get(&gk_settings,SET_LOG_AUTOSAVE,SETTINGS_SYSTEM,0)) {
                 log_text(&klog,LOG_KERNEL,LOG_INFO,"reboot requested");

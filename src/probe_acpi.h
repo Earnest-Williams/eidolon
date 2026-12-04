@@ -14,5 +14,6 @@ int acpi_rtc_century(const efi_system_table *);
 int acpi_irq_routing(const efi_system_table *, eidolon_irq_routing *);
 /* Capture one validated segment-zero MCFG allocation before EBS. Any
    absent, malformed or unsupported table clears out->base. */
+int acpi_processor_boot(const efi_system_table *,eidolon_processor_boot *);
 int acpi_pci_ecam(const efi_system_table *, eidolon_ecam *);
 #endif

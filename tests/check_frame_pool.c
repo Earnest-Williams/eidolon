@@ -334,6 +334,28 @@ static void incarnation_admission(void) {
     assert(fp_unmapped(&pool,rescue) && fp_retire(&pool,rescue) && fp_scrub_lease(&pool,rescue));
     puts("Frame pool host: atomic child admission, untouched recovery, 100 paired cycles and scrubbed reuse PASS");
 }
+static void nested_incarnations(void) {
+    const uint64_t root=10,recovery=UINT64_MAX;
+    const fp_budget budget={root,6,6,0};
+    fp_lease a,b,c;
+    fp_usage u;
+    uint64_t parent,child,grandchild,refused=0;
+    assert(fp_init_spans(&pool,pool.small,FP_FRAMES,FP_FRAMES,incarnation_page,0,1,recovery));
+    assert(fp_configure(&pool,&budget,1));
+    assert(fp_open_incarnation(&pool,root,6,6,1,&parent,&a));
+    assert(fp_open_incarnation(&pool,parent,4,4,1,&child,&b));
+    assert(fp_open_incarnation(&pool,child,2,2,1,&grandchild,&c));
+    assert(!fp_open_incarnation(&pool,child,3,3,1,&refused,&b) && !refused);
+    assert(fp_usage_read(&pool,root,&u) && u.subtree_used==3 && u.delegated==6);
+    assert(fp_retire(&pool,a) && fp_scrub_lease(&pool,a) && !fp_close_budget(&pool,parent));
+    assert(fp_retire(&pool,b) && fp_scrub_lease(&pool,b) && !fp_close_budget(&pool,child));
+    assert(fp_retire(&pool,c) && fp_scrub_lease(&pool,c) && fp_close_budget(&pool,grandchild));
+    assert(fp_close_budget(&pool,child) && !fp_drop_incarnation(&pool,child));
+    assert(fp_drop_incarnation(&pool,grandchild) && fp_drop_incarnation(&pool,child));
+    assert(fp_close_budget(&pool,parent) && fp_drop_incarnation(&pool,parent));
+    assert(fp_usage_read(&pool,root,&u) && !u.delegated && !u.subtree_used && u.reserve==6);
+    puts("Frame pool host: nested incarnations cannot outlive or overdraw ancestors PASS");
+}
 static void incarnation_ids(void) {
     const uint64_t first=UINT64_C(1)<<62, end=UINT64_C(1)<<63;
     const fp_budget root={10,2,2,0}, reserved={first+7,1,1,0};
@@ -543,6 +565,7 @@ int main(void) {
     incarnation_scale();
     codec_sibling_capacity();
     broker_slot_capacity();
+    nested_incarnations();
     incarnation_ids();
     scale();
     return 0;

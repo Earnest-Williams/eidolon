@@ -251,7 +251,7 @@ int fp_take_many(fp_pool *p,uint64_t owner,unsigned n,fp_lease *out) {
 int fp_open_incarnation(fp_pool *p,uint64_t parent,unsigned limit,unsigned reserve,
                         unsigned fixed,uint64_t *owner,fp_lease *out) {
     unsigned j=account(p,parent),i=p->budget_count;
-    if(j==FP_ACCOUNTS || incarnation_id(parent) || closed(p,j) || i==FP_ACCOUNTS ||
+    if(j==FP_ACCOUNTS || closed(p,j) || i==FP_ACCOUNTS ||
        !fixed || fixed>reserve || reserve>limit || limit>p->budgets[j].limit ||
        !owner || !out || p->incarnation_sequence>=FP_INCAR_END-FP_INCAR_FIRST) return 0;
     fp_usage usage[FP_ACCOUNTS];
@@ -279,6 +279,7 @@ int fp_drop_incarnation(fp_pool *p,uint64_t owner) {
     fp_usage usage[FP_ACCOUNTS];
     snapshot(p,usage);
     if(usage[i].subtree_used) return 0;
+    for(unsigned j=i+1;j<p->budget_count;j++) if(p->budgets[j].parent==owner) return 0;
     for(unsigned j=i+1;j<p->budget_count;j++) p->budgets[j-1]=p->budgets[j];
     p->budgets[--p->budget_count]=(fp_budget){0};
     unsigned low=(1u<<i)-1;

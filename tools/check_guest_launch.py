@@ -19,6 +19,8 @@ PROGRAM = b"native> "
 def ended(s, command, status, reason, expected=()):
     """Run one controller command and read its end line, not just its start."""
     out = s.command(command, TOP)
+    if b"EIDOLON_LAUNCH_END" not in out and b"EIDOLON_BG_START" in out:
+        out += s.wait(b"EIDOLON_LAUNCH_END") + s.wait(b"\r\n")
     require(b"EIDOLON_LAUNCH_END" in out, f"{command}: no end line in {out!r}")
     require(f"status={status} reason={reason}".encode() in out,
             f"{command}: expected status={status} reason={reason} in {out!r}")
@@ -64,6 +66,9 @@ def exercise(args, code, variables, sector):
             # New volumes start with stable identities, so a pin needs no
             # preparation and enabling them again publishes nothing.
             s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED already")
+            if args.image == "guest-native-smp-probe":
+                probe = f"EIDOLON_AP_PROBE expected={args.smp:02x} online={args.smp:02x}".encode()
+                require(probe in s.log, f"APs did not boot: {s.log[:5000]!r}")
             baseline = frame_totals(s)
             ended(s, "run /work/bin/launch.elf alpha beta", 3, "exit",
                   (b"LAUNCH ARGS 3 /work/bin/launch.elf alpha beta",
@@ -79,6 +84,9 @@ def exercise(args, code, variables, sector):
                    b"LAUNCH CAPS console clock file",
                    b"LAUNCH CLOCK OK", b"LAUNCH FILE granted bytes. EOF\r\n"))
             require(frame_totals(s) == baseline, "a granted launch leaked worker frames")
+            ended(s, "run /work/bin/launch.elf user-gs", 2, "exit",
+                  (b"LAUNCH USER GS TRAP OK",))
+            require(frame_totals(s) == baseline, "a user GS change damaged context return")
             # (b) the resident, not the program, refuses an ungranted capability.
             ended(s, "run /work/bin/launch.elf force-clock force-input force-key force-storage", 5, "exit",
                   (b"LAUNCH FORCE CLOCK REFUSED", b"LAUNCH FORCE INPUT REFUSED",
@@ -93,6 +101,12 @@ def exercise(args, code, variables, sector):
                          b"EIDOLON_LAUNCH_DENIED op=publish capability=controller"))
             require(b"publish? [y/N]" not in out and b"EIDOLON_PUBLISH_REQUEST" not in out,
                     f"a launch reached the publish prompt: {out!r}")
+            # Refused publishes renew nothing: the output budget still ends it.
+            out = ended(s, "run /work/bin/launch.elf publish-flood", 0, "fault")
+            require(b"detail=output-limit" in out and
+                    b"LAUNCH PUBLISH FLOOD UNBOUNDED" not in out,
+                    f"refused publishes renewed the output budget: {out[-600:]!r}")
+            require(frame_totals(s) == baseline, "a publish flood leaked worker frames")
             # Resident lines never share a row with the program's text.
             require(b"REFUSEDEIDOLON" not in s.log and b"DENIEDEIDOLON" not in s.log,
                     "a resident log line ran into program output")
@@ -154,14 +168,199 @@ def exercise(args, code, variables, sector):
             receipts = s.command("launch receipts", TOP)
             for cause in (b"reason=timeout", b"reason=fault", b"reason=exit maps-denied=2"):
                 require(cause in receipts, f"receipts missing {cause!r}: {receipts!r}")
-            s.command("run --grant input --memory 8192 /work/bin/launch-safe.elf input-oom", b"eid-c> ")
-            out = s.command("next", TOP)
+            cmd = "run --grant input --memory 8192 /work/bin/launch-safe.elf input-oom"
+            if args.image == "guest-native-smp-probe":
+                out = s.command(cmd, TOP)
+                job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+                require(job is not None, f"interactive launch not queued: {out!r}")
+                if b"EIDOLON_JOB_INPUT line requested" not in out:
+                    s.wait(b"EIDOLON_JOB_INPUT line requested")
+                waiting = s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=1")
+                halts = re.search(rb"idle-halts=(\d+)", waiting)
+                require(halts is not None and int(halts.group(1)) > 0, repr(waiting))
+                out = s.command("input " + job.group(1).decode() + " next", TOP)
+                if b"EIDOLON_LAUNCH_END" not in out:
+                    out += s.wait(b"EIDOLON_LAUNCH_END") + s.wait(b"\r\n")
+            else:
+                s.command(cmd, b"eid-c> ")
+                out = s.command("next", TOP)
             require(b"LAUNCH BUDGET AFTER INPUT KEPT" in out and b"status=2 reason=exit" in out,
                     f"an input line refreshed the launch memory budget: {out!r}")
             require(frame_totals(s) == baseline, "an input launch leaked worker frames")
             # Waiting for input does not outlive the time budget.
             ended(s, "run --grant input --time 300 /work/bin/launch-safe.elf input-oom", 0, "timeout")
             require(frame_totals(s) == baseline, "a timed-out input wait leaked worker frames")
+            ended(s, "run --grant spawn,clock,random,file:/work/bin/launch-safe.elf,file:/work/data.txt "
+                  "--memory 8388608 --time 5000 /work/bin/launch-safe.elf process-tree", 2, "exit",
+                  (b"PROCESS SUBSET EXIT STALE OK", b"PROCESS FAULT OOM OK",
+                   b"PROCESS PREEMPT AND WAIT OK", b"PROCESS TREE END RESTORED OK"))
+            require(frame_totals(s) == baseline, "a completed process tree leaked frames")
+            out = ended(s, "run --grant spawn,random,file:/work/bin/launch-safe.elf "
+                        "--memory 8388608 --time 5000 /work/bin/launch-safe.elf parent-exit", 2, "exit",
+                        (b"PROCESS PARENT EXITS WITH DESCENDANTS",))
+            require(out.count(b"EIDOLON_CONTROL_FRAMES_RELEASE") == 3,
+                    "parent exit did not retire exactly three address spaces")
+            require(frame_totals(s) == baseline, "a parent exit left descendant frames")
+            ended(s, "run --grant threads,clock,file:/work/data.txt --memory 147456 "
+                  "--time 4000 /work/bin/launch-safe.elf thread-test", 2, "exit",
+                  (b"THREAD SHARED MEMORY MAILBOX SLOTS BUDGET OK",))
+            require(frame_totals(s) == baseline, "secondary thread stacks or mailboxes leaked")
+            ended(s, "run --grant threads --time 4000 /work/bin/launch-safe.elf thread-fault", 0, "fault",
+                  (b"EIDOLON_GUEST_REVOKED fault=06",))
+            require(frame_totals(s) == baseline, "a thread fault left its sandbox's frames live")
+            if args.image == "guest-native-smp-probe":
+                if args.smp == 1:
+                    refused(s, "run --ap 1 /work/bin/launch-safe.elf", b"application-processor-unavailable")
+                else:
+                    ap = args.smp - 1
+                    ended(s, f"run --ap {ap} /work/bin/launch-safe.elf which-cpu", 2, "exit",
+                          (f"LAUNCH LOCAL APIC {ap}".encode(), b"EIDOLON_NATIVE_AP_EXEC"))
+                    out = ended(s, "run --ap 1 --grant clock /work/bin/launch-safe.elf local-calls",
+                                2, "exit", (b"LAUNCH LOCAL FAST CALLS OK",))
+                    local = re.search(rb"ap-local-calls=(\d+)", out)
+                    require(local is not None and int(local.group(1)) >= 40, repr(out))
+                    ended(s, "run --ap 1 /work/bin/launch-safe.elf fault", 0, "fault",
+                          (b"EIDOLON_GUEST_REVOKED fault=06",))
+                    ended(s, "run --ap 1 --time 120 /work/bin/launch-safe.elf spin", 0, "timeout",
+                          (b"EIDOLON_NATIVE_AP_EXEC",))
+                    ended(s, "run --child-ap 1 --grant spawn,clock,random,file:/work/bin/launch-safe.elf,"
+                          "file:/work/data.txt --memory 8388608 --time 5000 /work/bin/launch-safe.elf "
+                          "process-tree", 2, "exit", (b"EIDOLON_NATIVE_AP_EXEC",
+                                                   b"PROCESS PREEMPT AND WAIT OK",
+                                                   b"PROCESS TREE END RESTORED OK"))
+                require(frame_totals(s) == baseline, "a pinned AP launch left worker frames")
+                if args.smp >= 4 and sector == 512:
+                    ended(s, "run --ap 1 --time 5000 --grant threads /work/bin/launch-safe.elf "
+                          "capacity-threads", 2, "exit", (b"CAPACITY SIX THREADS OK",))
+                    ended(s, "run --child-ap 1 --time 14000 --memory 16777216 --grant "
+                          "spawn,random,file:/work/bin/launch-safe.elf /work/bin/launch-safe.elf "
+                          "capacity-children", 2, "exit", (b"CAPACITY EIGHT CHILDREN OK",))
+                    jobs = []
+                    for _ in range(8):
+                        out = s.command("start --ap 1 --memory 0 --time 8000 /work/bin/launch-safe.elf "
+                                        "spin", TOP)
+                        job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+                        require(job is not None, f"job capacity not available: {out!r}")
+                        jobs.append(job.group(1).decode())
+                    s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=8")
+                    refused(s, "start --ap 1 --memory 0 /work/bin/launch-safe.elf", b"background-slots")
+                    for job in jobs:
+                        s.command(f"end {job}", TOP, b"reason=ended-by-console")
+                    require(frame_totals(s) == baseline, "capacity tests left backing frames")
+                if args.smp > 1:
+                    out = s.command("start --ap 1 --time 5000 /work/bin/launch-safe.elf spin", TOP)
+                    job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+                    require(job is not None, f"no background job: {out!r}")
+                    s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=1")
+                    generation(s)
+                    out = s.command("end " + job.group(1).decode(), TOP)
+                    require(b"reason=ended-by-console" in out, f"no background end: {out!r}")
+                    require(frame_totals(s) == baseline, "background end left backing frames")
+
+                    revoke_at = len(s.log)
+                    out = s.command("start --ap 1 --time 5000 --grant file:/work/data.txt "
+                                    "/work/bin/launch-safe.elf revoke-test", TOP)
+                    job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+                    require(job is not None, f"no revocation job: {out!r}")
+                    if b"FILE BEFORE LIVE REVOKE" not in out:
+                        s.wait(b"FILE BEFORE LIVE REVOKE")
+                    out = s.command(f"revoke {job.group(1).decode()} 1", TOP, b"EIDOLON_BG_GRANT_REVOKED")
+                    if b"FILE REFUSED AFTER LIVE REVOKE" not in s.log[revoke_at:]:
+                        s.wait(b"FILE REFUSED AFTER LIVE REVOKE")
+                    if b"EIDOLON_LAUNCH_END status=2 reason=exit" not in s.log[revoke_at:]:
+                        s.wait(b"EIDOLON_LAUNCH_END status=2 reason=exit")
+                    s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=0")
+                    require(frame_totals(s) == baseline, "live revoke leaked frames")
+
+                    out = s.command("pool show", TOP, b"EIDOLON_POOL_CORES usable=")
+                    topology = re.search(rb"usable=([0-9a-f]{2})", out)
+                    require(topology is not None and int(topology.group(1),16) >= 2,
+                            f"no usable worker physical core: {out!r}")
+                    s.command("pool dedicated 1 1", TOP, b"EIDOLON_POOL_REFUSED")
+                    s.command("pool dedicated 1 2 isolated", TOP, b"EIDOLON_POOL_CHANGED dedicated")
+                    out = ended(s, "run --pool 1 /work/bin/launch-safe.elf which-cpu", 2, "exit",
+                                (b"LAUNCH LOCAL APIC 1", b"ap-mask=02"))
+                    require(b"borrowed=" not in out, f"isolated job borrowed: {out!r}")
+                    if args.smp >= 4:
+                        out = s.command("start --pool 1 --time 5000 /work/bin/launch-safe.elf spin", TOP)
+                        job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+                        require(job is not None, f"no background pool job: {out!r}")
+                        s.command("pool weight " + job.group(1).decode() + " 3", TOP,
+                                  b"EIDOLON_POOL_CHANGED weight")
+                        s.command("pool dedicated 1 4 isolated", TOP, b"EIDOLON_POOL_CHANGED dedicated")
+                        for _ in range(4):
+                            s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=1")
+                        out = s.command("end " + job.group(1).decode(), TOP)
+                        require(b"reason=ended-by-console" in out and b"ap-mask=06" in out and
+                                b"borrowed=" not in out, f"live dedicated move not verified: {out!r}")
+                    if args.smp >= 4:
+                        s.command("pool dedicated 1 6 isolated", TOP, b"EIDOLON_POOL_CHANGED dedicated")
+                        ended(s, "run --pool 1 --grant threads,clock,file:/work/data.txt --memory 147456 "
+                              "--time 4000 /work/bin/launch-safe.elf thread-test", 2, "exit",
+                              (b"THREAD SHARED MEMORY MAILBOX SLOTS BUDGET OK", b"parallel-threads=1",
+                               b"ap-mask=06"))
+                        ended(s, "run --pool 1 --grant threads --memory 262144 --time 4000 "
+                              "/work/bin/launch-safe.elf thread-unmap", 0, "fault",
+                              (b"THREAD READERS LIVE", b"EIDOLON_GUEST_REVOKED fault=0e",
+                               b"parallel-threads=1"))
+                        require(frame_totals(s) == baseline, "a live unmap left address-space leases")
+
+                    if args.smp >= 4:
+                        ended(s, "run --pool 1 --grant spawn,file:/work/bin/launch-safe.elf "
+                              "--memory 4194304 --time 4000 /work/bin/launch-safe.elf subpool", 2, "exit",
+                              (b"SUBPOOL CHILD APIC 2", b"SUBPOOL EXCESS REFUSED CHILD EXIT OK"))
+                    s.command("pool drop 1", TOP, b"EIDOLON_POOL_CHANGED drop")
+                    s.command("pool shared 2", TOP, b"EIDOLON_POOL_CHANGED shared")
+                    s.command("pool quota 2 500 fixed", TOP, b"EIDOLON_POOL_CHANGED quota")
+                    s.command("pool quota 3 501 fixed", TOP, b"EIDOLON_POOL_REFUSED")
+                    out = ended(s, "run --pool 2 --time 450 /work/bin/launch-safe.elf spin", 0, "timeout",
+                                (b"ap-mask=02",))
+                    ticks = re.search(rb"ap-ticks=(\d+)", out)
+                    require(ticks is not None and 2500000 < int(ticks.group(1)) <= 18750000,
+                            f"quota use outside expected ticks: {out!r}")
+                    ended(s, "run --pool 2 --grant spawn,file:/work/bin/launch-safe.elf "
+                          "--memory 4194304 --time 4000 /work/bin/launch-safe.elf quota-subpool", 2, "exit",
+                          (b"SUBPOOL QUOTA EXCESS REFUSED CHILD EXIT OK",))
+                    s.command("pool quota 3 500 fixed", TOP, b"EIDOLON_POOL_CHANGED quota")
+                    offset = len(s.log)
+                    for pool_id in (2, 3):
+                        s.command(f"start --pool {pool_id} --time 700 /work/bin/launch-safe.elf spin",
+                                  TOP, b"EIDOLON_BG_START")
+                    while len(re.findall(rb"EIDOLON_LAUNCH_END [^\r]+ap-ticks=\d+[^\r]*receipt=", s.log[offset:])) < 2:
+                        s.wait(b" receipt=")
+                    s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=0")
+                    charges = re.findall(rb"EIDOLON_LAUNCH_END [^\r]+ap-ticks=(\d+)", s.log[offset:])
+                    require(len(charges)==2 and all(7000000 < int(t) <= 28125000 for t in charges),
+                            f"contended quotas did not have bounded service: {charges!r}")
+                    s.command("pool drop 2", TOP, b"EIDOLON_POOL_CHANGED drop")
+                    s.command("pool drop 3", TOP, b"EIDOLON_POOL_CHANGED drop")
+                    s.command("pool shared 0", TOP, b"EIDOLON_POOL_CHANGED shared")
+                    if args.smp >= 4:
+                        s.command("pool dedicated 1 2", TOP, b"EIDOLON_POOL_CHANGED dedicated")
+                        s.command("pool dedicated 2 4 lend", TOP, b"EIDOLON_POOL_CHANGED dedicated")
+                        s.command("pool dedicated 3 8 isolated", TOP, b"EIDOLON_POOL_CHANGED dedicated")
+                        offset = len(s.log)
+                        borrowers = []
+                        for _ in range(2):
+                            out = s.command("start --pool 1 --time 5000 /work/bin/launch-safe.elf spin", TOP)
+                            m = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+                            require(m is not None, f"borrower not admitted: {out!r}")
+                            borrowers.append(m.group(1).decode())
+                        if b"EIDOLON_POOL_BORROW slot=02" not in s.log[offset:]:
+                            s.wait(b"EIDOLON_POOL_BORROW slot=02")
+                        out = ended(s, "run --pool 2 --time 1000 /work/bin/launch-safe.elf which-cpu", 2,
+                                    "exit", (b"LAUNCH LOCAL APIC 2", b"ap-mask=04"))
+                        require(b"borrowed=" not in out, "the owner ran outside its reclaimed core")
+                        observed_loan = False
+                        for ident in borrowers:
+                            out = s.command(f"end {ident}", TOP)
+                            mask = re.search(rb"ap-mask=([0-9a-f]{2})", out)
+                            require(b"reason=ended-by-console" in out and mask is not None and
+                                    not (int(mask.group(1),16) & 8),
+                                    f"borrower escaped or could not retire: {out!r}")
+                            observed_loan |= b"borrowed=" in out
+                        require(observed_loan, "no dedicated loan was billed")
+                    require(frame_totals(s) == baseline, "pool jobs left worker frames")
             # Nothing a program did reached storage: no publication, no draft.
             require(disk.read_bytes() == snapshot, "a launch wrote to the filesystem")
             if args.fixtures:  # the test image embeds the ABI probe, not Luau
@@ -183,13 +382,14 @@ def exercise(args, code, variables, sector):
             require(frame_totals(s) == baseline, "a cold launch leaked worker frames")
             refused(s, "run /work/bin/truncated.elf", b"unsupported-layout")
             require(frame_totals(s) == baseline, "a cold refusal took frames")
-        print(f"Q35 stored launch {args.image} {sector}: pinned file, arguments, budgets and capability "
+        print(f"Q35 {args.smp} vCPU stored launch {args.image} {sector}: pinned file, arguments, budgets and capability "
               "handles, refusal reasons and full frame return PASS", flush=True)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--machine", required=True)
+    p.add_argument("--smp", type=int, default=1, choices=(1, 2, 4))
     p.add_argument("--build-dir", type=Path, required=True)
     p.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
     p.add_argument("--image", default="guest-native-launch",

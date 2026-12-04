@@ -40,9 +40,10 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'EOF'
           import json
-          with open("docs/release-register.json", encoding="utf-8") as f:
-              checks = list(json.load(f)["checks"])
-          print("checks=" + json.dumps(checks))
+          from tools.release_gate import REGISTER, matrix
+
+          register = matrix(REGISTER.read_bytes())
+          print("checks=" + json.dumps(list(register["checks"])))
           EOF
 
   base:
