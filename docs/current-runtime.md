@@ -31,8 +31,10 @@ source, `:cancel` abandons incomplete input, and `:quit` returns control.
 publish a sealed draft: the worker pauses, the console asks `publish? [y/N]`
 on its own prompt, and the same shell continues with a fresh session. It is
 refused under a `run` launch, during a health check, and in a capability
-session. For an operation ID, exit to the controller and run `commit 73`
-(choose a fresh ID). After a lost reply use `receipt 73`. `fs.commit` is intentionally
+session. An answered prompt renews the shell's per-input budgets, as a line
+of input does; a refusal renews nothing. For an operation ID, exit to the
+controller and run `commit 73` (choose a fresh ID). After a lost reply use
+`receipt 73`. `fs.commit` is intentionally
 unavailable. For options and limits see [M91](native-broker-fs-m91.md).
 
 The native runtime maps a bounded included ELF, checks segment ranges and

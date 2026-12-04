@@ -1675,7 +1675,8 @@ static int worker_draft_pending(gu_sandbox *sandbox) {
    answer, and input typed before the question is dropped rather than taken
    as one. Approval runs exactly the controller's `commit`, then gives the
    same worker a fresh storage session so the shell carries on. */
-static int shell_publish(gu_sandbox *sandbox,const gu_health *health) {
+static int shell_publish(gu_sandbox *sandbox,const gu_health *health,int *answered) {
+    *answered=0;
     worker_line_end(sandbox);
     if(health) return 0;
 #ifdef EIDOLON_LAUNCH_RESIDENT
@@ -1699,6 +1700,7 @@ static int shell_publish(gu_sandbox *sandbox,const gu_health *health) {
     serial_write("EIDOLON_PUBLISH_REQUEST the worker asks to publish its sealed draft\n");
     char answer[8];
     const unsigned n=line(answer,sizeof(answer),console_echo,0,"publish? [y/N] ");
+    *answered=1;
     const int approved=n<sizeof(answer) && (equals(answer,"y") || equals(answer,"yes"));
     if(!approved) {
         if(captured) (void)sandbox_capture(sandbox,1);
@@ -2537,8 +2539,12 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         if(!health && n<=GU_RANDOM_MAX && ent_fill(&boot_entropy,m->q.bytes,(size_t)n)==ENT_OK)
             regs->rax=1;
     } else if(op==GU_PUBLISH) {
-        regs->rax=(uint64_t)shell_publish(sandbox,health);
-        if(launch_storage_session(sandbox)) {
+        int answered;
+        regs->rax=(uint64_t)shell_publish(sandbox,health,&answered);
+        /* An answer is input, like a line: renew the per-input budgets.
+           A refusal asked nobody, so it renews nothing; otherwise a
+           program could loop on refusals to escape every budget. */
+        if(answered) {
             sandbox->cpu_ticks=WORKER_TICKS;
             sandbox->call_count=0;
             sandbox->output_budget=GU_CONSOLE_BYTES;

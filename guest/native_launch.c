@@ -379,6 +379,17 @@ _Noreturn void en_entry(uint64_t record) {
             say("\nLAUNCH FORCE PUBLISH ");
             say(ok?"ALLOWED":"REFUSED");
         }
+        if(same(arg,"publish-flood")) {
+            /* A refused publish is not input: it must not renew the output
+               budget, so 100 KiB written around refusals is cut off. */
+            static char row[1024];
+            for(unsigned i=0;i<sizeof(row);i++) row[i]=i%64==63?'\n':'.';
+            for(unsigned i=0;i<100;i++) {
+                (void)en_write(row,sizeof(row));
+                (void)en_call(GU_PUBLISH,0,0,0);
+            }
+            say("LAUNCH PUBLISH FLOOD UNBOUNDED\n");
+        }
         if(same(arg,"force-storage")) {
             ei_request q;
             ei_reply r;

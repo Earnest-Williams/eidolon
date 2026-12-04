@@ -101,6 +101,12 @@ def exercise(args, code, variables, sector):
                          b"EIDOLON_LAUNCH_DENIED op=publish capability=controller"))
             require(b"publish? [y/N]" not in out and b"EIDOLON_PUBLISH_REQUEST" not in out,
                     f"a launch reached the publish prompt: {out!r}")
+            # Refused publishes renew nothing: the output budget still ends it.
+            out = ended(s, "run /work/bin/launch.elf publish-flood", 0, "fault")
+            require(b"detail=output-limit" in out and
+                    b"LAUNCH PUBLISH FLOOD UNBOUNDED" not in out,
+                    f"refused publishes renewed the output budget: {out[-600:]!r}")
+            require(frame_totals(s) == baseline, "a publish flood leaked worker frames")
             # Resident lines never share a row with the program's text.
             require(b"REFUSEDEIDOLON" not in s.log and b"DENIEDEIDOLON" not in s.log,
                     "a resident log line ran into program output")
