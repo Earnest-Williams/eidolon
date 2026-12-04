@@ -101,7 +101,11 @@ def profile(args, root):
             # waits again. The controller holds them as queued reports; the
             # device alone holds 16 events, and this line is about 70.
             s.command("keyboard.capture(false)",LUAU)
-            loop=("local t=os.clock() local x=0 for i=1,8000000 do x=x+i end "
+            # Busy for 0.7 s by the guest clock, not a fixed iteration count:
+            # that stays inside the per-input deadline (a timer budget) on any
+            # host. os.clock is read rarely to stay inside the request budget.
+            loop=("local t=os.clock() for i=1,1e12 do if i%100000==0 and "
+                  "os.clock()-t>0.7 then break end end "
                   "print('BUSY '..math.floor((os.clock()-t)*1000))")
             s.vm.stdin.write(loop.encode()+b"\r")
             s.vm.stdin.flush()
