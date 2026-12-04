@@ -82,6 +82,9 @@ def exercise(args, code, variables, sector):
                    b"LAUNCH CAPS console clock file",
                    b"LAUNCH CLOCK OK", b"LAUNCH FILE granted bytes. EOF\r\n"))
             require(frame_totals(s) == baseline, "a granted launch leaked worker frames")
+            ended(s, "run /work/bin/launch.elf user-gs", 2, "exit",
+                  (b"LAUNCH USER GS TRAP OK",))
+            require(frame_totals(s) == baseline, "a user GS change damaged context return")
             # (b) the resident, not the program, refuses an ungranted capability.
             ended(s, "run /work/bin/launch.elf force-clock force-input force-key force-storage", 5, "exit",
                   (b"LAUNCH FORCE CLOCK REFUSED", b"LAUNCH FORCE INPUT REFUSED",

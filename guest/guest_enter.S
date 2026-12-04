@@ -28,11 +28,11 @@ gu_resume:
     pushq %r13
     pushq %r14
     pushq %r15
-    movq %rcx,gu_cpu0(%rip)
-    movq %rsp,gu_cpu0+8(%rip)
+    movq %rcx,%gs:0
+    movq %rsp,%gs:8
     movq %cr3,%rax
-    movq %rax,gu_cpu0+16(%rip)
-    fxsave64 gu_cpu0+32(%rip)
+    movq %rax,%gs:16
+    fxsave64 %gs:32
     fxrstor64 176(%rcx)
 #ifdef EIDOLON_GUEST_LUAU
     movq %rcx,%r10
@@ -40,7 +40,7 @@ gu_resume:
     rdmsr
     shlq $32,%rdx
     orq %rdx,%rax
-    movq %rax,gu_cpu0+24(%rip)
+    movq %rax,%gs:24
     movq 688(%r10),%rax
     movq %rax,%rdx
     shrq $32,%rdx
@@ -65,6 +65,8 @@ gu_resume:
     popq %r14
     popq %r15
     addq $16,%rsp
+    swapgs
+    lfence
     iretq
 
 .macro NOERR name, vec
@@ -101,6 +103,8 @@ ERR gu_df, 8
        mode only wake an idle HLT; anything else fails closed. */
     testb $3,24(%rsp)
     jz .Lkernel_trap
+    swapgs
+    lfence
     pushq %r15
     pushq %r14
     pushq %r13
@@ -117,29 +121,29 @@ ERR gu_df, 8
     pushq %rbx
     pushq %rax
     movq %rsp,%rsi
-    movq gu_cpu0(%rip),%rdi
+    movq %gs:0,%rdi
     movq %rdi,%r8
     movl $22,%ecx
     rep movsq
     fxsave64 176(%r8)
-    fxrstor64 gu_cpu0+32(%rip)
+    fxrstor64 %gs:32
 #ifdef EIDOLON_GUEST_LUAU
     movl $0xc0000100,%ecx
     rdmsr
     shlq $32,%rdx
     orq %rdx,%rax
     movq %rax,688(%r8)
-    movq gu_cpu0+24(%rip),%rax
+    movq %gs:24,%rax
     movq %rax,%rdx
     shrq $32,%rdx
     wrmsr
 #endif
-    movq gu_cpu0+16(%rip),%rax
+    movq %gs:16,%rax
     movq %rax,%cr3
     pushq $2
     popfq
-    movq $0,gu_cpu0(%rip)
-    movq gu_cpu0+8(%rip),%rsp
+    movq $0,%gs:0
+    movq %gs:8,%rsp
     popq %r15
     popq %r14
     popq %r13

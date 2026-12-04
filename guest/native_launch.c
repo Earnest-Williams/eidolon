@@ -230,6 +230,10 @@ _Noreturn void en_entry(uint64_t record) {
             require_child(token && en_child_wait(token,30,&result)==GU_CHILD_PENDING);
             say("PROCESS PARENT EXITS WITH DESCENDANTS\n");
         }
+        if(same(arg,"user-gs")) {
+            __asm__ volatile("xor %%eax,%%eax; movw %%ax,%%gs":::"rax");
+            say("LAUNCH USER GS TRAP OK\n");
+        }
         if(same(arg,"fault")) __asm__ volatile("ud2");
         if(same(arg,"spin")) for(;;) __asm__ volatile("pause");
         if(same(arg,"input-oom")) {

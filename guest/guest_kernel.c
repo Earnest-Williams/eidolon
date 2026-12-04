@@ -341,7 +341,7 @@ typedef struct {
 _Static_assert(offsetof(gu_cpu_context,saved_rsp)==8 && offsetof(gu_cpu_context,old_cr3)==16 &&
                offsetof(gu_cpu_context,kernel_fs)==24 && offsetof(gu_cpu_context,kernel_fx)==32,
                "CPU trap ABI");
-gu_cpu_context gu_cpu0;
+static gu_cpu_context boot_cpu_context;
 #ifndef EIDOLON_BROKER
 static gu_thread worker_thread;
 #endif
@@ -488,6 +488,8 @@ static int platform(void) {
     gate(8,gu_df,0); idt[8].ist=1;
     struct table gd={sizeof(gdt)-1,(uintptr_t)gdt},id={sizeof(idt)-1,(uintptr_t)idt};
     gu_install(&gd,&id);
+    set_msr(0xc0000101,(uintptr_t)&boot_cpu_context);
+    set_msr(0xc0000102,0);
     x86_out8(0x21,0xff); x86_out8(0xa1,0xff);
     apic[0x80/4]=0; apic[0xf0/4]=0x1ff;
     apic[0x320/4]=0x10040; apic[0x3e0/4]=3;
