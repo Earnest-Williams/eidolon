@@ -2,20 +2,34 @@
 
 [Future systems plan](future-systems-plan.md) · [M107 launch contract](native-launch-contract.md)
 
-**Status: implementation in progress.** The one-core native runner selects a
+**Status: scoped Q35 implementation.** The one-core native runner selects a
 sandbox record for grants, drafts, request budgets and its private address space.
 The trap entry saves registers, floating-point state and FS base into the selected
-thread; its kernel continuation belongs to CPU 0. An explicitly authorized stored launch can spawn one-core child sandboxes.
-An explicitly authorized stored launch can also create two secondary threads
-with distinct guarded stacks and mailboxes in its shared address space. The
-console still runs only while the foreground tree is stopped. The Q35 xAPIC
-bring-up image starts application processors, runs a private-stack check on
-each, and parks them. An isolated shootdown fixture stops spinning AP work,
-waits for invalidation acknowledgments, reuses a physical test page, and
-checks the new mapping on every AP. It does not schedule guest threads on
-those cores or exercise production sandbox revocation.
-Multicore service locking, core pools, lending, and cross-core revocation
-remain unimplemented.
+thread; its kernel continuation belongs to the executing CPU. Authorized
+stored launches can create bounded child trees and secondary threads.
+
+The opt-in `guest-native-smp-probe` image brings up application processors
+after ExitBootServices and runs native ring-3 slices on them. The boot core
+owns the console and executes allocator, broker, filesystem and receipt
+work serially; APs execute only a bounded slice and return its trap. Jobs
+on separate APs can run concurrently, including sibling threads. Before
+dispatching a trap that could change sandbox mappings or grants, the
+resident interrupts and drains that sandbox's outstanding AP slices.
+The guest mappings are non-global and PCID is off: each AP's return to
+its resident CR3 invalidates the old translations before acknowledgment.
+A lost AP stalls with the backing retained. An isolated AP fixture also
+tests interrupt, invalidate and remap before test-page reuse.
+
+Pool topology is accepted only when the enabled CPUs report consistent
+physical-core groupings. The boot physical core is reserved; a pooled
+physical core currently runs one logical processor and parks its SMT
+siblings. Quotas use conservative, bounded APIC-timer reservations in
+100 ms periods and are validated on Q35; the prototype refuses an
+unsupported timer. There is no physical-machine or other hypervisor
+guarantee. A dedicated holder can carve a disjoint core subset; a sole
+quota holder can delegate a sub-quota effective from the next period.
+Nested mixed-kind pools, thread priorities and quota isolation are not
+exposed.
 
 ## Goals
 

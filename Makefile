@@ -922,7 +922,7 @@ check-release-native-host-defaults: guest-native-source
 $(OUT)/guest/native-broker-blobs.obj: guest/broker_blobs.S $(foreach i,1 2 3,$(OUT)/guest/broker-$(i).bin) Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DB_FIRST=\"$(OUT)/guest/broker-1.bin\" -DB_NEXT=\"$(OUT)/guest/broker-2.bin\" -DB_BAD=\"$(OUT)/guest/broker-3.bin\" -c "$<" -o "$@"
 define build_native_broker
-$(call build_efi,$(1),0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-source-blob.obj $(OUT)/guest/object_codec_blob.obj guest/broker.c guest/broker.h guest/broker_files.c guest/broker_files.h $(4) $(OUT)/guest/native-broker-blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_PKG_TEST=$(if $(5),$(5),0) -DEIDOLON_NATIVE_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_BROKER_CLIENT_LEASES=1 -DEIDOLON_BROKER_SERVICE_ONLY=1 -DEIDOLON_NATIVE_BROKER_TEST=$(2) $(3))
+$(call build_efi,$(1),0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h guest/backing_spans.c guest/backing_spans.h guest/frame_pool.c guest/frame_pool.h guest/frame_seed.c guest/frame_seed.h guest/object_codec.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h shell/eid_object.c shell/eid_object.h src/efs_service.c $(GUEST_HEADERS) $(if $(findstring -DEIDOLON_AP_EXEC=1,$(3)),$(OUT)/ap-exec/luau-enter.obj,$(OUT)/guest/luau-enter.obj) $(OUT)/guest/native-source-blob.obj $(OUT)/guest/object_codec_blob.obj guest/broker.c guest/broker.h guest/broker_files.c guest/broker_files.h $(4) $(OUT)/guest/native-broker-blobs.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_GUEST_NATIVE_PACKAGES=1 -DEIDOLON_PKG_OBJECTS=1 -DEIDOLON_PKG_CODECS=1 -DEIDOLON_PKG_RECODE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_PKG_TEST=$(if $(5),$(5),0) -DEIDOLON_NATIVE_BROKER=1 -DEIDOLON_BROKER_FILES=1 -DEIDOLON_BROKER_MULTI=1 -DEIDOLON_BROKER_CLIENT_LEASES=1 -DEIDOLON_BROKER_SERVICE_ONLY=1 -DEIDOLON_NATIVE_BROKER_TEST=$(2) $(3))
 endef
 $(eval $(call build_native_broker,guest-native-journal,0))
 $(eval $(call build_native_broker,guest-native-journal-test,1))
@@ -1044,10 +1044,28 @@ $(OUT)/ap-probe/ap_trampoline.obj: src/ap_trampoline.S Makefile
 	mkdir -p $(@D)
 	$(CLANG) --target=x86_64-unknown-windows-msvc -c $< -o $@
 $(eval $(call build_efi,ap-probe,0,0,src/clock.c src/clock.h src/probe_acpi.c src/probe_acpi.h src/ap_probe.c src/ap_probe.h $(OUT)/ap-probe/ap_trampoline.obj,-DEIDOLON_AP_PROBE=1))
-$(eval $(call build_native_broker,guest-native-smp-probe,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h $(OUT)/ap-probe/ap_trampoline.obj))
+$(OUT)/ap-exec/luau-enter.obj: guest/guest_enter.S Makefile
+	mkdir -p $(@D)
+	$(CLANG) --target=x86_64-unknown-windows-msvc -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_AP_EXEC=1 -c $< -o $@
+$(OUT)/ap-exec/ap_trampoline.obj: src/ap_trampoline.S Makefile
+	mkdir -p $(@D)
+	$(CLANG) --target=x86_64-unknown-windows-msvc -DEIDOLON_AP_EXEC=1 -c $< -o $@
+$(eval $(call build_native_broker,guest-native-smp-probe,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 .PHONY: check-native-smp-bringup
 check-native-smp-bringup: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
-	@set -e; for n in 1 2 4; do 	  $(PYTHON) tools/check_guest_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)" --image guest-native-smp-probe --smp $$n; 	done
+	@set -e; for n in 1 2 4; do \
+	  $(PYTHON) tools/check_guest_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)" --image guest-native-smp-probe --smp $$n; \
+	done
+.PHONY: check-native-smt
+check-native-smt: $(OUT)/guest-native-smp-probe/BOOTX64.EFI
+	$(PYTHON) tools/check_ap_probe.py --machine "$(MACHINE)" --build-dir "$(OUT)" --smt
 .PHONY: check-ap-probe
 check-ap-probe: $(OUT)/ap-probe/BOOTX64.EFI
 	$(PYTHON) tools/check_ap_probe.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+$(OUT)/host/check_core_pool: tests/check_core_pool.c src/core_pool.c src/core_pool.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -Isrc tests/check_core_pool.c src/core_pool.c -o "$@"
+.PHONY: check-core-pools
+check-core-pools: $(OUT)/host/check_core_pool
+	$(OUT)/host/check_core_pool

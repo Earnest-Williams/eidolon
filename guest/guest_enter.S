@@ -87,6 +87,9 @@ NOERR gu_irq_keyboard, 65
 NOERR gu_irq_serial, 66
 NOERR gu_irq_nvme, 67
 NOERR gu_irq_hpet, 68
+#ifdef EIDOLON_AP_EXEC
+NOERR gu_irq_ap_preempt, 243
+#endif
 NOERR gu_sys, 128
 NOERR gu_spurious, 255
 NOERR gu_default, 254
@@ -154,6 +157,10 @@ ERR gu_df, 8
     popq %rbp
     retq
 .Lkernel_trap:
+#ifdef EIDOLON_AP_EXEC
+    cmpq $243,(%rsp)
+    je .Lkernel_eoi
+#endif
     cmpq $255,(%rsp)
     je .Lkernel_return          /* spurious: no EOI */
     cmpq $64,(%rsp)
@@ -169,6 +176,14 @@ ERR gu_df, 8
     movl $0,(%rax)
     popq %rcx
     popq %rax
+    jmp .Lkernel_return
+#ifdef EIDOLON_AP_EXEC
+.Lkernel_eoi:
+    pushq %rax
+    movabsq $0xfee000b0,%rax
+    movl $0,(%rax)
+    popq %rax
+#endif
 .Lkernel_return:
     addq $16,%rsp
     iretq
@@ -190,6 +205,12 @@ ERR gu_df, 8
     pushq %rcx
     pushq %rbx
     pushq %rax
+    movl $1,%eax
+    xorl %ecx,%ecx
+    cpuid
+    shrl $24,%ebx
+    cmpl gu_boot_apic_id(%rip),%ebx
+    jne .Lkernel_halt
     movq %rsp,%rcx
     leaq gu_crash_stack_top(%rip),%rsp
     movq (%rsp),%rsp

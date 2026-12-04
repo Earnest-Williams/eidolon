@@ -26,6 +26,7 @@ ap_pm:
     movw %ax,%es
     movw %ax,%ss
     movl %cr4,%eax
+    andl $0xfffcff7f,%eax
     orl $0x620,%eax
     movl %eax,%cr4
     movl (ap_cr3-ap_blob_start)(%ebx),%eax
@@ -133,7 +134,16 @@ ap_shootdown_trap:
     jne 6f
     invlpg (%rdx)
     jmp 7f
-6:  cmpl $4,%eax
+6:
+#ifdef EIDOLON_AP_EXEC
+    cmpl $5,%eax
+    jne 10f
+    leaq ap_dispatch_enter(%rip),%rdx
+    movq %rdx,16(%rsp)
+    jmp 7f
+10:
+#endif
+    cmpl $4,%eax
     jne 8f
     movl (%rdx),%edx
     movl %edx,%gs:48
@@ -148,3 +158,23 @@ ap_idle_after_stop:
     sti
 9:  hlt
     jmp 9b
+
+
+#ifdef EIDOLON_AP_EXEC
+.globl ap_dispatch_enter
+ap_dispatch_enter:
+    cli
+    movq %gs:56,%rcx
+    andq $-16,%rsp
+    subq $32,%rsp
+    callq ap_dispatch_loop
+    jmp ap_stop_trap
+
+.globl ap_work_wake
+ap_work_wake:
+    pushq %rax
+    movabsq $0xfee000b0,%rax
+    movl $0,(%rax)
+    popq %rax
+    iretq
+#endif

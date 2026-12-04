@@ -78,6 +78,38 @@ deadline are common too. Returning from a secondary thread frees its own
 frames; a fault in any thread ends the sandbox when all its threads are
 stopped. Threads in one sandbox are not security compartments.
 
+### Q35 AP and pool console
+
+The opt-in `guest-native-smp-probe` image adds `run --ap N` and
+`run --pool ID` for foreground stored launches. Use `start` with the same
+placement options to keep the console available. A detached job cannot
+hold console-input authority. `jobs`, `end JOB`, and `revoke JOB HANDLE`
+list jobs, retire a tree, and invalidate an explicit file grant and its
+derived grants, respectively. All three are controller operations.
+
+`pool show` lists the usable worker-core mask, the shared set, and pool
+configuration. Masks in commands are decimal bitsets: `2` is worker slot
+1, `4` is slot 2, and `6` is both. Bit 0 is not assignable. Commands:
+
+- `pool dedicated ID MASK [isolated|fixed|lend|borrow]`; absent a flag,
+  lending and borrowing are both enabled.
+- `pool shared MASK` chooses the common quota set.
+- `pool quota ID MILLICORES [fixed]`; a fixed quota does not borrow.
+  Updates to a live quota take effect at the next period.
+- `pool move JOB ID`, `pool weight JOB WEIGHT`, and `pool drop ID`.
+  Live moves and resizes take effect at a slice boundary. A busy pool
+  cannot be dropped. A resize cannot displace an active dedicated carve.
+
+A parent in a dedicated pool may set the spawn request's
+`dedicated_subset` to a proper subset of the cores available to it.
+The child uses only that carve, and the parent cannot run there while
+the carve is live. A sole quota holder can set `quota_subset` instead, in
+millicores. The delegated quota takes effect at the next period and is
+subtracted from the parent's allowance while the child lives. Moves or
+quota changes that could invalidate a live sub-quota are refused. A nonzero
+child `weight` sets its weight within the pool. Nothing about placement grants storage, publication or input access.
+The ordinary one-core image keeps its existing foreground behavior.
+
 **The default grant is console output only.** `--grant` adds to it:
 `console`, `input`, `clock`, `random`, and `file:/work/PATH`.
 Console output cannot be removed, so a launch cannot become silently

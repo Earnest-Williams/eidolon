@@ -4,7 +4,7 @@
 
 enum { PAGE=4096, LINES=512, STACK_BYTES=8192 };
 #define BELOW4G (UINT64_C(1)<<32)
-enum { AP_SHOOTDOWN_VECTOR=0xf1, AP_TOUCH=1, AP_STOP, AP_FLUSH, AP_CHECK };
+enum { AP_SHOOTDOWN_VECTOR=0xf1, AP_WORK_VECTOR=0xf2, AP_PREEMPT_VECTOR=0xf3, AP_TOUCH=1, AP_STOP, AP_FLUSH, AP_CHECK, AP_BIND };
 enum { AP_OLD_WORD=0x5a10, AP_NEW_WORD=0x3c20, AP_REUSED_WORD=0x7720 };
 typedef struct __attribute__((packed)) { uint16_t limit; uint64_t base; } descriptor;
 typedef struct __attribute__((packed)) {
@@ -19,10 +19,16 @@ typedef struct __attribute__((packed)) {
     uint32_t hi,zero;
 } ap_gate;
 _Static_assert(sizeof(ap_tss)==104 && sizeof(ap_gate)==16 && sizeof(descriptor)==10,"x64 descriptor ABI");
-typedef struct {
+typedef struct ap_report_tag {
     uint32_t expected,id,done,task_selector;
     uint64_t challenge,response,stack_seen;
     uint32_t command,ack,seen;
+#ifdef EIDOLON_AP_EXEC
+    struct ap_report_tag *self;
+    ap_resident_work work;
+    void *argument;
+    unsigned job, core;
+#endif
     _Alignas(16) uint64_t gdt[7];
     ap_tss tss;
 } ap_report;
@@ -33,6 +39,41 @@ static _Alignas(PAGE) uint64_t payload[2][LINES];
 static _Alignas(PAGE) uint8_t stacks[EIDOLON_APIC_LIMIT][STACK_BYTES];
 static ap_report reports[EIDOLON_APIC_LIMIT];
 static _Alignas(16) ap_gate ap_idt[256];
+#ifdef EIDOLON_AP_EXEC
+_Static_assert(offsetof(ap_report,self)==56,"AP dispatcher assembly pointer");
+enum { AP_JOB_IDLE, AP_JOB_SUBMITTED, AP_JOB_DONE };
+static _Alignas(PAGE) uint8_t ap_traps[EIDOLON_APIC_LIMIT][STACK_BYTES], ap_faults[EIDOLON_APIC_LIMIT][PAGE];
+static ap_report *ap_ready[EIDOLON_APIC_LIMIT];
+static unsigned nready, pool_mask, work_bsp;
+static clk_state work_clock;
+static int send_ipi(volatile uint32_t *,const clk_state *,unsigned,unsigned);
+void ap_dispatch_enter(void);
+_Noreturn void ap_dispatch_loop(ap_report *r) {
+    for(;;) {
+        __asm__ volatile("cli":::"memory");
+        if(__atomic_load_n(&r->job,__ATOMIC_ACQUIRE)==AP_JOB_SUBMITTED) {
+            r->work(r->argument);
+            __atomic_store_n(&r->job,AP_JOB_DONE,__ATOMIC_RELEASE);
+            volatile uint32_t *lapic=(volatile uint32_t *)(uintptr_t)0xfee00000u;
+            (void)send_ipi(lapic,&work_clock,work_bsp,AP_WORK_VECTOR);
+        } else {
+            __asm__ volatile("sti; hlt; cli":::"memory");
+        }
+    }
+}
+unsigned ap_resident_count(void) { return nready; }
+unsigned ap_pool_mask(void) { return pool_mask; }
+int ap_resident_done(unsigned slot) {
+    return slot<nready && __atomic_load_n(&ap_ready[slot]->job,__ATOMIC_ACQUIRE)==AP_JOB_DONE;
+}
+int ap_resident_take(unsigned slot) {
+    if(slot>=nready) return 0;
+    ap_report *r=ap_ready[slot];
+    if(__atomic_load_n(&r->job,__ATOMIC_ACQUIRE)!=AP_JOB_DONE) return 0;
+    __atomic_store_n(&r->job,AP_JOB_IDLE,__ATOMIC_RELEASE);
+    return 1;
+}
+#endif
 void ap_set_descriptors(const descriptor *,const descriptor *);
 void ap_stop_trap(void);
 void ap_spurious_trap(void);
@@ -46,6 +87,23 @@ static unsigned apic_id(void) {
     __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
     return b>>24;
 }
+#ifdef EIDOLON_AP_EXEC
+static unsigned physical_core(void) {
+    unsigned a,b,c,d,limit;
+    __asm__ volatile("cpuid":"=a"(limit),"=b"(b),"=c"(c),"=d"(d):"a"(0),"c"(0));
+    const unsigned leaf=limit>=0x1f?0x1f:0x0b;
+    if(limit>=leaf) {
+        __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(leaf),"c"(0));
+        if((b&0xffffu) && ((c>>8)&255u)==1 && d==apic_id()) return d>>(a&31u);
+        if(leaf==0x1f) {
+            __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(0x0b),"c"(0));
+            if((b&0xffffu) && ((c>>8)&255u)==1 && d==apic_id()) return d>>(a&31u);
+        }
+    }
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
+    return !(d&(1u<<28)) || ((b>>16)&255u)==1 ? b>>24 : UINT32_MAX;
+}
+#endif
 static uint64_t apic_mode(void) {
     uint32_t lo,hi;
     __asm__ volatile("rdmsr":"=a"(lo),"=d"(hi):"c"(0x1b));
@@ -65,6 +123,9 @@ static _Noreturn void secondary(ap_report *r) {
     __asm__ volatile("str %0":"=r"(tr));
     r->task_selector=tr;
     r->id=apic_id();
+#ifdef EIDOLON_AP_EXEC
+    r->core=physical_core();
+#endif
     r->stack_seen=current_rsp;
     r->response=ap_task(r->challenge,r->id);
     const uint64_t gs=(uintptr_t)r;
@@ -97,6 +158,25 @@ static int send_ipi(volatile uint32_t *lapic,const clk_state *clock,unsigned id,
     lapic[0x300/4]=low;
     return wait_icr(lapic,clock);
 }
+#ifdef EIDOLON_AP_EXEC
+int ap_resident_submit(unsigned slot,ap_resident_work work,void *arg) {
+    if(slot>=nready || !work) return 0;
+    ap_report *r=ap_ready[slot];
+    if(__atomic_load_n(&r->job,__ATOMIC_ACQUIRE)!=AP_JOB_IDLE) return 0;
+    r->work=work;
+    r->argument=arg;
+    __atomic_store_n(&r->job,AP_JOB_SUBMITTED,__ATOMIC_RELEASE);
+    volatile uint32_t *lapic=(volatile uint32_t *)(uintptr_t)0xfee00000u;
+    if(!send_ipi(lapic,&work_clock,r->id,AP_WORK_VECTOR)) eidolon_park();
+    return 1;
+}
+int ap_resident_interrupt(unsigned slot) {
+    if(slot>=nready) return 0;
+    ap_report *r=ap_ready[slot];
+    volatile uint32_t *lapic=(volatile uint32_t *)(uintptr_t)0xfee00000u;
+    return send_ipi(lapic,&work_clock,r->id,AP_PREEMPT_VECTOR);
+}
+#endif
 static void delay(const clk_state *clock,uint64_t n) {
     const uint64_t start=clk_monotonic_ns(clock);
     while(clk_monotonic_ns(clock)-start<n) __asm__ volatile("pause");
@@ -186,6 +266,11 @@ void ap_probe_run(const eidolon_handoff *h) {
     const uintptr_t shoot=(uintptr_t)ap_shootdown_trap, spurious=(uintptr_t)ap_spurious_trap;
     ap_idt[AP_SHOOTDOWN_VECTOR]=(ap_gate){(uint16_t)shoot,8,0,0x8e,(uint16_t)(shoot>>16),(uint32_t)(shoot>>32),0};
     ap_idt[255]=(ap_gate){(uint16_t)spurious,8,0,0x8e,(uint16_t)(spurious>>16),(uint32_t)(spurious>>32),0};
+#ifdef EIDOLON_AP_EXEC
+    const uintptr_t wake=(uintptr_t)ap_work_wake;
+    ap_idt[AP_WORK_VECTOR]=(ap_gate){(uint16_t)wake,8,0,0x8e,(uint16_t)(wake>>16),(uint32_t)(wake>>32),0};
+    ap_idt[AP_PREEMPT_VECTOR]=ap_idt[AP_WORK_VECTOR];
+#endif
     const unsigned sipi=0x600u|((unsigned)info->trampoline>>12);
     for(unsigned i=0;i<info->count;i++) {
         const unsigned id=info->id[i];
@@ -201,6 +286,13 @@ void ap_probe_run(const eidolon_handoff *h) {
                   ((tss&0xff000000)<<32);
         r->gdt[6]=tss>>32;
         r->tss.rsp[0]=top;
+#ifdef EIDOLON_AP_EXEC
+        r->self=r;
+        r->gdt[3]=UINT64_C(0x00cff2000000ffff);
+        r->gdt[4]=UINT64_C(0x00affa000000ffff);
+        r->tss.rsp[0]=(uintptr_t)ap_traps[i]+STACK_BYTES;
+        r->tss.ist[0]=(uintptr_t)ap_faults[i]+PAGE;
+#endif
         r->tss.iomap=sizeof(r->tss);
         patch(blob,ap_sp,top,8);
         patch(blob,ap_arg,(uintptr_t)r,8);
@@ -217,9 +309,26 @@ void ap_probe_run(const eidolon_handoff *h) {
         ++online;
         serial_write("EIDOLON_AP_WORK apic="); serial_hex_width(id,2); serial_write("\n");
     }
-    if(online==info->count && shootdown_check(info,lapic,&clock,bsp))
+    if(online==info->count && shootdown_check(info,lapic,&clock,bsp)) {
         serial_write("EIDOLON_AP_SHOOTDOWN stopped flushed remapped\n");
-    else serial_write("EIDOLON_AP_SHOOTDOWN refused\n");
+#ifdef EIDOLON_AP_EXEC
+        if(shootdown_phase(info,lapic,&clock,bsp,AP_BIND)) {
+            work_clock=clock;
+            work_bsp=bsp;
+            unsigned known=physical_core()!=UINT32_MAX;
+            const unsigned bsp_core=physical_core();
+            for(unsigned i=0;i<info->count;i++) if(info->id[i]!=bsp) {
+                ap_report *r=&reports[i];
+                unsigned first=r->core!=bsp_core;
+                if(r->core==UINT32_MAX) known=0;
+                for(unsigned j=0;j<nready;j++) if(ap_ready[j]->core==r->core) first=0;
+                if(first) pool_mask|=1u<<(nready+1);
+                ap_ready[nready++]=r;
+            }
+            if(!known) pool_mask=0;
+        } else serial_write("EIDOLON_AP_DISPATCH refused\n");
+#endif
+    } else serial_write("EIDOLON_AP_SHOOTDOWN refused\n");
 report:
     serial_write("EIDOLON_AP_PROBE expected="); serial_hex_width(info->count,2);
     serial_write(" online="); serial_hex_width(online,2); serial_write("\n");

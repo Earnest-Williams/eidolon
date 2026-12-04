@@ -879,11 +879,13 @@ time.
 **Goal:** Use more than one CPU, and stop devices from reaching memory they
 were not granted.
 
-**Where it stands:** Every image runs on a single virtual CPU. The runtime
-docs state there is no multicore TLB revocation and no IOMMU DMA boundary.
-The kernel's frame pool, EidolonFS service and broker all assume one CPU.
-DMA is managed by quarantine and careful ownership (M87, M88), not by
-hardware.
+**Where it stands:** The standard image still uses one virtual CPU. The opt-in
+Q35 SMP image runs stored native sandboxes and sibling threads on APs under
+dedicated or quota pools. The boot processor serializes filesystem, frame-pool
+and receipt mutations; the APs do not call those services. Mapping changes
+first stop the sandbox on all participating CPUs and confirm the non-global
+guest mappings were detached. IOMMU DMA isolation is not part of this image:
+DMA is still managed by quarantine and ownership (M87, M88).
 
 **Approach, multiprocessor:**
 

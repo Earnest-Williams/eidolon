@@ -14,6 +14,7 @@ enum { GU_CHILD_REFUSED=0, GU_CHILD_PENDING=1, GU_CHILD_COMPLETE=2 };
 typedef struct {
     uint64_t executable, time_ms, memory_bytes, capabilities;
     uint64_t files[GU_LAUNCH_FILES_MAX];
+    uint64_t dedicated_subset, weight, quota_subset;
 } gu_spawn_request;
 typedef struct { uint64_t receipt, reason, status; } gu_child_status;
 typedef struct { uint64_t kind, handle; } gu_cap;
