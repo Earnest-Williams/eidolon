@@ -14,6 +14,10 @@ extern "C" {
 int en_startup(uint64_t record,gu_startup *out);
 int en_cap(const gu_startup *,uint64_t kind,uint64_t *handle);
 int en_cap_read(uint64_t handle,uint64_t offset,void *out,size_t n,size_t *got);
+uint64_t en_spawn(const gu_spawn_request *);
+unsigned en_child_wait(uint64_t,unsigned,gu_child_status *);
+int en_child_end(uint64_t);
+int en_child_close(uint64_t);
 uint64_t en_call(uint64_t op,uint64_t a,uint64_t b,uint64_t c);
 int en_write(const void *,size_t);
 /* -1: overlong, with a bounded prefix; -2: unsupported, no prefix. */

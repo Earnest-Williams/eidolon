@@ -70,6 +70,23 @@ int en_cap_read(uint64_t handle,uint64_t offset,void *out,size_t n,size_t *got) 
     if(got) *got=(size_t)read;
     return 1;
 }
+uint64_t en_spawn(const gu_spawn_request *request) {
+    if(!request) return 0;
+    const uint8_t *src=(const uint8_t *)request;
+    for(unsigned i=0;i<sizeof(*request);i++) mailbox->q.bytes[i]=src[i];
+    return en_call(GU_SPAWN,0,0,0);
+}
+unsigned en_child_wait(uint64_t handle,unsigned timeout_ms,gu_child_status *status) {
+    if(!handle || !status) return GU_CHILD_REFUSED;
+    const uint64_t result=en_call(GU_CHILD_WAIT,handle,timeout_ms,0);
+    if(result==GU_CHILD_COMPLETE) {
+        uint8_t *out=(uint8_t *)status;
+        for(unsigned i=0;i<sizeof(*status);i++) out[i]=mailbox->q.bytes[i];
+    }
+    return result<=GU_CHILD_COMPLETE?(unsigned)result:GU_CHILD_REFUSED;
+}
+int en_child_end(uint64_t handle) { return en_call(GU_CHILD_END,handle,0,0)!=0; }
+int en_child_close(uint64_t handle) { return en_call(GU_CHILD_CLOSE,handle,0,0)!=0; }
 int en_storage(const ei_request *q,ei_reply *r) {
     if(!q || !r || q->n>EI_DATA) return 0;
     const unsigned char *in=(const unsigned char *)q;

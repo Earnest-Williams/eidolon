@@ -72,7 +72,8 @@ int gu_rt_prepare(GU_RT_PARAMS const uint8_t *,size_t,uint64_t [512],uint64_t [5
 #endif
 enum { GU_PREPARE_OK, GU_PREPARE_PLAN, GU_PREPARE_MEMORY, GU_PREPARE_IO };
 #ifdef EIDOLON_RT_DEMAND
-int gu_rt_prepare_read(GU_RT_PARAMS gu_elf_read,void *,size_t,gu_image_start *);
+int gu_rt_prepare_read(GU_RT_PARAMS gu_elf_read,void *,size_t,gu_image_start *,
+                       uint64_t parent,unsigned pages,unsigned total_budget);
 #else
 int gu_rt_prepare_read(GU_RT_PARAMS gu_elf_read,void *,size_t,uint64_t [512],uint64_t [512],uint8_t *,gu_image_start *);
 #endif

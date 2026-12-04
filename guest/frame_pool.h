@@ -61,7 +61,8 @@ int fp_close_budget(fp_pool *,uint64_t);
  * No state changes on refusal. The caller supplies a fresh, monotonically
  * increasing incarnation identity. */
 int fp_renew_root(fp_pool *,uint64_t old_owner,uint64_t new_owner);
-/* Atomically admit a new leaf and grant its fixed frames. Refusal changes
+/* Atomically admit a new child and grant its fixed frames. Its parent
+ * can itself be a dynamic incarnation. Refusal changes
  * neither budget, identity counter, nor output. IDs are never recycled. */
 int fp_open_incarnation(fp_pool *,uint64_t parent,unsigned limit,unsigned reserve,
                         unsigned fixed,uint64_t *owner,fp_lease *out);

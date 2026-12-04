@@ -17,7 +17,7 @@ enum { GU_CLOCK=8, GU_RANDOM, GU_KEY, GU_CAP_READ };
    only on their answer; the worker cannot answer for them. Returns 1 when a
    new generation was published, else 0. The worker keeps running either way,
    with a fresh storage session after a publication. */
-enum { GU_PUBLISH=12 };
+enum { GU_PUBLISH=12, GU_SPAWN, GU_CHILD_WAIT, GU_CHILD_END, GU_CHILD_CLOSE, GU_VM_MAP_REQUIRED };
 enum { GU_CLOCK_MONOTONIC, GU_CLOCK_WALL, GU_RANDOM_MAX=64 };
 typedef struct { int64_t seconds; uint32_t nanoseconds; } gu_time;
 /* GU_KEY (RDI = GU_KEY_*): CAPTURE (RSI 1 on, 0 off) returns 1 when a

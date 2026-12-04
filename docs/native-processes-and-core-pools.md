@@ -5,8 +5,8 @@
 **Status: implementation in progress.** The one-core native runner selects a
 sandbox record for grants, drafts, request budgets and its private address space.
 The trap entry saves registers, floating-point state and FS base into the selected
-thread; its kernel continuation belongs to CPU 0. No new concurrency is enabled.
-The console still runs only while the worker is stopped. Spawning, additional
+thread; its kernel continuation belongs to CPU 0. An explicitly authorized stored launch can spawn one-core child sandboxes.
+The console still runs only while the foreground tree is stopped. Additional
 threads, AP startup, pools, and cross-core revocation are not delivered here.
 
 ## Goals

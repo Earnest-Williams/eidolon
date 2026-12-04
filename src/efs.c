@@ -1179,6 +1179,7 @@ efs_rc efs_lease_open(efs *f,const char *path,uint64_t *serial,efs_info *info) {
     held->nrun=item->nr;
     move(held->runs,root->runs+item->first,item->nr*sizeof(efs_run));
     held->gen=root->gen;
+    held->times=root->times;
     f->files_held[slot].serial=*serial=++f->lease_serial;
     f->files_held[slot].references=1;
     *info=(efs_info){item->size,item->kind,item->created,item->modified,root->times};
@@ -1195,6 +1196,16 @@ efs_rc efs_lease_read(efs *f,uint64_t serial,uint64_t pos,void *out,size_t n,siz
     if(i==EFS_FILE_LEASES) { if(got) *got=0; return EFS_STALE; }
     const efs_root *r=&f->files_held[i].view;
     return read_object(f,0,r,&r->objects[0],pos,out,n,got);
+}
+efs_rc efs_lease_stat(const efs *f,uint64_t serial,efs_info *info) {
+    if(!info) return EFS_STATE;
+    *info=(efs_info){0};
+    const unsigned i=file_lease_slot(f,serial);
+    if(i==EFS_FILE_LEASES) return EFS_STALE;
+    const efs_root *r=&f->files_held[i].view;
+    const efs_object *o=&r->objects[0];
+    *info=(efs_info){o->size,o->kind,o->created,o->modified,r->times};
+    return EFS_OK;
 }
 efs_rc efs_lease_retain(efs *f,uint64_t serial) {
     const unsigned i=file_lease_slot(f,serial);

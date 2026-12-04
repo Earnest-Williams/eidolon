@@ -22,6 +22,7 @@ static const char *cap_name(uint64_t kind) {
         case GU_CAP_CLOCK: return "clock";
         case GU_CAP_RANDOM: return "random";
         case GU_CAP_FILE_READ: return "file";
+        case GU_CAP_SPAWN: return "spawn";
     }
     return "unknown";
 }
@@ -49,10 +50,103 @@ static void probe_file(uint64_t handle) {
         say(en_cap_read(handle,got,probe,sizeof(probe),&more) && !more?" EOF":" EOF-REFUSED");
     } else say("DENIED");
 }
+static void require_child(int ok) {
+    if(!ok) { say("PROCESS CHECK FAILED\n"); en_exit(29); }
+}
+static gu_child_status collect(uint64_t handle) {
+    gu_child_status status={0,0,0};
+    require_child(handle && en_child_wait(handle,1200,&status)==GU_CHILD_COMPLETE);
+    require_child(status.receipt==handle && en_child_close(handle));
+    return status;
+}
+static _Noreturn void child_main(const gu_startup *startup) {
+    uint64_t unused;
+    const int clock=en_cap(startup,GU_CAP_CLOCK,&unused), random=en_cap(startup,GU_CAP_RANDOM,&unused);
+    if(clock && random) {
+        (void)en_call(GU_VM_MAP_REQUIRED,GU_ANON_LOW,EN_PAGE,0);
+        en_exit(28);
+    }
+    if(clock) __asm__ volatile("ud2");
+    if(en_cap(startup,GU_CAP_SPAWN,&unused)) {
+        const gu_spawn_request nested={1,400,0,GU_CAP_RANDOM,{0,0}};
+        const uint64_t grandchild=en_spawn(&nested);
+        if(!grandchild) en_exit(27);
+        for(;;) __asm__ volatile("pause");
+    }
+    if(random) for(;;) __asm__ volatile("pause");
+    if(en_cap(startup,GU_CAP_FILE_READ,&unused)) {
+        char data[20];
+        size_t got=0;
+        gu_time t;
+        const gu_spawn_request forbidden={1,50,0,0,{0,0}};
+        if(!en_cap_read(unused,0,data,sizeof(data),&got) || got!=14 ||
+           data[0]!='g' || data[13]!='\n' ||
+           en_cap_read(2,0,data,sizeof(data),&got) || en_clock(GU_CLOCK_MONOTONIC,&t) ||
+           en_spawn(&forbidden)) en_exit(26);
+    }
+    en_exit(23);
+}
+static void process_probe(void) {
+    gu_spawn_request q={1,350,0,0,{2,0}};
+    gu_child_status status={0,0,0};
+    q.capabilities=GU_CAP_INPUT;
+    require_child(!en_spawn(&q));
+    q.capabilities=0;
+    q.executable=3;
+    require_child(!en_spawn(&q));
+    q.executable=1;
+    q.files[0]=3;
+    require_child(!en_spawn(&q));
+    q.files[0]=2;
+    q.time_ms=60000;
+    require_child(!en_spawn(&q));
+    q.time_ms=350;
+    q.memory_bytes=40*1024*1024;
+    require_child(!en_spawn(&q));
+    q.memory_bytes=0;
+    const uint64_t ok=en_spawn(&q);
+    status=collect(ok);
+    require_child(status.reason==GU_CHILD_EXIT && status.status==23);
+    require_child(en_child_wait(ok,0,&status)==GU_CHILD_REFUSED);
+    say("PROCESS SUBSET EXIT STALE OK\n");
+    q.files[0]=0;
+    q.capabilities=GU_CAP_CLOCK;
+    status=collect(en_spawn(&q));
+    require_child(status.reason==GU_CHILD_FAULT);
+    q.capabilities=GU_CAP_CLOCK|GU_CAP_RANDOM;
+    status=collect(en_spawn(&q));
+    require_child(status.reason==GU_CHILD_OOM);
+    say("PROCESS FAULT OOM OK\n");
+    q.capabilities=GU_CAP_RANDOM;
+    q.time_ms=100;
+    const uint64_t spinning=en_spawn(&q);
+    require_child(spinning && en_child_wait(spinning,0,&status)==GU_CHILD_PENDING);
+    require_child(en_child_wait(spinning,1,&status)==GU_CHILD_PENDING);
+    status=collect(spinning);
+    require_child(status.reason==GU_CHILD_TIMEOUT);
+    say("PROCESS PREEMPT AND WAIT OK\n");
+    q.capabilities=GU_CAP_SPAWN|GU_CAP_RANDOM;
+    q.files[0]=1;
+    q.time_ms=900;
+    q.memory_bytes=2*1024*1024;
+    const uint64_t tree=en_spawn(&q);
+    require_child(tree);
+    require_child(en_child_wait(tree,30,&status)==GU_CHILD_PENDING);
+    require_child(en_child_end(tree));
+    status=collect(tree);
+    require_child(status.reason==GU_CHILD_ENDED);
+    q.capabilities=0;
+    q.files[0]=2;
+    q.time_ms=350;
+    status=collect(en_spawn(&q));
+    require_child(status.reason==GU_CHILD_EXIT && status.status==23);
+    say("PROCESS TREE END RESTORED OK\n");
+}
 _Noreturn void en_entry(uint64_t record) {
     gu_startup startup;
     if(!en_startup(record,&startup)) { say("LAUNCH STARTUP REFUSED\n"); en_exit(10); }
     const volatile uint64_t *argv=(const volatile uint64_t *)(uintptr_t)startup.argv;
+    if(startup.argc==1 && argv[0] && same((const char *)(uintptr_t)argv[0],"<child>")) child_main(&startup);
     say("LAUNCH ARGS ");
     number(startup.argc);
     for(unsigned i=0;i<startup.argc;i++) {
@@ -92,6 +186,14 @@ _Noreturn void en_entry(uint64_t record) {
     for(unsigned i=0;i<startup.argc;i++) {
         const char *arg=(const char *)(uintptr_t)argv[i];
         if(!arg) continue;
+        if(same(arg,"process-tree")) process_probe();
+        if(same(arg,"parent-exit")) {
+            const gu_spawn_request child={1,900,2*1024*1024,GU_CAP_SPAWN|GU_CAP_RANDOM,{1,0}};
+            gu_child_status result={0,0,0};
+            const uint64_t token=en_spawn(&child);
+            require_child(token && en_child_wait(token,30,&result)==GU_CHILD_PENDING);
+            say("PROCESS PARENT EXITS WITH DESCENDANTS\n");
+        }
         if(same(arg,"fault")) __asm__ volatile("ud2");
         if(same(arg,"spin")) for(;;) __asm__ volatile("pause");
         if(same(arg,"input-oom")) {

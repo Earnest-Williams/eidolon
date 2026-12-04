@@ -162,6 +162,17 @@ def exercise(args, code, variables, sector):
             # Waiting for input does not outlive the time budget.
             ended(s, "run --grant input --time 300 /work/bin/launch-safe.elf input-oom", 0, "timeout")
             require(frame_totals(s) == baseline, "a timed-out input wait leaked worker frames")
+            ended(s, "run --grant spawn,clock,random,file:/work/bin/launch-safe.elf,file:/work/data.txt "
+                  "--memory 8388608 --time 5000 /work/bin/launch-safe.elf process-tree", 2, "exit",
+                  (b"PROCESS SUBSET EXIT STALE OK", b"PROCESS FAULT OOM OK",
+                   b"PROCESS PREEMPT AND WAIT OK", b"PROCESS TREE END RESTORED OK"))
+            require(frame_totals(s) == baseline, "a completed process tree leaked frames")
+            out = ended(s, "run --grant spawn,random,file:/work/bin/launch-safe.elf "
+                        "--memory 8388608 --time 5000 /work/bin/launch-safe.elf parent-exit", 2, "exit",
+                        (b"PROCESS PARENT EXITS WITH DESCENDANTS",))
+            require(out.count(b"EIDOLON_CONTROL_FRAMES_RELEASE") == 3,
+                    "parent exit did not retire exactly three address spaces")
+            require(frame_totals(s) == baseline, "a parent exit left descendant frames")
             # Nothing a program did reached storage: no publication, no draft.
             require(disk.read_bytes() == snapshot, "a launch wrote to the filesystem")
             if args.fixtures:  # the test image embeds the ABI probe, not Luau

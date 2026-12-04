@@ -43,6 +43,29 @@ closes or the mount is invalidated. A directory workspace snapshot still exclude
 file leases. A `GU_SERVICE` request, the path-based storage call embedded images
 use, remains refused for a launched program because a path is not authority.
 
+### One-core child sandboxes
+
+The console adds the right to create a child with `--grant spawn`. The
+program passes an executable file handle it already holds, explicit file
+handles to share, a subset of its capability bits, and bounded time and
+anonymous-memory allowances. The child's image, stack and page-table frames
+also come out of the parent's backing budget. It begins with the inert
+`<child>` label, not a path, and no storage session.
+
+The resident alternates runnable members of the foreground process tree at
+trap and local-APIC slice boundaries. A borrowed CPU allowance returns only
+its unused part. A child handle is local to the parent: wait with zero to
+poll, wait within a positive timeout, request termination, or close a
+terminal handle. Completion is recorded after descendant cleanup, frame
+reclamation and lease release. Ordinary `GU_VM_MAP` can still refuse
+without ending a program; `GU_VM_MAP_REQUIRED` requests an out-of-memory
+end on refusal. Ending a parent ends all descendants before the parent.
+
+There are three child slots per foreground tree. While peers are live, raw
+key reads are nonblocking and blocking line input is refused. The console
+does not run concurrently with the foreground tree. This is not an SMP or
+core-pool implementation.
+
 **The default grant is console output only.** `--grant` adds to it:
 `console`, `input`, `clock`, `random`, and `file:/work/PATH`.
 Console output cannot be removed, so a launch cannot become silently

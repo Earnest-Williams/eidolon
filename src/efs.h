@@ -147,6 +147,7 @@ efs_rc efs_read_version(efs *,uint64_t,const char *,uint64_t,void *,size_t,size_
  * It is invalid after close, remount or uncertain publication. */
 efs_rc efs_lease_open(efs *,const char *,uint64_t *,efs_info *);
 efs_rc efs_lease_read(efs *,uint64_t,uint64_t,void *,size_t,size_t *);
+efs_rc efs_lease_stat(const efs *,uint64_t,efs_info *);
 efs_rc efs_lease_retain(efs *,uint64_t);
 efs_rc efs_lease_close(efs *,uint64_t);
 /* Trusted resident only. A single boot-local immutable directory view is

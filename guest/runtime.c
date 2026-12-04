@@ -4,8 +4,10 @@
 #ifdef EIDOLON_RT_DEMAND
 #include "frame_seed.h"
 #define RT_SPACE space,
+#define RT_BUDGET_PARAMS ,uint64_t parent,unsigned pages,unsigned total_budget
 #else
 #define RT_SPACE
+#define RT_BUDGET_PARAMS
 #endif
 
 enum { PAGE=4096, P=1, RW=2, US=4, PDIRS=24, LARGE=128, ELF_MAX=GU_RT_IMAGE_MAX,
@@ -49,11 +51,14 @@ static fp_lease *lease_slot(gu_address_space *space, uint64_t virt) {
         GU_NATIVE_VM_BYTES/PAGE+(unsigned)((virt-ANON_HIGH)/PAGE);
     return &space->leases[i];
 }
-static int backing_begin(gu_address_space *space, fp_pool *p,unsigned fixed) {
+static int backing_begin(gu_address_space *space,fp_pool *p,unsigned fixed,
+                         uint64_t parent,unsigned pages,unsigned total_budget) {
     if(!p || space->active_owner || space->live_pages || space->image_pages || space->stack_pages || space->stack_pt || space->control_frames || space->root_pt)
         return 0;
-    const unsigned budget=BACKING_PAGES+FP_NATIVE_FIXED_FRAMES;
-    if(!fp_open_incarnation(p,FRAME_SEED_NATIVE_PARENT,budget,budget,fixed,&space->active_owner,space->image_leases))
+    if(pages>BACKING_PAGES) pages=BACKING_PAGES;
+    if(total_budget && (fixed>total_budget || pages>total_budget-fixed)) return 0;
+    const unsigned budget=total_budget?total_budget:fixed+pages;
+    if(!fp_open_incarnation(p,parent,budget,budget,fixed,&space->active_owner,space->image_leases))
         return 0;
     space->peak_pages=0;
     space->spans_touched=0;
@@ -303,7 +308,7 @@ static int segment_read(gu_elf_read reader,void *ctx,const gu_load *l,uint64_t a
 #ifndef EIDOLON_RT_DEMAND
 static uint64_t *host_pd;
 #endif
-static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,gu_image_start *start,int stored) {
+static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,gu_image_start *start,int stored RT_BUDGET_PARAMS) {
 #ifndef EIDOLON_RT_DEMAND
     if(!host_pd || !stack_base) return GU_PREPARE_PLAN;
 #endif
@@ -319,7 +324,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
     }
     if(!required || required>FP_NATIVE_IMAGE_FRAMES) return GU_PREPARE_PLAN;
     fp_pool *pool=frame_seed_pool();
-    if(!backing_begin(space,pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES)) return GU_PREPARE_MEMORY;
+    if(!backing_begin(space,pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES,parent,pages,total_budget)) return GU_PREPARE_MEMORY;
     control_map(space,pool,space->image_leases+required+FP_NATIVE_STACK_FRAMES);
     int read_failed=0;
 #else
@@ -382,10 +387,13 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
 }
 #ifdef EIDOLON_RT_DEMAND
 int gu_rt_prepare(gu_address_space *space, const uint8_t *elf,size_t size,gu_image_start *start) {
-    return elf && prepare_image(RT_SPACE span_read,(void *)elf,size,start,0)==GU_PREPARE_OK;
+    return elf && prepare_image(RT_SPACE span_read,(void *)elf,size,start,0,FRAME_SEED_NATIVE_PARENT,
+                                BACKING_PAGES,BACKING_PAGES+FP_NATIVE_FIXED_FRAMES)==GU_PREPARE_OK;
 }
-int gu_rt_prepare_read(gu_address_space *space, gu_elf_read reader,void *ctx,size_t size,gu_image_start *start) {
-    return reader && size<=GU_RT_STATIC_ELF_FILE_MAX?prepare_image(RT_SPACE reader,ctx,size,start,1):
+int gu_rt_prepare_read(gu_address_space *space,gu_elf_read reader,void *ctx,size_t size,gu_image_start *start,
+                       uint64_t parent,unsigned pages,unsigned total_budget) {
+    return reader && size<=GU_RT_STATIC_ELF_FILE_MAX?
+           prepare_image(RT_SPACE reader,ctx,size,start,1,parent,pages,total_budget):
            GU_PREPARE_PLAN;
 }
 #else
