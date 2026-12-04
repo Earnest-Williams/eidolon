@@ -135,7 +135,6 @@ unsigned console_usb_init(int (*outside_ram)(uint64_t,uint64_t)) {
     return usb_keyboard_init(outside_ram);
 }
 int console_usb_keyboard(void) { return usb_keyboard_active(); }
-uint64_t console_usb_period_ns(void) { return usb_keyboard_period_ns(); }
 int console_keyboard_ready(void) { return status.keyboard==CK_READY || console_usb_keyboard(); }
 
 void console_service(void) {
@@ -148,7 +147,10 @@ void console_service(void) {
             const uint8_t code=x86_in8(0x60);
             if(!(v&0xe0)) enqueue(&keys,code); /* AUX, timeout or parity */
         }
-    for(unsigned i=0;i<8;i++) {
+    /* Take queued reports only while the consumer queues can hold all one
+       report may produce (six new keys of text, or twenty transitions);
+       the rest stay queued in the controller. */
+    while(text_n+6*KBD_OUT<=TEXT_QUEUE && event_n+20<=EVENT_QUEUE) {
         uint8_t report[USB_BOOT_REPORT]={0};
         const int rc=usb_keyboard_poll(report);
         if(!rc) break;

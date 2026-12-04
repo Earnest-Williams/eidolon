@@ -2990,22 +2990,16 @@ static void entropy_report(const char *prefix) {
 /* Sleep until any interrupt, or about 30 ms: HPET timer 0 when it is
    routed, else a local APIC one-shot. A tick that expires as the timer is
    stopped is taken here, in kernel mode, so it cannot end a program's next
-   slice. A USB keyboard raises no interrupt and the controller completes
-   one report per read, so while one is bound the sleep is cut to its
-   service period (at least 1 ms): otherwise typing faster than one key
-   event per 30 ms overruns the device's queue and keys are lost. */
-enum { IDLE_SLEEP_NS=30000000, IDLE_MIN_NS=1000000, IDLE_APIC_COUNT=2000000 };
+   slice. A USB keyboard raises no interrupt; its controller queues key
+   reports by itself (src/usb_keyboard.c), so 30 ms only bounds latency. */
 static void timed_sleep(void) {
-    uint64_t ns=IDLE_SLEEP_NS;
-    const uint64_t usb=console_usb_period_ns();
-    if(usb && usb<ns) ns=usb<IDLE_MIN_NS?IDLE_MIN_NS:usb;
     if(hpet_ready) {
-        hpet_arm(&hpet,ns);
+        hpet_arm(&hpet,30000000);
         __asm__ volatile("sti; hlt; cli":::"memory");
         hpet_disarm(&hpet);
     } else {
         apic[0x320/4]=64;
-        apic[0x380/4]=(uint32_t)(IDLE_APIC_COUNT*ns/IDLE_SLEEP_NS);
+        apic[0x380/4]=2000000;
         __asm__ volatile("sti; hlt; cli":::"memory");
         apic[0x380/4]=0;
     }

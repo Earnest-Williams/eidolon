@@ -5,7 +5,11 @@
 
 /* QEMU xHCI, coherent identity DMA, single CPU. The bounded command/data
    sequence follows the ARM xHCI trial. Only interrupt-IN stays resident. */
-enum { RING=256, PAGE=4096, MAXSLOT=32, HALTED=1, CNR=1<<11, FAULT=(1<<2)|(1<<12),
+/* REPORTS interrupt TDs stay queued, each with its own report slot in
+   report_dma: the controller completes one per key change, in order, with
+   no help from the CPU, so keys typed while the kernel is busy wait here
+   instead of overflowing the device's few-entry event queue. */
+enum { RING=256, PAGE=4096, REPORTS=128, MAXSLOT=32, HALTED=1, CNR=1<<11, FAULT=(1<<2)|(1<<12),
        RUN=1, RESET=2, CCS=1, PED=2, PR=16, PP=1<<9 };
 struct trb { uint64_t ptr; uint32_t status,ctl; };
 struct erst { uint64_t address; uint32_t size,reserved; };
@@ -19,13 +23,14 @@ static struct {
     _Alignas(64) struct erst seg;
 } dma;
 _Static_assert(sizeof(dma)==2*PAGE,"dedicated controller context pages");
+_Static_assert(REPORTS*USB_BOOT_REPORT<=PAGE && REPORTS<RING-1,"queued report slots");
 static _Alignas(PAGE) volatile uint8_t data[PAGE], report_dma[PAGE];
 
 static struct {
     pci_address pci;
     uint64_t base,op,intr,door;
-    unsigned ci,ei,ti,cycle,stride,slots,port,slot,dci,ii,ic,pending,active,quarantine,interval;
-    uint64_t expected;
+    unsigned ci,ei,ti,cycle,stride,slots,port,slot,dci,ii,ic,head,active,quarantine;
+    uint64_t td[REPORTS]; /* the TRB queued for each report slot */
 } hc;
 static const char *phase;
 static eidolon_display window;
@@ -175,7 +180,7 @@ static int bind_keyboard(unsigned port,unsigned speed) {
     if(received<0) return -1;
     usb_boot_ep r;
     if((unsigned)received!=n || !usb_boot_recipe(data,(unsigned)received,speed,&r)) goto skip;
-    hc.dci=(r.address&15)*2+1; hc.interval=r.interval;
+    hc.dci=(r.address&15)*2+1;
     clear_words(dma.input+hc.stride*2,(sizeof(dma.input)/4)-hc.stride*2);
     dma.input[1]=1u|(UINT32_C(1)<<hc.dci);
     sc[0]=(sc[0]&0x07ffffffu)|(hc.dci<<27);
@@ -194,17 +199,20 @@ skip:
 static uint64_t port_reg(unsigned port) { return hc.op+0x400+16*(port-1); }
 
 /* The final ring entry links to the beginning and toggles producer cycle.
-   Exactly one interrupt TD is outstanding, so an old completion can never
-   authorize reusing a DMA page on a timed-out transfer. NAK is not timeout. */
-static void submit(void) {
+   A report slot is queued again only after the controller completed the TD
+   that owned it, and TDs on one endpoint complete in order, so a completion
+   can never authorize reusing a slot that is still in flight. NAK is not
+   timeout: an idle keyboard leaves every TD pending. */
+static void submit(unsigned slot) {
     volatile struct trb *t=&intr_in[hc.ii];
     const unsigned cycle=hc.ic;
-    hc.expected=pa(t); hc.pending=1;
+    hc.td[slot]=pa(t);
     if(++hc.ii==RING-1) {
         trb(&intr_in[RING-1],pa(intr_in),0,cycle|(6u<<10)|(1u<<1));
         hc.ii=0; hc.ic^=1;
     }
-    trb(t,pa(report_dma),USB_BOOT_REPORT,cycle|(1u<<10)|(1u<<5)|(1u<<2));
+    trb(t,pa(report_dma+slot*USB_BOOT_REPORT),USB_BOOT_REPORT,
+        cycle|(1u<<10)|(1u<<5)|(1u<<2));
     wr(hc.door+4*hc.slot,hc.dci);
 }
 
@@ -312,8 +320,8 @@ static enum usb_keyboard_state start(uint64_t len) {
         const int result=bind_keyboard(port,(status>>10)&15u);
         if(result<0) { detail(); return stop(); }
         if(result) {
-            hc.active=1;
-            submit();
+            hc.active=1; hc.head=0;
+            for(unsigned slot=0;slot<REPORTS;slot++) submit(slot);
             return USB_KEY_READY;
         }
     }
@@ -345,25 +353,21 @@ enum usb_keyboard_state usb_keyboard_init(int (*outside_ram)(uint64_t,uint64_t))
 }
 
 int usb_keyboard_active(void) { return hc.active!=0; }
-/* The xHCI endpoint interval is an exponent: the controller services the
-   keyboard every 2^interval * 125 us, and completes at most one report per
-   outstanding transfer. */
-uint64_t usb_keyboard_period_ns(void) {
-    return hc.active?UINT64_C(125000)<<(hc.interval<15?hc.interval:15):0;
-}
 static int poll_report(uint8_t buf[USB_BOOT_REPORT]) {
     if((rd(hc.op+4)&(HALTED|FAULT)) || !(rd(port_reg(hc.port))&CCS)) goto failed;
     struct trb r;
     for(unsigned i=0;i<16 && pop(&r);i++) {
         if(kind(&r)==34) continue;
-        if(kind(&r)!=32 || !hc.pending || r.ptr!=hc.expected ||
+        const unsigned slot=hc.head;
+        if(kind(&r)!=32 || r.ptr!=hc.td[slot] ||
            r.ctl>>24!=hc.slot || ((r.ctl>>16)&31)!=hc.dci) goto failed;
-        hc.pending=0;
+        hc.head=(slot+1)%REPORTS;
         const unsigned cc=r.status>>24, remaining=r.status&0xffffff;
         if((cc!=1 && cc!=13) || remaining>USB_BOOT_REPORT) goto failed;
         /* Ignore partial or malformed data rather than turning it into key presses. */
-        if(!remaining) for(unsigned j=0;j<USB_BOOT_REPORT;j++) buf[j]=report_dma[j];
-        submit();
+        const volatile uint8_t *report=report_dma+slot*USB_BOOT_REPORT;
+        if(!remaining) for(unsigned j=0;j<USB_BOOT_REPORT;j++) buf[j]=report[j];
+        submit(slot);
         return remaining?0:1;
     }
     return 0;

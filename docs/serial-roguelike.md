@@ -13,9 +13,8 @@ the same console commands an operator uses and seals the draft. Every
 keystroke of a case goes through one device: the serial line, QEMU's PS/2
 keyboard, or a USB boot keyboard on xHCI with the i8042 disabled. The
 keyboard cases type the source one key at a time on the US layout; the
-guest's replies are read from the serial log. The USB case types about 90
-key events a second, under the rate at which the guest reads the keyboard;
-it takes under three minutes. In both keyboard cases the program holds raw
+guest's replies are read from the serial log. Both keyboard cases type at
+the same pace and take about a minute and a half. In both keyboard cases the program holds raw
 keys while the console asks whether to publish: the answer still reaches
 the console, and the capture comes back when the draft is kept.
 
