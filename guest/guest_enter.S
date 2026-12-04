@@ -16,7 +16,7 @@ gu_install:
     ltr %ax
     retq
 
-/* Windows x64: RCX = supervisor frame address, RDX = worker CR3. */
+/* Windows x64: RCX = thread context, RDX = worker CR3. */
 .globl gu_resume
 gu_resume:
     movq %rdx,%r11
@@ -28,19 +28,20 @@ gu_resume:
     pushq %r13
     pushq %r14
     pushq %r15
-    movq %rsp,gu_saved_rsp(%rip)
+    movq %rcx,gu_cpu0(%rip)
+    movq %rsp,gu_cpu0+8(%rip)
     movq %cr3,%rax
-    movq %rax,gu_old_cr3(%rip)
-    fxsave64 gu_kernel_fx(%rip)
-    fxrstor64 gu_user_fx(%rip)
+    movq %rax,gu_cpu0+16(%rip)
+    fxsave64 gu_cpu0+32(%rip)
+    fxrstor64 176(%rcx)
 #ifdef EIDOLON_GUEST_LUAU
     movq %rcx,%r10
     movl $0xc0000100,%ecx
     rdmsr
     shlq $32,%rdx
     orq %rdx,%rax
-    movq %rax,gu_kernel_fs(%rip)
-    movq gu_user_fs(%rip),%rax
+    movq %rax,gu_cpu0+24(%rip)
+    movq 688(%r10),%rax
     movq %rax,%rdx
     shrq $32,%rdx
     wrmsr
@@ -116,23 +117,29 @@ ERR gu_df, 8
     pushq %rbx
     pushq %rax
     movq %rsp,%rsi
-    leaq gu_process(%rip),%rdi
+    movq gu_cpu0(%rip),%rdi
+    movq %rdi,%r8
     movl $22,%ecx
     rep movsq
-    fxsave64 gu_user_fx(%rip)
-    fxrstor64 gu_kernel_fx(%rip)
+    fxsave64 176(%r8)
+    fxrstor64 gu_cpu0+32(%rip)
 #ifdef EIDOLON_GUEST_LUAU
     movl $0xc0000100,%ecx
-    movq gu_kernel_fs(%rip),%rax
+    rdmsr
+    shlq $32,%rdx
+    orq %rdx,%rax
+    movq %rax,688(%r8)
+    movq gu_cpu0+24(%rip),%rax
     movq %rax,%rdx
     shrq $32,%rdx
     wrmsr
 #endif
-    movq gu_old_cr3(%rip),%rax
+    movq gu_cpu0+16(%rip),%rax
     movq %rax,%cr3
     pushq $2
     popfq
-    movq gu_saved_rsp(%rip),%rsp
+    movq $0,gu_cpu0(%rip)
+    movq gu_cpu0+8(%rip),%rsp
     popq %r15
     popq %r14
     popq %r13

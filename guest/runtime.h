@@ -46,18 +46,35 @@ typedef struct {
     uint64_t kind,value,next,clobber0,clobber1;
     gu_image_start image;
 } gu_event;
-extern uint64_t gu_user_fs,gu_kernel_fs;
+#ifdef EIDOLON_RT_DEMAND
+#include "frame_pool.h"
+enum { GU_RT_LEAVES=24, GU_RT_BACKING_PAGES=(GU_NATIVE_VM_BYTES+GU_NATIVE_CC_BYTES)/4096 };
+typedef struct {
+    fp_lease leases[GU_RT_BACKING_PAGES], batch[GU_NATIVE_MAP_BATCH/4096];
+    fp_lease image_leases[FP_NATIVE_FIXED_FRAMES];
+    uint64_t *pt[GU_RT_LEAVES], *stack_pt, *root_pt;
+    uint8_t *mail_frames[FP_NATIVE_MAIL_FRAMES];
+    unsigned control_frames, stack_pages, image_pages;
+    uint64_t image_virtual[FP_NATIVE_IMAGE_FRAMES];
+    uint64_t active_owner;
+    unsigned live_pages, peak_pages;
+    uint32_t spans_touched;
+} gu_address_space;
+#define GU_RT_PARAMS gu_address_space *space,
+#else
+#define GU_RT_PARAMS
+#endif
 /* Load a bounded included ELF and build a userspace startup stack. */
 #ifdef EIDOLON_RT_DEMAND
-int gu_rt_prepare(const uint8_t *,size_t,gu_image_start *);
+int gu_rt_prepare(GU_RT_PARAMS const uint8_t *,size_t,gu_image_start *);
 #else
-int gu_rt_prepare(const uint8_t *,size_t,uint64_t [512],uint64_t [512],uint8_t *,gu_image_start *);
+int gu_rt_prepare(GU_RT_PARAMS const uint8_t *,size_t,uint64_t [512],uint64_t [512],uint8_t *,gu_image_start *);
 #endif
 enum { GU_PREPARE_OK, GU_PREPARE_PLAN, GU_PREPARE_MEMORY, GU_PREPARE_IO };
 #ifdef EIDOLON_RT_DEMAND
-int gu_rt_prepare_read(gu_elf_read,void *,size_t,gu_image_start *);
+int gu_rt_prepare_read(GU_RT_PARAMS gu_elf_read,void *,size_t,gu_image_start *);
 #else
-int gu_rt_prepare_read(gu_elf_read,void *,size_t,uint64_t [512],uint64_t [512],uint8_t *,gu_image_start *);
+int gu_rt_prepare_read(GU_RT_PARAMS gu_elf_read,void *,size_t,uint64_t [512],uint64_t [512],uint8_t *,gu_image_start *);
 #endif
 typedef struct {
     const char *const *args;
@@ -66,17 +83,17 @@ typedef struct {
     const gu_cap *caps;
     unsigned ncaps;
 } gu_startup_spec;
-uint64_t gu_rt_startup(const gu_startup_spec *,gu_image_start *);
-int gu_rt_span(uint64_t,uint64_t,unsigned);
-int gu_rt_pages(unsigned,uint64_t,uint64_t);
+uint64_t gu_rt_startup(GU_RT_PARAMS const gu_startup_spec *,gu_image_start *);
+int gu_rt_span(GU_RT_PARAMS uint64_t,uint64_t,unsigned);
+int gu_rt_pages(GU_RT_PARAMS unsigned,uint64_t,uint64_t);
 #ifdef EIDOLON_RT_DEMAND
-unsigned gu_rt_image_frames(void);
-unsigned gu_rt_stack_frames(void);
-unsigned gu_rt_control_frames(void);
-uint64_t gu_rt_cr3(void);
-void gu_rt_mail_copy(void *,unsigned write);
-uint64_t gu_rt_backing_owner(void);
-void gu_rt_backing_reclaim(void);
-void gu_rt_backing_stats(unsigned *,unsigned *,uint32_t *);
+unsigned gu_rt_image_frames(gu_address_space *);
+unsigned gu_rt_stack_frames(gu_address_space *);
+unsigned gu_rt_control_frames(gu_address_space *);
+uint64_t gu_rt_cr3(gu_address_space *);
+void gu_rt_mail_copy(GU_RT_PARAMS void *,unsigned write);
+uint64_t gu_rt_backing_owner(gu_address_space *);
+void gu_rt_backing_reclaim(gu_address_space *);
+void gu_rt_backing_stats(GU_RT_PARAMS unsigned *,unsigned *,uint32_t *);
 #endif
 #endif
