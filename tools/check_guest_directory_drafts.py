@@ -15,6 +15,7 @@ from mkefs import build_image
 
 LUAU = b"luau> "
 SCOPE = "/work/project"
+REFUSED = b"EIDOLON_PUBLISH_REFUSED capability sessions publish from the controller"
 LEDGER = "/system/native-fs-receipts"
 
 
@@ -29,6 +30,10 @@ def stage(s, destination="nested/moved", scope=SCOPE):
     s.command(f'fs.dir_rename(h,"nested/start","{destination}")', LUAU)
     s.command(f'fs.dir_replace(h,"{destination}","renamed bytes")', LUAU)
     s.command("fs.dir_seal(h)", LUAU)
+    # A directory session publishes only through `commit ID` at the console.
+    out = s.command(":commit", LUAU, REFUSED)
+    require(out.endswith(b"not published\r\n" + LUAU) and b"publish?" not in out,
+            f"a directory session reached the publish prompt: {out!r}")
     s.command(":quit", TOP, b"DRAFT_READY")
 
 

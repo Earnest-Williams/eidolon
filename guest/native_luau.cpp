@@ -733,7 +733,7 @@ bool paste(const char* path,char (&source)[EI_SOURCE],Input& state) {
     }
     if(ok) {
         q.op=EI_SEAL; q.n=0;
-        if(send()) { say("paste sealed; :quit then commit to publish\n"); return true; }
+        if(send()) { say("paste sealed; :run it now, :commit to publish\n"); return true; }
     }
     if(!state.disconnected) {
         q.op=EI_DISCARD; q.n=0;
@@ -743,17 +743,20 @@ bool paste(const char* path,char (&source)[EI_SOURCE],Input& state) {
     return false;
 }
 
+/* Read your own writes: with a draft open, its view (including a sealed
+   paste) is what runs; otherwise the published file. Running a draft gives
+   it no authority the shell does not already have. */
 bool stored(lua_State* L,const char* path) {
     const size_t plen=std::strlen(path);
     if(!plen || plen>=EI_PATH) return false;
     ei_request q{};
     ei_reply r{};
-    q.op=EI_PUBLISHED_STAT;
+    q.op=EI_STAT;
     std::memcpy(q.path,path,plen);
     if(!en_storage(&q,&r) || r.rc || r.kind!=1 || r.value>EI_SOURCE) return false;
     static char source[EI_SOURCE];
     size_t total=size_t(r.value);
-    q.op=EI_PUBLISHED_READ;
+    q.op=EI_READ;
     for(size_t at=0;at<total;) {
         q.offset=at;
         q.n=unsigned(total-at>EI_DATA?size_t(EI_DATA):total-at);
@@ -871,6 +874,12 @@ extern "C" [[noreturn]] void en_entry() {
         }
 #endif
         if(!std::strcmp(line,":quit")) en_exit(failed || allocation_failed || length?1:0);
+        if(!length && !std::strcmp(line,":commit")) {
+            /* The resident asks the person at the console; this shell waits. */
+            if(allocation_failed) say("Luau allocation failed; this worker cannot publish a draft\n");
+            else say(en_call(GU_PUBLISH,0,0,0)?"published\n":"not published\n");
+            continue;
+        }
         if(!std::strcmp(line,":cancel")) { length=0; continue; }
         if(!length && !std::strcmp(line,":reset")) {
             lua_close(owner);
@@ -880,7 +889,8 @@ extern "C" [[noreturn]] void en_entry() {
 #endif
             L=open_shell(owner,state);
         } else if(!length && !std::strcmp(line,":help")) {
-            say(":paste PATH | :run PATH | :eval SOURCE | :cancel | :reset | :quit\n"
+            say(":paste PATH | :run PATH | :commit | :eval SOURCE | :cancel | :reset | :quit\n"
+                ":run reads this shell's draft first; :commit asks the console to publish it\n"
                 "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n"
                 "eid-cap: fs.granted, read_cap, stat_cap, close_cap\n"
                 "eid-cap-rw also: fs.write_cap, write_at_cap, seal_cap\n"

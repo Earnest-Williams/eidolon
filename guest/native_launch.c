@@ -140,6 +140,12 @@ _Noreturn void en_entry(uint64_t record) {
             say("\nLAUNCH FORCE KEY ");
             say(ok?"ALLOWED":"REFUSED");
         }
+        if(same(arg,"force-publish")) {
+            /* Only the controller publishes; a launch has no draft to offer. */
+            const int ok=en_call(GU_PUBLISH,0,0,0)!=0;
+            say("\nLAUNCH FORCE PUBLISH ");
+            say(ok?"ALLOWED":"REFUSED");
+        }
         if(same(arg,"force-storage")) {
             ei_request q;
             ei_reply r;

@@ -21,12 +21,19 @@ to each physical keyboard. There is no software typematic or LED control.
 
 The xHCI interrupt-IN endpoint is **polled**, not a CPU interrupt source.
 The prompt and timed Luau key waits use bounded timer wake-ups while USB
-polling is needed; PS/2 and serial routing remain intact. Broken transfers
-or disconnect stop the controller and disable PCI bus mastering. The
-controller's coherent DMA buffers are dedicated kernel-image pages, not pool
-leases or pages that can be reused by an app or device after failure. If halt
-or bus-master disable cannot be confirmed the controller stays quarantined
-and its pages stay reserved until platform reset. There is no IOMMU claim.
+polling is needed; PS/2 and serial routing remain intact. Each read takes at
+most one report, and a boot keyboard queues only a few key events, so while
+one is bound those wake-ups follow the endpoint's service period (8 ms on
+QEMU, never under 1 ms) instead of the usual 30 ms. At 30 ms, typing faster
+than about 33 key events a second overflowed the device and lost keys. Keys
+typed while a program computes, rather than waits for input, are read only
+when it next waits; the device holds just a few in the meantime. Broken
+transfers or disconnect stop the controller and disable PCI bus mastering.
+The controller's coherent DMA buffers are dedicated kernel-image pages, not
+pool leases or pages that can be reused by an app or device after failure.
+If halt or bus-master disable cannot be confirmed the controller stays
+quarantined and its pages stay reserved until platform reset. There is no
+IOMMU claim.
 
 Run `make check-guest-usb-keyboard` on the Q35 emulator. The guest test disables
 the 8042, sends actual USB HID input with QMP, and observes typed commands,

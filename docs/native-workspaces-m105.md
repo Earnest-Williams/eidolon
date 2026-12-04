@@ -17,7 +17,8 @@ fs.dir_rename(h, "draft.txt", "review.txt")
 fs.dir_seal(h)
 ```
 
-Use `:quit` to return the sealed draft to the controller, then `commit ID`
+A capability session cannot use the shell's `:commit`. Use `:quit` to
+return the sealed draft to the controller, then `commit ID`
 to publish or `discard` to drop it. After a lost reply use `receipt ID`
 (with `@LINEAGE` when required); do not reconstruct a new transaction to
 learn whether the original one succeeded. As in M104, the commit selects

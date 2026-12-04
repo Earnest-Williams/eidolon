@@ -87,6 +87,12 @@ def exercise(args, code, variables, sector):
                    b"EIDOLON_LAUNCH_DENIED op=input capability=input",
                    b"EIDOLON_LAUNCH_DENIED op=key capability=input",
                    b"EIDOLON_LAUNCH_DENIED op=service capability=path"))
+            # A launch cannot ask the console to publish: no prompt is shown.
+            out = ended(s, "run /work/bin/launch.elf force-publish", 2, "exit",
+                        (b"LAUNCH FORCE PUBLISH REFUSED",
+                         b"EIDOLON_LAUNCH_DENIED op=publish capability=controller"))
+            require(b"publish? [y/N]" not in out and b"EIDOLON_PUBLISH_REQUEST" not in out,
+                    f"a launch reached the publish prompt: {out!r}")
             # Resident lines never share a row with the program's text.
             require(b"REFUSEDEIDOLON" not in s.log and b"DENIEDEIDOLON" not in s.log,
                     "a resident log line ran into program output")
