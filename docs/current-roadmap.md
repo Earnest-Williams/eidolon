@@ -50,7 +50,9 @@ One program starting another, threads, and multi-core execution with
 core pools arrived in #44 ([processes, threads and core pools](native-processes-and-core-pools.md)).
 Still separate: directory, writable-file and shared-mapping grants, durable
 receipts, and a native C library. Self-hosting goes through
-[Lub](lub-design.md).
+[Lub](lub-design.md), which is deferred: Eidolon's features are built
+first, in C, and migrated afterwards. Lub itself is developed in its own
+[repository](https://github.com/Earnest-Williams/lub).
 
 ## Recommended next acceptance gates
 
