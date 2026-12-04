@@ -277,8 +277,9 @@ not establish that result:
 
 ## Not claimed
 
-No program starts another; no launch receives a directory, a writable file, a
-namespace or shared memory; grants are boot-local and cannot be delegated;
-the retry and reboot behaviour of a partially written program file is not a
-new durability claim. Durable launch receipts, spawning, a native C library
-and a POSIX personality remain separate work, in that order.
+No launch receives a directory, a writable file, a namespace or shared
+memory; file grants are boot-local and can be delegated only to a child, as
+a subset; the retry and reboot behaviour of a partially written program file
+is not a new durability claim. Durable launch receipts, a native C library
+and the Linux personality remain separate work; self-hosting goes through
+[Lub](lub-design.md).

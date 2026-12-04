@@ -239,13 +239,18 @@ RimWorld's launcher, from this publisher, and needs these capabilities".
    and [M107](native-launch-contract.md):** a static ELF program stored in
    EidolonFS, checked as above, runs with arguments and granted capabilities,
    and is refused everything else.
-3. **Spawning (M):** one program starts another in a new sandbox with a
-   subset of its own capabilities, and the parent sees the child's exit.
-4. **Native C library (M):** a small libc over the native interface;
-   test programs build against it.
-5. **POSIX personality (L):** M50's personality grows the file, seek,
-   stat, environment and argument calls a ported compiler needs, mapped
-   onto capabilities.
+3. **Spawning (M), delivered in #44:** one program starts another in a new
+   sandbox with a subset of its own capabilities, and the parent sees the
+   child's exit. See [processes, threads and core pools](native-processes-and-core-pools.md).
+4. **Native C library (M):** ISO C over the native interface, naming files
+   only within granted directory handles, with no POSIX semantics. It
+   serves personalities and foreign C code; self-hosting goes through
+   [Lub](lub-design.md) instead.
+5. **Linux personality (L):** M50's personality grows into binary
+   compatibility for Linux programs. POSIX semantics (paths resolved
+   within granted directories, descriptor tables, environment and
+   arguments, refusals for anything without an honest mapping) exist only
+   inside personalities, in a toolkit other personalities can reuse.
 6. **Scaffolds and records (M):** format recognition, header
    cross-checks, and content-hash program records, with a corpus of
    malformed and contradictory files that must be refused.
@@ -403,70 +408,72 @@ its own interpretation of whether a transaction committed.
 
 ## 1. Self-hosting (XL)
 
-**Goal:** Eidolon builds Eidolon. Building on other hosts is not a goal;
-building in Eidolon is.
+**Goal:** Eidolon, the [Lub](lub-design.md) compiler and the Lub language
+are enough to build Eidolon. They are sufficient, not required: Clang and
+anything else that can build Eidolon keep working. Building on other hosts
+is not a goal; building in Eidolon is.
 
-**Where it stands:** No compiler runs inside Eidolon, and the only
-language is Luau; the docs mention self-hosting only to disclaim it.
-Compiled programs do already run natively (F2), but only ones built into
-the boot image. The build
-uses clang, `lld-link`/`ld.lld` and Python image tools. Eidolon's own
-code is about 12,700 lines of C and 1,300 of C++, but the pinned Luau
-0.748 source it embeds is about 398,000 lines of C++. Rebuilding the kernel
-needs only a C compiler; rebuilding Luau needs a full C++ compiler.
+**Where it stands:** No compiler runs inside Eidolon. The build uses
+clang, `lld-link`/`ld.lld` and Python image tools. Eidolon's own C and
+assembly is about 24,000 lines; the Luau runtime it embeds is C++.
 
-**Approach:** Self-host in stages, so each stage is useful on its own.
+**Approach** (decided 4 December 2026; see the [Lub design](lub-design.md)):
 
-- Under F2's model, a ported compiler is an ordinary native program with
-  a POSIX personality in its sandbox, granted the source and output
-  directories as capabilities. Nothing about compiling needs special
-  kernel support.
-- Stage 1 needs a small C compiler. Candidates are TinyCC, which includes
-  its own assembler and linker, or cproc with the QBE back end, which
-  needs a separate assembler and linker. Each must be checked against the
-  kernel's C11 use and clang-specific flags, and small source changes may
-  be needed. The output must be a PE/COFF EFI application for the seed and
-  ELF for guests, which decides the linker.
-- Prebuilt Luau objects can be a verified, bundled input at first, the
-  same way M96 bundles the C++ runtime archives. Whether Luau must
-  eventually be rebuilt inside Eidolon is a decision, below.
-- Replace the Python image tools with Luau or C equivalents that run in
-  Eidolon.
-- Under QEMU TCG, a full C++ build would be very slow; full self-hosting
-  realistically needs KVM or real hardware.
+- The near-term goal is the successor loop: Eidolon uses Lub to build a
+  successor for a named hardware profile from declared inputs, boots it as
+  a trial, and promotes it on independently checked health or recovers
+  the confirmed OS and storage state. Building never carries the authority
+  to install or promote.
+- Lub is a superset of Lua and Luau with a typed systems tier and
+  compile-time staging taken from Terra. The compiler's logic is ordinary
+  Luau; its systems-tier output is machine code (ELF and PE/COFF, with its
+  own assembler and linker).
+- Builds are reproducible from declared inputs from the first milestone.
+  Lub reaches a byte-identical fixed point and is checked by diverse
+  double-compiling; its build of Eidolon need not match Clang's bytes.
+- The kernel moves to the systems tier eventually, component by
+  component. The C versions need not go away.
+- A Linux compiler under the Linux personality is at most a stop-gap, not
+  the route. No C compiler is ported for self-hosting.
+- Full Lua compatibility, a JIT and replacing the embedded C++ Luau are
+  off the critical path; each needs its own justification.
 
-**Milestones:**
+**Milestones:** the [Lub acceptance tests](lub-design.md#acceptance-tests-in-order):
 
-1. **Build inventory (S):** every input, tool and step needed to produce
-   each release image, with which can already run in Eidolon.
-2. **First compiler (L):** a ported C compiler, loaded from EidolonFS and
-   running under the POSIX personality, compiles a test program inside
-   Eidolon using files granted by capability, and the result runs.
-3. **C stage (L):** Eidolon's C components are rebuilt inside Eidolon and
-   linked with the bundled Luau objects. The result boots and passes the
-   release gate. Byte-identity with the clang build is not expected;
-   reproducibility within Eidolon is.
-4. **Tool stage (M):** image construction runs without Python.
-5. **Full stage (XL, optional):** a C++ compiler builds Luau inside
-   Eidolon, or Luau is formally kept as a verified binary input.
-6. **Closing the loop (M):** Eidolon builds its successor and boots it as
-   a trial pair through the existing selector, promoting it only after
-   health is confirmed.
+1. **ELF smoke test (M):** a reproducible systems-tier ELF, built inside
+   Eidolon from recorded inputs, runs through `run`.
+2. **Native build job (M):** a compiler-agnostic handoff from a budgeted
+   build sandbox to the controller.
+3. **Recoverable component (L):** on Q35 with and without AVX2, a
+   Lub-built component is built from each profile's observation,
+   reproduced, sealed and independently checked; a wrong candidate is
+   rejected. First as a stored program judged by the controller (proposed:
+   M24's XOR workload, promoted by moving a binding), then in the kernel
+   image against protected storage, judged by an independent harness.
+4. **Compiler fixed point (L):** a Lub-built VM carrying the compiler's
+   bytecode rebuilds the compiler on Eidolon to identical bytes.
+5. **Tool stage (M):** image construction runs without Python.
+6. **Lub-only image (XL):** the release gate names a Lub-only image
+   profile defined by its dependencies and build tools; it uses the Lub VM,
+   boots and passes. The Clang image keeps upstream Luau as long as useful.
 
-**Depends on:** F2; capability file operations; CoW workspaces as build
-sandboxes; logging; ideally multiprocessor support and real hardware.
+**Depends on:** F2; capability file operations; CoW workspaces sized for
+real artifacts; the M22 trial pair; protected storage for kernel trials.
 
-**Risks:** The size of a C++ toolchain. Performance under TCG. Porting
-pressure to grow the native interface into "POSIX by accident".
+**Risks:** Divergence from Luau; the size of the VM; the language work
+crowding out the agent interface. Performance under TCG.
 
 **Decisions for Earnest:**
 
-- Must Luau be rebuilt inside Eidolon, or is a verified bundled binary
-  acceptable indefinitely?
-- Which C compiler to port first: TinyCC (self-contained) or cproc and QBE
-  (smaller and cleaner, but needs an assembler and linker)?
-- Is matching the clang build's bytes ever a goal, or only reproducibility
-  within Eidolon?
+- How Lub chooses a chunk's dialect when the extension is not enough.
+- Which Lua and Luau conformance suites define "works".
+- ~~The first recoverable component~~ Default accepted 4 December 2026:
+  M24's XOR workload, checked against controller-held reference vectors,
+  then a more meaningful component.
+- ~~What judges a trial kernel on real hardware~~ Default accepted 4
+  December 2026, to revisit when reached: the confirmed kernel re-checks
+  after reboot; defence against a lying kernel comes from the detachable
+  boot seed.
 
 ## 2. Kernel update without a full reboot (L)
 
@@ -1279,13 +1286,16 @@ until then.
 
 ## Decisions for Earnest, collected
 
-1. **Running programs (F2):** personalities after Linux (is Windows a
-   goal?); code for other CPU architectures through translation; whether
+1. **Running programs (F2):** whether a Windows personality is a goal
+   (POSIX semantics stay inside personalities; decided 4 December 2026);
+   code for other CPU architectures through translation; whether
    an observed first run is mandatory, optional or per sandbox; which hash
    stores to trust beyond your personal one.
-2. **Self-hosting:** must Luau be rebuilt inside Eidolon, or may it stay a
-   verified bundled binary? TinyCC, or cproc and QBE, first? Is matching
-   the clang build's bytes a goal?
+2. **Self-hosting:** ~~Luau rebuilt or bundled; which C compiler; matching
+   clang's bytes~~ Decided 4 December 2026: [Lub](lub-design.md) replaces
+   the C++ Luau and no C compiler is ported; only Lub's own fixed point
+   must be byte-identical. Open: dialect selection beyond file
+   extensions, and which conformance suites define "works".
 3. **Kernel update:** what live state to keep across a warm restart; is
    suspend-to-RAM (needing an AML interpreter) a goal?
 4. **Boot seed:** which phone route; where the signing key lives; in strict

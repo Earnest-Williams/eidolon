@@ -46,9 +46,11 @@ frame baseline and leave a boot-local receipt. File grants read the live
 object by identity; pinning them like the executable is follow-up work for
 concurrent launches or delegated grants.
 
-Still separate: one program starting another, directory, writable-file and
-shared-mapping grants, durable receipts, and a native C library. Mapping the
-file is no longer the missing step; delegation is.
+One program starting another, threads, and multi-core execution with
+core pools arrived in #44 ([processes, threads and core pools](native-processes-and-core-pools.md)).
+Still separate: directory, writable-file and shared-mapping grants, durable
+receipts, and a native C library. Self-hosting goes through
+[Lub](lub-design.md).
 
 ## Recommended next acceptance gates
 
