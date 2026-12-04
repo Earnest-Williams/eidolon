@@ -647,7 +647,8 @@ budgets (M62) are constants.
 
 - **Typed keys,** each with a declared default, which is always the safe or
   off value for relaxations, plus a range and a description.
-- **Levels:** system, then sandbox (a CoW workspace), then document (an
+- **Levels:** system, then sandbox (a CoW workspace; durably, a
+  [home sandbox](sandbox-homes.md)), then document (an
   object, identified by its object ID so a rename keeps its settings). The
   effective value is the nearest explicit setting walking up from the
   document.
@@ -700,7 +701,10 @@ agent protocol and no way for an agent outside the machine to connect.
   capabilities, explicit publication records, and resolution that never
   adds rights.
 - **Work happens in a CoW workspace.** An agent's changes are a proposal
-  until the controller publishes them. That is the existing
+  until the controller publishes them. In the
+  [home-sandbox design](sandbox-homes.md) the agent works in its own
+  sandbox, and its results are inspected as phantoms and committed up or
+  down. That is the existing
   "seal, then the controller commits" model, applied to agents, and the
   natural place for human approval.
 - **Running code** is a granted right. Code runs as Luau first, then as
@@ -1329,3 +1333,6 @@ until then.
     retention; a Luau API or a small query language.
 19. **Backlog:** whether to formalise tools and organs, and whether to
     bring the inspection design into the repository as a section.
+20. **Home sandboxes ([design](sandbox-homes.md)):** the four proposals
+    awaiting a decision (tools lent inward, inner visibility, pinned
+    phantoms, re-homing on move in) and its open questions.
