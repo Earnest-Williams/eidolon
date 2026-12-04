@@ -36,8 +36,6 @@ int console_key(void);
 void console_service(void);
 unsigned console_usb_init(int (*outside_ram)(uint64_t,uint64_t));
 int console_usb_keyboard(void);
-/* How often the USB keyboard must be read, in ns; 0 without one. */
-uint64_t console_usb_period_ns(void);
 int console_keyboard_ready(void);
 /* Text or a controller byte is waiting. */
 int console_input_pending(void);

@@ -428,7 +428,7 @@
       "target": "check-guest-usb-keyboard",
       "expect": {
         "host": "USB boot keyboard host: report transitions, rollover refusal and malformed descriptors PASS",
-        "q35": "Q35 USB boot keyboard: prompt, UK layout, Luau events, ring wrap, disconnect and serial fallback PASS"
+        "q35": "Q35 USB boot keyboard: prompt, UK layout, Luau events, typing while busy, ring wrap, disconnect and serial fallback PASS"
       }
     },
     "local-console": {
@@ -783,7 +783,7 @@
       "checks": ["native-time", "local-console"]
     },
     "usb-keyboard": {
-      "claim": "On x64 Q35, one emulated qemu-xhci controller with a direct USB 2 boot keyboard supplies the native prompt and Luau key events without an 8042. The polled rings wrap under sustained input; unplug stops input and serial still works. This is not a general USB, hotplug or physical-hardware claim.",
+      "claim": "On x64 Q35, one emulated qemu-xhci controller with a direct USB 2 boot keyboard supplies the native prompt and Luau key events without an 8042. The polled rings wrap under sustained input, and keys typed while a program computes are queued in the controller and delivered; unplug stops input and serial still works. This is not a general USB, hotplug or physical-hardware claim.",
       "checks": ["usb-keyboard"]
     },
     "sandbox-settings": {

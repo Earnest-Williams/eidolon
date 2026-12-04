@@ -26,6 +26,7 @@ import check_guest_usb_keyboard
 import check_guest_worker
 import check_trial
 import inspect_efs
+import keyboard_keys
 import mkefs
 
 
@@ -56,6 +57,7 @@ pipe_qmp = cast(
     check_guest_usb_keyboard.PipeQmp,
 )
 TOP: bytes = check_guest_worker.TOP
+chord = cast(Callable[[str], list[str]], keyboard_keys.chord)
 PROMPT: bytes = check_guest_native_source.PROMPT
 READY: bytes = check_guest_native_source.READY
 PASTE: bytes = check_guest_native_console.PASTE
@@ -73,42 +75,11 @@ TURN: bytes = (
     b"move\talive hp=2 key=0 pos=3,2 turns=1\r\n"
 )
 
-# US layout: the guest's default. Each character is one chord of QEMU qcodes.
-# fmt: off
-PLAIN: dict[str, str] = {
-    " ": "spc", "\r": "ret", "\n": "ret", "\t": "tab", "-": "minus", "=": "equal",
-    "[": "bracket_left", "]": "bracket_right", "\\": "backslash",
-    ";": "semicolon", "'": "apostrophe", "`": "grave_accent", ",": "comma",
-    ".": "dot", "/": "slash",
-}
-# fmt: on
-# fmt: off
-SHIFTED: dict[str, str] = {
-    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7",
-    "*": "8", "(": "9", ")": "0", "_": "minus", "+": "equal",
-    "{": "bracket_left", "}": "bracket_right", "|": "backslash",
-    ":": "semicolon", '"': "apostrophe", "~": "grave_accent", "<": "comma",
-    ">": "dot", "?": "slash",
-}
-# fmt: on
-# Hold time (ms) and the pause after each chord (s), per device. QEMU
-# paces each chord on its own input queue, which silently drops events past
-# a fixed depth; the pause keeps that queue short. A USB boot keyboard queues
-# at most 16 key events and hands over one per report, and the guest reads
-# a report each endpoint period (8 ms here) while it waits for input, so USB
-# typing stays below that rate: about 90 events a second for shifted keys.
-PACE: dict[str, tuple[int, float]] = {"ps2": (8, 0.022), "usb": (15, 0.045)}
-
-
-def chord(ch: str) -> list[str]:
-    if ch.isascii() and (ch.islower() or ch.isdigit()):
-        return [ch]
-    if ch.isascii() and ch.isupper():
-        return ["shift", ch.lower()]
-    if ch in PLAIN:
-        return [PLAIN[ch]]
-    require(ch in SHIFTED, f"no US key for {ch!r}")
-    return ["shift", SHIFTED[ch]]
+# Hold time (ms) and the pause after each chord (s). QEMU paces each chord
+# on its own input queue, which silently drops events past a fixed depth;
+# the pause keeps that queue short. The guest keeps USB key reports queued
+# in the controller, so both keyboards take the same pace.
+PACE: tuple[int, float] = (8, 0.022)
 
 
 class Typist:
@@ -187,7 +158,7 @@ def console(
         if device == "usb":
             require(b"EIDOLON_KEYBOARD ps2 ready" not in start, "usb: PS/2 also bound")
         with pipe_qmp(root / "qmp") as keys:
-            yield Typist(session, keys, PACE[device])
+            yield Typist(session, keys, PACE)
 
 
 def author(typist: Typist, disk: Path, original: bytes, source: bytes) -> None:
