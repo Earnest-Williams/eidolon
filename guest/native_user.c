@@ -80,6 +80,29 @@ int en_cap_read(uint64_t handle,uint64_t offset,void *out,size_t n,size_t *got) 
     if(got) *got=(size_t)read;
     return 1;
 }
+static int dir_operand(volatile gu_mail *mailbox,const char *path,size_t n) {
+    if((!path && n) || n>=EI_PATH) return 0;
+    for(size_t i=0;i<n;i++) mailbox->q.bytes[i]=(unsigned char)path[i];
+    mailbox->q.n=(unsigned)n;
+    return 1;
+}
+int en_dir_entry(uint64_t dir,const char *path,size_t n,uint64_t index,gu_dir_entry *out) {
+    volatile gu_mail *const mailbox=current_mail();
+    if(!dir || !out || !dir_operand(mailbox,path,n)) return 0;
+    if(!en_call(GU_DIR_ENTRY,dir,index,0) || mailbox->q.n!=sizeof(*out)) return 0;
+    const volatile unsigned char *m=mailbox->q.bytes;
+    unsigned char *p=(unsigned char *)out;
+    for(size_t i=0;i<sizeof(*out);i++) p[i]=m[i];
+    return out->name_length<=GU_DIR_NAME_MAX;
+}
+uint64_t en_dir_open(uint64_t dir,const char *path,size_t n) {
+    volatile gu_mail *const mailbox=current_mail();
+    if(!dir || !n || !dir_operand(mailbox,path,n)) return 0;
+    return en_call(GU_DIR_OPEN,dir,0,0);
+}
+int en_cap_close(uint64_t handle) {
+    return handle && en_call(GU_CAP_CLOSE,handle,0,0)==1;
+}
 static _Noreturn void thread_bootstrap(uint64_t arg,void (*entry)(uint64_t)) {
     entry(arg);
     (void)en_call(GU_THREAD_EXIT,0,0,0);

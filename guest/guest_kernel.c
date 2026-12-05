@@ -123,8 +123,14 @@ typedef struct {
 #endif
     gu_cap caps[GU_LAUNCH_CAPS_MAX];
     unsigned ncaps;
-    struct { uint64_t handle, lease; } files[GU_LAUNCH_FILES_MAX];
+    /* origin is 0 for a file granted at launch or by a parent, else the
+       handle of the directory it was opened through. */
+    struct { uint64_t handle, lease, origin; } files[GU_LAUNCH_FILES_MAX+GU_LAUNCH_OPEN_MAX];
     unsigned nfiles;
+    /* A read-only directory grant: the directory's stable identity and
+       binding, rechecked on every use; handle 0 means none. */
+    struct { uint64_t handle; efs_target target; char anchor[EFS_PATH]; } dir;
+    uint64_t next_handle;
     unsigned status;
     const char *reason;
     uint64_t maps_denied; /* maps the memory budget refused; not fatal */
@@ -1266,11 +1272,36 @@ static void worker_line_end(gu_sandbox *sandbox) {
 #endif
     if(sandbox->output_mid_line) { serial_write("\n"); sandbox->output_mid_line=0; }
 }
+#if defined(EIDOLON_NATIVE_BROKER_FS) || defined(EIDOLON_LAUNCH_RESIDENT)
+static size_t dir_name_length(const char *s) {
+    size_t n=0;
+    while(n<EI_PATH && s[n]) ++n;
+    return n==EI_PATH?0:n;
+}
+/* A directory name is always relative and strictly canonical. EFS also
+ * validates the composed path; no path normalization or link traversal. */
+static int dir_child(const char *anchor,const char *name,size_t len,char out[EFS_PATH]) {
+    const size_t base=dir_name_length(anchor);
+    if(!base || !len || base+1+len>=EFS_PATH) return 0;
+    for(size_t i=0,start=0;i<=len;i++) {
+        unsigned c=i==len?'/':(unsigned char)name[i];
+        if(c=='/') {
+            size_t n=i-start;
+            if(!n || (name[start]=='.' && (n==1 || (n==2 && name[start+1]=='.')))) return 0;
+            start=i+1;
+        } else if(c<33 || c>126 || c==92) return 0;
+    }
+    bytes(out,anchor,base); out[base]='/';
+    bytes(out+base+1,name,len); out[base+1+len]=0;
+    return 1;
+}
+#endif
 #ifdef EIDOLON_LAUNCH_RESIDENT
 #if EIDOLON_LAUNCH_TEST
 static unsigned launch_fixture_payload_fail,launch_payload_reads;
 #endif
-_Static_assert(GU_LAUNCH_CAPS_MAX>=6+GU_LAUNCH_FILES_MAX,"capability table fits every grant");
+_Static_assert(GU_LAUNCH_CAPS_MAX>=6+GU_LAUNCH_FILES_MAX+GU_LAUNCH_DIRS_MAX,"capability table fits every grant");
+_Static_assert(GU_DIR_NAME_MAX==EFS_PATH,"a listed name always fits an entry");
 _Static_assert(GU_LAUNCH_MEMORY_MAX==GU_NATIVE_MAP_BUDGET,"launch memory cap is the anonymous window");
 typedef struct {
     uint64_t serial, maps_denied;
@@ -1302,6 +1333,146 @@ static uint64_t launch_read(gu_sandbox *sandbox,uint64_t handle,uint64_t offset,
         return 1;
     }
     launch_denied(sandbox,"read","file");
+    return 0;
+}
+/* A read-only directory grant names a directory by its stable identity and
+   binding, resolved once at launch. Every use rechecks both, so a replaced
+   or moved directory ends the grant's reach instead of following the name.
+   Listing reads the current committed generation; a file opened through
+   the grant is pinned (leased) when it is opened. A path operand is
+   relative and canonical: no "." or "..", no empty component. */
+#if EIDOLON_LAUNCH_TEST
+static unsigned launch_fixture_dir_replace,launch_fixture_dir_move;
+static void launch_fixture_publish(const char *done,efs_rc rc) {
+    serial_write("EIDOLON_LAUNCH_FIXTURE ");
+    serial_write(done);
+    serial_write(rc?"-refused\n":"\n");
+}
+static void launch_replace_opened(const char *path) {
+    static const char newer[]="replaced after open\n";
+    efs_rc rc=efs_begin(&fs,"/");
+    if(!rc) rc=efs_replace(&fs,path,newer,sizeof(newer)-1);
+    if(!rc) rc=efs_commit(&fs,0,0);
+    efs_discard(&fs);
+    launch_fixture_publish("dir-replaced",rc);
+}
+static void launch_dir_move(const char *anchor) {
+    static const char suffix[]="-moved";
+    char moved[EFS_PATH];
+    const size_t n=dir_name_length(anchor);
+    efs_rc rc=EFS_PATH_ERROR;
+    if(n && n+sizeof(suffix)<=EFS_PATH) {
+        bytes(moved,anchor,n);
+        bytes(moved+n,suffix,sizeof(suffix));
+        rc=efs_begin(&fs,"/");
+        if(!rc) rc=efs_rename(&fs,anchor,moved);
+        if(!rc) rc=efs_commit(&fs,0,0);
+        efs_discard(&fs);
+    }
+    launch_fixture_publish("dir-moved",rc);
+}
+#endif
+static int launch_dir_path(gu_sandbox *sandbox,uint64_t handle,const gu_mail *m,
+                           char out[EFS_PATH],int whole) {
+    launch_state *l=&sandbox->launch;
+    if(!handle || handle!=l->dir.handle) { launch_denied(sandbox,"dir","directory"); return 0; }
+    if(efs_directory_current(&fs,l->dir.anchor,&l->dir.target)!=EFS_OK) {
+        launch_denied(sandbox,"dir","stale-directory");
+        return 0;
+    }
+    const unsigned n=m->q.n;
+    if(!n && whole) {
+        bytes(out,l->dir.anchor,dir_name_length(l->dir.anchor)+1);
+        return 1;
+    }
+    if(n>EI_DATA || !dir_child(l->dir.anchor,(const char *)m->q.bytes,n,out)) {
+        launch_denied(sandbox,"dir","path");
+        return 0;
+    }
+    return 1;
+}
+static uint64_t launch_dir_entry(gu_sandbox *sandbox,uint64_t handle,uint64_t index,gu_mail *m) {
+    char base[EFS_PATH];
+#if EIDOLON_LAUNCH_TEST
+    /* Fires on a listing, so a file opened earlier can be read after. */
+    if(launch_fixture_dir_move && handle && handle==sandbox->launch.dir.handle) {
+        launch_fixture_dir_move=0;
+        worker_line_end(sandbox);
+        launch_dir_move(sandbox->launch.dir.anchor);
+    }
+#endif
+    if(!launch_dir_path(sandbox,handle,m,base,1)) return 0;
+    const size_t bn=dir_name_length(base);
+    efs_entry_info e;
+    /* Bindings are kept in path order, so a generation lists the same
+       entries in the same order every time. */
+    for(unsigned i=0;efs_entry(&fs,0,i,&e);i++) {
+        size_t n=0;
+        while(n<EFS_PATH && e.path[n]) ++n;
+        if(n==EFS_PATH || n<=bn+1 || e.path[bn]!='/') continue;
+        int direct=1;
+        for(size_t j=0;direct && j<bn;j++) direct=e.path[j]==base[j];
+        for(size_t j=bn+1;direct && j<n;j++) direct=e.path[j]!='/';
+        if(!direct) continue;
+        if(index) { --index; continue; }
+        gu_dir_entry out;
+        clear(&out,sizeof(out));
+        out.generation=efs_generation(&fs);
+        out.kind=e.kind==EFS_DIR?GU_DIR_DIRECTORY:GU_DIR_FILE;
+        out.size=out.kind==GU_DIR_FILE?e.size:0;
+        out.name_length=(uint32_t)(n-bn-1);
+        bytes(out.name,e.path+bn+1,out.name_length);
+        bytes(m->q.bytes,&out,sizeof(out));
+        m->q.n=sizeof(out);
+        return 1;
+    }
+    return 0;
+}
+static uint64_t launch_dir_open(gu_sandbox *sandbox,uint64_t handle,gu_mail *m) {
+    launch_state *l=&sandbox->launch;
+    char path[EFS_PATH];
+    if(!launch_dir_path(sandbox,handle,m,path,0)) return 0;
+    unsigned held=0, slot=l->nfiles;
+    for(unsigned i=0;i<l->nfiles;i++) {
+        if(l->files[i].origin) ++held;
+        if(slot==l->nfiles && !l->files[i].handle && !l->files[i].lease) slot=i;
+    }
+    if(held>=GU_LAUNCH_OPEN_MAX || l->next_handle==UINT64_MAX ||
+       (slot==l->nfiles && l->nfiles==GU_LAUNCH_FILES_MAX+GU_LAUNCH_OPEN_MAX)) {
+        launch_denied(sandbox,"dir-open","open-limit");
+        return 0;
+    }
+    /* A scoped client never follows a second binding: an alias could name
+       the same object from outside the grant. */
+    uint64_t lease=0;
+    efs_info info;
+    if(efs_single_file(&fs,0,path)!=EFS_OK || efs_lease_open(&fs,path,&lease,&info)!=EFS_OK) {
+        launch_denied(sandbox,"dir-open","file");
+        return 0;
+    }
+#if EIDOLON_LAUNCH_TEST
+    if(launch_fixture_dir_replace) {
+        launch_fixture_dir_replace=0;
+        worker_line_end(sandbox);
+        launch_replace_opened(path);
+    }
+#endif
+    l->files[slot].lease=lease;
+    l->files[slot].handle=++l->next_handle;
+    l->files[slot].origin=handle;
+    if(slot==l->nfiles) ++l->nfiles;
+    return l->files[slot].handle;
+}
+static uint64_t launch_close(gu_sandbox *sandbox,uint64_t handle) {
+    launch_state *l=&sandbox->launch;
+    for(unsigned i=0;handle && i<l->nfiles;i++) {
+        if(l->files[i].handle!=handle) continue;
+        const uint64_t lease=l->files[i].lease;
+        l->files[i].handle=l->files[i].lease=l->files[i].origin=0;
+        if(lease) (void)efs_lease_close(&fs,lease);
+        return 1;
+    }
+    launch_denied(sandbox,"close","file");
     return 0;
 }
 static int launch_storage_session(gu_sandbox *sandbox) { return !sandbox->launch.active; }
@@ -1471,28 +1642,6 @@ static void native_journal(const ei_request *q,ei_reply *r) {
 }
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
-static size_t dir_name_length(const char *s) {
-    size_t n=0;
-    while(n<EI_PATH && s[n]) ++n;
-    return n==EI_PATH?0:n;
-}
-/* A directory name is always relative and strictly canonical. EFS also
- * validates the composed path; no path normalization or link traversal. */
-static int dir_child(const char *anchor,const char *name,size_t len,char out[EFS_PATH]) {
-    const size_t base=dir_name_length(anchor);
-    if(!base || !len || base+1+len>=EFS_PATH) return 0;
-    for(size_t i=0,start=0;i<=len;i++) {
-        unsigned c=i==len?'/':(unsigned char)name[i];
-        if(c=='/') {
-            size_t n=i-start;
-            if(!n || (name[start]=='.' && (n==1 || (n==2 && name[start+1]=='.')))) return 0;
-            start=i+1;
-        } else if(c<33 || c>126 || c==92) return 0;
-    }
-    bytes(out,anchor,base); out[base]='/';
-    bytes(out+base+1,name,len); out[base+1+len]=0;
-    return 1;
-}
 static int cap_request(unsigned op) {
     return (op>=EI_CAP_GRANTED && op<=EI_CAP_SEAL) || (op>=EI_DIR_READ && op<=EI_DIR_SEAL);
 }
@@ -2433,6 +2582,7 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
        op==GU_RANDOM || op==GU_KEY || op==GU_OUTPUT || op==GU_SERVICE
 #ifdef EIDOLON_LAUNCH_RESIDENT
        || op==GU_CAP_READ || (op>=GU_SPAWN && op<=GU_CHILD_CLOSE)
+       || op==GU_DIR_ENTRY || op==GU_DIR_OPEN
 #endif
     ) {
         gu_rt_mail_copy(SPACE_ARGS(sandbox) thread->mail_index,m,0);
@@ -2657,6 +2807,12 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
 #ifdef EIDOLON_LAUNCH_RESIDENT
     } else if(op==GU_CAP_READ) {
         regs->rax=launch_read(sandbox,regs->rdi,regs->rsi,regs->rdx,m);
+    } else if(op==GU_DIR_ENTRY) {
+        regs->rax=launch_dir_entry(sandbox,regs->rdi,regs->rsi,m);
+    } else if(op==GU_DIR_OPEN) {
+        regs->rax=launch_dir_open(sandbox,regs->rdi,m);
+    } else if(op==GU_CAP_CLOSE) {
+        regs->rax=launch_close(sandbox,regs->rdi);
     } else if(op==GU_SERVICE) {
         clear(&sandbox->reply,sizeof(sandbox->reply));
         if(sandbox->launch.active) {
@@ -4572,6 +4728,7 @@ static int launch_release_files(gu_sandbox *sandbox) {
         if(sandbox->launch.files[i].lease && efs_lease_close(&fs,sandbox->launch.files[i].lease)!=EFS_OK) ok=0;
         sandbox->launch.files[i].lease=0;
         sandbox->launch.files[i].handle=0;
+        sandbox->launch.files[i].origin=0;
     }
     return ok;
 }
@@ -4582,6 +4739,7 @@ static void launch_caps(launch_state *l) {
         if(l->granted&order[i]) l->caps[l->ncaps++]=(gu_cap){order[i],0};
     for(unsigned i=0;i<l->nfiles;i++)
         l->caps[l->ncaps++]=(gu_cap){GU_CAP_FILE_READ,l->files[i].handle};
+    if(l->dir.handle) l->caps[l->ncaps++]=(gu_cap){GU_CAP_DIR_READ,l->dir.handle};
 }
 enum { CHILD_FREE, CHILD_LIVE, CHILD_ENDED, CHILD_QUARANTINED };
 typedef struct {
@@ -4842,6 +5000,7 @@ static uint64_t process_spawn(gu_sandbox *parent,const gu_spawn_request *request
         l->files[l->nfiles].handle=l->nfiles+1;
         ++l->nfiles;
     }
+    l->next_handle=l->nfiles;
     static const char *const child_argv[]={"<child>"};
     l->read=elf_check_read;
     l->ctx=&l->exec_lease;
@@ -5244,6 +5403,7 @@ static void revoke_file_lease(gu_sandbox *s,uint64_t serial) {
         if(s->launch.files[i].lease!=serial) continue;
         s->launch.files[i].handle=0;
         s->launch.files[i].lease=0;
+        s->launch.files[i].origin=0;
         (void)efs_lease_close(&fs,serial);
     }
 }
@@ -5252,19 +5412,36 @@ static void background_revoke(const char *arg) {
     if(!pool_value(&arg,&id) || !pool_value(&arg,&handle) || *arg || !id || !handle) goto refuse;
     for(unsigned i=0;i<DETACHED_ROOTS;i++) if(background[i].id==id) {
         gu_sandbox *root=&background[i].sandbox;
-        const uint64_t serial=process_file(&root->launch,handle);
-        if(!serial) goto refuse;
+        /* A file handle revokes that file; the directory handle revokes the
+           directory and every file opened through it. Each file is revoked
+           wherever it was passed on in the tree. */
+        uint64_t serials[GU_LAUNCH_FILES_MAX+GU_LAUNCH_OPEN_MAX];
+        unsigned nserials=0;
+        const int directory=handle==root->launch.dir.handle;
+        if(directory) {
+            for(unsigned j=0;j<root->launch.nfiles;j++)
+                if(root->launch.files[j].origin==handle && root->launch.files[j].lease)
+                    serials[nserials++]=root->launch.files[j].lease;
+        } else {
+            const uint64_t serial=process_file(&root->launch,handle);
+            if(!serial) goto refuse;
+            serials[nserials++]=serial;
+        }
         worker_ap_quiesce(root,0);
         for(unsigned j=0;j<PROCESS_CHILDREN;j++) {
             process_child *c=&process_children[j];
             if(c->state!=CHILD_LIVE || c->sandbox.launch.root!=root) continue;
             worker_ap_quiesce(&c->sandbox,0);
         }
-        for(unsigned j=0;j<PROCESS_CHILDREN;j++) {
-            process_child *c=&process_children[j];
-            if(c->state==CHILD_LIVE && c->sandbox.launch.root==root) revoke_file_lease(&c->sandbox,serial);
+        for(unsigned k=0;k<nserials;k++) {
+            for(unsigned j=0;j<PROCESS_CHILDREN;j++) {
+                process_child *c=&process_children[j];
+                if(c->state==CHILD_LIVE && c->sandbox.launch.root==root)
+                    revoke_file_lease(&c->sandbox,serials[k]);
+            }
+            revoke_file_lease(root,serials[k]);
         }
-        revoke_file_lease(root,serial);
+        if(directory) clear(&root->launch.dir,sizeof(root->launch.dir));
         serial_write("EIDOLON_BG_GRANT_REVOKED\n");
         return;
     }
@@ -5356,7 +5533,8 @@ static void run_command(const char *cmd,int detach) {
     char argument[GU_ARG_COUNT_MAX][GU_ARG_BYTES_MAX+1];
     const char *argv[GU_ARG_COUNT_MAX];
     char file_path[GU_LAUNCH_FILES_MAX][GU_ARG_BYTES_MAX+1];
-    unsigned argc=0, nfiles=0;
+    char dir_path[GU_ARG_BYTES_MAX+1];
+    unsigned argc=0, nfiles=0, ndirs=0;
     uint64_t time_ms=GU_LAUNCH_TIME_DEFAULT_MS, memory=GU_LAUNCH_MEMORY_DEFAULT;
     uint64_t granted=GU_CAP_CONSOLE;
     const char *p=cmd;
@@ -5398,6 +5576,14 @@ static void run_command(const char *cmd,int detach) {
                         for(unsigned j=0;j<fn;j++) file_path[nfiles][j]=item[5+j];
                         file_path[nfiles][fn]=0;
                         ++nfiles;
+                    } else if(len>4 && launch_is(item,4,"dir:")) {
+                        const unsigned dn=len-4;
+                        if(dn>GU_ARG_BYTES_MAX || ndirs==GU_LAUNCH_DIRS_MAX) {
+                            launch_refused("capability-not-granted"); return;
+                        }
+                        for(unsigned j=0;j<dn;j++) dir_path[j]=item[4+j];
+                        dir_path[dn]=0;
+                        ++ndirs;
                     } else { launch_refused("capability-not-granted"); return; }
                 }
                 if(!vn) { launch_refused("capability-not-granted"); return; }
@@ -5524,6 +5710,21 @@ static void run_command(const char *cmd,int detach) {
         s->launch.files[i].lease=file_lease;
         ++s->launch.nfiles;
     }
+    s->launch.next_handle=s->launch.nfiles;
+    if(ndirs) {
+        /* Resolved once: the grant is this directory object at this
+           binding, under /work/, on a volume with stable identities. */
+        const size_t dn=dir_name_length(dir_path);
+        if(!prefix(dir_path,"/work/") || !dn || dir_path[dn-1]=='/' ||
+           efs_target_directory(&fs,dir_path,&s->launch.dir.target)!=EFS_OK) {
+            (void)launch_release_files(s);
+            (void)efs_lease_close(&fs,lease);
+            launch_refused("capability-not-granted");
+            return;
+        }
+        bytes(s->launch.dir.anchor,dir_path,dn+1);
+        s->launch.dir.handle=++s->launch.next_handle;
+    }
 #if EIDOLON_LAUNCH_TEST
     launch_payload_reads=0;
 #endif
@@ -5535,7 +5736,8 @@ static void run_command(const char *cmd,int detach) {
     s->launch.argc=argc;
     s->launch.time_ms=time_ms;
     s->launch.memory_bytes=memory;
-    s->launch.granted=granted|(s->launch.nfiles?GU_CAP_FILE_READ:0);
+    s->launch.granted=granted|(s->launch.nfiles?GU_CAP_FILE_READ:0)|
+                      (s->launch.dir.handle?GU_CAP_DIR_READ:0);
     s->launch.frame_parent=FRAME_SEED_NATIVE_PARENT;
     s->launch.managed=(granted&(GU_CAP_SPAWN|GU_CAP_THREADS))!=0;
 #ifdef EIDOLON_AP_EXEC
@@ -6289,6 +6491,14 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"launch-cut-read")) {
             launch_fixture_payload_fail=1;
             serial_write("EIDOLON_LAUNCH_FIXTURE armed segment read failure\n");
+        }
+        else if(equals(cmd,"launch-cut-dir-replace")) {
+            launch_fixture_dir_replace=1;
+            serial_write("EIDOLON_LAUNCH_FIXTURE armed replace after directory open\n");
+        }
+        else if(equals(cmd,"launch-cut-dir-move")) {
+            launch_fixture_dir_move=1;
+            serial_write("EIDOLON_LAUNCH_FIXTURE armed move of the granted directory\n");
         }
 #endif
 #endif

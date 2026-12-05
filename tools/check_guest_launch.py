@@ -56,6 +56,8 @@ def exercise(args, code, variables, sector):
             "/work/bin/truncated.elf": program[:64],
             "/work/bin/malformed.elf": b"not an ELF at all" * 8,
             "/work/data.txt": b"granted bytes\n",
+            "/work/dir/a.txt": b"alpha bytes\n",
+            "/work/dir/sub/b.txt": b"beta bytes\n",
             "/system/private": b"not guest readable",
         }
         disk.write_bytes(build_image(192, payloads, stable_ids=True))
@@ -84,6 +86,30 @@ def exercise(args, code, variables, sector):
                    b"LAUNCH CAPS console clock file",
                    b"LAUNCH CLOCK OK", b"LAUNCH FILE granted bytes. EOF\r\n"))
             require(frame_totals(s) == baseline, "a granted launch leaked worker frames")
+            # A directory grant lists and opens only beneath its directory,
+            # and the resident refuses every escape and every stray handle.
+            ended(s, "run --grant dir:/work/dir /work/bin/launch.elf", 1, "exit",
+                  (b"LAUNCH CAPS console dir", b"LAUNCH FILE DENIED",
+                   b"LAUNCH DIR ENTRY a.txt file 12", b"LAUNCH DIR ENTRY sub dir 0",
+                   b"LAUNCH DIR ENTRY END 2",
+                   b"LAUNCH DIR SUB b.txt file 11", b"LAUNCH DIR SUB END 1",
+                   b"LAUNCH DIR READ a.txt alpha bytes.\r\n",
+                   b"LAUNCH DIR READ sub/b.txt beta bytes.\r\n",
+                   b"LAUNCH DIR REFUSED 8",
+                   b"EIDOLON_LAUNCH_DENIED op=dir capability=path",
+                   b"EIDOLON_LAUNCH_DENIED op=dir capability=directory",
+                   b"EIDOLON_LAUNCH_DENIED op=dir-open capability=file"))
+            require(frame_totals(s) == baseline, "a directory grant leaked worker frames")
+            # At most four files opened through the grant are held at once;
+            # closing one makes room, and handles are never reused.
+            ended(s, "run --grant dir:/work/dir /work/bin/launch.elf dir-limit", 2, "exit",
+                  (b"LAUNCH DIR LIMIT CLOSE REOPEN OK",
+                   b"EIDOLON_LAUNCH_DENIED op=dir-open capability=open-limit",
+                   b"EIDOLON_LAUNCH_DENIED op=close capability=file"))
+            require(frame_totals(s) == baseline, "held directory files leaked frames")
+            for grant in ("dir:/system", "dir:/work/absent", "dir:/work/data.txt",
+                          "dir:/work/dir/", "dir:/work/dir,dir:/work/bin"):
+                refused(s, f"run --grant {grant} /work/bin/launch.elf", b"capability-not-granted")
             ended(s, "run /work/bin/launch.elf user-gs", 2, "exit",
                   (b"LAUNCH USER GS TRAP OK",))
             require(frame_totals(s) == baseline, "a user GS change damaged context return")
@@ -145,6 +171,21 @@ def exercise(args, code, variables, sector):
                 require(frame_totals(s) == baseline, "partial segment read leaked worker frames")
                 ended(s, "run /work/bin/launch-safe.elf recovery", 2, "exit")
                 require(frame_totals(s) == baseline, "post-I/O recovery launch leaked frames")
+                # A file opened through a directory grant is pinned at open:
+                # a replacement published after it is seen only by a new open.
+                s.command("launch-cut-dir-replace", TOP, b"armed replace after directory open")
+                ended(s, "run --grant dir:/work/dir /work/bin/launch-safe.elf dir-pin", 2, "exit",
+                      (b"EIDOLON_LAUNCH_FIXTURE dir-replaced\r\n",
+                       b"LAUNCH DIR PIN KEPT NEWER OPEN SEES NEW"))
+                # Moving the granted directory ends the grant's reach; a file
+                # already open stays readable.
+                s.command("launch-cut-dir-move", TOP, b"armed move of the granted directory")
+                ended(s, "run --grant dir:/work/dir /work/bin/launch-safe.elf dir-stale", 2, "exit",
+                      (b"EIDOLON_LAUNCH_FIXTURE dir-moved\r\n",
+                       b"LAUNCH DIR STALE REFUSED OPEN FILE KEPT",
+                       b"EIDOLON_LAUNCH_DENIED op=dir capability=stale-directory"))
+                refused(s, "run --grant dir:/work/dir /work/bin/launch-safe.elf", b"capability-not-granted")
+                require(frame_totals(s) == baseline, "directory fixtures leaked frames")
             snapshot = disk.read_bytes()
             # Every refusal above left the image, stack, mailbox and page
             # tables back at the resident baseline, and never ran the file.
@@ -271,6 +312,21 @@ def exercise(args, code, variables, sector):
                         s.wait(b"EIDOLON_LAUNCH_END status=2 reason=exit")
                     s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=0")
                     require(frame_totals(s) == baseline, "live revoke leaked frames")
+                    # Revoking a directory grant revokes the files opened through it.
+                    revoke_at = len(s.log)
+                    out = s.command("start --ap 1 --time 5000 --grant dir:/work/dir "
+                                    "/work/bin/launch-safe.elf dir-revoke", TOP)
+                    job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+                    require(job is not None, f"no directory revocation job: {out!r}")
+                    if b"DIR BEFORE LIVE REVOKE" not in s.log[revoke_at:]:
+                        s.wait(b"DIR BEFORE LIVE REVOKE")
+                    s.command(f"revoke {job.group(1).decode()} 1", TOP, b"EIDOLON_BG_GRANT_REVOKED")
+                    if b"DIR REFUSED AFTER LIVE REVOKE" not in s.log[revoke_at:]:
+                        s.wait(b"DIR REFUSED AFTER LIVE REVOKE")
+                    if b"EIDOLON_LAUNCH_END status=2 reason=exit" not in s.log[revoke_at:]:
+                        s.wait(b"EIDOLON_LAUNCH_END status=2 reason=exit")
+                    s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=0")
+                    require(frame_totals(s) == baseline, "directory revoke leaked frames")
 
                     out = s.command("pool show", TOP, b"EIDOLON_POOL_CORES usable=")
                     topology = re.search(rb"usable=([0-9a-f]{2})", out)
@@ -383,7 +439,7 @@ def exercise(args, code, variables, sector):
             refused(s, "run /work/bin/truncated.elf", b"unsupported-layout")
             require(frame_totals(s) == baseline, "a cold refusal took frames")
         print(f"Q35 {args.smp} vCPU stored launch {args.image} {sector}: pinned file, arguments, budgets and capability "
-              "handles, refusal reasons and full frame return PASS", flush=True)
+              "handles, directory grants, refusal reasons and full frame return PASS", flush=True)
 
 
 def main():
