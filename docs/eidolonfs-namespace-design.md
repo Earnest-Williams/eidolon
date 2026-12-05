@@ -207,7 +207,9 @@ recoverability is part of the design.
 - Durable directory bindings are distinct from derived views such as search
   results, agent workspaces and semantic collections. Derived views do not
   become durable bindings, which keeps embeddings and retrieval algorithms
-  out of the physical format.
+  out of the physical format. The [discovery design](discovery-design.md) builds
+  finding by association on this rule: its indexes and projections are
+  disposable, and search never authorizes.
 - A query or other derived view discloses only what the caller's discovery
   authority covers (see [Authority and lifecycle](#authority-and-lifecycle),
   principle 6). Its results are references to be resolved under the
