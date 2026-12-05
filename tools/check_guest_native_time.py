@@ -326,6 +326,8 @@ def namespace_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
     with vm(args, root, disk, sector, f"{tag}-enable") as s:
         legacy: str = line_starting(s.command("identity /work/seed", TOP), "identity ")
         require(legacy.endswith(f"refused rc={EFS_UNSUPPORTED}"), legacy)
+        listing(s, "ls --ids", "ls --ids /work", "file 4 seed id=unavailable", "entries=1")
+        listing(s, "ls --ids work", "ls --ids work refused rc=03")
         enabled: str = line_starting(
             s.command("namespace enable", TOP), "EIDOLON_NAMESPACE_ENABLED"
         )
@@ -342,6 +344,8 @@ def namespace_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
         s.command("commit", TOP, b"PUBLISHED generation=0003")
         fresh_id: str = identity(s, "/work/fresh")
         require(len({root_id, seed_id, fresh_id}) == 3, "identities must be distinct")
+        listing(s, "ls --ids /work", "ls --ids /work",
+                f"file 3 fresh id={fresh_id}", f"file 4 seed id={seed_id}", "entries=2")
     generation, files = current(disk)
     require(generation == 3, f"host selected generation {generation}")
     require(files["/work/seed"]["object_id"] == seed_id, "host disagrees on /work/seed")
@@ -375,6 +379,25 @@ def namespace_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
         s.command("eid", LUAU)
         require(luau(s, 'fs.read("seed")') == "changed", "rewrite lost")
         s.command(":quit", TOP)
+        work_id = identity(s, "/work")
+        system_id = identity(s, "/system")
+        listing(s, "ls --ids /", "ls --ids /", f"directory 0 system id={system_id}",
+                f"directory 0 work id={work_id}", "entries=2")
+        before_rename = (f"file 3 fresh id={fresh_id}", f"file 7 seed id={seed_id}")
+        s.command("eid-cap-dir /work", LUAU, b"SOURCE CPL3")
+        s.command('h=fs.granted(); fs.dir_rename(h,"seed","renamed"); fs.dir_seal(h)', LUAU)
+        s.command(":quit", TOP, b"DRAFT_READY")
+        listing(s, "ls --ids", "ls --ids /work", *before_rename, "entries=2")
+        s.command("commit 23", TOP, b"PUBLISHED generation=0005")
+        after_rename = (f"file 3 fresh id={fresh_id}", f"file 7 renamed id={seed_id}")
+        listing(s, "ls --ids", "ls --ids /work", *after_rename, "entries=2")
+    generation, files = current(disk)
+    require(generation == 5 and "/work/seed" not in files and
+            files["/work/renamed"]["object_id"] == seed_id, "rename changed the object binding")
+    committed = disk.read_bytes()
+    with vm(args, root, disk, sector, f"{tag}-renamed") as s:
+        listing(s, "ls --ids /work", "ls --ids /work", *after_rename, "entries=2")
+    require(disk.read_bytes() == committed, "listing identities changed the volume")
     return root_id
 
 
@@ -557,7 +580,7 @@ def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int)
     disk.write_bytes(baseline)
     visible = ("directory 0 empty", "file 4 seed", "directory 0 sub", f"file 0 {longest}")
     with vm(args, root, disk, sector, f"{name}-staged") as s:
-        s.command("help", TOP, b"ls [PATH]")
+        s.command("help", TOP, b"ls [--ids] [PATH]")
         listing(s, "ls", "ls /work", *visible, "entries=4")
         listing(s, "ls /", "ls /", "directory 0 work", "directory 0 workspace", "entries=2")
         listing(s, "ls /work/sub", "ls /work/sub", "file 6 deep", "entries=1")
@@ -645,6 +668,8 @@ def main() -> None:
                 "no creation without entropy PASS",
                 flush=True,
             )
+            print(f"Q35 directory identities {sector}: committed bindings and stable IDs across rename and reboot PASS",
+                  flush=True)
 
 
 if __name__ == "__main__":

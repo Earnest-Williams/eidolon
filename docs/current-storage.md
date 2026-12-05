@@ -57,6 +57,12 @@ order. Only immediate children are listed. The final count distinguishes
 an empty directory from a refusal. Paths use EidolonFS's absolute,
 case-sensitive spelling; a file, missing path or malformed path is refused.
 
+Add `--ids` before the path, or use `ls --ids` for `/work`, to show the
+object ID that each name currently resolves to. This is a stable EidolonFS
+object ID, not a content hash or an access handle. A committed rename
+changes the name, not the ID. A volume without random object identities
+shows `id=unavailable`.
+
 The listing reads the committed namespace, not sealed or workspace drafts.
 It neither opens a file nor changes the volume, and adds no worker
 filesystem authority.
