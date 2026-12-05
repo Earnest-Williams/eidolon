@@ -62,6 +62,22 @@ native C library. Self-hosting goes through
 first, in C, and migrated afterwards. Lub itself is developed in its own
 [repository](https://github.com/Earnest-Williams/lub).
 
+## Discovery
+
+The [discovery design](discovery-design.md) is the approved architectural
+baseline for finding things by association: a public Lub library,
+provisionally `find`, with `esk` as its interpreter, over the knowledge
+Eidolon already holds. Its eight invariants bind later work; notably,
+discovery never authorizes, never changes what ordinary resolution
+selects, and is never an independent source of truth. None of it is
+implemented. Work starts with its foundations, which are useful on their
+own: stable execution identities, lifecycle and publication records, and
+observation policies (§23.1), then ordered enumeration, retained domain
+views, version-aware references and dependent retention in EidolonFS
+(§23.2, §23.4). The language features it needs are tracked in
+[Lub's roadmap](https://github.com/Earnest-Williams/lub/blob/main/docs/roadmap.md).
+Agents use the same facility as their memory.
+
 ## Recommended next acceptance gates
 
 1. **Build evidence gate met on the reference Debian toolchain.** A GitHub
