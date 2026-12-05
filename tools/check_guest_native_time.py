@@ -537,18 +537,41 @@ def receipts_profile(args: argparse.Namespace, root: Path) -> str:
 
 
 
+def listing(s: Session, cmd: str, *expected: str) -> None:
+    out = s.command(cmd, TOP)
+    lines = out.decode("ascii").splitlines()
+    require(lines == [*expected, TOP.decode("ascii")], f"{cmd}: {lines!r}")
+
+
 def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int) -> None:
     """Stop a VM with a sealed RAM draft and reopen its exact NVMe image."""
     name = f"lifecycle-{sector}"
     disk = root / f"{name}.raw"
-    baseline = build_image(224, {"/work/seed": b"seed"})
+    longest = "z" * 65
+    baseline = build_image(
+        224,
+        {"/work/seed": b"seed", "/work/sub/deep": b"nested",
+         "/workspace/sibling": b"outside", f"/work/{longest}": b""},
+        dirs=("/work/empty",),
+    )
     disk.write_bytes(baseline)
+    visible = ("directory 0 empty", "file 4 seed", "directory 0 sub", f"file 0 {longest}")
     with vm(args, root, disk, sector, f"{name}-staged") as s:
+        s.command("help", TOP, b"ls [PATH]")
+        listing(s, "ls", "ls /work", *visible, "entries=4")
+        listing(s, "ls /", "ls /", "directory 0 work", "directory 0 workspace", "entries=2")
+        listing(s, "ls /work/sub", "ls /work/sub", "file 6 deep", "entries=1")
+        listing(s, "ls /work/empty", "ls /work/empty", "entries=0")
+        for path, rc in (("/work/missing", "04"), ("/work/seed", "06"),
+                         (f"/work/{longest}", "06"), (f"/work/{longest}z", "03"),
+                         ("/work/", "03"), ("/work/../workspace", "03"), ("work", "03")):
+            listing(s, f"ls {path}", f"ls {path} refused rc={rc}")
         out = write_file(s, "staged", "lost")
         require(b"true" in out and b"EIDOLON_GUEST_DRAFT_READY" in s.log,
                 f"expected a sealed unpublished draft: {out!r}")
         require(b"generation 0001" in s.command("generation", TOP),
                 "sealing unexpectedly published a generation")
+        listing(s, "ls /work", "ls /work", *visible, "entries=4")
     require(disk.read_bytes() == baseline, "stopped VM changed the unpublished image")
 
     with vm(args, root, disk, sector, f"{name}-cold") as s:
@@ -562,12 +585,17 @@ def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int)
         out = write_file(s, "staged", "fresh")
         require(b"true" in out, f"fresh draft refused: {out!r}")
         s.command("commit 1", TOP, b"PUBLISHED generation=0002")
+        published = (*visible[:2], "file 5 staged", *visible[2:])
+        listing(s, "ls", "ls /work", *published, "entries=5")
 
+    committed = disk.read_bytes()
     with vm(args, root, disk, sector, f"{name}-committed") as s:
+        listing(s, "ls /work", "ls /work", *published, "entries=5")
         receipt = line_starting(s.command("receipt 1", TOP), "EIDOLON_NATIVE_FS")
         require(receipt.startswith("EIDOLON_NATIVE_FS_RECEIPT") and
                 fields(receipt)["state"] == "committed" and
                 fields(receipt)["generation"] == "0002", receipt)
+    require(disk.read_bytes() == committed, "listing changed the committed image")
     generation, files = current(disk)
     require(generation == 2, f"host selected generation {generation}")
     out_path = root / f"{name}.data"
@@ -601,6 +629,8 @@ def main() -> None:
             for sector, job in cases:
                 job.result()
                 print(f"Q35 lifecycle {sector}: sealed work is absent after restart; fresh publication reopens PASS",
+                      flush=True)
+                print(f"Q35 directory listing {sector}: immediate committed entries, refusals and cold persistence PASS",
                       flush=True)
             roots: list[str] = list(
                 pool.map(

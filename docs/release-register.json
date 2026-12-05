@@ -455,6 +455,8 @@
         "host-lifecycle-cold-receipts": "Lifecycle cold receipts: drafts do not publish; retired and unreadable outcomes stay unknown PASS",
         "q35-lifecycle-512": "Q35 lifecycle 512: sealed work is absent after restart; fresh publication reopens PASS",
         "q35-lifecycle-4096": "Q35 lifecycle 4096: sealed work is absent after restart; fresh publication reopens PASS",
+        "q35-ls-512": "Q35 directory listing 512: immediate committed entries, refusals and cold persistence PASS",
+        "q35-ls-4096": "Q35 directory listing 4096: immediate committed entries, refusals and cold persistence PASS",
         "host-log": "Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS",
         "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
         "host-sandbox-settings": "Settings sandbox: separate profiles, scoped keys and system lock PASS",

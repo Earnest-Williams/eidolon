@@ -48,6 +48,19 @@ reader lease, and RAM draft are four different references with different
 lifetimes. See [M34](eidolonfs-m34.md), [M35](eidolonfs-m35.md),
 [M36](eidolonfs-m36.md), and [M37](eidolonfs-m37.md).
 
+### List a committed directory from the controller
+
+At the native `eidolon>` prompt, `ls` lists `/work`, `ls /` lists the root,
+and `ls /work/project` lists a named directory. Each line shows the entry
+kind, byte size (zero for directories), and base name, in filesystem name
+order. Only immediate children are listed. The final count distinguishes
+an empty directory from a refusal. Paths use EidolonFS's absolute,
+case-sensitive spelling; a file, missing path or malformed path is refused.
+
+The listing reads the committed namespace, not sealed or workspace drafts.
+It neither opens a file nor changes the volume, and adds no worker
+filesystem authority.
+
 ## Packages and content identity
 
 - An installation has immutable versioned files and a catalog; checked
