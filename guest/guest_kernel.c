@@ -3923,7 +3923,7 @@ static void workspace_command(const char *cmd) {
 #else
 #define NATIVE_RUN_HELP ""
 #endif
-#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | ls [--ids] [PATH] | elf check PATH" NATIVE_RUN_HELP " | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings [reset / sandbox NAME] | set / unset [sandbox NAME] KEY [VALUE] | eid [PROFILE] | crash [enable / test]" NATIVE_CAP_HELP
+#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | ls [--ids] [PATH] | find NAME | elf check PATH" NATIVE_RUN_HELP " | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings [reset / sandbox NAME] | set / unset [sandbox NAME] KEY [VALUE] | eid [PROFILE] | crash [enable / test]" NATIVE_CAP_HELP
 static void serial_dec(uint64_t v,unsigned width) {
     char b[21];
     unsigned n=0;
@@ -4658,6 +4658,37 @@ static void list_command(const char *path,unsigned ids) {
         ++count;
     }
     serial_write("entries="); serial_dec(count,1); serial_write("\n");
+}
+static int find_name_valid(const char *name) {
+    for(unsigned i=0;i<EFS_PATH-1;i++) {
+        const unsigned c=(unsigned char)name[i];
+        if(!c) return i && !equals(name,".") && !equals(name,"..");
+        if(c<33 || c>126 || c=='/' || c=='\\') return 0;
+    }
+    return 0;
+}
+static void find_command(const char *name) {
+    if(!find_name_valid(name)) {
+        serial_write("usage: find NAME (one exact basename)\n");
+        return;
+    }
+    if(!efs_generation(&fs)) {
+        serial_write("find refused: no committed volume\n");
+        return;
+    }
+    serial_write("find "); serial_write(name); serial_write("\n");
+    unsigned matches=0;
+    for(unsigned i=0;;i++) {
+        efs_entry_info entry;
+        if(!efs_entry(&fs,0,i,&entry)) break;
+        const char *leaf=entry.path;
+        for(const char *p=entry.path;*p;p++) if(*p=='/') leaf=p+1;
+        if(!equals(leaf,name)) continue;
+        serial_write(entry.kind==EFS_DIR?"directory ":"file ");
+        serial_write(entry.path); serial_write("\n");
+        ++matches;
+    }
+    serial_write("matches="); serial_dec(matches,1); serial_write("\n");
 }
 static void stat_command(const char *path) {
     efs_info info;
@@ -6609,6 +6640,8 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"ls --ids")) list_command("/work",1);
         else if(prefix(cmd,"ls --ids ")) list_command(cmd+9,1);
         else if(prefix(cmd,"ls ")) list_command(cmd+3,0);
+        else if(equals(cmd,"find")) find_command("");
+        else if(prefix(cmd,"find ")) find_command(cmd+5);
         else if(equals(cmd,"elf check")) serial_write("usage: elf check /work/PATH\n");
         else if(prefix(cmd,"elf check ")) elf_check_command(cmd+10);
 #ifdef EIDOLON_LAUNCH_RESIDENT

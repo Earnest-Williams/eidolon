@@ -67,6 +67,14 @@ The listing reads the committed namespace, not sealed or workspace drafts.
 It neither opens a file nor changes the volume, and adds no worker
 filesystem authority.
 
+### Find a committed name from the controller
+
+Use `find NAME` when you know a name but not its directory. It matches one
+exact, case-sensitive basename against committed bindings anywhere on the
+mounted volume and reports every matching file or directory's absolute
+path. It does not interpret glob patterns, inspect contents, or search
+unpublished drafts. It adds no worker authority.
+
 ## Packages and content identity
 
 - An installation has immutable versioned files and a catalog; checked

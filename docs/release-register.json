@@ -459,6 +459,8 @@
         "q35-ls-4096": "Q35 directory listing 4096: immediate committed entries, refusals and cold persistence PASS",
         "q35-ls-ids-512": "Q35 directory identities 512: committed bindings and stable IDs across rename and reboot PASS",
         "q35-ls-ids-4096": "Q35 directory identities 4096: committed bindings and stable IDs across rename and reboot PASS",
+        "q35-find-512": "Q35 name lookup 512: exact committed names across directories and reboot PASS",
+        "q35-find-4096": "Q35 name lookup 4096: exact committed names across directories and reboot PASS",
         "host-log": "Log ring: capture, nesting, sink, truncation, wrap gaps, line format, bounded persistence PASS",
         "host-settings": "Settings: typed keys, three-level inheritance and overrides, defaults, store round trip PASS",
         "host-sandbox-settings": "Settings sandbox: separate profiles, scoped keys and system lock PASS",

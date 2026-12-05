@@ -574,17 +574,26 @@ def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int)
     baseline = build_image(
         224,
         {"/work/seed": b"seed", "/work/sub/deep": b"nested",
-         "/workspace/sibling": b"outside", f"/work/{longest}": b""},
+         "/workspace/deep": b"outside", "/workspace/deep-copy": b"not a match",
+         f"/work/{longest}": b""},
         dirs=("/work/empty",),
     )
     disk.write_bytes(baseline)
     visible = ("directory 0 empty", "file 4 seed", "directory 0 sub", f"file 0 {longest}")
     with vm(args, root, disk, sector, f"{name}-staged") as s:
-        s.command("help", TOP, b"ls [--ids] [PATH]")
+        s.command("help", TOP, b"ls [--ids] [PATH] | find NAME")
         listing(s, "ls", "ls /work", *visible, "entries=4")
         listing(s, "ls /", "ls /", "directory 0 work", "directory 0 workspace", "entries=2")
         listing(s, "ls /work/sub", "ls /work/sub", "file 6 deep", "entries=1")
         listing(s, "ls /work/empty", "ls /work/empty", "entries=0")
+        listing(s, "find deep", "find deep", "file /work/sub/deep",
+                "file /workspace/deep", "matches=2")
+        listing(s, "find work", "find work", "directory /work", "matches=1")
+        listing(s, f"find {longest}", f"find {longest}", f"file /work/{longest}", "matches=1")
+        for query in ("Deep", "dee", "*"):
+            listing(s, f"find {query}", f"find {query}", "matches=0")
+        for cmd in ("find", "find /work/sub/deep", "find ..", "find deep copy", "find " + "z" * 71):
+            listing(s, cmd, "usage: find NAME (one exact basename)")
         for path, rc in (("/work/missing", "04"), ("/work/seed", "06"),
                          (f"/work/{longest}", "06"), (f"/work/{longest}z", "03"),
                          ("/work/", "03"), ("/work/../workspace", "03"), ("work", "03")):
@@ -595,6 +604,7 @@ def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int)
         require(b"generation 0001" in s.command("generation", TOP),
                 "sealing unexpectedly published a generation")
         listing(s, "ls /work", "ls /work", *visible, "entries=4")
+        listing(s, "find staged", "find staged", "matches=0")
     require(disk.read_bytes() == baseline, "stopped VM changed the unpublished image")
 
     with vm(args, root, disk, sector, f"{name}-cold") as s:
@@ -610,15 +620,17 @@ def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int)
         s.command("commit 1", TOP, b"PUBLISHED generation=0002")
         published = (*visible[:2], "file 5 staged", *visible[2:])
         listing(s, "ls", "ls /work", *published, "entries=5")
+        listing(s, "find staged", "find staged", "file /work/staged", "matches=1")
 
     committed = disk.read_bytes()
     with vm(args, root, disk, sector, f"{name}-committed") as s:
         listing(s, "ls /work", "ls /work", *published, "entries=5")
+        listing(s, "find staged", "find staged", "file /work/staged", "matches=1")
         receipt = line_starting(s.command("receipt 1", TOP), "EIDOLON_NATIVE_FS")
         require(receipt.startswith("EIDOLON_NATIVE_FS_RECEIPT") and
                 fields(receipt)["state"] == "committed" and
                 fields(receipt)["generation"] == "0002", receipt)
-    require(disk.read_bytes() == committed, "listing changed the committed image")
+    require(disk.read_bytes() == committed, "console queries changed the committed image")
     generation, files = current(disk)
     require(generation == 2, f"host selected generation {generation}")
     out_path = root / f"{name}.data"
@@ -654,6 +666,8 @@ def main() -> None:
                 print(f"Q35 lifecycle {sector}: sealed work is absent after restart; fresh publication reopens PASS",
                       flush=True)
                 print(f"Q35 directory listing {sector}: immediate committed entries, refusals and cold persistence PASS",
+                      flush=True)
+                print(f"Q35 name lookup {sector}: exact committed names across directories and reboot PASS",
                       flush=True)
             roots: list[str] = list(
                 pool.map(
