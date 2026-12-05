@@ -11,9 +11,14 @@ from check_boot import firmware
 from check_guest_native_source import frame_totals, image_load_pages
 from check_guest_worker import TOP, boot
 from check_trial import require
+from inspect_efs import evaluate, export
 from mkefs import build_image
 
 PROGRAM = b"native> "
+WRITE_AT_PATH = "/work/partial.txt"
+WRITE_AT_ID = 17
+WRITE_AT_ORIGINAL = b"prefix:--:suffix\n"
+WRITE_AT_COMMITTED = b"prefix:XY:suffix\n"
 
 
 def ended(s, command, status, reason, expected=()):
@@ -74,6 +79,47 @@ def write_grants(s, baseline):
     require(frame_totals(s) == baseline, "write grants leaked worker frames")
 
 
+def write_at_grant(s, disk, baseline):
+    grant = (f"run --grant file:{WRITE_AT_PATH},write:{WRITE_AT_PATH} "
+             "/work/bin/launch.elf write-at")
+    expected = (b"LAUNCH WRITE-AT UNPUBLISHED prefix:--:suffix.\r\n",
+                b"EIDOLON_LAUNCH_DRAFT op=write-at bytes=2")
+    before = generation(s)
+    original_disk = disk.read_bytes()
+    drafted(s, grant, 2, expected)
+    require(disk.read_bytes() == original_disk, "sealing write-at changed the disk")
+    s.command("discard", TOP, b"draft discarded")
+    require(generation(s) == before and disk.read_bytes() == original_disk,
+            "discarding write-at changed the disk")
+    ident = f"{WRITE_AT_ID:016x}"
+    s.command(f"receipt {WRITE_AT_ID}", TOP, f"EIDOLON_NATIVE_FS_ABSENT id={ident}".encode())
+
+    drafted(s, grant, 2, expected)
+    require(disk.read_bytes() == original_disk, "restaging write-at changed the disk")
+    published = f"EIDOLON_GUEST_PUBLISHED generation={before+1:04x} id={ident}".encode()
+    s.command(f"commit {WRITE_AT_ID}", TOP, published)
+    require(generation(s) == before + 1, "write-at did not publish exactly one generation")
+    receipt = f"EIDOLON_NATIVE_FS_RECEIPT id={ident} generation={before+1:04x}".encode()
+    s.command(f"receipt {WRITE_AT_ID}", TOP, receipt)
+    ended(s, f"run --grant file:{WRITE_AT_PATH} /work/bin/launch.elf", 1, "exit",
+          (b"LAUNCH FILE prefix:XY:suffix. EOF\r\n",))
+    committed_disk = disk.read_bytes()
+    s.command(f"commit {WRITE_AT_ID}", TOP, receipt)
+    require(disk.read_bytes() == committed_disk, "receipt replay rewrote the disk")
+    require(frame_totals(s) == baseline, "write-at leaked worker frames")
+    return receipt
+
+
+def check_published_bytes(disk, destination):
+    with disk.open("rb") as f:
+        image = evaluate(f)
+        bank = next((b for b in image["banks"] if b["valid"] and
+                     b["generation"] == image["selected"]), None)
+        require(bank is not None, f"write-at image has no selected bank: {image['selection_reason']}")
+        export(f, bank["files"][WRITE_AT_PATH], destination)
+    require(destination.read_bytes() == WRITE_AT_COMMITTED, "write-at changed bytes outside its range")
+
+
 def refused(s, command, reason):
     out = s.command(command, TOP)
     require(b"EIDOLON_LAUNCH_REFUSED" in out and b"reason=" + reason in out,
@@ -102,11 +148,13 @@ def exercise(args, code, variables, sector):
             "/work/data.txt": b"granted bytes\n",
             "/work/dir/a.txt": b"alpha bytes\n",
             "/work/out.txt": b"original\n",
+            WRITE_AT_PATH: WRITE_AT_ORIGINAL,
             "/work/dir/sub/b.txt": b"beta bytes\n",
             "/system/private": b"not guest readable",
         }
         disk.write_bytes(build_image(192, payloads, stable_ids=True))
         label = f"m107-{args.image}-{sector}"
+        write_at_receipt = None
         # (a) a valid program runs with its arguments and starts with the
         # default grant: console output only.
         with boot(args, code, variables, root / "live", disk, sector, label + "-live") as s:
@@ -158,6 +206,7 @@ def exercise(args, code, variables, sector):
             # Write grants need the brokered filesystem and a foreground run.
             if args.image == "guest-native-source":
                 write_grants(s, baseline)
+                write_at_receipt = write_at_grant(s, disk, baseline)
             else:
                 refused(s, "run --grant write:/work/out.txt /work/bin/launch.elf",
                         b"capability-not-granted" if args.image == "guest-native-launch"
@@ -506,6 +555,15 @@ def exercise(args, code, variables, sector):
             require(frame_totals(s) == baseline, "a cold launch leaked worker frames")
             refused(s, "run /work/bin/truncated.elf", b"unsupported-layout")
             require(frame_totals(s) == baseline, "a cold refusal took frames")
+            if write_at_receipt is not None:
+                s.command(f"receipt {WRITE_AT_ID}", TOP, write_at_receipt)
+                ended(s, f"run --grant file:{WRITE_AT_PATH} /work/bin/launch-safe.elf", 1, "exit",
+                      (b"LAUNCH FILE prefix:XY:suffix. EOF\r\n",))
+                require(frame_totals(s) == baseline, "a cold write-at read leaked frames")
+        if write_at_receipt is not None:
+            check_published_bytes(disk, root / "partial-export")
+            print(f"Q35 native write-at {sector}: discard, receipt replay, cold receipt and exact bytes PASS",
+                  flush=True)
         print(f"Q35 {args.smp} vCPU stored launch {args.image} {sector}: pinned file, arguments, budgets and capability "
               "handles, directory and write grants, refusal reasons and full frame return PASS", flush=True)
 

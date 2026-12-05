@@ -336,14 +336,20 @@ not establish that result:
 - no resident line runs into program output;
 - an injected segment read failure recovers to the baseline and permits a
   subsequent valid launch;
-- the same program runs again after a cold reboot, where the receipt ring is
-  empty.
+- on the brokered image, a nonzero-offset write proposal leaves the disk
+  unchanged before commit and after discard. An explicit commit publishes
+  exactly one generation; replaying its storage receipt changes nothing.
+  After a cold reboot the receipt and exact file bytes still agree, including
+  the untouched prefix and suffix;
+- the same program runs again after a cold reboot, where the boot-local
+  launch receipt ring is empty.
 
 ## Not claimed
 
-No launch receives a directory, a writable file, a namespace or shared
-memory; file grants are boot-local and can be delegated only to a child, as
-a subset; the retry and reboot behaviour of a partially written program file
-is not a new durability claim. Durable launch receipts, a native C library
-and the Linux personality remain separate work; self-hosting goes through
-[Lub](lub-design.md).
+Launches have no ambient namespace or shared memory between processes.
+File grants are boot-local; a child can receive only a subset of its
+parent's delegable grants. Storage commit receipts are distinct from the
+boot-local launch receipt ring. Retry and reboot behaviour for a partially
+written executable file is not a launch durability claim. Durable launch
+receipts, a native C library and the Linux personality remain separate
+work; self-hosting goes through [Lub](lub-design.md).
