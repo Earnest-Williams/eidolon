@@ -196,17 +196,17 @@ continues to own effectful system calls, storage, and publication and
 sleeps interruptibly when waiting for background work. The ordinary
 one-core image keeps its existing foreground behavior.
 
-**The default grant is console output only.** `--grant` adds to it:
-`console`, `input`, `clock`, `random`, and `file:/work/PATH`.
-Console output cannot be removed, so a launch cannot become silently
-unobservable.
+**The default grant is console output only.** Console output cannot be
+removed. `--grant` can add input, clock, random or the explicitly scoped
+file and directory grants described above. A plain foreground launch on
+the brokered image can also request [`write:/work/PATH`](#write-grants-a-proposal-not-a-publication).
 
 **Every launch has private leased memory and an immutable executable view.**
 The image is copied from the pinned file into frames the worker leases from
 one fresh allocation; writable segments, BSS, stack and anonymous mappings
-are private zero-filled frames. No writable filesystem capability is issued.
-A full M105-style writable copy-on-write filesystem workspace is *not* created
-for this read-only launch profile; such workspaces remain separate work.
+are private zero-filled frames. The optional write grant lets the program
+propose one file edit; only the controller can publish it. It does not
+create an M105-style copy-on-write filesystem workspace.
 
 **Bounded budgets.** At most 8 arguments including `argv[0]`, at most 64
 bytes each and 256 bytes in total. Time defaults to 2000 ms and is capped at
@@ -338,8 +338,11 @@ not establish that result:
   subsequent valid launch;
 - on the brokered image, a nonzero-offset write proposal leaves the disk
   unchanged before commit and after discard. An explicit commit publishes
-  exactly one generation; replaying its storage receipt changes nothing.
-  After a cold reboot the receipt and exact file bytes still agree, including
+  exactly one generation. Restaging the same edit and committing with the
+  same operation ID returns the original receipt without a write. Reusing
+  that ID with the same bytes at a different offset is refused and does not
+  change the original publication. After a cold reboot the receipt and
+  exact file bytes still agree, including
   the untouched prefix and suffix;
 - the same program runs again after a cold reboot, where the boot-local
   launch receipt ring is empty.

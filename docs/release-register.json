@@ -164,7 +164,9 @@
         "default-512": "Q35 1 vCPU stored launch guest-native-source 512:.*directory and write grants.*full frame return PASS",
         "default-4096": "Q35 1 vCPU stored launch guest-native-source 4096:.*directory and write grants.*full frame return PASS",
         "write-at-512": "Q35 native write-at 512: discard, receipt replay, cold receipt and exact bytes PASS",
-        "write-at-4096": "Q35 native write-at 4096: discard, receipt replay, cold receipt and exact bytes PASS"
+        "write-at-4096": "Q35 native write-at 4096: discard, receipt replay, cold receipt and exact bytes PASS",
+        "write-at-identity-512": "Q35 native write-at identity 512: exact replay accepted, changed offset refused PASS",
+        "write-at-identity-4096": "Q35 native write-at identity 4096: exact replay accepted, changed offset refused PASS"
       }
     },
     "native-smp-bringup": {

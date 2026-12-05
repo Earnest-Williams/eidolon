@@ -189,13 +189,13 @@ static void write_replace(const gu_startup *startup) {
         say(text);
     }
 }
-static void write_at(const gu_startup *startup) {
+static void write_at(const gu_startup *startup,uint64_t offset) {
     static const char patch[]="XY";
     char text[GU_ARG_BYTES_MAX+1];
     uint64_t w=0, r=0;
     require_dir(en_cap(startup,GU_CAP_FILE_WRITE,&w));
     require_dir(en_cap(startup,GU_CAP_FILE_READ,&r));
-    require_dir(en_cap_write(w,7,patch,sizeof(patch)-1,1));
+    require_dir(en_cap_write(w,offset,patch,sizeof(patch)-1,1));
     require_dir(dir_read(r,text,sizeof(text)));
     say("\nLAUNCH WRITE-AT UNPUBLISHED ");
     say(text);
@@ -470,7 +470,8 @@ _Noreturn void en_entry(uint64_t record) {
             say("CAPACITY EIGHT CHILDREN OK\n");
         }
         if(same(arg,"write-replace")) write_replace(&startup);
-        if(same(arg,"write-at")) write_at(&startup);
+        if(same(arg,"write-at")) write_at(&startup,7);
+        if(same(arg,"write-at-shifted")) write_at(&startup,8);
         if(same(arg,"dir-pin")) dir_pin();
         if(same(arg,"dir-stale")) dir_stale();
         if(same(arg,"dir-limit")) dir_limit();

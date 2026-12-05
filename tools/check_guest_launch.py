@@ -80,8 +80,9 @@ def write_grants(s, baseline):
 
 
 def write_at_grant(s, disk, baseline):
-    grant = (f"run --grant file:{WRITE_AT_PATH},write:{WRITE_AT_PATH} "
-             "/work/bin/launch.elf write-at")
+    run = (f"run --grant file:{WRITE_AT_PATH},write:{WRITE_AT_PATH} "
+           "/work/bin/launch.elf")
+    grant = f"{run} write-at"
     expected = (b"LAUNCH WRITE-AT UNPUBLISHED prefix:--:suffix.\r\n",
                 b"EIDOLON_LAUNCH_DRAFT op=write-at bytes=2")
     before = generation(s)
@@ -104,8 +105,18 @@ def write_at_grant(s, disk, baseline):
     ended(s, f"run --grant file:{WRITE_AT_PATH} /work/bin/launch.elf", 1, "exit",
           (b"LAUNCH FILE prefix:XY:suffix. EOF\r\n",))
     committed_disk = disk.read_bytes()
+    published_read = (b"LAUNCH WRITE-AT UNPUBLISHED prefix:XY:suffix.\r\n",
+                      b"EIDOLON_LAUNCH_DRAFT op=write-at bytes=2")
+    drafted(s, grant, 2, published_read)
     s.command(f"commit {WRITE_AT_ID}", TOP, receipt)
     require(disk.read_bytes() == committed_disk, "receipt replay rewrote the disk")
+    drafted(s, f"{run} write-at-shifted", 2, published_read)
+    s.command(f"commit {WRITE_AT_ID}", TOP, f"EIDOLON_NATIVE_FS_CONFLICT id={ident}".encode())
+    require(disk.read_bytes() == committed_disk, "offset conflict rewrote the disk")
+    s.command("discard", TOP, b"draft discarded")
+    s.command(f"receipt {WRITE_AT_ID}", TOP, receipt)
+    require(generation(s) == before + 1 and disk.read_bytes() == committed_disk,
+            "write-at conflict changed the original publication")
     require(frame_totals(s) == baseline, "write-at leaked worker frames")
     return receipt
 
@@ -563,6 +574,8 @@ def exercise(args, code, variables, sector):
         if write_at_receipt is not None:
             check_published_bytes(disk, root / "partial-export")
             print(f"Q35 native write-at {sector}: discard, receipt replay, cold receipt and exact bytes PASS",
+                  flush=True)
+            print(f"Q35 native write-at identity {sector}: exact replay accepted, changed offset refused PASS",
                   flush=True)
         print(f"Q35 {args.smp} vCPU stored launch {args.image} {sector}: pinned file, arguments, budgets and capability "
               "handles, directory and write grants, refusal reasons and full frame return PASS", flush=True)
