@@ -326,6 +326,8 @@ def namespace_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
     with vm(args, root, disk, sector, f"{tag}-enable") as s:
         legacy: str = line_starting(s.command("identity /work/seed", TOP), "identity ")
         require(legacy.endswith(f"refused rc={EFS_UNSUPPORTED}"), legacy)
+        listing(s, "ls --ids", "ls --ids /work", "file 4 seed id=unavailable", "entries=1")
+        listing(s, "ls --ids work", "ls --ids work refused rc=03")
         enabled: str = line_starting(
             s.command("namespace enable", TOP), "EIDOLON_NAMESPACE_ENABLED"
         )
@@ -342,6 +344,8 @@ def namespace_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
         s.command("commit", TOP, b"PUBLISHED generation=0003")
         fresh_id: str = identity(s, "/work/fresh")
         require(len({root_id, seed_id, fresh_id}) == 3, "identities must be distinct")
+        listing(s, "ls --ids /work", "ls --ids /work",
+                f"file 3 fresh id={fresh_id}", f"file 4 seed id={seed_id}", "entries=2")
     generation, files = current(disk)
     require(generation == 3, f"host selected generation {generation}")
     require(files["/work/seed"]["object_id"] == seed_id, "host disagrees on /work/seed")
@@ -375,6 +379,25 @@ def namespace_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
         s.command("eid", LUAU)
         require(luau(s, 'fs.read("seed")') == "changed", "rewrite lost")
         s.command(":quit", TOP)
+        work_id = identity(s, "/work")
+        system_id = identity(s, "/system")
+        listing(s, "ls --ids /", "ls --ids /", f"directory 0 system id={system_id}",
+                f"directory 0 work id={work_id}", "entries=2")
+        before_rename = (f"file 3 fresh id={fresh_id}", f"file 7 seed id={seed_id}")
+        s.command("eid-cap-dir /work", LUAU, b"SOURCE CPL3")
+        s.command('h=fs.granted(); fs.dir_rename(h,"seed","renamed"); fs.dir_seal(h)', LUAU)
+        s.command(":quit", TOP, b"DRAFT_READY")
+        listing(s, "ls --ids", "ls --ids /work", *before_rename, "entries=2")
+        s.command("commit 23", TOP, b"PUBLISHED generation=0005")
+        after_rename = (f"file 3 fresh id={fresh_id}", f"file 7 renamed id={seed_id}")
+        listing(s, "ls --ids", "ls --ids /work", *after_rename, "entries=2")
+    generation, files = current(disk)
+    require(generation == 5 and "/work/seed" not in files and
+            files["/work/renamed"]["object_id"] == seed_id, "rename changed the object binding")
+    committed = disk.read_bytes()
+    with vm(args, root, disk, sector, f"{tag}-renamed") as s:
+        listing(s, "ls --ids /work", "ls --ids /work", *after_rename, "entries=2")
+    require(disk.read_bytes() == committed, "listing identities changed the volume")
     return root_id
 
 
@@ -537,18 +560,51 @@ def receipts_profile(args: argparse.Namespace, root: Path) -> str:
 
 
 
+def listing(s: Session, cmd: str, *expected: str) -> None:
+    out = s.command(cmd, TOP)
+    lines = out.decode("ascii").splitlines()
+    require(lines == [*expected, TOP.decode("ascii")], f"{cmd}: {lines!r}")
+
+
 def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int) -> None:
     """Stop a VM with a sealed RAM draft and reopen its exact NVMe image."""
     name = f"lifecycle-{sector}"
     disk = root / f"{name}.raw"
-    baseline = build_image(224, {"/work/seed": b"seed"})
+    longest = "z" * 65
+    baseline = build_image(
+        224,
+        {"/work/seed": b"seed", "/work/sub/deep": b"nested",
+         "/workspace/deep": b"outside", "/workspace/deep-copy": b"not a match",
+         f"/work/{longest}": b""},
+        dirs=("/work/empty",),
+    )
     disk.write_bytes(baseline)
+    visible = ("directory 0 empty", "file 4 seed", "directory 0 sub", f"file 0 {longest}")
     with vm(args, root, disk, sector, f"{name}-staged") as s:
+        s.command("help", TOP, b"ls [--ids] [PATH] | find NAME")
+        listing(s, "ls", "ls /work", *visible, "entries=4")
+        listing(s, "ls /", "ls /", "directory 0 work", "directory 0 workspace", "entries=2")
+        listing(s, "ls /work/sub", "ls /work/sub", "file 6 deep", "entries=1")
+        listing(s, "ls /work/empty", "ls /work/empty", "entries=0")
+        listing(s, "find deep", "find deep", "file /work/sub/deep",
+                "file /workspace/deep", "matches=2")
+        listing(s, "find work", "find work", "directory /work", "matches=1")
+        listing(s, f"find {longest}", f"find {longest}", f"file /work/{longest}", "matches=1")
+        for query in ("Deep", "dee", "*"):
+            listing(s, f"find {query}", f"find {query}", "matches=0")
+        for cmd in ("find", "find /work/sub/deep", "find ..", "find deep copy", "find " + "z" * 71):
+            listing(s, cmd, "usage: find NAME (one exact basename)")
+        for path, rc in (("/work/missing", "04"), ("/work/seed", "06"),
+                         (f"/work/{longest}", "06"), (f"/work/{longest}z", "03"),
+                         ("/work/", "03"), ("/work/../workspace", "03"), ("work", "03")):
+            listing(s, f"ls {path}", f"ls {path} refused rc={rc}")
         out = write_file(s, "staged", "lost")
         require(b"true" in out and b"EIDOLON_GUEST_DRAFT_READY" in s.log,
                 f"expected a sealed unpublished draft: {out!r}")
         require(b"generation 0001" in s.command("generation", TOP),
                 "sealing unexpectedly published a generation")
+        listing(s, "ls /work", "ls /work", *visible, "entries=4")
+        listing(s, "find staged", "find staged", "matches=0")
     require(disk.read_bytes() == baseline, "stopped VM changed the unpublished image")
 
     with vm(args, root, disk, sector, f"{name}-cold") as s:
@@ -562,12 +618,19 @@ def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int)
         out = write_file(s, "staged", "fresh")
         require(b"true" in out, f"fresh draft refused: {out!r}")
         s.command("commit 1", TOP, b"PUBLISHED generation=0002")
+        published = (*visible[:2], "file 5 staged", *visible[2:])
+        listing(s, "ls", "ls /work", *published, "entries=5")
+        listing(s, "find staged", "find staged", "file /work/staged", "matches=1")
 
+    committed = disk.read_bytes()
     with vm(args, root, disk, sector, f"{name}-committed") as s:
+        listing(s, "ls /work", "ls /work", *published, "entries=5")
+        listing(s, "find staged", "find staged", "file /work/staged", "matches=1")
         receipt = line_starting(s.command("receipt 1", TOP), "EIDOLON_NATIVE_FS")
         require(receipt.startswith("EIDOLON_NATIVE_FS_RECEIPT") and
                 fields(receipt)["state"] == "committed" and
                 fields(receipt)["generation"] == "0002", receipt)
+    require(disk.read_bytes() == committed, "console queries changed the committed image")
     generation, files = current(disk)
     require(generation == 2, f"host selected generation {generation}")
     out_path = root / f"{name}.data"
@@ -602,6 +665,10 @@ def main() -> None:
                 job.result()
                 print(f"Q35 lifecycle {sector}: sealed work is absent after restart; fresh publication reopens PASS",
                       flush=True)
+                print(f"Q35 directory listing {sector}: immediate committed entries, refusals and cold persistence PASS",
+                      flush=True)
+                print(f"Q35 name lookup {sector}: exact committed names across directories and reboot PASS",
+                      flush=True)
             roots: list[str] = list(
                 pool.map(
                     lambda sector: namespace_profile(args, root, sector), (512, 4096)
@@ -615,6 +682,8 @@ def main() -> None:
                 "no creation without entropy PASS",
                 flush=True,
             )
+            print(f"Q35 directory identities {sector}: committed bindings and stable IDs across rename and reboot PASS",
+                  flush=True)
 
 
 if __name__ == "__main__":
