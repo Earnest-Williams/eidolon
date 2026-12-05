@@ -50,7 +50,10 @@ concurrent launches or delegated grants.
 
 One program starting another, threads, and multi-core execution with
 core pools arrived in #44 ([processes, threads and core pools](native-processes-and-core-pools.md)).
-Still separate: directory, writable-file and shared-mapping grants, durable
+Stored programs can also hold a [read-only directory
+grant](native-launch-contract.md#read-only-directory-grants): list beneath it,
+and open files that are pinned at open. Still separate: writable-file,
+writable-directory and shared-mapping grants for launched programs, durable
 receipts, and a native C library. Self-hosting goes through
 [Lub](lub-design.md), which is deferred: Eidolon's features are built
 first, in C, and migrated afterwards. Lub itself is developed in its own

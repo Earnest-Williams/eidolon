@@ -24,6 +24,7 @@ static const char *cap_name(uint64_t kind) {
         case GU_CAP_FILE_READ: return "file";
         case GU_CAP_SPAWN: return "spawn";
         case GU_CAP_THREADS: return "threads";
+        case GU_CAP_DIR_READ: return "dir";
     }
     return "unknown";
 }
@@ -50,6 +51,125 @@ static void probe_file(uint64_t handle) {
         char probe[8];
         say(en_cap_read(handle,got,probe,sizeof(probe),&more) && !more?" EOF":" EOF-REFUSED");
     } else say("DENIED");
+}
+static unsigned length(const char *s) {
+    unsigned n=0;
+    while(s[n]) ++n;
+    return n;
+}
+static int dir_read(uint64_t file,char *text,size_t cap) {
+    size_t got=0;
+    if(!en_cap_read(file,0,text,cap-1,&got)) return 0;
+    for(size_t i=0;i<got;i++) if(text[i]=='\n' || text[i]=='\r') text[i]='.';
+    text[got]=0;
+    return 1;
+}
+static void dir_list(uint64_t dir,const char *path,const char *label) {
+    gu_dir_entry e;
+    uint64_t i=0;
+    while(en_dir_entry(dir,path,length(path),i,&e)) {
+        say("\nLAUNCH DIR ");
+        say(label);
+        say(" ");
+        en_write(e.name,e.name_length);
+        say(e.kind==GU_DIR_DIRECTORY?" dir ":" file ");
+        number(e.size);
+        ++i;
+    }
+    say("\nLAUNCH DIR ");
+    say(label);
+    say(" END ");
+    number(i);
+}
+static void probe_dir(uint64_t dir) {
+    char text[GU_ARG_BYTES_MAX+1];
+    dir_list(dir,"","ENTRY");
+    dir_list(dir,"sub","SUB");
+    static const char *const names[]={"a.txt","sub/b.txt"};
+    for(unsigned i=0;i<2;i++) {
+        const uint64_t f=en_dir_open(dir,names[i],length(names[i]));
+        say("\nLAUNCH DIR READ ");
+        say(names[i]);
+        say(" ");
+        say(f && dir_read(f,text,sizeof(text))?text:"DENIED");
+        if(f && !en_cap_close(f)) say(" CLOSE-REFUSED");
+        if(f && dir_read(f,text,sizeof(text))) say(" READ-AFTER-CLOSE");
+    }
+    /* The resident, not this program, refuses every escape. */
+    static const char *const bad[]={"../data.txt","sub/../a.txt","sub","absent","/work/data.txt","./a.txt"};
+    unsigned refused=0;
+    for(unsigned i=0;i<6;i++) refused+=en_dir_open(dir,bad[i],length(bad[i]))==0;
+    gu_dir_entry e;
+    refused+=!en_dir_entry(dir,"..",2,0,&e);
+    refused+=!en_dir_entry(dir+1,"",0,0,&e);
+    say("\nLAUNCH DIR REFUSED ");
+    number(refused);
+}
+static uint64_t dir_handle;
+static void require_dir(int ok) {
+    if(!ok) { say("\nLAUNCH DIR CHECK FAILED\n"); en_exit(33); }
+}
+static void dir_pin(void) {
+    /* The fixture replaces a.txt just after this open is pinned. */
+    char text[GU_ARG_BYTES_MAX+1];
+    const uint64_t f=en_dir_open(dir_handle,"a.txt",5);
+    require_dir(f && dir_read(f,text,sizeof(text)) && same(text,"alpha bytes."));
+    const uint64_t g=en_dir_open(dir_handle,"a.txt",5);
+    require_dir(g && g!=f && dir_read(g,text,sizeof(text)) && same(text,"replaced after open."));
+    require_dir(dir_read(f,text,sizeof(text)) && same(text,"alpha bytes."));
+    say("\nLAUNCH DIR PIN KEPT NEWER OPEN SEES NEW");
+}
+static void dir_stale(void) {
+    /* The fixture moves the granted directory at the first listing. */
+    char text[GU_ARG_BYTES_MAX+1];
+    gu_dir_entry e;
+    const uint64_t f=en_dir_open(dir_handle,"a.txt",5);
+    require_dir(f!=0);
+    require_dir(!en_dir_entry(dir_handle,"",0,0,&e));
+    require_dir(!en_dir_open(dir_handle,"a.txt",5));
+    require_dir(dir_read(f,text,sizeof(text)));
+    say("\nLAUNCH DIR STALE REFUSED OPEN FILE KEPT");
+}
+static void dir_limit(void) {
+    uint64_t held[GU_LAUNCH_OPEN_MAX];
+    for(unsigned i=0;i<GU_LAUNCH_OPEN_MAX;i++) {
+        held[i]=en_dir_open(dir_handle,"a.txt",5);
+        require_dir(held[i]!=0);
+        for(unsigned j=0;j<i;j++) require_dir(held[j]!=held[i]);
+    }
+    require_dir(!en_dir_open(dir_handle,"a.txt",5));
+    require_dir(en_cap_close(held[0]) && !en_cap_close(held[0]));
+    const uint64_t again=en_dir_open(dir_handle,"a.txt",5);
+    /* A closed handle is never handed out again. */
+    for(unsigned i=0;i<GU_LAUNCH_OPEN_MAX;i++) require_dir(again!=held[i]);
+    require_dir(again!=0);
+    say("\nLAUNCH DIR LIMIT CLOSE REOPEN OK");
+}
+static void dir_revoke(void) {
+    char text[GU_ARG_BYTES_MAX+1];
+    gu_dir_entry e;
+    const uint64_t f=en_dir_open(dir_handle,"a.txt",5);
+    require_dir(f && dir_read(f,text,sizeof(text)));
+    say("DIR BEFORE LIVE REVOKE\n");
+    while(dir_read(f,text,sizeof(text)) || en_dir_entry(dir_handle,"",0,0,&e))
+        for(volatile unsigned j=0;j<4000;j++) __asm__ volatile("pause");
+    say("DIR REFUSED AFTER LIVE REVOKE\n");
+}
+static void dir_revoke_child(void) {
+    /* Handles: 1 the executable, 2 the directory, then the opened file. */
+    const uint64_t f=en_dir_open(dir_handle,"a.txt",5);
+    gu_child_status status={0,0,0};
+    gu_spawn_request q={1,3000,0,0,{0,0},0,0,0};
+    q.files[0]=f;
+    require_dir(f!=0);
+    const uint64_t child=en_spawn(&q);
+    require_dir(child!=0 && en_cap_close(f));
+    say("DIR CHILD HOLDS OPENED FILE\n");
+    unsigned state;
+    while((state=en_child_wait(child,500,&status))==GU_CHILD_PENDING) {}
+    require_dir(state==GU_CHILD_COMPLETE && status.reason==GU_CHILD_EXIT && status.status==34 &&
+                en_child_close(child));
+    say("DIR REVOKE REACHED CHILD\n");
 }
 static unsigned local_apic(void) {
     unsigned a,b,c,d;
@@ -83,6 +203,13 @@ static _Noreturn void child_main(const gu_startup *startup) {
     if(en_cap(startup,GU_CAP_FILE_READ,&unused)) {
         char data[20];
         size_t got=0;
+        /* A file its parent opened through a directory grant: hold it
+           until the directory is revoked, then report that. */
+        if(en_cap_read(unused,0,data,sizeof(data),&got) && got==12 && data[0]=='a') {
+            while(en_cap_read(unused,0,data,sizeof(data),&got))
+                for(volatile unsigned j=0;j<4000;j++) __asm__ volatile("pause");
+            en_exit(34);
+        }
         gu_time t;
         const gu_spawn_request forbidden={1,50,0,0,{0,0},0,0,0};
         if(!en_cap_read(unused,0,data,sizeof(data),&got) || got!=14 ||
@@ -246,6 +373,14 @@ _Noreturn void en_entry(uint64_t record) {
     }
     if(en_cap(&startup,GU_CAP_FILE_READ,&file)) probe_file(file);
     else say("\nLAUNCH FILE DENIED");
+    /* The dir-* modes need the grant untouched, so they skip the probe. */
+    int dir_mode=0;
+    for(unsigned i=0;i<startup.argc;i++) {
+        const char *arg=(const char *)(uintptr_t)argv[i];
+        if(arg && arg[0]=='d' && arg[1]=='i' && arg[2]=='r' && arg[3]=='-') dir_mode=1;
+    }
+    if(!en_cap(&startup,GU_CAP_DIR_READ,&dir_handle)) say("\nLAUNCH DIR DENIED");
+    else if(!dir_mode) probe_dir(dir_handle);
     unsigned status=startup.argc<255?(unsigned)startup.argc:255;
     for(unsigned i=0;i<startup.argc;i++) {
         const char *arg=(const char *)(uintptr_t)argv[i];
@@ -305,6 +440,11 @@ _Noreturn void en_entry(uint64_t record) {
             for(unsigned k=0;k<8;k++) require_child(en_child_end(children[k]));
             say("CAPACITY EIGHT CHILDREN OK\n");
         }
+        if(same(arg,"dir-pin")) dir_pin();
+        if(same(arg,"dir-stale")) dir_stale();
+        if(same(arg,"dir-limit")) dir_limit();
+        if(same(arg,"dir-revoke")) dir_revoke();
+        if(same(arg,"dir-revoke-child")) dir_revoke_child();
         if(same(arg,"thread-test")) thread_probe();
         if(same(arg,"thread-unmap")) thread_unmap();
         if(same(arg,"thread-fault")) {

@@ -29,7 +29,7 @@ establishes.
 
 **Handles, not paths.** The capability kinds are console output, console
 input (including key events), the monotonic and wall clock, conditioned entropy,
-and read access to one file. A file handle is a resident object binding resolved
+read access to one file, and read access to one directory (below). A file handle is a resident object binding resolved
 once at grant time; `GU_CAP_READ` serves bytes from it and never resolves a name.
 It reports success and the byte count separately, so a read at the end of the
 file succeeds with zero bytes instead of looking like a refusal.
@@ -42,6 +42,42 @@ filesystem retains their extents across publications until the last reference
 closes or the mount is invalidated. A directory workspace snapshot can be
 retained at the same time. A `GU_SERVICE` request, the path-based storage call embedded images
 use, remains refused for a launched program because a path is not authority.
+
+### Read-only directory grants
+
+`run --grant dir:/work/PATH` gives the program one directory handle
+(`GU_CAP_DIR_READ`). The grant is resolved once, at launch, to the
+directory's stable identity and its binding, as the controller's Luau
+directory grants are (M104). Every use rechecks both: if the directory is
+replaced or moved, the grant reaches nothing more, and the call is refused
+with `capability=stale-directory`. A launch holds at most one directory
+grant, under `/work/`, on a volume with stable identities.
+
+- `GU_DIR_ENTRY` lists the entries directly inside the granted directory,
+  or inside a subdirectory named by a relative path, one index at a time:
+  name, file or directory, size, and the generation the entry was read
+  from. Entries come in path order. A listing that sees the generation
+  change part-way should start again.
+- `GU_DIR_OPEN` opens a file at a relative path beneath the grant and
+  returns a new file handle for `GU_CAP_READ`. The file is pinned when it
+  is opened: a replacement published afterwards is seen only by a new open.
+  A file with a second binding is refused, because the alias could name
+  the same object from outside the grant. At most four such files are held
+  at once.
+- `GU_CAP_CLOSE` releases a file handle. Handles are never reused within a
+  launch.
+- A relative path is canonical: no `.`, `..` or empty component, no
+  leading `/`, printable ASCII only. Name resolution never adds authority,
+  as in the [namespace design](eidolonfs-namespace-design.md).
+- The grant is read-only. A child cannot be given the directory itself; a
+  parent may pass on a file it opened through the grant, like any other
+  file handle. On the multiprocessor console, `revoke JOB HANDLE` with the
+  directory's handle revokes the directory and every file opened through
+  it, wherever those files were passed.
+
+The native SDK wraps these as `en_dir_entry`, `en_dir_open` and
+`en_cap_close`. Writable directory grants, drafts from launched programs
+and durable grants remain separate work.
 
 ### One-core child sandboxes
 

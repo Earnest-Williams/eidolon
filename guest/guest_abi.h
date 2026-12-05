@@ -21,6 +21,18 @@ enum { GU_CLOCK=8, GU_RANDOM, GU_KEY, GU_CAP_READ };
    new generation was published, else 0. The worker keeps running either way,
    with a fresh storage session after a publication. */
 enum { GU_PUBLISH=12, GU_SPAWN, GU_CHILD_WAIT, GU_CHILD_END, GU_CHILD_CLOSE, GU_VM_MAP_REQUIRED, GU_THREAD_START, GU_THREAD_EXIT };
+/* Directory grants (a launched program's GU_CAP_DIR_READ handle). The
+   mailbox's q.bytes and q.n carry a path relative to the granted
+   directory: canonical components separated by '/', no "." or "..".
+   GU_DIR_ENTRY (RDI = directory handle, RSI = index) writes the index-th
+   entry directly inside that path (n = 0: the granted directory itself)
+   as a gu_dir_entry and returns 1, or returns 0 past the last entry or
+   on refusal. GU_DIR_OPEN (RDI = directory handle) opens the file at
+   that path for reading and returns a new file handle, or 0; the file's
+   bytes are pinned when it is opened. GU_CAP_CLOSE (RDI = file handle)
+   releases a file handle and returns 1, or 0. Handles are never reused
+   within a launch. */
+enum { GU_DIR_ENTRY=20, GU_DIR_OPEN, GU_CAP_CLOSE };
 enum { GU_CLOCK_MONOTONIC, GU_CLOCK_WALL, GU_RANDOM_MAX=64 };
 typedef struct { int64_t seconds; uint32_t nanoseconds; } gu_time;
 /* GU_KEY (RDI = GU_KEY_*): CAPTURE (RSI 1 on, 0 off) returns 1 when a

@@ -14,6 +14,14 @@ extern "C" {
 int en_startup(uint64_t record,gu_startup *out);
 int en_cap(const gu_startup *,uint64_t kind,uint64_t *handle);
 int en_cap_read(uint64_t handle,uint64_t offset,void *out,size_t n,size_t *got);
+/* Directory grants. path is relative to the granted directory (n bytes, no
+   NUL needed; n = 0 lists the directory itself). en_dir_entry returns 1
+   with the index-th entry, 0 past the end or on refusal; en_dir_open
+   returns a new file handle for en_cap_read, or 0; en_cap_close releases
+   a file handle. */
+int en_dir_entry(uint64_t dir,const char *path,size_t n,uint64_t index,gu_dir_entry *out);
+uint64_t en_dir_open(uint64_t dir,const char *path,size_t n);
+int en_cap_close(uint64_t handle);
 uint64_t en_thread_start(void (*)(uint64_t),uint64_t);
 uint64_t en_spawn(const gu_spawn_request *);
 unsigned en_child_wait(uint64_t,unsigned,gu_child_status *);

@@ -159,21 +159,21 @@
       "expect": {
         "host": "Native launch loader: pinned-file frames equal the span load, and a refusal changes no table PASS",
         "host-contract": "Native launch contract: arguments, budgets and capability handles copied into the program stack PASS",
-        "512": "Q35 1 vCPU stored launch guest-native-launch 512:.*full frame return PASS",
-        "4096": "Q35 1 vCPU stored launch guest-native-launch 4096:.*full frame return PASS",
-        "default-512": "Q35 1 vCPU stored launch guest-native-source 512:.*full frame return PASS",
-        "default-4096": "Q35 1 vCPU stored launch guest-native-source 4096:.*full frame return PASS"
+        "512": "Q35 1 vCPU stored launch guest-native-launch 512:.*directory grants.*full frame return PASS",
+        "4096": "Q35 1 vCPU stored launch guest-native-launch 4096:.*directory grants.*full frame return PASS",
+        "default-512": "Q35 1 vCPU stored launch guest-native-source 512:.*directory grants.*full frame return PASS",
+        "default-4096": "Q35 1 vCPU stored launch guest-native-source 4096:.*directory grants.*full frame return PASS"
       }
     },
     "native-smp-bringup": {
       "target": "check-native-smp-bringup",
       "expect": {
-        "1-vcpu-512": "Q35 1 vCPU stored launch guest-native-smp-probe 512:.*full frame return PASS",
-        "1-vcpu-4096": "Q35 1 vCPU stored launch guest-native-smp-probe 4096:.*full frame return PASS",
-        "2-vcpu-512": "Q35 2 vCPU stored launch guest-native-smp-probe 512:.*full frame return PASS",
-        "2-vcpu-4096": "Q35 2 vCPU stored launch guest-native-smp-probe 4096:.*full frame return PASS",
-        "4-vcpu-512": "Q35 4 vCPU stored launch guest-native-smp-probe 512:.*full frame return PASS",
-        "4-vcpu-4096": "Q35 4 vCPU stored launch guest-native-smp-probe 4096:.*full frame return PASS",
+        "1-vcpu-512": "Q35 1 vCPU stored launch guest-native-smp-probe 512:.*directory grants.*full frame return PASS",
+        "1-vcpu-4096": "Q35 1 vCPU stored launch guest-native-smp-probe 4096:.*directory grants.*full frame return PASS",
+        "2-vcpu-512": "Q35 2 vCPU stored launch guest-native-smp-probe 512:.*directory grants.*full frame return PASS",
+        "2-vcpu-4096": "Q35 2 vCPU stored launch guest-native-smp-probe 4096:.*directory grants.*full frame return PASS",
+        "4-vcpu-512": "Q35 4 vCPU stored launch guest-native-smp-probe 512:.*directory grants.*full frame return PASS",
+        "4-vcpu-4096": "Q35 4 vCPU stored launch guest-native-smp-probe 4096:.*directory grants.*full frame return PASS",
         "stalled-ap": "Q35 stalled AP: console and peer alive, backing quarantined, core remains offline PASS",
         "workspace-512": "SMP workspace 512: background pin, sealed workspace, foreground launch and publication coexist PASS",
         "workspace-4096": "SMP workspace 4096: background pin, sealed workspace, foreground launch and publication coexist PASS"
