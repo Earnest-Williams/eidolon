@@ -327,6 +327,22 @@ def exercise(args, code, variables, sector):
                         s.wait(b"EIDOLON_LAUNCH_END status=2 reason=exit")
                     s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=0")
                     require(frame_totals(s) == baseline, "directory revoke leaked frames")
+                    # It also reaches a file passed to a child after the opener closed it.
+                    revoke_at = len(s.log)
+                    out = s.command("start --ap 1 --time 6000 --memory 8388608 --grant "
+                                    "spawn,file:/work/bin/launch-safe.elf,dir:/work/dir "
+                                    "/work/bin/launch-safe.elf dir-revoke-child", TOP)
+                    job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+                    require(job is not None, f"no child revocation job: {out!r}")
+                    if b"DIR CHILD HOLDS OPENED FILE" not in s.log[revoke_at:]:
+                        s.wait(b"DIR CHILD HOLDS OPENED FILE")
+                    s.command(f"revoke {job.group(1).decode()} 2", TOP, b"EIDOLON_BG_GRANT_REVOKED")
+                    if b"DIR REVOKE REACHED CHILD" not in s.log[revoke_at:]:
+                        s.wait(b"DIR REVOKE REACHED CHILD")
+                    if b"EIDOLON_LAUNCH_END status=2 reason=exit" not in s.log[revoke_at:]:
+                        s.wait(b"EIDOLON_LAUNCH_END status=2 reason=exit")
+                    s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=0")
+                    require(frame_totals(s) == baseline, "child directory revoke leaked frames")
 
                     out = s.command("pool show", TOP, b"EIDOLON_POOL_CORES usable=")
                     topology = re.search(rb"usable=([0-9a-f]{2})", out)

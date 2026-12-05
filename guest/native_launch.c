@@ -155,6 +155,22 @@ static void dir_revoke(void) {
         for(volatile unsigned j=0;j<4000;j++) __asm__ volatile("pause");
     say("DIR REFUSED AFTER LIVE REVOKE\n");
 }
+static void dir_revoke_child(void) {
+    /* Handles: 1 the executable, 2 the directory, then the opened file. */
+    const uint64_t f=en_dir_open(dir_handle,"a.txt",5);
+    gu_child_status status={0,0,0};
+    gu_spawn_request q={1,3000,0,0,{0,0},0,0,0};
+    q.files[0]=f;
+    require_dir(f!=0);
+    const uint64_t child=en_spawn(&q);
+    require_dir(child!=0 && en_cap_close(f));
+    say("DIR CHILD HOLDS OPENED FILE\n");
+    unsigned state;
+    while((state=en_child_wait(child,500,&status))==GU_CHILD_PENDING) {}
+    require_dir(state==GU_CHILD_COMPLETE && status.reason==GU_CHILD_EXIT && status.status==34 &&
+                en_child_close(child));
+    say("DIR REVOKE REACHED CHILD\n");
+}
 static unsigned local_apic(void) {
     unsigned a,b,c,d;
     __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
@@ -187,6 +203,13 @@ static _Noreturn void child_main(const gu_startup *startup) {
     if(en_cap(startup,GU_CAP_FILE_READ,&unused)) {
         char data[20];
         size_t got=0;
+        /* A file its parent opened through a directory grant: hold it
+           until the directory is revoked, then report that. */
+        if(en_cap_read(unused,0,data,sizeof(data),&got) && got==12 && data[0]=='a') {
+            while(en_cap_read(unused,0,data,sizeof(data),&got))
+                for(volatile unsigned j=0;j<4000;j++) __asm__ volatile("pause");
+            en_exit(34);
+        }
         gu_time t;
         const gu_spawn_request forbidden={1,50,0,0,{0,0},0,0,0};
         if(!en_cap_read(unused,0,data,sizeof(data),&got) || got!=14 ||
@@ -421,6 +444,7 @@ _Noreturn void en_entry(uint64_t record) {
         if(same(arg,"dir-stale")) dir_stale();
         if(same(arg,"dir-limit")) dir_limit();
         if(same(arg,"dir-revoke")) dir_revoke();
+        if(same(arg,"dir-revoke-child")) dir_revoke_child();
         if(same(arg,"thread-test")) thread_probe();
         if(same(arg,"thread-unmap")) thread_unmap();
         if(same(arg,"thread-fault")) {

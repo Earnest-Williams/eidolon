@@ -4883,6 +4883,13 @@ static uint64_t process_file(const launch_state *l,uint64_t handle) {
     for(unsigned i=0;i<l->nfiles;i++) if(l->files[i].handle==handle) return l->files[i].lease;
     return 0;
 }
+/* The directory a file was opened through travels with the file, so
+   revoking the directory reaches copies passed on in the tree even after
+   the opener closed its own handle. */
+static uint64_t process_file_origin(const launch_state *l,uint64_t handle) {
+    for(unsigned i=0;handle && i<l->nfiles;i++) if(l->files[i].handle==handle) return l->files[i].origin;
+    return 0;
+}
 static void process_finish(process_child *,uint64_t);
 static void process_drop_children(gu_sandbox *sandbox) {
     for(unsigned i=0;i<PROCESS_CHILDREN;i++) {
@@ -4974,10 +4981,11 @@ static uint64_t process_spawn(gu_sandbox *parent,const gu_spawn_request *request
     efs_info info;
     if(!executable || efs_lease_stat(&fs,executable,&info)!=EFS_OK ||
        info.size>GU_RT_STATIC_ELF_FILE_MAX) return 0;
-    uint64_t files[GU_LAUNCH_FILES_MAX]={0};
+    uint64_t files[GU_LAUNCH_FILES_MAX]={0}, origins[GU_LAUNCH_FILES_MAX]={0};
     for(unsigned i=0;i<GU_LAUNCH_FILES_MAX;i++) {
         if(!request->files[i]) continue;
         files[i]=process_file(p,request->files[i]);
+        origins[i]=process_file_origin(p,request->files[i]);
         if(!files[i]) return 0;
         for(unsigned j=0;j<i;j++) if(request->files[j]==request->files[i]) return 0;
     }
@@ -4998,6 +5006,7 @@ static uint64_t process_spawn(gu_sandbox *parent,const gu_spawn_request *request
         if(efs_lease_retain(&fs,files[i])!=EFS_OK) goto refuse;
         l->files[l->nfiles].lease=files[i];
         l->files[l->nfiles].handle=l->nfiles+1;
+        l->files[l->nfiles].origin=origins[i];
         ++l->nfiles;
     }
     l->next_handle=l->nfiles;
@@ -5407,6 +5416,15 @@ static void revoke_file_lease(gu_sandbox *s,uint64_t serial) {
         (void)efs_lease_close(&fs,serial);
     }
 }
+/* Close every file in one sandbox that was opened through a directory. */
+static void revoke_file_origin(gu_sandbox *s,uint64_t origin) {
+    for(unsigned i=0;i<s->launch.nfiles;i++) {
+        if(s->launch.files[i].origin!=origin || !s->launch.files[i].lease) continue;
+        const uint64_t serial=s->launch.files[i].lease;
+        s->launch.files[i].handle=s->launch.files[i].lease=s->launch.files[i].origin=0;
+        (void)efs_lease_close(&fs,serial);
+    }
+}
 static void background_revoke(const char *arg) {
     uint64_t id=0,handle=0;
     if(!pool_value(&arg,&id) || !pool_value(&arg,&handle) || *arg || !id || !handle) goto refuse;
@@ -5415,33 +5433,25 @@ static void background_revoke(const char *arg) {
         /* A file handle revokes that file; the directory handle revokes the
            directory and every file opened through it. Each file is revoked
            wherever it was passed on in the tree. */
-        uint64_t serials[GU_LAUNCH_FILES_MAX+GU_LAUNCH_OPEN_MAX];
-        unsigned nserials=0;
         const int directory=handle==root->launch.dir.handle;
-        if(directory) {
-            for(unsigned j=0;j<root->launch.nfiles;j++)
-                if(root->launch.files[j].origin==handle && root->launch.files[j].lease)
-                    serials[nserials++]=root->launch.files[j].lease;
-        } else {
-            const uint64_t serial=process_file(&root->launch,handle);
-            if(!serial) goto refuse;
-            serials[nserials++]=serial;
-        }
+        const uint64_t serial=directory?0:process_file(&root->launch,handle);
+        if(!directory && !serial) goto refuse;
         worker_ap_quiesce(root,0);
         for(unsigned j=0;j<PROCESS_CHILDREN;j++) {
             process_child *c=&process_children[j];
             if(c->state!=CHILD_LIVE || c->sandbox.launch.root!=root) continue;
             worker_ap_quiesce(&c->sandbox,0);
         }
-        for(unsigned k=0;k<nserials;k++) {
-            for(unsigned j=0;j<PROCESS_CHILDREN;j++) {
-                process_child *c=&process_children[j];
-                if(c->state==CHILD_LIVE && c->sandbox.launch.root==root)
-                    revoke_file_lease(&c->sandbox,serials[k]);
-            }
-            revoke_file_lease(root,serials[k]);
+        for(unsigned j=0;j<PROCESS_CHILDREN;j++) {
+            process_child *c=&process_children[j];
+            if(c->state!=CHILD_LIVE || c->sandbox.launch.root!=root) continue;
+            if(directory) revoke_file_origin(&c->sandbox,handle);
+            else revoke_file_lease(&c->sandbox,serial);
         }
-        if(directory) clear(&root->launch.dir,sizeof(root->launch.dir));
+        if(directory) {
+            revoke_file_origin(root,handle);
+            clear(&root->launch.dir,sizeof(root->launch.dir));
+        } else revoke_file_lease(root,serial);
         serial_write("EIDOLON_BG_GRANT_REVOKED\n");
         return;
     }
