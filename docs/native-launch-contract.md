@@ -204,7 +204,7 @@ the brokered image can also request [`write:/work/PATH`](#write-grants-a-proposa
 **Every launch has private leased memory and an immutable executable view.**
 The image is copied from the pinned file into frames the worker leases from
 one fresh allocation; writable segments, BSS, stack and anonymous mappings
-are private zero-filled frames. The optional write grant lets the program
+use private frames. The optional write grant lets the program
 propose one file edit; only the controller can publish it. It does not
 create an M105-style copy-on-write filesystem workspace.
 
@@ -342,8 +342,10 @@ not establish that result:
   same operation ID returns the original receipt without a write. Reusing
   that ID with the same bytes at a different offset is refused and does not
   change the original publication. After a cold reboot the receipt and
-  exact file bytes still agree, including
-  the untouched prefix and suffix;
+  exact file bytes still agree, including the untouched prefix and suffix. The gate also verifies a two-byte write
+  spanning a 4 KiB filesystem block boundary and checks that a staged edit
+  leaves no publishable draft, storage receipt, or disk change after a
+  processor fault or timeout;
 - the same program runs again after a cold reboot, where the boot-local
   launch receipt ring is empty.
 

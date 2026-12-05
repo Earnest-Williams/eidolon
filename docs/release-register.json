@@ -166,7 +166,11 @@
         "write-at-512": "Q35 native write-at 512: discard, receipt replay, cold receipt and exact bytes PASS",
         "write-at-4096": "Q35 native write-at 4096: discard, receipt replay, cold receipt and exact bytes PASS",
         "write-at-identity-512": "Q35 native write-at identity 512: exact replay accepted, changed offset refused PASS",
-        "write-at-identity-4096": "Q35 native write-at identity 4096: exact replay accepted, changed offset refused PASS"
+        "write-at-identity-4096": "Q35 native write-at identity 4096: exact replay accepted, changed offset refused PASS",
+        "write-at-abort-512": "Q35 native write-at abort 512: fault and timeout leave no draft or disk changes PASS",
+        "write-at-abort-4096": "Q35 native write-at abort 4096: fault and timeout leave no draft or disk changes PASS",
+        "write-at-boundary-512": "Q35 native write-at boundary 512: cold receipt and exact bytes across two blocks PASS",
+        "write-at-boundary-4096": "Q35 native write-at boundary 4096: cold receipt and exact bytes across two blocks PASS"
       }
     },
     "native-smp-bringup": {
