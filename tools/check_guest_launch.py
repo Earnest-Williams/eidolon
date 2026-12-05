@@ -30,6 +30,50 @@ def ended(s, command, status, reason, expected=()):
     return out
 
 
+def drafted(s, command, status, expected=()):
+    """Run a launch that ends normally with a sealed draft for the controller."""
+    out = s.command(command, TOP)
+    require(f"EIDOLON_LAUNCH_END status={status} reason=exit".encode() in out,
+            f"{command}: no normal end in {out!r}")
+    require(b"EIDOLON_GUEST_DRAFT_READY" in out, f"{command}: no draft offered in {out!r}")
+    for marker in expected:
+        require(marker in out, f"{command}: {marker!r} not in {out!r}")
+    return out
+
+
+def write_grants(s, baseline):
+    """A write grant stages one edit; only the controller publishes it."""
+    grant = ("run --grant file:/work/out.txt,write:/work/out.txt /work/bin/launch.elf "
+             "write-replace")
+    before = generation(s)
+    drafted(s, grant, 2,
+            (b"LAUNCH CAPS console file write",
+             b"LAUNCH WRITE STAGED REPLACED UNPUBLISHED original.\r\n",
+             b"EIDOLON_LAUNCH_DRAFT op=replace bytes=18",
+             b"EIDOLON_LAUNCH_DENIED op=write capability=file",
+             b"EIDOLON_LAUNCH_DENIED op=write capability=bounds"))
+    # A sealed draft holds the controller until it is decided.
+    refused(s, "run /work/bin/launch.elf", b"worker-draft-pending")
+    s.command("discard", TOP, b"draft discarded")
+    require(generation(s) == before, "a discarded launch draft was published")
+    drafted(s, grant, 2, (b"EIDOLON_LAUNCH_DRAFT op=replace bytes=18",))
+    out = s.command("commit", TOP)
+    require(b"EIDOLON_GUEST_PUBLISHED generation=" in out, f"launch draft not published: {out!r}")
+    require(generation(s) > before, "the committed launch draft was not a new generation")
+    ended(s, "run --grant file:/work/out.txt /work/bin/launch.elf", 1, "exit",
+          (b"LAUNCH FILE written by launch. EOF\r\n",))
+    # Any end other than a normal exit discards the staged edit.
+    ended(s, "run --grant write:/work/out.txt /work/bin/launch.elf write-replace fault", 0, "fault",
+          (b"LAUNCH WRITE STAGED REPLACED",))
+    ended(s, "run /work/bin/launch.elf", 1, "exit")
+    for grant in ("write:/system/private", "write:/work/absent", "write:/work/dir",
+                  "write:/work/out.txt,write:/work/data.txt"):
+        refused(s, f"run --grant {grant} /work/bin/launch.elf", b"capability-not-granted")
+    refused(s, "run --grant spawn,write:/work/out.txt /work/bin/launch.elf",
+            b"write-needs-foreground-launch")
+    require(frame_totals(s) == baseline, "write grants leaked worker frames")
+
+
 def refused(s, command, reason):
     out = s.command(command, TOP)
     require(b"EIDOLON_LAUNCH_REFUSED" in out and b"reason=" + reason in out,
@@ -57,6 +101,7 @@ def exercise(args, code, variables, sector):
             "/work/bin/malformed.elf": b"not an ELF at all" * 8,
             "/work/data.txt": b"granted bytes\n",
             "/work/dir/a.txt": b"alpha bytes\n",
+            "/work/out.txt": b"original\n",
             "/work/dir/sub/b.txt": b"beta bytes\n",
             "/system/private": b"not guest readable",
         }
@@ -110,6 +155,13 @@ def exercise(args, code, variables, sector):
             for grant in ("dir:/system", "dir:/work/absent", "dir:/work/data.txt",
                           "dir:/work/dir/", "dir:/work/dir,dir:/work/bin"):
                 refused(s, f"run --grant {grant} /work/bin/launch.elf", b"capability-not-granted")
+            # Write grants need the brokered filesystem and a foreground run.
+            if args.image == "guest-native-source":
+                write_grants(s, baseline)
+            else:
+                refused(s, "run --grant write:/work/out.txt /work/bin/launch.elf",
+                        b"capability-not-granted" if args.image == "guest-native-launch"
+                        else b"write-needs-foreground-launch")
             ended(s, "run /work/bin/launch.elf user-gs", 2, "exit",
                   (b"LAUNCH USER GS TRAP OK",))
             require(frame_totals(s) == baseline, "a user GS change damaged context return")
@@ -455,7 +507,7 @@ def exercise(args, code, variables, sector):
             refused(s, "run /work/bin/truncated.elf", b"unsupported-layout")
             require(frame_totals(s) == baseline, "a cold refusal took frames")
         print(f"Q35 {args.smp} vCPU stored launch {args.image} {sector}: pinned file, arguments, budgets and capability "
-              "handles, directory grants, refusal reasons and full frame return PASS", flush=True)
+              "handles, directory and write grants, refusal reasons and full frame return PASS", flush=True)
 
 
 def main():

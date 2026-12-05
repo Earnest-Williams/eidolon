@@ -29,7 +29,8 @@ establishes.
 
 **Handles, not paths.** The capability kinds are console output, console
 input (including key events), the monotonic and wall clock, conditioned entropy,
-read access to one file, and read access to one directory (below). A file handle is a resident object binding resolved
+read access to one file, read access to one directory, and a proposed
+edit to one file (both below). A file handle is a resident object binding resolved
 once at grant time; `GU_CAP_READ` serves bytes from it and never resolves a name.
 It reports success and the byte count separately, so a read at the end of the
 file succeeds with zero bytes instead of looking like a refusal.
@@ -76,8 +77,35 @@ grant, under `/work/`, on a volume with stable identities.
   it, wherever those files were passed.
 
 The native SDK wraps these as `en_dir_entry`, `en_dir_open` and
-`en_cap_close`. Writable directory grants, drafts from launched programs
-and durable grants remain separate work.
+`en_cap_close`.
+
+### Write grants: a proposal, not a publication
+
+`run --grant write:/work/FILE` gives the program a write handle
+(`GU_CAP_FILE_WRITE`) for one existing, singly bound file, resolved at
+launch by identity. The program cannot publish anything. `GU_CAP_WRITE`
+stages one proposed edit of at most 4 KiB, either the whole new contents
+or bytes at an offset, in the same draft a Luau capability session uses.
+A later write replaces the staged edit. The file's published bytes do not
+change while the program runs.
+
+- **At a normal exit** (any status) the edit is sealed with its digest and
+  offered: `EIDOLON_LAUNCH_DRAFT op=replace|write-at bytes=N`, then the
+  usual draft-ready line. The controller decides with `commit` (with an
+  operation ID and a receipt, as for any draft) or `discard`. Until then a
+  new launch is refused with `worker-draft-pending`.
+- **Any other end** (fault, timeout, out of memory, a console end)
+  discards the edit. So does a storage lineage change before sealing.
+- A write grant needs a plain foreground `run` on an image with the
+  brokered filesystem, because the draft belongs to the controller's
+  foreground sandbox. It is refused (`write-needs-foreground-launch`)
+  together with spawn or thread grants, with core placement, and on the
+  multiprocessor console, where every launch is a job. Images without the
+  brokered filesystem refuse it as `capability-not-granted`.
+
+The SDK call is `en_cap_write`. Several edits per launch, writable
+directory grants, drafts from background jobs and durable grants remain
+separate work.
 
 ### One-core child sandboxes
 

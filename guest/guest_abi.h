@@ -31,8 +31,14 @@ enum { GU_PUBLISH=12, GU_SPAWN, GU_CHILD_WAIT, GU_CHILD_END, GU_CHILD_CLOSE, GU_
    that path for reading and returns a new file handle, or 0; the file's
    bytes are pinned when it is opened. GU_CAP_CLOSE (RDI = file handle)
    releases a file handle and returns 1, or 0. Handles are never reused
-   within a launch. */
-enum { GU_DIR_ENTRY=20, GU_DIR_OPEN, GU_CAP_CLOSE };
+   within a launch.
+   GU_CAP_WRITE (RDI = write handle, RSI = offset, RDX = GU_WRITE_*) stages
+   the mailbox's q.n bytes as the launch's one proposed edit: the whole new
+   contents (GU_WRITE_REPLACE) or bytes at an offset (GU_WRITE_AT). A later
+   write replaces the staged edit. Nothing is published: at a normal exit
+   the edit is sealed and offered to the controller, which commits or
+   discards it; any other end discards it. Returns 1, or 0 on refusal. */
+enum { GU_DIR_ENTRY=20, GU_DIR_OPEN, GU_CAP_CLOSE, GU_CAP_WRITE };
 enum { GU_CLOCK_MONOTONIC, GU_CLOCK_WALL, GU_RANDOM_MAX=64 };
 typedef struct { int64_t seconds; uint32_t nanoseconds; } gu_time;
 /* GU_KEY (RDI = GU_KEY_*): CAPTURE (RSI 1 on, 0 off) returns 1 when a

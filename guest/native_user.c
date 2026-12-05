@@ -103,6 +103,14 @@ uint64_t en_dir_open(uint64_t dir,const char *path,size_t n) {
 int en_cap_close(uint64_t handle) {
     return handle && en_call(GU_CAP_CLOSE,handle,0,0)==1;
 }
+int en_cap_write(uint64_t handle,uint64_t offset,const void *data,size_t n,int at) {
+    volatile gu_mail *const mailbox=current_mail();
+    if(!handle || (!data && n) || n>EI_DATA) return 0;
+    const unsigned char *p=data;
+    for(size_t i=0;i<n;i++) mailbox->q.bytes[i]=p[i];
+    mailbox->q.n=(unsigned)n;
+    return en_call(GU_CAP_WRITE,handle,offset,at?GU_WRITE_AT:GU_WRITE_REPLACE)==1;
+}
 static _Noreturn void thread_bootstrap(uint64_t arg,void (*entry)(uint64_t)) {
     entry(arg);
     (void)en_call(GU_THREAD_EXIT,0,0,0);
