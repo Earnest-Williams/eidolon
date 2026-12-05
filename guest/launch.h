@@ -6,12 +6,15 @@ enum { GU_LAUNCH_VERSION=1,
        GU_ARG_COUNT_MAX=8, GU_ARG_BYTES_MAX=64, GU_ARG_TOTAL_MAX=256,
        GU_LAUNCH_TIME_DEFAULT_MS=2000, GU_LAUNCH_TIME_MAX_MS=60000,
        GU_LAUNCH_MEMORY_DEFAULT=1024*1024, GU_LAUNCH_MEMORY_MAX=40*1024*1024,
-       GU_LAUNCH_CAPS_MAX=10, GU_LAUNCH_FILES_MAX=2, GU_LAUNCH_RECEIPTS=4,
+       GU_LAUNCH_CAPS_MAX=11, GU_LAUNCH_FILES_MAX=2, GU_LAUNCH_RECEIPTS=4,
        /* One read-only directory grant, and at most this many files opened
           through it and held at once. */
-       GU_LAUNCH_DIRS_MAX=1, GU_LAUNCH_OPEN_MAX=4 };
+       GU_LAUNCH_DIRS_MAX=1, GU_LAUNCH_OPEN_MAX=4, GU_LAUNCH_WRITES_MAX=1 };
 enum { GU_CAP_CONSOLE=1, GU_CAP_INPUT=2, GU_CAP_CLOCK=4, GU_CAP_RANDOM=8,
-       GU_CAP_FILE_READ=16, GU_CAP_SPAWN=32, GU_CAP_THREADS=64, GU_CAP_DIR_READ=128 };
+       GU_CAP_FILE_READ=16, GU_CAP_SPAWN=32, GU_CAP_THREADS=64, GU_CAP_DIR_READ=128,
+       GU_CAP_FILE_WRITE=256 };
+/* GU_CAP_WRITE modes. */
+enum { GU_WRITE_REPLACE=0, GU_WRITE_AT=1 };
 /* One entry of a granted directory, as GU_DIR_ENTRY writes it to the
    mailbox. generation is the storage generation the entry was read from:
    a listing that sees it change part-way should start again. The name is

@@ -130,6 +130,8 @@ typedef struct {
     /* A read-only directory grant: the directory's stable identity and
        binding, rechecked on every use; handle 0 means none. */
     struct { uint64_t handle; efs_target target; char anchor[EFS_PATH]; } dir;
+    /* A write grant: one file, by identity; edits go to the sandbox's draft. */
+    struct { uint64_t handle; efs_target target; } write;
     uint64_t next_handle;
     unsigned status;
     const char *reason;
@@ -1300,7 +1302,8 @@ static int dir_child(const char *anchor,const char *name,size_t len,char out[EFS
 #if EIDOLON_LAUNCH_TEST
 static unsigned launch_fixture_payload_fail,launch_payload_reads;
 #endif
-_Static_assert(GU_LAUNCH_CAPS_MAX>=6+GU_LAUNCH_FILES_MAX+GU_LAUNCH_DIRS_MAX,"capability table fits every grant");
+_Static_assert(GU_LAUNCH_CAPS_MAX>=6+GU_LAUNCH_FILES_MAX+GU_LAUNCH_DIRS_MAX+GU_LAUNCH_WRITES_MAX,
+               "capability table fits every grant");
 _Static_assert(GU_DIR_NAME_MAX==EFS_PATH,"a listed name always fits an entry");
 _Static_assert(GU_LAUNCH_MEMORY_MAX==GU_NATIVE_MAP_BUDGET,"launch memory cap is the anonymous window");
 typedef struct {
@@ -1474,6 +1477,68 @@ static uint64_t launch_close(gu_sandbox *sandbox,uint64_t handle) {
     }
     launch_denied(sandbox,"close","file");
     return 0;
+}
+static void serial_dec(uint64_t,unsigned);
+/* A write grant names one file by identity. The program never publishes:
+   it stages one proposed edit in the sandbox's draft, the same draft a Luau
+   capability session uses, and only the controller commits it. */
+static uint64_t launch_write(gu_sandbox *sandbox,uint64_t handle,uint64_t offset,uint64_t mode,gu_mail *m) {
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    launch_state *l=&sandbox->launch;
+    if(!handle || handle!=l->write.handle) { launch_denied(sandbox,"write","file"); return 0; }
+    const unsigned n=m->q.n;
+    const uint64_t limit=(uint64_t)UINT32_MAX*4096;
+    if(n>EI_DATA || (mode!=GU_WRITE_REPLACE && mode!=GU_WRITE_AT) ||
+       (mode==GU_WRITE_AT && (!n || offset>=limit || n>limit-offset))) {
+        launch_denied(sandbox,"write","bounds");
+        return 0;
+    }
+    efs_info info;
+    if(efs_target_stat(&fs,&l->write.target,&info)!=EFS_OK || !nf_target_writable(&fs,&l->write.target)) {
+        launch_denied(sandbox,"write","stale-file");
+        return 0;
+    }
+    clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
+    sandbox->file_draft.target=l->write.target;
+    if(efs_lineage(&fs,sandbox->file_draft.target.lineage,0)!=EFS_OK) {
+        clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
+        launch_denied(sandbox,"write","lineage");
+        return 0;
+    }
+    sandbox->file_draft.op=mode==GU_WRITE_AT?EI_CAP_WRITE_AT:EI_CAP_WRITE;
+    sandbox->file_draft.offset=mode==GU_WRITE_AT?offset:0;
+    bytes(sandbox->file_draft.data,m->q.bytes,n);
+    sandbox->file_draft.n=n;
+    return 1;
+#else
+    (void)handle; (void)offset; (void)mode; (void)m;
+    launch_denied(sandbox,"write","file");
+    return 0;
+#endif
+}
+/* At a normal exit a staged edit is sealed for the controller. Any other
+   end goes through fault(), which discards the draft. */
+static void launch_seal_write(gu_sandbox *sandbox) {
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    if(!sandbox->launch.write.handle || !sandbox->file_draft.op || sandbox->file_draft.sealed) return;
+    worker_line_end(sandbox);
+    KLOG_BEGIN(LOG_STORAGE,LOG_INFO);
+    if(!efs_lineage_current(&fs,sandbox->file_draft.target.lineage)) {
+        clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
+        serial_write("EIDOLON_LAUNCH_DRAFT_DISCARDED reason=lineage\n");
+    } else {
+        nf_target_digest(sandbox->file_draft.digest,&sandbox->file_draft.target,sandbox->file_draft.op,
+                         sandbox->file_draft.offset,sandbox->file_draft.data,sandbox->file_draft.n);
+        sandbox->file_draft.sealed=1;
+        serial_write("EIDOLON_LAUNCH_DRAFT op=");
+        serial_write(sandbox->file_draft.op==EI_CAP_WRITE?"replace":"write-at");
+        serial_write(" bytes="); serial_dec(sandbox->file_draft.n,1);
+        serial_write("\n");
+    }
+    KLOG_END();
+#else
+    (void)sandbox;
+#endif
 }
 static int launch_storage_session(gu_sandbox *sandbox) { return !sandbox->launch.active; }
 static int elf_check_read(void *,uint64_t,void *,size_t);
@@ -2582,7 +2647,7 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
        op==GU_RANDOM || op==GU_KEY || op==GU_OUTPUT || op==GU_SERVICE
 #ifdef EIDOLON_LAUNCH_RESIDENT
        || op==GU_CAP_READ || (op>=GU_SPAWN && op<=GU_CHILD_CLOSE)
-       || op==GU_DIR_ENTRY || op==GU_DIR_OPEN
+       || op==GU_DIR_ENTRY || op==GU_DIR_OPEN || op==GU_CAP_WRITE
 #endif
     ) {
         gu_rt_mail_copy(SPACE_ARGS(sandbox) thread->mail_index,m,0);
@@ -2813,6 +2878,8 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         regs->rax=launch_dir_open(sandbox,regs->rdi,m);
     } else if(op==GU_CAP_CLOSE) {
         regs->rax=launch_close(sandbox,regs->rdi);
+    } else if(op==GU_CAP_WRITE) {
+        regs->rax=launch_write(sandbox,regs->rdi,regs->rsi,regs->rdx,m);
     } else if(op==GU_SERVICE) {
         clear(&sandbox->reply,sizeof(sandbox->reply));
         if(sandbox->launch.active) {
@@ -2961,6 +3028,7 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
             if(regs->rdi>255) { fault(sandbox,"exit-status"); return 0; }
             sandbox->launch.status=(unsigned)regs->rdi;
             sandbox->launch.reason=0;
+            launch_seal_write(sandbox);
             done(sandbox);
             return 0;
         }
@@ -4740,6 +4808,7 @@ static void launch_caps(launch_state *l) {
     for(unsigned i=0;i<l->nfiles;i++)
         l->caps[l->ncaps++]=(gu_cap){GU_CAP_FILE_READ,l->files[i].handle};
     if(l->dir.handle) l->caps[l->ncaps++]=(gu_cap){GU_CAP_DIR_READ,l->dir.handle};
+    if(l->write.handle) l->caps[l->ncaps++]=(gu_cap){GU_CAP_FILE_WRITE,l->write.handle};
 }
 enum { CHILD_FREE, CHILD_LIVE, CHILD_ENDED, CHILD_QUARANTINED };
 typedef struct {
@@ -5543,8 +5612,8 @@ static void run_command(const char *cmd,int detach) {
     char argument[GU_ARG_COUNT_MAX][GU_ARG_BYTES_MAX+1];
     const char *argv[GU_ARG_COUNT_MAX];
     char file_path[GU_LAUNCH_FILES_MAX][GU_ARG_BYTES_MAX+1];
-    char dir_path[GU_ARG_BYTES_MAX+1];
-    unsigned argc=0, nfiles=0, ndirs=0;
+    char dir_path[GU_ARG_BYTES_MAX+1], write_path[GU_ARG_BYTES_MAX+1];
+    unsigned argc=0, nfiles=0, ndirs=0, nwrites=0;
     uint64_t time_ms=GU_LAUNCH_TIME_DEFAULT_MS, memory=GU_LAUNCH_MEMORY_DEFAULT;
     uint64_t granted=GU_CAP_CONSOLE;
     const char *p=cmd;
@@ -5594,6 +5663,14 @@ static void run_command(const char *cmd,int detach) {
                         for(unsigned j=0;j<dn;j++) dir_path[j]=item[4+j];
                         dir_path[dn]=0;
                         ++ndirs;
+                    } else if(len>6 && launch_is(item,6,"write:")) {
+                        const unsigned wn=len-6;
+                        if(wn>GU_ARG_BYTES_MAX || nwrites==GU_LAUNCH_WRITES_MAX) {
+                            launch_refused("capability-not-granted"); return;
+                        }
+                        for(unsigned j=0;j<wn;j++) write_path[j]=item[6+j];
+                        write_path[wn]=0;
+                        ++nwrites;
                     } else { launch_refused("capability-not-granted"); return; }
                 }
                 if(!vn) { launch_refused("capability-not-granted"); return; }
@@ -5657,6 +5734,17 @@ static void run_command(const char *cmd,int detach) {
     if(pool && (ap_slot || child_ap)) { launch_refused("conflicting-cpu-placement"); return; }
     if(detach && (granted&GU_CAP_INPUT)) { launch_refused("use-run-for-interactive-input"); return; }
 #endif
+#ifndef EIDOLON_NATIVE_BROKER_FS
+    if(nwrites) { launch_refused("capability-not-granted"); return; }
+#endif
+    /* The draft belongs to the controller's foreground sandbox, and the
+       process scheduler does not seal one, so a write grant needs a plain
+       foreground launch. */
+    if(nwrites && (s!=&worker_sandbox || (granted&(GU_CAP_SPAWN|GU_CAP_THREADS))
+#ifdef EIDOLON_AP_EXEC
+                   || root || ap_slot || child_ap || pool
+#endif
+                   )) { launch_refused("write-needs-foreground-launch"); return; }
     clear(&s->launch,sizeof(s->launch));
     if(!prefix(path,"/work/")) { launch_refused("path-outside-work"); return; }
     if(!boot_clock.calibrated) { launch_refused("time-source-unavailable"); return; }
@@ -5735,6 +5823,20 @@ static void run_command(const char *cmd,int detach) {
         bytes(s->launch.dir.anchor,dir_path,dn+1);
         s->launch.dir.handle=++s->launch.next_handle;
     }
+#ifdef EIDOLON_NATIVE_BROKER_FS
+    if(nwrites) {
+        /* One existing, singly bound file under /work/, by identity. */
+        if(!prefix(write_path,"/work/") || efs_single_file(&fs,0,write_path)!=EFS_OK ||
+           efs_target_file(&fs,write_path,&s->launch.write.target)!=EFS_OK ||
+           !nf_target_writable(&fs,&s->launch.write.target)) {
+            (void)launch_release_files(s);
+            (void)efs_lease_close(&fs,lease);
+            launch_refused("capability-not-granted");
+            return;
+        }
+        s->launch.write.handle=++s->launch.next_handle;
+    }
+#endif
 #if EIDOLON_LAUNCH_TEST
     launch_payload_reads=0;
 #endif
@@ -5747,7 +5849,8 @@ static void run_command(const char *cmd,int detach) {
     s->launch.time_ms=time_ms;
     s->launch.memory_bytes=memory;
     s->launch.granted=granted|(s->launch.nfiles?GU_CAP_FILE_READ:0)|
-                      (s->launch.dir.handle?GU_CAP_DIR_READ:0);
+                      (s->launch.dir.handle?GU_CAP_DIR_READ:0)|
+                      (s->launch.write.handle?GU_CAP_FILE_WRITE:0);
     s->launch.frame_parent=FRAME_SEED_NATIVE_PARENT;
     s->launch.managed=(granted&(GU_CAP_SPAWN|GU_CAP_THREADS))!=0;
 #ifdef EIDOLON_AP_EXEC

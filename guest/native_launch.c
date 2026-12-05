@@ -25,6 +25,7 @@ static const char *cap_name(uint64_t kind) {
         case GU_CAP_SPAWN: return "spawn";
         case GU_CAP_THREADS: return "threads";
         case GU_CAP_DIR_READ: return "dir";
+        case GU_CAP_FILE_WRITE: return "write";
     }
     return "unknown";
 }
@@ -170,6 +171,23 @@ static void dir_revoke_child(void) {
     require_dir(state==GU_CHILD_COMPLETE && status.reason==GU_CHILD_EXIT && status.status==34 &&
                 en_child_close(child));
     say("DIR REVOKE REACHED CHILD\n");
+}
+static void write_replace(const gu_startup *startup) {
+    static const char first[]="first proposal\n", second[]="written by launch\n";
+    char text[GU_ARG_BYTES_MAX+1];
+    uint64_t w=0, r=0;
+    require_dir(en_cap(startup,GU_CAP_FILE_WRITE,&w));
+    /* A later write replaces the staged one; a stray handle is refused. */
+    require_dir(en_cap_write(w,0,first,sizeof(first)-1,0));
+    require_dir(en_cap_write(w,0,second,sizeof(second)-1,0));
+    require_dir(!en_cap_write(w+50,0,second,sizeof(second)-1,0));
+    require_dir(!en_cap_write(w,0,second,0,1));
+    say("\nLAUNCH WRITE STAGED REPLACED");
+    /* Nothing is published while the program runs. */
+    if(en_cap(startup,GU_CAP_FILE_READ,&r) && dir_read(r,text,sizeof(text))) {
+        say(" UNPUBLISHED ");
+        say(text);
+    }
 }
 static unsigned local_apic(void) {
     unsigned a,b,c,d;
@@ -440,6 +458,7 @@ _Noreturn void en_entry(uint64_t record) {
             for(unsigned k=0;k<8;k++) require_child(en_child_end(children[k]));
             say("CAPACITY EIGHT CHILDREN OK\n");
         }
+        if(same(arg,"write-replace")) write_replace(&startup);
         if(same(arg,"dir-pin")) dir_pin();
         if(same(arg,"dir-stale")) dir_stale();
         if(same(arg,"dir-limit")) dir_limit();

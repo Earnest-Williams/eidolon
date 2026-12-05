@@ -22,6 +22,10 @@ int en_cap_read(uint64_t handle,uint64_t offset,void *out,size_t n,size_t *got);
 int en_dir_entry(uint64_t dir,const char *path,size_t n,uint64_t index,gu_dir_entry *out);
 uint64_t en_dir_open(uint64_t dir,const char *path,size_t n);
 int en_cap_close(uint64_t handle);
+/* Stage the launch's one proposed edit through a write handle: the whole
+   new contents (at = 0) or n bytes at offset (at = 1). The controller
+   commits or discards it after the program exits. */
+int en_cap_write(uint64_t handle,uint64_t offset,const void *data,size_t n,int at);
 uint64_t en_thread_start(void (*)(uint64_t),uint64_t);
 uint64_t en_spawn(const gu_spawn_request *);
 unsigned en_child_wait(uint64_t,unsigned,gu_child_status *);
