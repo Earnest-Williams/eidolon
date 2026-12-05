@@ -189,6 +189,19 @@ static void write_replace(const gu_startup *startup) {
         say(text);
     }
 }
+static void write_at(const gu_startup *startup,uint64_t offset) {
+    static const char patch[]="XY";
+    char original[sizeof(patch)-1];
+    size_t got=0;
+    uint64_t w=0, r=0;
+    require_dir(en_cap(startup,GU_CAP_FILE_WRITE,&w));
+    require_dir(en_cap(startup,GU_CAP_FILE_READ,&r));
+    require_dir(en_cap_write(w,offset,patch,sizeof(patch)-1,1));
+    require_dir(en_cap_read(r,offset,original,sizeof(original),&got) && got==sizeof(original));
+    say("\nLAUNCH WRITE-AT UNPUBLISHED ");
+    en_write(original,got);
+    say("\n");
+}
 static unsigned local_apic(void) {
     unsigned a,b,c,d;
     __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
@@ -459,6 +472,9 @@ _Noreturn void en_entry(uint64_t record) {
             say("CAPACITY EIGHT CHILDREN OK\n");
         }
         if(same(arg,"write-replace")) write_replace(&startup);
+        if(same(arg,"write-at")) write_at(&startup,7);
+        if(same(arg,"write-at-shifted")) write_at(&startup,8);
+        if(same(arg,"write-at-boundary")) write_at(&startup,4095);
         if(same(arg,"dir-pin")) dir_pin();
         if(same(arg,"dir-stale")) dir_stale();
         if(same(arg,"dir-limit")) dir_limit();

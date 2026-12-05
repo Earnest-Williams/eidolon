@@ -11,9 +11,21 @@ from check_boot import firmware
 from check_guest_native_source import frame_totals, image_load_pages
 from check_guest_worker import TOP, boot
 from check_trial import require
+from inspect_efs import evaluate, export
 from mkefs import build_image
 
 PROGRAM = b"native> "
+WRITE_AT_PATH = "/work/partial.txt"
+WRITE_AT_ID = 17
+WRITE_AT_ORIGINAL = b"prefix:--:suffix\n"
+WRITE_AT_COMMITTED = b"prefix:XY:suffix\n"
+WRITE_AT_ABORT_ID = 18
+BOUNDARY_PATH = "/work/partial-boundary.txt"
+BOUNDARY_ID = 19
+BOUNDARY_OFFSET = 4095
+BOUNDARY_ORIGINAL = (bytes((i * 37 + i // 251) & 255 for i in range(BOUNDARY_OFFSET)) +
+                     b"56" + bytes(range(39, 3, -1)))
+BOUNDARY_COMMITTED = BOUNDARY_ORIGINAL[:BOUNDARY_OFFSET] + b"XY" + BOUNDARY_ORIGINAL[BOUNDARY_OFFSET+2:]
 
 
 def ended(s, command, status, reason, expected=()):
@@ -74,6 +86,98 @@ def write_grants(s, baseline):
     require(frame_totals(s) == baseline, "write grants leaked worker frames")
 
 
+def write_at_grant(s, disk, baseline):
+    run = (f"run --grant file:{WRITE_AT_PATH},write:{WRITE_AT_PATH} "
+           "/work/bin/launch.elf")
+    grant = f"{run} write-at"
+    expected = (b"LAUNCH WRITE-AT UNPUBLISHED --\r\n",
+                b"EIDOLON_LAUNCH_DRAFT op=write-at bytes=2")
+    before = generation(s)
+    original_disk = disk.read_bytes()
+    drafted(s, grant, 2, expected)
+    require(disk.read_bytes() == original_disk, "sealing write-at changed the disk")
+    s.command("discard", TOP, b"draft discarded")
+    require(generation(s) == before and disk.read_bytes() == original_disk,
+            "discarding write-at changed the disk")
+    ident = f"{WRITE_AT_ID:016x}"
+    s.command(f"receipt {WRITE_AT_ID}", TOP, f"EIDOLON_NATIVE_FS_ABSENT id={ident}".encode())
+
+    drafted(s, grant, 2, expected)
+    require(disk.read_bytes() == original_disk, "restaging write-at changed the disk")
+    published = f"EIDOLON_GUEST_PUBLISHED generation={before+1:04x} id={ident}".encode()
+    s.command(f"commit {WRITE_AT_ID}", TOP, published)
+    require(generation(s) == before + 1, "write-at did not publish exactly one generation")
+    receipt = f"EIDOLON_NATIVE_FS_RECEIPT id={ident} generation={before+1:04x}".encode()
+    s.command(f"receipt {WRITE_AT_ID}", TOP, receipt)
+    ended(s, f"run --grant file:{WRITE_AT_PATH} /work/bin/launch.elf", 1, "exit",
+          (b"LAUNCH FILE prefix:XY:suffix. EOF\r\n",))
+    committed_disk = disk.read_bytes()
+    published_read = (b"LAUNCH WRITE-AT UNPUBLISHED XY\r\n",
+                      b"EIDOLON_LAUNCH_DRAFT op=write-at bytes=2")
+    drafted(s, grant, 2, published_read)
+    s.command(f"commit {WRITE_AT_ID}", TOP, receipt)
+    require(disk.read_bytes() == committed_disk, "receipt replay rewrote the disk")
+    drafted(s, f"{run} write-at-shifted", 2,
+            (b"LAUNCH WRITE-AT UNPUBLISHED Y:\r\n",
+             b"EIDOLON_LAUNCH_DRAFT op=write-at bytes=2"))
+    s.command(f"commit {WRITE_AT_ID}", TOP, f"EIDOLON_NATIVE_FS_CONFLICT id={ident}".encode())
+    require(disk.read_bytes() == committed_disk, "offset conflict rewrote the disk")
+    s.command("discard", TOP, b"draft discarded")
+    s.command(f"receipt {WRITE_AT_ID}", TOP, receipt)
+    require(generation(s) == before + 1 and disk.read_bytes() == committed_disk,
+            "write-at conflict changed the original publication")
+    require(frame_totals(s) == baseline, "write-at leaked worker frames")
+    return receipt
+
+
+def write_at_aborts(s, disk, baseline):
+    before = generation(s)
+    original_disk = disk.read_bytes()
+    grant = (f"--grant file:{WRITE_AT_PATH},write:{WRITE_AT_PATH} "
+             "/work/bin/launch.elf write-at-shifted")
+    staged = b"LAUNCH WRITE-AT UNPUBLISHED Y:\r\n"
+    for command, reason, expected in (
+        (f"run {grant} fault", "fault", (staged, b"EIDOLON_GUEST_REVOKED fault=06")),
+        (f"run --time 500 {grant} spin", "timeout", (staged,)),
+    ):
+        ended(s, command, 0, reason, expected)
+        s.command(f"commit {WRITE_AT_ABORT_ID}", TOP, b"EIDOLON_NATIVE_FS_NOT_PUBLISHED")
+        s.command(f"receipt {WRITE_AT_ABORT_ID}", TOP,
+                  f"EIDOLON_NATIVE_FS_ABSENT id={WRITE_AT_ABORT_ID:016x}".encode())
+        require(frame_totals(s) == baseline and generation(s) == before and
+                disk.read_bytes() == original_disk, f"write-at {reason} changed frames or storage")
+
+
+def write_at_boundary(s, disk, baseline):
+    before = generation(s)
+    original_disk = disk.read_bytes()
+    grant = (f"run --grant file:{BOUNDARY_PATH},write:{BOUNDARY_PATH} "
+             "/work/bin/launch.elf write-at-boundary")
+    drafted(s, grant, 2,
+            (b"LAUNCH WRITE-AT UNPUBLISHED 56\r\n",
+             b"EIDOLON_LAUNCH_DRAFT op=write-at bytes=2"))
+    require(disk.read_bytes() == original_disk, "sealing a cross-block write changed the disk")
+    ident = f"{BOUNDARY_ID:016x}"
+    s.command(f"commit {BOUNDARY_ID}", TOP,
+              f"EIDOLON_GUEST_PUBLISHED generation={before+1:04x} id={ident}".encode())
+    receipt = f"EIDOLON_NATIVE_FS_RECEIPT id={ident} generation={before+1:04x}".encode()
+    s.command(f"receipt {BOUNDARY_ID}", TOP, receipt)
+    require(generation(s) == before + 1 and frame_totals(s) == baseline,
+            "cross-block write changed the wrong generation or leaked frames")
+    return receipt
+
+
+def check_published_bytes(disk, destination, path, expected):
+    with disk.open("rb") as f:
+        image = evaluate(f)
+        bank = next((b for b in image["banks"] if b["valid"] and
+                     b["generation"] == image["selected"]), None)
+        require(bank is not None, f"write-at image has no selected bank: {image['selection_reason']}")
+        require(path in bank["files"], f"write-at lost {path}")
+        export(f, bank["files"][path], destination)
+    require(destination.read_bytes() == expected, f"write-at committed wrong bytes in {path}")
+
+
 def refused(s, command, reason):
     out = s.command(command, TOP)
     require(b"EIDOLON_LAUNCH_REFUSED" in out and b"reason=" + reason in out,
@@ -102,11 +206,14 @@ def exercise(args, code, variables, sector):
             "/work/data.txt": b"granted bytes\n",
             "/work/dir/a.txt": b"alpha bytes\n",
             "/work/out.txt": b"original\n",
+            WRITE_AT_PATH: WRITE_AT_ORIGINAL,
+            BOUNDARY_PATH: BOUNDARY_ORIGINAL,
             "/work/dir/sub/b.txt": b"beta bytes\n",
             "/system/private": b"not guest readable",
         }
         disk.write_bytes(build_image(192, payloads, stable_ids=True))
         label = f"m107-{args.image}-{sector}"
+        write_at_receipt = boundary_receipt = None
         # (a) a valid program runs with its arguments and starts with the
         # default grant: console output only.
         with boot(args, code, variables, root / "live", disk, sector, label + "-live") as s:
@@ -158,6 +265,9 @@ def exercise(args, code, variables, sector):
             # Write grants need the brokered filesystem and a foreground run.
             if args.image == "guest-native-source":
                 write_grants(s, baseline)
+                write_at_receipt = write_at_grant(s, disk, baseline)
+                write_at_aborts(s, disk, baseline)
+                boundary_receipt = write_at_boundary(s, disk, baseline)
             else:
                 refused(s, "run --grant write:/work/out.txt /work/bin/launch.elf",
                         b"capability-not-granted" if args.image == "guest-native-launch"
@@ -506,6 +616,23 @@ def exercise(args, code, variables, sector):
             require(frame_totals(s) == baseline, "a cold launch leaked worker frames")
             refused(s, "run /work/bin/truncated.elf", b"unsupported-layout")
             require(frame_totals(s) == baseline, "a cold refusal took frames")
+            if write_at_receipt is not None:
+                s.command(f"receipt {WRITE_AT_ID}", TOP, write_at_receipt)
+                s.command(f"receipt {BOUNDARY_ID}", TOP, boundary_receipt)
+                ended(s, f"run --grant file:{WRITE_AT_PATH} /work/bin/launch-safe.elf", 1, "exit",
+                      (b"LAUNCH FILE prefix:XY:suffix. EOF\r\n",))
+                require(frame_totals(s) == baseline, "a cold write-at read leaked frames")
+        if write_at_receipt is not None:
+            check_published_bytes(disk, root / "partial-export", WRITE_AT_PATH, WRITE_AT_COMMITTED)
+            check_published_bytes(disk, root / "boundary-export", BOUNDARY_PATH, BOUNDARY_COMMITTED)
+            print(f"Q35 native write-at {sector}: discard, receipt replay, cold receipt and exact bytes PASS",
+                  flush=True)
+            print(f"Q35 native write-at identity {sector}: exact replay accepted, changed offset refused PASS",
+                  flush=True)
+            print(f"Q35 native write-at abort {sector}: fault and timeout leave no draft or disk changes PASS",
+                  flush=True)
+            print(f"Q35 native write-at boundary {sector}: cold receipt and exact bytes across two blocks PASS",
+                  flush=True)
         print(f"Q35 {args.smp} vCPU stored launch {args.image} {sector}: pinned file, arguments, budgets and capability "
               "handles, directory and write grants, refusal reasons and full frame return PASS", flush=True)
 

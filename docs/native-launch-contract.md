@@ -196,17 +196,17 @@ continues to own effectful system calls, storage, and publication and
 sleeps interruptibly when waiting for background work. The ordinary
 one-core image keeps its existing foreground behavior.
 
-**The default grant is console output only.** `--grant` adds to it:
-`console`, `input`, `clock`, `random`, and `file:/work/PATH`.
-Console output cannot be removed, so a launch cannot become silently
-unobservable.
+**The default grant is console output only.** Console output cannot be
+removed. `--grant` can add input, clock, random or the explicitly scoped
+file and directory grants described above. A plain foreground launch on
+the brokered image can also request [`write:/work/PATH`](#write-grants-a-proposal-not-a-publication).
 
 **Every launch has private leased memory and an immutable executable view.**
 The image is copied from the pinned file into frames the worker leases from
 one fresh allocation; writable segments, BSS, stack and anonymous mappings
-are private zero-filled frames. No writable filesystem capability is issued.
-A full M105-style writable copy-on-write filesystem workspace is *not* created
-for this read-only launch profile; such workspaces remain separate work.
+use private frames. The optional write grant lets the program
+propose one file edit; only the controller can publish it. It does not
+create an M105-style copy-on-write filesystem workspace.
 
 **Bounded budgets.** At most 8 arguments including `argv[0]`, at most 64
 bytes each and 256 bytes in total. Time defaults to 2000 ms and is capped at
@@ -336,14 +336,25 @@ not establish that result:
 - no resident line runs into program output;
 - an injected segment read failure recovers to the baseline and permits a
   subsequent valid launch;
-- the same program runs again after a cold reboot, where the receipt ring is
-  empty.
+- on the brokered image, a nonzero-offset write proposal leaves the disk
+  unchanged before commit and after discard. An explicit commit publishes
+  exactly one generation. Restaging the same edit and committing with the
+  same operation ID returns the original receipt without a write. Reusing
+  that ID with the same bytes at a different offset is refused and does not
+  change the original publication. After a cold reboot the receipt and
+  exact file bytes still agree, including the untouched prefix and suffix. The gate also verifies a two-byte write
+  spanning a 4 KiB filesystem block boundary and checks that a staged edit
+  leaves no publishable draft, storage receipt, or disk change after a
+  processor fault or timeout;
+- the same program runs again after a cold reboot, where the boot-local
+  launch receipt ring is empty.
 
 ## Not claimed
 
-No launch receives a directory, a writable file, a namespace or shared
-memory; file grants are boot-local and can be delegated only to a child, as
-a subset; the retry and reboot behaviour of a partially written program file
-is not a new durability claim. Durable launch receipts, a native C library
-and the Linux personality remain separate work; self-hosting goes through
-[Lub](lub-design.md).
+Launches have no ambient namespace or shared memory between processes.
+File grants are boot-local; a child can receive only a subset of its
+parent's delegable grants. Storage commit receipts are distinct from the
+boot-local launch receipt ring. Retry and reboot behaviour for a partially
+written executable file is not a launch durability claim. Durable launch
+receipts, a native C library and the Linux personality remain separate
+work; self-hosting goes through [Lub](lub-design.md).
