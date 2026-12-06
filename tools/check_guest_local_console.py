@@ -600,10 +600,13 @@ def sandbox_settings_profile(args: argparse.Namespace, root: Path, sector: int) 
     disk: Path = root / f"sandbox-settings-{sector}.raw"
     beta = "/system/sandbox.beta"
     broken = "/system/sandbox.broken"
+    gamma = "/system/sandbox.gamma"
     disk.write_bytes(build_image(224, {
         "/work/seed": b"seed",
         beta: b"future.key=7\nstorage.interrupts=off\nkeyboard.layout_locked=on\n",
         broken: b"not a settings record\n",
+        # A newer build's layout value: unreadable here, so it looks inherited.
+        gamma: b"keyboard.layout=fr\n",
     }))
 
     def launch_layout(s: Session, launch: str, expected: str) -> None:
@@ -619,6 +622,9 @@ def sandbox_settings_profile(args: argparse.Namespace, root: Path, sector: int) 
                               f"profile={profile} keyboard.layout=us level=default".encode())
             require(b"by=controller generation=" not in reply, "absent override was published")
         require(disk.read_bytes() == before_unset, "unsetting absent overrides wrote to disk")
+        # Unsetting must still remove a value only a newer build can read.
+        s.command("unset sandbox gamma keyboard.layout", TOP,
+                  b"profile=gamma keyboard.layout=us level=default by=controller generation=")
         s.command("settings sandbox alpha", TOP, b"profile=alpha keyboard.layout=us level=default")
         s.command("set sandbox alpha keyboard.layout uk", TOP,
                   b"profile=alpha keyboard.layout=uk level=sandbox by=controller")
@@ -679,6 +685,7 @@ def sandbox_settings_profile(args: argparse.Namespace, root: Path, sector: int) 
             # rewrite keeps them for a newer build.
             (beta, b"future.key=7\nstorage.interrupts=off\nkeyboard.layout_locked=on\n"),
             (broken, b"not a settings record\n"),
+            (gamma, b""),
         )):
             dest = root / f"sandbox-settings-export-{sector}-{i}"
             export(stream, files[path], dest)

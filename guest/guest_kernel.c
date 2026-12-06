@@ -6252,8 +6252,14 @@ static void sandbox_settings_command(const char *cmd) {
         unsigned from;
         (void)setting_for_sandbox(&gk_settings,&layer,(unsigned)key,&from);
         /* Inherited already: don't create an empty profile or publish a
-           rewrite of an existing profile merely to remove an absent key. */
-        if(from!=SETTINGS_SANDBOX) {
+           rewrite of an existing profile merely to remove an absent key.
+           A line for this key that this build cannot load (a newer
+           build's value) still needs the rewrite that removes it. */
+        const size_t others=settings_unloaded(settings_text,got,sandbox_kept,sizeof(sandbox_kept),
+                                              1,0,SETTINGS_SANDBOX,(unsigned)key);
+        const size_t all=settings_unloaded(settings_text,got,sandbox_kept,sizeof(sandbox_kept),
+                                           1,0,SETTINGS_SANDBOX,SETTINGS_KEYS);
+        if(from!=SETTINGS_SANDBOX && others==all) {
             sandbox_settings_print(name,&layer,0);
             return;
         }
