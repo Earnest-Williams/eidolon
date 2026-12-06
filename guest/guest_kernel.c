@@ -4651,8 +4651,12 @@ static void list_command(const char *path,unsigned ids) {
         if(ids) {
             efs_oid oid;
             serial_write(" id=");
-            if(efs_identity(&fs,0,0,entry.path,&oid)==EFS_OK) oid_write(&oid);
-            else serial_write("unavailable");
+            /* Only a volume without random identities has none to show;
+               any other failure is a refusal, not a missing feature. */
+            const efs_rc id_rc=efs_identity(&fs,0,0,entry.path,&oid);
+            if(id_rc==EFS_OK) oid_write(&oid);
+            else if(id_rc==EFS_UNSUPPORTED) serial_write("unavailable");
+            else { serial_write("refused rc="); serial_hex_width((unsigned)id_rc,2); }
         }
         serial_write("\n");
         ++count;
@@ -4672,8 +4676,13 @@ static void find_command(const char *name) {
         serial_write("usage: find NAME (one exact basename)\n");
         return;
     }
-    if(!efs_generation(&fs)) {
-        serial_write("find refused: no committed volume\n");
+    /* Refuse in the same form as ls, with the filesystem's reason. */
+    efs_info root;
+    efs_rc rc=efs_stat(&fs,0,0,"/",&root);
+    if(!rc && !efs_generation(&fs)) rc=EFS_STATE;
+    if(rc) {
+        serial_write("find "); serial_write(name);
+        serial_write(" refused rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
         return;
     }
     serial_write("find "); serial_write(name); serial_write("\n");

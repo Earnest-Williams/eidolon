@@ -85,6 +85,20 @@ def line_starting(out: bytes, prefix: str) -> str:
     raise AssertionError(f"no line starting {prefix!r} in {out[-600:]!r}")
 
 
+def has_line(out: bytes, prefix: str) -> bool:
+    """A protocol marker only counts at the start of a line, after any
+    console prompt the resident printed first: ls and find echo committed
+    names, which could otherwise contain a marker."""
+    for raw in out.decode(errors="replace").splitlines():
+        text: str = raw.strip()
+        for prompt in (TOP.decode("ascii"), LUAU.decode("ascii")):
+            if text.startswith(prompt):
+                text = text[len(prompt):].lstrip()
+        if text.startswith(prefix):
+            return True
+    return False
+
+
 def utc_seconds(stamp: str) -> int:
     parsed: time.struct_time = time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
     return calendar.timegm(parsed)
@@ -599,7 +613,7 @@ def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int)
                          ("/work/", "03"), ("/work/../workspace", "03"), ("work", "03")):
             listing(s, f"ls {path}", f"ls {path} refused rc={rc}")
         out = write_file(s, "staged", "lost")
-        require(b"true" in out and b"EIDOLON_GUEST_DRAFT_READY" in s.log,
+        require(b"true" in out and has_line(bytes(s.log), "EIDOLON_GUEST_DRAFT_READY"),
                 f"expected a sealed unpublished draft: {out!r}")
         require(b"generation 0001" in s.command("generation", TOP),
                 "sealing unexpectedly published a generation")
