@@ -1,0 +1,72 @@
+name: J6 Lub M1 on Eidolon
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LUB_M1_PIN: 95b8467345fdc2b57cc5dd877b6b4d8de1e74b0e
+  EIDOLON_ABI_PIN: 5224234241d2555bcae5e1abb89285dc8db107a5
+  EIDOLON_ADMISSION_PIN: 227d966cb7588901c06d3f36de033b85f556cc8c
+
+jobs:
+  q35:
+    name: Q35 M1 fixture (${{ matrix.sector }} bytes)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [512, 4096]
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Fetch the exact source inputs
+        run: |
+          pin_checkout() {
+            repository=$1
+            pin=$2
+            dir=$3
+            [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+            git init -q "$dir"
+            git -C "$dir" fetch --no-tags --depth=1 "https://github.com/Earnest-Williams/$repository.git" "$pin"
+            git -C "$dir" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$pin"
+          }
+          pin_checkout lub "$LUB_M1_PIN" "$RUNNER_TEMP/lub-m1"
+          pin_checkout eidolon "$EIDOLON_ABI_PIN" "$RUNNER_TEMP/eidolon-abi"
+          pin_checkout eidolon "$EIDOLON_ADMISSION_PIN" "$RUNNER_TEMP/eidolon-admission"
+        shell: bash
+      - name: Build the ABI-pinned Q35 guest
+        run: make -C "$RUNNER_TEMP/eidolon-abi" -j4 OUT="$GITHUB_WORKSPACE/out-j6" "$GITHUB_WORKSPACE/out-j6/guest-native-launch/BOOTX64.EFI"
+      - name: Verify the M1 fixture through the J3 runner
+        env:
+          SECTOR: ${{ matrix.sector }}
+        shell: bash
+        run: |
+          expected_console=$'m1 ok\n'
+          python3 tests/check_guest_lub_m1.py --lub "$RUNNER_TEMP/lub-m1" --lub-pin "$LUB_M1_PIN" \
+            --abi "$RUNNER_TEMP/eidolon-abi" --admission "$RUNNER_TEMP/eidolon-admission" \
+            --build-dir out-j6 --sector "$SECTOR" --expected-status 0 \
+            --expected-console "$expected_console"
+      - name: Upload serial transcript
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: j6-m1-console-${{ matrix.sector }}
+          path: out-j6/serial
+          if-no-files-found: ignore
+          retention-days: 14
