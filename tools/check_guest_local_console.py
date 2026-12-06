@@ -674,7 +674,10 @@ def sandbox_settings_profile(args: argparse.Namespace, root: Path, sector: int) 
     with disk.open("rb") as stream:
         for i, (path, expected) in enumerate((
             ("/system/sandbox.alpha", b"keyboard.layout=uk\n"),
-            (beta, b"future.key=7\n"),
+            # Lines this build does not load in a profile (an unknown key,
+            # keys a profile may not set here) never take effect, but a
+            # rewrite keeps them for a newer build.
+            (beta, b"future.key=7\nstorage.interrupts=off\nkeyboard.layout_locked=on\n"),
             (broken, b"not a settings record\n"),
         )):
             dest = root / f"sandbox-settings-export-{sector}-{i}"

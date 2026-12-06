@@ -6043,7 +6043,8 @@ static void settings_boot(void) {
     settings_kept_n=0;
     const efs_rc rc=settings_read(SETTINGS_PATH,&gk_settings,0,&got,&loaded,&ignored);
     settings_load_error=rc;
-    if(!rc) settings_kept_n=settings_unknown(settings_text,got,settings_kept,sizeof(settings_kept));
+    if(!rc) settings_kept_n=settings_unloaded(settings_text,got,settings_kept,sizeof(settings_kept),
+                                              0,0,SETTINGS_SYSTEM,SETTINGS_KEYS);
     settings_apply();
     KLOG_BEGIN(LOG_KERNEL,rc || ignored?LOG_WARN:LOG_INFO);
     if(rc) {
@@ -6082,13 +6083,24 @@ static int setting_store(unsigned key,const char *value) {
     efs_rc rc=EFS_OK;
     const char *why=maintenance_fenced();
     /* Append the kept lines only when proceeding and they fit; a refusal
-       (fenced storage) must not copy anything. */
+       (fenced storage) must not copy anything. Lines for the key being
+       changed, or for a key now written explicitly, are superseded. */
+    size_t kept=0;
     if(!why) {
         if(!n && setting_def_of(key) && value) why="too-large"; /* known keys did not fit */
-        else if(settings_kept_n>sizeof(settings_text)-n) why="too-large";
-        else for(size_t i=0;i<settings_kept_n;i++) settings_text[n++]=settings_kept[i];
+        else {
+            kept=settings_kept_n==SETTINGS_UNKNOWN_OVERFLOW?SETTINGS_UNKNOWN_OVERFLOW:
+                 settings_unloaded(settings_kept,settings_kept_n,settings_text+n,
+                                   sizeof(settings_text)-n,0,&next,SETTINGS_SYSTEM,key);
+            if(kept==SETTINGS_UNKNOWN_OVERFLOW) why="too-large";
+            else n+=kept;
+        }
     }
     if(!why) why=system_publish(SETTINGS_PATH,settings_text,n,&rc);
+    if(!why) { /* the store now holds exactly these kept lines */
+        bytes(settings_kept,settings_text+n-kept,kept);
+        settings_kept_n=kept;
+    }
     char was[SETTINGS_VALUE], now[SETTINGS_VALUE];
     unsigned from;
     setting_format(key,setting_get(&gk_settings,key,SETTINGS_SYSTEM,&from),was);
@@ -6237,9 +6249,12 @@ static void sandbox_settings_command(const char *cmd) {
             return;
         }
     }
-    const size_t kept=settings_unknown(settings_text,got,sandbox_kept,sizeof(sandbox_kept));
     if(set) (void)setting_set(&layer,SETTINGS_SANDBOX,(unsigned)key,v);
     else setting_unset(&layer,SETTINGS_SANDBOX,(unsigned)key);
+    /* Keep what this build does not load from the profile, except lines
+       for this key or for a key the rewrite writes explicitly. */
+    const size_t kept=settings_unloaded(settings_text,got,sandbox_kept,sizeof(sandbox_kept),1,
+                                        &layer,SETTINGS_SANDBOX,(unsigned)key);
     size_t n=settings_save(&layer,SETTINGS_SANDBOX,settings_text,sizeof(settings_text));
     if((set && !n) || kept>sizeof(settings_text)-n) {
         sandbox_settings_refused(name,"too-large",EFS_LIMIT); return;

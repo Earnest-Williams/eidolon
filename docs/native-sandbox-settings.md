@@ -33,8 +33,11 @@ lock is a system setting and survives reboot.
 Each profile stores explicit values in a separate EidolonFS file
 `/system/sandbox.NAME`. Updates use the same controller storage fences
 and copy-on-write publication as system settings. Unsetting an already
-inherited value does not create a profile or publish anything. An
-unreadable profile cannot be overwritten implicitly and falls back to
+inherited value does not create a profile or publish anything. A
+rewrite keeps the profile lines this build does not load, including a
+key that a newer build may scope to profiles but this build does not,
+unless the edit supersedes them (the same key, or a key it now writes).
+An unreadable profile cannot be overwritten implicitly and falls back to
 the system layout.
 An unreadable system store also suppresses profile overrides, since
 it might contain a lock. A malformed or out-of-scope stored setting

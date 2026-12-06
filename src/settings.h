@@ -58,10 +58,17 @@ size_t settings_save(const settings *,unsigned level,char *out,size_t cap);
    invalid value are skipped and counted in *ignored; returns the number of
    values loaded, or -1 if the text is not lines of key=value. */
 int settings_load(settings *,unsigned level,const char *text,size_t n,unsigned *ignored);
-/* The lines of a store whose key this build does not know, so a rewrite
-   keeps a newer build's settings. Returns their length (0 when there are
-   none), or SETTINGS_UNKNOWN_OVERFLOW when they do not fit in 'cap'; a
-   caller must then refuse the rewrite rather than drop them. */
+/* The lines of a store that this build does not load, so a rewrite keeps
+   a newer build's settings: an unknown key, a value this build cannot
+   parse, or (when 'scoped') a key a sandbox profile may not set here.
+   Lines the rewrite supersedes are left out: those whose key is explicit
+   at 'level' in 'written', and those for key 'changed', the key being set
+   or unset (SETTINGS_KEYS for none). Pass written=0 to keep every unloaded
+   line. Returns their length (0 when there are none), or
+   SETTINGS_UNKNOWN_OVERFLOW when they do not fit in 'cap'; a caller must
+   then refuse the rewrite rather than drop them. Only call it on text that
+   loaded (settings_load did not return -1). */
 #define SETTINGS_UNKNOWN_OVERFLOW SIZE_MAX
-size_t settings_unknown(const char *text,size_t n,char *out,size_t cap);
+size_t settings_unloaded(const char *text,size_t n,char *out,size_t cap,int scoped,
+                         const settings *written,unsigned level,unsigned changed);
 #endif

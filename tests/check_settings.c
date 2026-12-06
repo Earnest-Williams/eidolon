@@ -71,18 +71,44 @@ int main(void) {
     assert(setting_get(&t,SET_KEYBOARD_LAYOUT,SETTINGS_SYSTEM,0)==1);
     assert(settings_load(&t,SETTINGS_SYSTEM,"",0,&ignored)==0);
     assert(setting_get(&t,SET_KEYBOARD_LAYOUT,SETTINGS_SYSTEM,&from)==0 && from==SETTINGS_LEVELS);
-    char unknown[64];
-    assert(settings_unknown(mixed,strlen(mixed),unknown,sizeof(unknown))==13 &&
-           !memcmp(unknown,"future.key=1\n",13));
+    /* A rewrite keeps every line this build did not load: unknown keys and
+       values only a newer build can parse. */
+    char unknown[128];
+    const size_t all=settings_unloaded(mixed,strlen(mixed),unknown,sizeof(unknown),0,0,
+                                       SETTINGS_SYSTEM,SETTINGS_KEYS);
+    assert(all==32 && !memcmp(unknown,"future.key=1\nlog.autosave=maybe\n",32));
     /* "Does not fit" is distinct from "none", so a rewrite can refuse. */
-    assert(settings_unknown(mixed,strlen(mixed),unknown,5)==SETTINGS_UNKNOWN_OVERFLOW);
-    assert(settings_unknown("keyboard.layout=uk\n",19,unknown,sizeof(unknown))==0);
+    assert(settings_unloaded(mixed,strlen(mixed),unknown,5,0,0,SETTINGS_SYSTEM,SETTINGS_KEYS)==
+           SETTINGS_UNKNOWN_OVERFLOW);
+    assert(settings_unloaded("keyboard.layout=uk\n",19,unknown,sizeof(unknown),0,0,
+                             SETTINGS_SYSTEM,SETTINGS_KEYS)==0);
+    /* A newer layout value survives an unrelated rewrite... */
+    const char *newer="keyboard.layout=de\nlog.console=warn\n";
+    settings sys_next;
+    settings_init(&sys_next);
+    assert(settings_load(&sys_next,SETTINGS_SYSTEM,newer,strlen(newer),&ignored)==1 && ignored==1);
+    assert(setting_set(&sys_next,SETTINGS_SYSTEM,SET_LOG_CONSOLE,3));
+    assert(settings_unloaded(newer,strlen(newer),unknown,sizeof(unknown),0,&sys_next,
+                             SETTINGS_SYSTEM,SET_LOG_CONSOLE)==19 &&
+           !memcmp(unknown,"keyboard.layout=de\n",19));
+    /* ...but setting or unsetting that key, or writing it explicitly,
+       supersedes it. */
+    assert(settings_unloaded(newer,strlen(newer),unknown,sizeof(unknown),0,&sys_next,
+                             SETTINGS_SYSTEM,SET_KEYBOARD_LAYOUT)==0);
+    assert(setting_set(&sys_next,SETTINGS_SYSTEM,SET_KEYBOARD_LAYOUT,1));
+    assert(settings_unloaded(newer,strlen(newer),unknown,sizeof(unknown),0,&sys_next,
+                             SETTINGS_SYSTEM,SETTINGS_KEYS)==0);
     /* The live resolver accepts a named launch layer, not a document
        layer, and restricts both untrusted store keys and system locks. */
     settings sys, alpha, beta;
     settings_init(&sys); settings_init(&alpha); settings_init(&beta);
     const char *profile="keyboard.layout=uk\nstorage.interrupts=off\nkeyboard.layout_locked=on\n";
     assert(settings_load_sandbox(&alpha,profile,strlen(profile),&ignored)==1 && ignored==2);
+    /* A profile rewrite keeps the keys a sandbox may not set in this build. */
+    char unscoped[128];
+    assert(settings_unloaded(profile,strlen(profile),unscoped,sizeof(unscoped),1,&alpha,
+                             SETTINGS_SANDBOX,SET_KEYBOARD_LAYOUT)==49 &&
+           !memcmp(unscoped,"storage.interrupts=off\nkeyboard.layout_locked=on\n",49));
     assert(setting_for_sandbox(&sys,&alpha,SET_KEYBOARD_LAYOUT,&from)==1 && from==SETTINGS_SANDBOX);
     assert(setting_for_sandbox(&sys,&beta,SET_KEYBOARD_LAYOUT,&from)==0 && from==SETTINGS_LEVELS);
     assert(setting_for_sandbox(&sys,&alpha,SET_STORAGE_INTERRUPTS,&from)==1 && from==SETTINGS_LEVELS);

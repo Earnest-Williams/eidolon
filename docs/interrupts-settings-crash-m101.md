@@ -157,10 +157,14 @@ EIDOLON_SETTING keyboard.layout=uk level=system was=us by=controller generation=
 
 At boot the store is read after mount and applied. The boot report is
 `EIDOLON_SETTINGS system=N ignored=M`, or
-`EIDOLON_SETTINGS defaults reason=unreadable`. Lines for keys this build
-does not know are kept verbatim when it rewrites the store, so a newer
-build's settings survive an older one. If those lines cannot be kept, the
-rewrite is refused as `too-large` rather than dropping them.
+`EIDOLON_SETTINGS defaults reason=unreadable`. Lines this build does not
+load are kept verbatim when it rewrites the store, so a newer build's
+settings survive an older one: a key this build does not know, and a known
+key with a value it cannot parse (such as a layout added later). A line is
+dropped only when the rewrite supersedes it: `set` or `unset` of that key,
+or a valid explicit value for it written by the same rewrite. If the kept
+lines cannot fit, the rewrite is refused as `too-large` rather than
+dropping them.
 
 ## The log is the source (section 13, milestone 1)
 

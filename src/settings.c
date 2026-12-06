@@ -164,12 +164,23 @@ int settings_load_sandbox(settings *s,const char *text,size_t n,unsigned *ignore
     return load_level(s,SETTINGS_SANDBOX,text,n,ignored,1);
 }
 
-size_t settings_unknown(const char *text,size_t n,char *out,size_t cap) {
+/* Mirrors load_level's decision for one key=value line. */
+static int loads(int key,const char *value,size_t n,int scoped) {
+    uint32_t v;
+    return key>=0 && (!scoped || setting_sandbox_allowed((unsigned)key)) &&
+           parse_n((unsigned)key,value,n,&v);
+}
+size_t settings_unloaded(const char *text,size_t n,char *out,size_t cap,int scoped,
+                         const settings *written,unsigned level,unsigned changed) {
     size_t used=0;
+    if(written && level>=SETTINGS_LEVELS) return SETTINGS_UNKNOWN_OVERFLOW;
     for(size_t at=0;at<n;) {
         size_t end=at, eq=n;
         while(end<n && text[end]!='\n') { if(text[end]=='=' && eq==n) eq=end; ++end; }
-        if(end<n && eq<end && find_n(text+at,eq-at)<0) {
+        const int key=end<n && eq<end?find_n(text+at,eq-at):-1;
+        const int superseded=key>=0 && ((unsigned)key==changed ||
+            (written && written->explicit_value[level][key]));
+        if(end<n && eq<end && !superseded && !loads(key,text+eq+1,end-eq-1,scoped)) {
             if(end+1-at>cap-used) return SETTINGS_UNKNOWN_OVERFLOW;
             for(size_t i=at;i<=end;i++) out[used++]=text[i];
         }
