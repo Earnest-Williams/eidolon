@@ -9,6 +9,10 @@
 #include "../src/hash.h"
 #endif
 #include "runtime.h"
+#ifdef EIDOLON_BUILD_HANDOFF
+#include "build_handoff.h"
+#include "../src/hash.h"
+#endif
 #ifdef EIDOLON_GUEST_NATIVE
 #include "byte_ops.h"
 #include "../src/clock.h"
@@ -98,6 +102,9 @@ typedef struct {
 #define EIDOLON_LAUNCH_RESIDENT 1
 typedef struct {
     unsigned active;
+#ifdef EIDOLON_BUILD_HANDOFF
+    unsigned handoff_mode;
+#endif
     void *root;
 #ifdef EIDOLON_AP_EXEC
     void *parent;
@@ -1324,8 +1331,18 @@ static void launch_denied(gu_sandbox *sandbox,const char *what,const char *capab
     serial_write(" capability="); serial_write(capability); serial_write("\n");
     KLOG_END();
 }
+#ifdef EIDOLON_BUILD_HANDOFF
+enum { HANDOFF_BUILD=1, HANDOFF_TRIAL=2 };
+static uint64_t handoff_trial_read(uint64_t,uint64_t,uint64_t,gu_mail *);
+static uint64_t handoff_trial_write(uint64_t,uint64_t,uint64_t,gu_mail *);
+static uint64_t handoff_stage(uint64_t,uint64_t,uint64_t,uint64_t,const gu_mail *);
+#endif
 static uint64_t launch_read(gu_sandbox *sandbox,uint64_t handle,uint64_t offset,uint64_t n,gu_mail *m) {
     if(!handle || !n || n>EI_DATA) return 0;
+#ifdef EIDOLON_BUILD_HANDOFF
+    if(sandbox->launch.handoff_mode==HANDOFF_TRIAL)
+        return (sandbox->launch.granted&GU_CAP_FILE_READ)?handoff_trial_read(handle,offset,n,m):0;
+#endif
     for(unsigned i=0;i<sandbox->launch.nfiles;i++) {
         if(sandbox->launch.files[i].handle!=handle) continue;
         size_t got=0;
@@ -1468,6 +1485,13 @@ static uint64_t launch_dir_open(gu_sandbox *sandbox,uint64_t handle,gu_mail *m) 
 }
 static uint64_t launch_close(gu_sandbox *sandbox,uint64_t handle) {
     launch_state *l=&sandbox->launch;
+#ifdef EIDOLON_BUILD_HANDOFF
+    if(l->handoff_mode==HANDOFF_TRIAL) {
+        if(!(l->granted&GU_CAP_FILE_READ) || handle!=l->caps[0].handle) return 0;
+        l->granted&=~(uint64_t)GU_CAP_FILE_READ;
+        return 1;
+    }
+#endif
     for(unsigned i=0;handle && i<l->nfiles;i++) {
         if(l->files[i].handle!=handle) continue;
         const uint64_t lease=l->files[i].lease;
@@ -1483,6 +1507,10 @@ static void serial_dec(uint64_t,unsigned);
    it stages one proposed edit in the sandbox's draft, the same draft a Luau
    capability session uses, and only the controller commits it. */
 static uint64_t launch_write(gu_sandbox *sandbox,uint64_t handle,uint64_t offset,uint64_t mode,gu_mail *m) {
+#ifdef EIDOLON_BUILD_HANDOFF
+    if(sandbox->launch.handoff_mode==HANDOFF_TRIAL)
+        return handoff_trial_write(handle,offset,mode,m);
+#endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
     launch_state *l=&sandbox->launch;
     if(!handle || handle!=l->write.handle) { launch_denied(sandbox,"write","file"); return 0; }
@@ -2648,6 +2676,9 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
 #ifdef EIDOLON_LAUNCH_RESIDENT
        || op==GU_CAP_READ || (op>=GU_SPAWN && op<=GU_CHILD_CLOSE)
        || op==GU_DIR_ENTRY || op==GU_DIR_OPEN || op==GU_CAP_WRITE
+#ifdef EIDOLON_BUILD_HANDOFF
+       || op==GU_HANDOFF_APPEND || op==GU_HANDOFF_SEAL
+#endif
 #endif
     ) {
         gu_rt_mail_copy(SPACE_ARGS(sandbox) thread->mail_index,m,0);
@@ -2880,6 +2911,11 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         regs->rax=launch_close(sandbox,regs->rdi);
     } else if(op==GU_CAP_WRITE) {
         regs->rax=launch_write(sandbox,regs->rdi,regs->rsi,regs->rdx,m);
+#ifdef EIDOLON_BUILD_HANDOFF
+    } else if(op==GU_HANDOFF_APPEND || op==GU_HANDOFF_SEAL) {
+        if(sandbox->launch.handoff_mode==HANDOFF_BUILD)
+            regs->rax=handoff_stage(op,regs->rdi,regs->rsi,regs->rdx,m);
+#endif
     } else if(op==GU_SERVICE) {
         clear(&sandbox->reply,sizeof(sandbox->reply));
         if(sandbox->launch.active) {
@@ -6015,6 +6051,9 @@ static const char *system_publish(const char *path,const void *data,size_t n,efs
     if(fs.editing) efs_discard(&fs);
     return *rc?"not-published":0;
 }
+#ifdef EIDOLON_BUILD_HANDOFF
+#include "build_handoff.inc"
+#endif
 /* System settings, stored in /system/settings and applied at boot and on
    every change. A change is applied only once it is published. */
 #define SETTINGS_PATH "/system/settings"
@@ -6677,6 +6716,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #ifdef EIDOLON_LAUNCH_RESIDENT
         else if(equals(cmd,"run")) launch_usage();
         else if(prefix(cmd,"run ")) run_command(cmd+4,0);
+#ifdef EIDOLON_BUILD_HANDOFF
+        else if(equals(cmd,"handoff") || prefix(cmd,"handoff ")) handoff_command(cmd+7);
+#endif
 #ifdef EIDOLON_AP_EXEC
         else if(prefix(cmd,"start ")) run_command(cmd+6,1);
         else if(equals(cmd,"jobs")) background_list();
