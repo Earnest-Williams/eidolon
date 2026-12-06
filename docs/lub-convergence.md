@@ -383,18 +383,72 @@ lands; both generators must then match it.
   output is `(x * 0x2545f4914f6cdd1d) mod 2^64`, and the byte used is its
   top byte (`output >> 56`). Bytes are drawn case by case, all of `a`
   and then all of `b`.
-- Cases 0 to 8: `a`, `b` and the destination each start `k` bytes into
-  their own, disjoint buffers, for `k` = 0 to 8 (unaligned access).
-  Case 9: the destination is `a`, at offset 1. Case 10: the destination
-  is `b`, at offset 5.
-- The file format the program reads is settled in J5 and recorded here
-  with the digest.
-- Each destination buffer has 16 canary bytes of `0xa5` on both sides.
-  A result is wrong if any canary changes.
-- The program reads the cases from its file grant and writes the
-  results. In J5 and J7 the result goes through the write grant, so that
-  the controller compares the staged bytes with its own results instead
-  of publishing them.
+- Cases 0 to 8: `a`, `b` and the destination each start `k` bytes past
+  their 16-byte leading canary in distinct 16-byte-aligned buffers, for
+  `k` = 0 to 8 (unaligned access). Case 9: the destination is the exact
+  same address as `a`, at alignment offset 1; `b` has offset 0. Case 10:
+  the destination is the exact same address as `b`, at alignment offset
+  5; `a` has offset 0. Neither is a shifted overlap.
+- The canonical input file is the eight ASCII bytes `EIDXOR01` followed
+  by eleven records of 128 bytes each: 64 bytes for `a`, then 64 bytes
+  for `b`. There are no additional fields or padding; offsets and
+  aliasing are implied by the case index. Its 1,416 bytes have SHA-256
+  `f8ab458d6d662c1a29a43c51d2db74e94b04cbd28ff6c59e77c0e1eda4c2578d`.
+- Each destination has 16 bytes of `0xa5` immediately before and after
+  its 64 bytes. The result is eleven records of 96 bytes, each the
+  actual leading canary, destination bytes, and trailing canary from
+  that case. No header or padding. A result is wrong if any canary
+  changes.
+- The program reads the inputs via its file grant and stages exactly one
+  1,056-byte replacement at offset zero through its result write grant.
+  No result file is published. The controller compares every byte with
+  its own results, including the canaries. A successful exit cannot
+  stand in for a result.
+
+### J5 C build handoff interface
+
+The `guest-build-handoff` profile runs
+`handoff build /work/BUILDER.elf /work/SOURCE /work/INPUT`. The two
+paths are pinned file views at the same committed generation, granted
+only for reading. A single foreground worker gets 4,000 ms and 1 MiB
+of anonymous memory, and an append-only private artifact workspace of
+at most 4 MiB. There are no grants for console, ambient storage,
+spawning, threads or publication. The C test compiles candidate bytes
+with Clang on the host. A stored native build job streams those bytes
+into the workspace and seals the output with its input hashes and log.
+This proves the handoff with a C-built component, not a C compiler
+running inside Eidolon.
+
+Only this build profile adds the `GU_CAP_HANDOFF` grant (kind 512) and
+the `GU_HANDOFF_APPEND` and `GU_HANDOFF_SEAL` calls (24 and 25). Both
+use `%rdi` for the workspace handle, `%rsi` for the current byte count
+and `%rdx` set to zero; success is 1. Append copies 1–4,096 bytes from
+the mailbox at exactly the current end. Seal takes a manifest from the
+mailbox: 32 raw SHA-256 bytes of the artifact, two 32-byte input digests
+in grant order, then 1–256 bytes of printable ASCII, tab or newline
+build log. Seal freezes both artifact and manifest; later appends and
+seals are refused. Only a normal zero exit retains a sealed workspace.
+These calls do not change the pinned ABI; before Lub targets them for
+J8, a separate reviewed pin update will be needed.
+
+`handoff trial` checks the claimed hashes against resident-computed
+ones, admits and launches the exact sealed bytes, then checks the
+staged result. Trial authority is limited to the read-only vectors
+and a private result sink; neither sandbox can write the active name.
+Only the controller can atomically move the binding at
+`/system/xor-component` and record `/system/xor-build-manifest` in the
+same EFS generation. It streams the artifact into unreferenced blocks
+to avoid the routine RAM-draft size limit. `handoff status` reports the
+confirmed digest; `handoff run` reads, rechecks and runs the confirmed
+artifact after a completed attempt. `handoff discard` drops a pending
+workspace without publication. A lost acknowledgement is reported as
+unknown, not as a definite rejection.
+
+The `J5 Build handoff` workflow uses Q35 TCG and both 512-byte and
+4 KiB NVMe sectors. It checks correct XOR promotion (including an
+artifact above 256 KiB), wrong and missing results, digest and
+admission refusals, canaries, and confirmed execution after rejection
+and after a cold boot. It does not test physical hardware.
 
 ## Hints
 
