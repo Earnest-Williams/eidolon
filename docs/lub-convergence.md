@@ -1,0 +1,363 @@
+# Lub and Eidolon: the convergence plan
+
+[Lub integration contract](lub-design.md) · [Launch contract](native-launch-contract.md) · [Lub roadmap](https://github.com/Earnest-Williams/lub/blob/main/docs/roadmap.md) · [Lub x86-64 ABI](https://github.com/Earnest-Williams/lub/blob/main/docs/spec/abi-x86-64.md)
+
+**Status: plan.** This is the one joint plan for the two repositories.
+Lub's roadmap links here rather than keeping a copy. Nothing in it is
+implemented yet, except where a step says so.
+
+Both projects are heading for the same point: acceptance test 3a in the
+[integration contract](lub-design.md#acceptance-tests-in-eidolon). A Lub
+systems-tier program is built for the CPU Eidolon observes, sealed,
+checked by the controller against reference results it holds, and
+promoted only on success. This plan sets out the steps to get there in
+dependency order. It also lists the tests both repositories share, so
+that each side tests with the other in mind from the start, not only at
+the end.
+
+## Ground rules
+
+1. **Neither repository waits for the other.** Every Eidolon step is
+   worth doing in C without Lub. Every Lub step is worth doing on Linux
+   without Eidolon. This keeps the decision that
+   [Lub is deferred](lub-design.md): Eidolon's features are built first,
+   in C.
+2. **Pins, not live dependencies.** Eidolon makes
+   [no compatibility commitments](current-verification.md#no-compatibility-commitments-yet),
+   so its native ABI can change in any commit. Lub's Eidolon platform
+   targets a named Eidolon revision, the *ABI pin*. Eidolon vendors Lub
+   at a named Lub revision once it consumes Lub (test 1 onward). Moving
+   either pin is a deliberate change that reruns the shared tests on
+   both sides. Neither repository's CI follows the other's `main`.
+3. **Fetch, don't copy, across the licence boundary.** Lub is MIT.
+   Eidolon is all rights reserved. Lub's CI may fetch Eidolon's loader
+   sources at the ABI pin to run the admission check (below), but Lub
+   never commits Eidolon code. Shared test *data* is either generated
+   independently on each side from a specification written here, or
+   lives in Lub and is fetched by Eidolon at its Lub pin.
+4. **The judge is never the candidate.** Eidolon's reference results for
+   a component come from an oracle Eidolon owns, not from Lub's own test
+   expectations. This follows
+   [who declares a trial healthy](lub-design.md#who-declares-a-trial-healthy).
+
+**ABI pin at the time of writing:** Eidolon
+`5224234241d2555bcae5e1abb89285dc8db107a5`. The files that define the
+ABI at that pin are `guest/launch.h` (start-up record, capability kinds,
+launch limits), `guest/guest_abi.h` (call numbers, mailbox and stack
+addresses), `shell/eid_ipc.h` (mailbox layout) and `plan_image` in
+`guest/runtime.c` (executable admission). A pin bump reviews the diff of
+those four files.
+
+## The executable Eidolon admits
+
+This section states what a Lub-emitted program must look like for
+`run` to load it from `/work`. The rules come from `plan_image` and
+`gu_rt_inspect_static_read` in `guest/runtime.c` at the ABI pin, with
+`stored` set, which is the path `elf check` and `run` use. Each refusal
+in the table is a whole-file refusal; there is no partial load and no
+fallback.
+
+**Checked.** A host build of that function was run against a conforming
+three-segment ELF built to the recommended layout below, which it
+admitted, and against ten single-field variants of it, each of which it
+refused. The variants were: W+X text, program headers in a writable
+segment, no `PT_GNU_STACK`, an executable stack, `ET_DYN`, 2 MiB
+alignment, Linux OSABI, non-zero `e_flags`, an entry point in the data
+segment, and a segment below the window. The `lub0` output for
+`return 42` was also run through it and was refused. Behaviour at run
+time (entry state, calls, exit) is taken from the source and was not
+run on Q35 for this plan.
+
+### File and header
+
+| Field | Required value |
+| --- | --- |
+| File size | At most 4 MiB (`GU_RT_STATIC_ELF_FILE_MAX`) |
+| `e_ident[0..7]` | `7f 45 4c 46 02 01 01 00`: ELF, 64-bit, little-endian, version 1, OSABI 0 (System V). GNU OSABI (3) is refused |
+| `e_ident[8]` (ABI version) | 0 |
+| `e_type` | 2 (`ET_EXEC`). No PIE, no `ET_DYN` |
+| `e_machine` | 62 (x86-64) |
+| `e_version` | 1 |
+| `e_flags` | 0 |
+| `e_ehsize` | 64 |
+| `e_phentsize` | 56 |
+| `e_phoff` | At least 64, a multiple of 8, table within the file |
+| `e_phnum` | 1 to 32 |
+| Section headers | Not read. They may be absent (`e_shoff = 0`, `e_shnum = 0`) or present for `gdb` |
+
+### Program headers
+
+Only two kinds are allowed in a stored program: `PT_LOAD` (1) and
+`PT_GNU_STACK` (`0x6474e551`). Anything else is refused, including
+`PT_NULL`, `PT_NOTE`, `PT_PHDR`, `PT_TLS`, `PT_DYNAMIC`, `PT_INTERP`,
+`PT_GNU_RELRO` and `PT_GNU_PROPERTY`. GNU `ld` emits some of these by
+default (notes, build IDs, properties), which matters if binutils is
+ever used to build a test fixture.
+
+Exactly one `PT_GNU_STACK`, with flags exactly `RW` (6), `p_filesz` 0
+and `p_memsz` 0.
+
+Each `PT_LOAD`:
+
+- has the read flag (4); flags are at most 7; **never both write and
+  execute**;
+- has `p_memsz > 0` and `p_filesz <= p_memsz` (the difference is
+  zero-filled, which is how statics and `.bss` work);
+- has `p_align` exactly 4096, and `p_offset ≡ p_vaddr (mod 4096)`;
+- lies entirely in the image window `[0x60000000, 0x60400000)`;
+- shares no 4 KiB page with any other `PT_LOAD`, so every segment starts
+  on a fresh page in memory;
+- together with the others, maps at most 1,024 pages.
+
+The program-header table must lie inside the file bytes of a
+`PT_LOAD` that is **not writable**. The entry point must lie inside the
+file bytes of an **executable** `PT_LOAD`.
+
+Pages are mapped read-only unless the segment has W, and non-executable
+unless it has X. A read-only segment with neither is a valid place for
+headers and constants.
+
+### Recommended layout
+
+Use the same layout on Linux and Eidolon, so that Linux builds exercise
+the shape Eidolon admits and the two platforms' outputs differ only in
+their platform stubs:
+
+| Segment | Flags | Virtual address | Contents |
+| --- | --- | --- | --- |
+| headers | R (4) | `0x60000000` | ELF header, program headers, string literals and other constants |
+| text | R X (5) | next page | code, entry stub first |
+| data | R W (6) | next page | statics; zero-initialized statics as `p_memsz` beyond `p_filesz` |
+| stack | `PT_GNU_STACK` RW (6) | 0 | sizes 0 |
+
+Four program headers, in that order. Each `PT_LOAD` has `p_offset`
+equal to `p_vaddr - 0x60000000`, so the file is the image with every
+segment padded to a page. Omit the data segment when a program has no
+statics. Linux loads this layout without change: it is a static,
+non-PIE executable at a fixed address.
+
+Constants could also go in the text segment, as Eidolon's own
+`guest/native_user.ld` does. Separating them keeps data out of
+executable pages and costs one page.
+
+Do not emit timestamps, build IDs, host paths or anything else that
+depends on the build machine. Two builds from the same recorded inputs
+must be byte-identical on both platforms.
+
+### Entry state
+
+- `%rip` is `e_entry`. All general registers are zero except `%rsp` and
+  `%rdi`.
+- `%rsp` and `%rdi` both hold the address of the `gu_startup` record
+  (`guest/launch.h`): seven 64-bit fields, 56 bytes: `version` (1),
+  `argc`, `argv`, `time_ms`, `memory_bytes`, `caps`, `ncaps`. The
+  capability table (`{kind, handle}` pairs), `argv` pointers and argument
+  text follow it on the stack.
+- **`%rsp ≡ 8 (mod 16)` at entry.** The stack looks as if the entry point
+  had just been called, but `[%rsp]` is the record's `version` field,
+  not a return address. This is the opposite of Linux, where `_start`
+  sees `%rsp ≡ 0 (mod 16)`. The entry stub must therefore adjust `%rsp`
+  by 8 before calling `main`, and must **never return**: it ends with
+  `GU_EXIT`.
+- Check `version == 1`, `argc <= 8` and `ncaps <= 11`, and exit with a
+  refusal status otherwise. Do not try to adapt.
+- The stack is 1 MiB: `[0x100209000, 0x100309000)`, with the start-up
+  block at the top. There is no guard page that Lub controls. Running
+  below the bottom faults the worker. To keep Lub's own "stack exhausted"
+  trap, the platform uses a fixed limit a little above `0x100209000`,
+  instead of the `prlimit64` call `lub0` makes on Linux.
+
+### Calls
+
+Calls are `int $0x80`, with the operation in `%rax` and up to three
+arguments in `%rdi`, `%rsi` and `%rdx`. The result comes back in `%rax`.
+The `syscall` instruction is not a native call: a Linux system call
+faults the worker, with no compatibility fallback. Treat every
+caller-saved register as clobbered across a call. That is safe and costs
+nothing that matters here.
+
+Data passes through the main thread's **mailbox** at `0x100204000`
+(`GU_MAIL`). Its request view is `ei_request` (`shell/eid_ipc.h`):
+`n` is a `u32` at offset 4 and `bytes` starts at offset 88, at most
+4,096 bytes (`EI_DATA`) per call.
+
+The calls a Lub platform layer needs first, from `guest/guest_abi.h`:
+
+| Call | `%rax` | Arguments | Result |
+| --- | --- | --- | --- |
+| `GU_OUTPUT` | 3 | bytes and `n` in the mailbox | **0 on success**, non-zero on refusal (no console grant, or over budget). This is the opposite sense from the other calls |
+| `GU_EXIT` | 4 | `%rdi` = status, **0 to 255** | does not return. A status above 255 faults the worker |
+| `GU_CAP_READ` | 11 | `%rdi` = file handle, `%rsi` = offset, `%rdx` = count (at most 4,096) | 1 with the bytes in the mailbox and their count in `n`; 0 on refusal. End of file is success with `n = 0` |
+| `GU_CAP_WRITE` | 23 | `%rdi` = write handle, `%rsi` = offset, `%rdx` = 0 replace or 1 at-offset; bytes and `n` in the mailbox | 1, or 0 on refusal. Stages the launch's one proposed edit; the controller commits or discards it after a normal exit |
+| `GU_VM_MAP` | 33 | `%rdi` = page-aligned address in the anonymous window `[0x60800000, 0x63000000)`, `%rsi` = length, a multiple of 4,096 and at most 2 MiB per call | non-zero on success; pages are RW, NX and zero. Counts against `memory_bytes` |
+
+A handle comes from the capability table: find the entry whose `kind`
+is `GU_CAP_FILE_READ` (16) or `GU_CAP_FILE_WRITE` (256). Console output
+is `GU_CAP_CONSOLE` (1) and is granted by default.
+
+### Mapping the bootstrap subset onto Eidolon
+
+S3 programs use three Linux calls. Lub's Eidolon platform layer maps
+them so that the whole S3 corpus runs unchanged:
+
+| S3 call | Eidolon platform layer |
+| --- | --- |
+| `sys_write(1 or 2, view)` | `GU_OUTPUT` in chunks of at most 4,096 bytes; returns the byte count, or `-1` on refusal. Any other descriptor returns `-1` |
+| `sys_read(0, view)` | `GU_CAP_READ` on the first file-read grant, with the offset kept by the platform layer; returns the byte count, `0` at end of file, `-1` with no grant. Any other descriptor returns `-1` |
+| `sys_exit(status)` and `main`'s result | `GU_EXIT` with `status & 255`, which matches Linux's low byte |
+| a trap | `GU_OUTPUT` with the same one-line report, then `GU_EXIT` 134; a refused output does not change the status |
+
+Standard output and standard error both reach the console, in the order
+written. A test that compares output on Eidolon therefore needs the
+expected writes to both descriptors as one ordered stream (see J4).
+
+## Steps, in dependency order
+
+Each step names who does it and what makes it done. "Both" means each
+repository has a part.
+
+**J0. The admission check, shared (both).**
+Eidolon: a host tool, `elf-admit FILE`, built from `guest/runtime.c` the
+way `check_native_loader` is, prints the `gu_static_elf_info` or the
+refusal. Commit the conforming fixture and the ten refusal variants from
+this plan as a test. Lub: a CI step that fetches Eidolon at the ABI pin,
+builds `elf-admit`, and runs it on every ELF the Lub tests produce for
+the Eidolon layout. *Done when* both CIs run it and a deliberately bad
+layout fails Lub's CI.
+
+**J1. `lub1` at S3 parity on Linux (Lub).**
+`lub1` is written in S3 and compiles S3. It emits the recommended layout
+from its first output. It passes the existing 388 hand-written cases and
+the generated and mutated programs against `lub0_model.py`, exactly as
+`lub0` does: acceptance, diagnostics, exit status, output and trap
+reports. *Done when* the differential suite passes for `lub1` and every
+`lub1` output passes J0. If S3 is too small to write `lub1`, amend S3 in
+`bootstrap-subset.md` first, as that specification already allows.
+
+**J2. The Eidolon platform layer for S3 (Lub).**
+An entry stub and the four mappings above, selected by a target option.
+The back end does not change. Lub's roadmap allows target support before
+P2a. *Done when* every S3 program in the corpus builds for Eidolon, passes
+J0, and contains no `syscall` instruction (check with an independent
+disassembler).
+
+**J3. A batch runner for stored programs (Eidolon).**
+A Q35 test that stores a list of ELFs and input files in `/work`, runs
+each with `run` and a file grant for its input, and returns per program:
+the console text, the exit status and the receipt's end reason (exit,
+fault, timeout, out of memory). It is useful for any C-built stored
+program, and is the harness every later step reuses. *Done when* it runs
+a set of C-built programs, including ones that fault and time out, and
+reports each correctly.
+
+**J4. The S3 corpus on Eidolon (both).**
+J2's builds of the corpus go through J3. Expected results come from
+`lub0_model.py` at Eidolon's Lub pin. The model records writes to both
+descriptors as one ordered stream for this comparison. *Done when* every
+case matches. This is the platform conformance test: the same programs,
+the same oracle, two platforms.
+
+**J5. The build handoff with a C compiler (Eidolon).**
+[Acceptance test 2](lub-design.md#the-build-job-and-handoff): a build job
+seals an artifact and manifest, the controller checks the digest and
+admission (J0's rules, in the resident), runs the exact bytes for trial
+against reference vectors it holds, and moves the component's binding
+only on success. The first candidate is a C-built XOR program reading
+the vectors below. A deliberate wrong candidate (OR in place of XOR, as
+in [M24](native-xor-m24.md)) is rejected, and a missing result counts as
+a failure. *Done when* both the right and wrong candidates behave as
+stated and the confirmed version still runs after a rejection.
+
+**J6. M1 on Linux, with the Eidolon layout kept (Lub).**
+`lub1` grows the M1 features: fixed-layout structs, checked results,
+DWARF line tables and call-frame information, and reproducible builds.
+The M1 program is also built for Eidolon and passes J0 and J3. *Done
+when* Lub's M1 exit criteria pass and the Eidolon build runs through J3.
+
+**J7. The XOR component in Lub (both).**
+Lub decides how the systems tier expresses AVX2: intrinsics, an `asm`
+form, or something else. That is an open Lub decision and a prerequisite
+for this step. Lub writes scalar and AVX2 variants that pass the vectors
+on Linux. Eidolon runs them through J5 in place of the C candidate. *Done
+when* this is acceptance test 3a with the compiler run outside Eidolon:
+both Q35 CPU profiles select, validate and promote the right variant,
+and a wrong one is rejected.
+
+**J8. The compiler inside Eidolon (both).**
+`lub1` itself runs as a stored program under J5's build job, with a read
+grant on its source and the handoff for its output. A compiler's output
+is larger than one proposed edit, so this needs J5's sealed workspace,
+not the single write grant. *Done when* it is acceptance test 1 and 3a
+as the integration contract states them, with two builds inside Eidolon
+byte-identical to each other and to the Linux-hosted build for the same
+inputs.
+
+J0 and J3 can start now and in parallel. J1 is the long pole. J5 needs
+nothing from Lub.
+
+## Shared tests
+
+| Test | Lives in | Used by | Step |
+| --- | --- | --- | --- |
+| Admission check and its fixture corpus | Eidolon (`elf-admit`, fixtures) | Lub CI, fetched at the ABI pin | J0 |
+| S3 corpus and `lub0_model.py` | Lub | Eidolon, fetched at its Lub pin | J1, J4 |
+| Platform conformance: the same S3 programs, same oracle, Linux and Eidolon | Lub corpus, Eidolon runner | both | J4 |
+| XOR reference vectors | Specified here; each side generates its own | Lub's Linux tests; Eidolon's controller | J5, J7 |
+| Wrong-candidate builds | Eidolon (C first), then Lub | Eidolon's controller | J5, J7 |
+| Reproducibility: same inputs, same bytes | both | both | J1, J6, J8 |
+
+### XOR reference vectors
+
+Each side generates the vectors independently from this specification
+and computes the expected results with its own scalar oracle. Record
+the SHA-256 of the generated input file here once the first generator
+lands; both generators must then match it.
+
+- Operands are 64 bytes. Each case gives two inputs, `a` and `b`, and a
+  destination.
+- Input bytes come from xorshift64* with state `x = 0x4c75624569646f6e`.
+  Each step is `x ^= x >> 12; x ^= x << 25; x ^= x >> 27`, then the
+  output is `(x * 0x2545f4914f6cdd1d) mod 2^64`, and the byte used is its
+  top byte (`output >> 56`). Bytes are drawn case by case, all of `a`
+  and then all of `b`.
+- Cases 0 to 8: `a`, `b` and the destination each start `k` bytes into
+  their own, disjoint buffers, for `k` = 0 to 8 (unaligned access).
+  Case 9: the destination is `a`, at offset 1. Case 10: the destination
+  is `b`, at offset 5.
+- The file format the program reads is settled in J5 and recorded here
+  with the digest.
+- Each destination buffer has 16 canary bytes of `0xa5` on both sides.
+  A result is wrong if any canary changes.
+- The program reads the cases from its file grant and writes the
+  results. In J5 and J7 the result goes through the write grant, so that
+  the controller compares the staged bytes with its own results instead
+  of publishing them.
+
+## Hints
+
+- **Build the layout first, the code second.** Getting `lub1`'s first
+  "return 42" through J0 on day one is cheaper than retrofitting a
+  segment layout under a working compiler.
+- **Keep the platform layer to stubs.** The entry stub and the three call
+  mappings are the only code that should differ between Linux and
+  Eidolon builds. If a difference appears anywhere else, the back end
+  has learned about a platform, which the Lub design forbids.
+- **Do not trust Linux to catch layout mistakes.** Linux happily loads
+  W+X segments, writable program headers and missing `PT_GNU_STACK`.
+  Only J0 catches these.
+- **Mind the two inverted conventions.** `GU_OUTPUT` returns 0 for
+  success, and the entry stack is off by 8 from Linux. Both fail quietly
+  rather than loudly.
+- **Mask the exit status.** `main` returns an `i32`; Eidolon faults
+  above 255. `status & 255` keeps Linux's meaning.
+- **One ordered output stream.** On Eidolon, a program's standard output
+  and its trap report share the console. Tests that check them
+  separately on Linux need an ordered combined form for Eidolon.
+- **Budgets are part of the result.** A launch has a time budget
+  (default 2 s, at most 60 s) and a memory budget (default 1 MiB of
+  anonymous memory, at most 40 MiB). A test that times out on Q35 under
+  emulation may pass natively, so J3 records the end reason, and J4
+  sets explicit budgets rather than relying on the defaults.
+- **Watch the pin, not `main`.** When Eidolon changes a call number or a
+  launch limit, Lub notices at the next pin bump, from the diff of the
+  four files named above. That is the intended moment to adapt.

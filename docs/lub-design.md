@@ -171,6 +171,10 @@ Each is useful on its own. x86-64 on Q35 is the first target.
    component by component along the way. The Clang image keeps its C
    components and upstream Luau for as long as they serve Eidolon.
 
+The steps both repositories take towards test 3a, the tests they share,
+and the exact executable layout and native calls a Lub program must use
+are in the [convergence plan](lub-convergence.md).
+
 ## Related decisions
 
 - POSIX semantics exist only inside personalities (Linux, and others),
