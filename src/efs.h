@@ -197,7 +197,9 @@ int efs_namespace_quarantined(const efs *);
    newer_lost): absence in it is not evidence. */
 int efs_view_may_be_rolled_back(const efs *);
 /* Legacy lineage is all zero with since=0. A pending lineage has no
-   published generation yet (since=0). Only efs_lineage may draw entropy. */
+   published generation yet (since=0). Entropy is drawn only when a new
+   lineage is needed: by efs_lineage, or by the next touched commit if
+   nothing drew it first. A refused draw leaves the volume unwritable. */
 efs_rc efs_lineage(efs *,uint8_t [16],uint64_t *);
 int efs_lineage_current(const efs *,const uint8_t [16]);
 int efs_lineage_changed(const efs *);

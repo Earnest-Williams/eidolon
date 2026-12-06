@@ -35,7 +35,7 @@ jobs:
     outputs:
       checks: ${{ steps.list.outputs.checks }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - id: list
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'EOF'
@@ -56,7 +56,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends $DEBIAN_PACKAGES
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Base seed
         run: make -j4 MACHINE="$MACHINE" check
       - name: Release gate unit tests
@@ -72,7 +72,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends $DEBIAN_PACKAGES
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Test native receipt comparison
         run: python3 tests/check_native_build_repro.py
       - name: Build native ELF and EFI from the exact CI revision
@@ -85,7 +85,7 @@ jobs:
             --log native-build-hashes/native-build.log --jobs 4
       - name: Upload SHA-256 receipt and build log
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: native-build-hashes
           path: native-build-hashes
@@ -108,7 +108,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends $DEBIAN_PACKAGES
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Archive the commit under test
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -128,7 +128,7 @@ jobs:
             --only "${{ matrix.check }}"
       - name: Upload report and logs
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: gate-${{ matrix.check }}
           # Workspace-relative: runner.temp is a host path inside containers.
