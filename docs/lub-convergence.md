@@ -326,10 +326,22 @@ The M1 program is also built for Eidolon and passes J0 and J3. *Done
 when* Lub's M1 exit criteria pass and the Eidolon build runs through J3.
 
 **J7. The XOR component in Lub (both).**
-Lub decides how the systems tier expresses AVX2: intrinsics, an `asm`
-form, or something else. That is an open Lub decision and a prerequisite
-for this step. Lub writes scalar and AVX2 variants that pass the vectors
-on Linux. Eidolon runs them through J5 in place of the C candidate. *Done
+The systems tier expresses AVX2 through typed target intrinsics, as
+decided in Lub's
+[decision 0002](https://github.com/Earnest-Williams/lub/blob/main/docs/decisions/0002-target-intrinsics.md):
+`x86_64.avx2.loadu`, `xor` and `storeu` over an opaque, local-only
+`v256`, bounds-checked through views and gated at compile time by the
+build's hardware profile. No vector crosses a function boundary or stays
+live across a call, so this step defines no vector ABI. The scalar and
+AVX2 variants are separate builds, each under its own hardware profile.
+Until staging (P3) can choose a path at build time, they may be two small
+source files sharing the same I/O code. The job builds only the variant
+for the CPU Eidolon observed; there is no run-time CPUID dispatch. Lub
+implements those intrinsics and the decision's tests, then writes both
+variants and checks them against the vectors on Linux. A build that
+uses the intrinsics under a profile without AVX2 fails at compile time,
+so a job given the wrong profile never seals an artifact, and the
+controller keeps the confirmed version. Test that case too. Eidolon runs them through J5 in place of the C candidate. *Done
 when* this is acceptance test 3a with the compiler run outside Eidolon:
 both Q35 CPU profiles select, validate and promote the right variant,
 and a wrong one is rejected.
