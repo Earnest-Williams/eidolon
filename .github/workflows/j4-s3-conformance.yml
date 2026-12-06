@@ -1,0 +1,70 @@
+name: J4 S3 conformance
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: j4-s3-conformance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  LUB_PIN: 6d8ae87b18a1e178edc11ae71db8eb1a442d8239
+  EIDOLON_ABI_PIN: 5224234241d2555bcae5e1abb89285dc8db107a5
+  EIDOLON_ADMISSION_TOOL_PIN: 227d966cb7588901c06d3f36de033b85f556cc8c
+
+jobs:
+  corpus:
+    name: Q35 ${{ matrix.sector }} bytes, seed ${{ matrix.seed }}
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 20261205]
+        sector: [512, 4096]
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Fetch exact compiler, ABI and admission tool revisions
+        run: |
+          set -eu
+          pin_checkout() {
+            git init -q "$1"
+            git -C "$1" fetch --no-tags --depth=1 "https://github.com/Earnest-Williams/$2.git" "$3"
+            git -C "$1" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          pin_checkout "$RUNNER_TEMP/lub" lub "$LUB_PIN"
+          pin_checkout "$RUNNER_TEMP/abi" eidolon "$EIDOLON_ABI_PIN"
+          pin_checkout "$RUNNER_TEMP/admit" eidolon "$EIDOLON_ADMISSION_TOOL_PIN"
+      - name: Compare all S3 cases against the model on the pinned Q35 image
+        env:
+          CASE_SEED: ${{ matrix.seed }}
+          SECTOR: ${{ matrix.sector }}
+        run: |
+          python3 tests/check_guest_s3_conformance.py \
+            --lub-pin "$RUNNER_TEMP/lub" --eidolon-abi "$RUNNER_TEMP/abi" \
+            --admission-tool "$RUNNER_TEMP/admit" --build-dir out-j4 \
+            --seed "$CASE_SEED" --sector "$SECTOR"
+      - name: Upload serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: j4-s3-${{ matrix.seed }}-${{ matrix.sector }}
+          path: out-j4/serial
+          if-no-files-found: ignore
+          retention-days: 14
