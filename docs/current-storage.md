@@ -61,7 +61,9 @@ Add `--ids` before the path, or use `ls --ids` for `/work`, to show the
 object ID that each name currently resolves to. This is a stable EidolonFS
 object ID, not a content hash or an access handle. A committed rename
 changes the name, not the ID. A volume without random object identities
-shows `id=unavailable`.
+shows `id=unavailable`; any other failure to resolve an ID shows
+`id=refused rc=NN` with the filesystem's code, so the two are never
+confused.
 
 The listing reads the committed namespace, not sealed or workspace drafts.
 It neither opens a file nor changes the volume, and adds no worker
@@ -73,7 +75,15 @@ Use `find NAME` when you know a name but not its directory. It matches one
 exact, case-sensitive basename against committed bindings anywhere on the
 mounted volume and reports every matching file or directory's absolute
 path. It does not interpret glob patterns, inspect contents, or search
-unpublished drafts. It adds no worker authority.
+unpublished drafts. It adds no worker authority. Without a mounted,
+committed volume it refuses like `ls`: `find NAME refused rc=NN`.
+
+Both commands walk every committed binding on the volume, and each step
+restarts from the first binding, so their cost grows with the square of
+the number of bindings. That is negligible at the current limit of 84
+entries per root. Larger metadata (for example tree-structured roots)
+needs a cursor or a per-directory range before these commands scale with
+it.
 
 ## Packages and content identity
 

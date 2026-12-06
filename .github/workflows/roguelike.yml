@@ -25,7 +25,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             build-essential binutils clang lld make python3 git ca-certificates \
             qemu-system-x86 ovmf liblz4-1
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
       - name: Run headless Q35 playthroughs
@@ -39,7 +39,7 @@ jobs:
             2>&1 | tee roguelike-report/run.log
       - name: Upload build log and guest serial transcripts
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: roguelike-report
           path: |

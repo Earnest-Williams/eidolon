@@ -18,7 +18,7 @@ code would read or write past a buffer.
 | `src/efs.c` draft fill | The free-page count was checked first. | The loop stops at `EFS_RAM_PAGES`; any bytes left over return `EFS_STATE`. |
 | `src/efs.c`, `src/efs_service.c` `within` | Scopes are absolute paths. | An empty root is never read past its terminator. |
 | `src/efs_worker.c` `ew_dispatch` | The service has a mounted disk. | An unbound service answers `ES_STATE`. |
-| `src/settings.c` `settings_unknown` | A newer build's unknown lines always fit the rewrite buffer. | "Does not fit" returns `SETTINGS_UNKNOWN_OVERFLOW`, distinct from "none", and both rewrite paths refuse with `too-large` instead of dropping the lines. |
+| `src/settings.c` `settings_unloaded` | A newer build's unloaded lines always fit the rewrite buffer. | "Does not fit" returns `SETTINGS_UNKNOWN_OVERFLOW`, distinct from "none", and both rewrite paths refuse with `too-large` instead of dropping the lines. |
 | `src/trial_selector.c` journal commit | A journal write the selector cannot make is visible in the boot log. | Read-only media, an exhausted sequence and I/O failures each print `EIDOLON_TRIAL_COMMIT_FAILED reason=…` before the confirmed-pair fallback. |
 | `src/settings.c` `setting_format` | Enum values lie between `min` and `max`. | Both bounds are checked before indexing the name table. |
 | `guest/native_luau.cpp` `memory_line` | The `EIDOLON_MEM` line fits its buffer. | The buffer is sized at compile time from the label table, at full `size_t` width. `static_assert`s require exactly one value per label and bound the arena name. |

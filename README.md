@@ -243,9 +243,8 @@ reference guest's inherited identity address mapping.
 
 The checked image is a normal raw file with a flush-respecting QEMU
 `cache=writeback` backend, not an ephemeral drive snapshot. This proves
-persistence across closing and reopening this QEMU process. Serial logs are under `build/serial/`;
-[verification evidence](evidence/qemu-milestone3-verification.txt) includes
-tool versions, hashes, and the actual test output.
+persistence across closing and reopening this QEMU process. Serial logs from
+a run are under `build/serial/`.
 
 ## Deliberately not implemented
 
@@ -311,7 +310,7 @@ This tests guest/VM process interruption and injected I/O errors. It does
 not cut power to the host or emulator storage; host caches can survive
 QEMU's termination. The two-slot sectors are a temporary protocol, not
 Eidolon's filesystem format. The M4 transaction fixture itself does not
-select a kernel image. See [M4 verification evidence](evidence/qemu-milestone4-verification.txt).
+select a kernel image.
 
 References: [VirtIO block operation](https://docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.html) and
 [QEMU block I/O error injection](https://www.qemu.org/docs/master/devel/testing/blkdebug.html).
@@ -333,8 +332,7 @@ the next QEMU process booting the **same unchanged raw disk** runs the old
 kernel and reads the old state. It also exercises stale health, injected
 consume failure, mismatched payload/image bytes, firmware rejection of an
 invalid image, and a healthy promotion that survives another reboot with
-the health record removed. See the [protocol and limits](docs/boot-trial.md)
-and [M5 verification evidence](evidence/qemu-milestone5-verification.txt).
+the health record removed. See the [protocol and limits](docs/boot-trial.md).
 
 ## Trial watchdog
 
@@ -342,24 +340,21 @@ In the dedicated fixture the stable selector can arm Q35's emulated
 6300ESB watchdog before transferring control to a trial kernel. A purposely
 hung candidate never reaches the storage driver; the watchdog itself resets
 the running VM, and the old kernel and data boot. The normal EFI image
-does not touch the watchdog. See [scope and acceptance](docs/watchdog.md)
-and [QEMU evidence](evidence/qemu-milestone6-verification.txt).
+does not touch the watchdog. See [scope and acceptance](docs/watchdog.md).
 
 ## Hardware composition
 
 The discovery kernel now emits a deterministic logical build plan plus a
 separate device inventory and binding list. Changing PCI slot or bridge
 topology does not change the build recipe. See
-[the format and limits](docs/composition.md) and
-[QEMU evidence](evidence/qemu-milestone7-verification.txt).
+[the format and limits](docs/composition.md).
 
 ## Experimental driver synthesis
 
 A separate lab learns one loopback operation without being given its
 register layout, generates a driver, and verifies the generated code in
 Eidolon after firmware handoff for two different layouts. See
-[the experiment and boundaries](docs/driver-lab.md) and
-[verification evidence](evidence/qemu-milestone8-verification.txt).
+[the experiment and boundaries](docs/driver-lab.md).
 
 ## EidolonFS and boot recovery
 

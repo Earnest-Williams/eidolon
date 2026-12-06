@@ -4651,8 +4651,12 @@ static void list_command(const char *path,unsigned ids) {
         if(ids) {
             efs_oid oid;
             serial_write(" id=");
-            if(efs_identity(&fs,0,0,entry.path,&oid)==EFS_OK) oid_write(&oid);
-            else serial_write("unavailable");
+            /* Only a volume without random identities has none to show;
+               any other failure is a refusal, not a missing feature. */
+            const efs_rc id_rc=efs_identity(&fs,0,0,entry.path,&oid);
+            if(id_rc==EFS_OK) oid_write(&oid);
+            else if(id_rc==EFS_UNSUPPORTED) serial_write("unavailable");
+            else { serial_write("refused rc="); serial_hex_width((unsigned)id_rc,2); }
         }
         serial_write("\n");
         ++count;
@@ -4672,8 +4676,13 @@ static void find_command(const char *name) {
         serial_write("usage: find NAME (one exact basename)\n");
         return;
     }
-    if(!efs_generation(&fs)) {
-        serial_write("find refused: no committed volume\n");
+    /* Refuse in the same form as ls, with the filesystem's reason. */
+    efs_info root;
+    efs_rc rc=efs_stat(&fs,0,0,"/",&root);
+    if(!rc && !efs_generation(&fs)) rc=EFS_STATE;
+    if(rc) {
+        serial_write("find "); serial_write(name);
+        serial_write(" refused rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
         return;
     }
     serial_write("find "); serial_write(name); serial_write("\n");
@@ -6043,7 +6052,8 @@ static void settings_boot(void) {
     settings_kept_n=0;
     const efs_rc rc=settings_read(SETTINGS_PATH,&gk_settings,0,&got,&loaded,&ignored);
     settings_load_error=rc;
-    if(!rc) settings_kept_n=settings_unknown(settings_text,got,settings_kept,sizeof(settings_kept));
+    if(!rc) settings_kept_n=settings_unloaded(settings_text,got,settings_kept,sizeof(settings_kept),
+                                              0,0,SETTINGS_SYSTEM,SETTINGS_KEYS);
     settings_apply();
     KLOG_BEGIN(LOG_KERNEL,rc || ignored?LOG_WARN:LOG_INFO);
     if(rc) {
@@ -6082,13 +6092,24 @@ static int setting_store(unsigned key,const char *value) {
     efs_rc rc=EFS_OK;
     const char *why=maintenance_fenced();
     /* Append the kept lines only when proceeding and they fit; a refusal
-       (fenced storage) must not copy anything. */
+       (fenced storage) must not copy anything. Lines for the key being
+       changed, or for a key now written explicitly, are superseded. */
+    size_t kept=0;
     if(!why) {
         if(!n && setting_def_of(key) && value) why="too-large"; /* known keys did not fit */
-        else if(settings_kept_n>sizeof(settings_text)-n) why="too-large";
-        else for(size_t i=0;i<settings_kept_n;i++) settings_text[n++]=settings_kept[i];
+        else {
+            kept=settings_kept_n==SETTINGS_UNKNOWN_OVERFLOW?SETTINGS_UNKNOWN_OVERFLOW:
+                 settings_unloaded(settings_kept,settings_kept_n,settings_text+n,
+                                   sizeof(settings_text)-n,0,&next,SETTINGS_SYSTEM,key);
+            if(kept==SETTINGS_UNKNOWN_OVERFLOW) why="too-large";
+            else n+=kept;
+        }
     }
     if(!why) why=system_publish(SETTINGS_PATH,settings_text,n,&rc);
+    if(!why) { /* the store now holds exactly these kept lines */
+        bytes(settings_kept,settings_text+n-kept,kept);
+        settings_kept_n=kept;
+    }
     char was[SETTINGS_VALUE], now[SETTINGS_VALUE];
     unsigned from;
     setting_format(key,setting_get(&gk_settings,key,SETTINGS_SYSTEM,&from),was);
@@ -6231,15 +6252,24 @@ static void sandbox_settings_command(const char *cmd) {
         unsigned from;
         (void)setting_for_sandbox(&gk_settings,&layer,(unsigned)key,&from);
         /* Inherited already: don't create an empty profile or publish a
-           rewrite of an existing profile merely to remove an absent key. */
-        if(from!=SETTINGS_SANDBOX) {
+           rewrite of an existing profile merely to remove an absent key.
+           A line for this key that this build cannot load (a newer
+           build's value) still needs the rewrite that removes it. */
+        const size_t others=settings_unloaded(settings_text,got,sandbox_kept,sizeof(sandbox_kept),
+                                              1,0,SETTINGS_SANDBOX,(unsigned)key);
+        const size_t all=settings_unloaded(settings_text,got,sandbox_kept,sizeof(sandbox_kept),
+                                           1,0,SETTINGS_SANDBOX,SETTINGS_KEYS);
+        if(from!=SETTINGS_SANDBOX && others==all) {
             sandbox_settings_print(name,&layer,0);
             return;
         }
     }
-    const size_t kept=settings_unknown(settings_text,got,sandbox_kept,sizeof(sandbox_kept));
     if(set) (void)setting_set(&layer,SETTINGS_SANDBOX,(unsigned)key,v);
     else setting_unset(&layer,SETTINGS_SANDBOX,(unsigned)key);
+    /* Keep what this build does not load from the profile, except lines
+       for this key or for a key the rewrite writes explicitly. */
+    const size_t kept=settings_unloaded(settings_text,got,sandbox_kept,sizeof(sandbox_kept),1,
+                                        &layer,SETTINGS_SANDBOX,(unsigned)key);
     size_t n=settings_save(&layer,SETTINGS_SANDBOX,settings_text,sizeof(settings_text));
     if((set && !n) || kept>sizeof(settings_text)-n) {
         sandbox_settings_refused(name,"too-large",EFS_LIMIT); return;
