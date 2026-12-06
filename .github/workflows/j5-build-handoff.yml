@@ -1,0 +1,43 @@
+name: J5 Build handoff
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: j5-build-handoff-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  q35:
+    name: Q35 sealed build handoff and confirmed binding
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 20
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build the handoff image
+        run: make -j4 OUT=out-j5 out-j5/guest-build-handoff/BOOTX64.EFI
+      - name: Run independent resident adjudication and cold replay
+        run: python3 tests/check_guest_build_handoff.py --machine pc-q35-7.2 --build-dir out-j5
+      - name: Upload serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: j5-build-handoff-transcripts
+          path: out-j5/serial
+          if-no-files-found: ignore
+          retention-days: 14
