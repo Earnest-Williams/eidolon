@@ -46,7 +46,8 @@ ABI at that pin are `guest/launch.h` (start-up record, capability kinds,
 launch limits), `guest/guest_abi.h` (call numbers, mailbox and stack
 addresses), `shell/eid_ipc.h` (mailbox layout) and `plan_image` in
 `guest/runtime.c` (executable admission). A pin bump reviews the diff of
-those four files.
+those four files, and of `guest/frame_pool.h` and `guest/runtime.h`,
+which set the image limits in [Platform limits](#platform-limits).
 
 ## The executable Eidolon admits
 
@@ -144,6 +145,45 @@ Do not emit timestamps, build IDs, host paths or anything else that
 depends on the build machine. Two builds from the same recorded inputs
 must be byte-identical on both platforms.
 
+### Platform limits
+
+The layout rules above are the same on every platform. Sizes are not:
+each platform supplies its limits to `lub1` as data, and the back end
+does not change. On Eidolon, at the ABI pin:
+
+| Limit | Value | Source |
+| --- | --- | --- |
+| Image window | `[0x60000000, 0x60400000)`, 4 MiB, every `PT_LOAD` inside it | `GU_RT_IMAGE_MAX`, `plan_image` |
+| Mapped image pages, all `PT_LOAD`s together | 1,024 | `FP_NATIVE_IMAGE_FRAMES` |
+| File size | 4 MiB | `GU_RT_STATIC_ELF_FILE_MAX` |
+| Program headers | 32 | `plan_image` |
+| Anonymous memory per launch | 1 MiB by default, at most 40 MiB | `GU_LAUNCH_MEMORY_*` |
+| Arguments, capabilities | at most 8 arguments, 11 capabilities | `GU_ARG_COUNT_MAX`, `GU_LAUNCH_CAPS_MAX` |
+| Run time | 2 s by default, at most 60 s | `GU_LAUNCH_TIME_*` |
+
+Statics are image pages, including zero-filled ones, so they count
+against the window and the page limit, not the memory budget. The S3
+limit on static storage is 1 GiB (`bootstrap-subset.md`), and the
+frozen differential suite compiles and runs a 1 GiB array. No layout can
+fit that into Eidolon's window, and moving statics to anonymous memory
+would not fit either, since that is capped at 40 MiB. Such a program
+cannot run on Eidolon at all. Therefore:
+
+- **Linux keeps the S3 limits.** The 1 GiB case compiles and runs on
+  Linux, with the same segment shape and a large zero-filled data
+  segment. `lub1` stays at full parity with `lub0`.
+- **The Eidolon target refuses at compile time.** If a chunk's image
+  would exceed the window or the page limit, `lub1` targeting Eidolon
+  writes a named diagnostic, `lub1: platform limit exceeded at byte N`,
+  exits with status 1 and emits no ELF. This follows the seed's existing
+  "bootstrap limit exceeded" pattern. The diagnostic names the platform
+  limit, so it is never mistaken for a language error.
+- **Neither the seed nor the pin changes** to make room. The S3 limits
+  are the language's; the window is Eidolon's.
+- **Language limits come first.** A chunk over an S3 limit, such as the
+  suite's "1 GiB + 1" array, gets the same diagnostic on both platforms.
+  Only a chunk the language accepts can be refused for a platform limit.
+
 ### Entry state
 
 - `%rip` is `e_entry`. All general registers are zero except `%rsp` and
@@ -230,16 +270,24 @@ layout fails Lub's CI.
 from its first output. It passes the existing 388 hand-written cases and
 the generated and mutated programs against `lub0_model.py`, exactly as
 `lub0` does: acceptance, diagnostics, exit status, output and trap
-reports. *Done when* the differential suite passes for `lub1` and every
-`lub1` output passes J0. If S3 is too small to write `lub1`, amend S3 in
-`bootstrap-subset.md` first, as that specification already allows.
+reports. *Done when* the differential suite passes for `lub1`, and every
+`lub1` Linux output that fits Eidolon's [platform
+limits](#platform-limits) passes J0. Outputs over those limits (the 1 GiB
+cases) are exempt from J0 only. CI reports how many were exempted, so the
+exemption cannot grow unnoticed, and checks that each exempt output has
+the recommended segment order and flags. If S3 is too small to write
+`lub1`, amend S3 in `bootstrap-subset.md` first, as that specification
+already allows.
 
 **J2. The Eidolon platform layer for S3 (Lub).**
 An entry stub and the four mappings above, selected by a target option.
 The back end does not change. Lub's roadmap allows target support before
-P2a. *Done when* every S3 program in the corpus builds for Eidolon, passes
-J0, and contains no `syscall` instruction (check with an independent
-disassembler).
+P2a. The target supplies Eidolon's [platform limits](#platform-limits).
+*Done when* every S3 program in the corpus either builds for Eidolon,
+passes J0 and contains no `syscall` instruction (check with an
+independent disassembler), or is over a platform limit and gets the
+"platform limit exceeded" diagnostic with no ELF. A program Linux
+accepts may not be refused on Eidolon for any other reason.
 
 **J3. A batch runner for stored programs (Eidolon).**
 A Q35 test that stores a list of ELFs and input files in `/work`, runs
@@ -253,8 +301,11 @@ reports each correctly.
 **J4. The S3 corpus on Eidolon (both).**
 J2's builds of the corpus go through J3. Expected results come from
 `lub0_model.py` at Eidolon's Lub pin. The model records writes to both
-descriptors as one ordered stream for this comparison. *Done when* every
-case matches. This is the platform conformance test: the same programs,
+descriptors as one ordered stream for this comparison, and runs with
+Eidolon's [platform limits](#platform-limits): for a case over them,
+such as the 1 GiB arrays, the expected Eidolon result is the compile-time
+refusal, not a run. Those cases test that the limit is enforced; they are
+not gaps in conformance. *Done when* every case matches. This is the platform conformance test: the same programs,
 the same oracle, two platforms.
 
 **J5. The build handoff with a C compiler (Eidolon).**
