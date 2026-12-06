@@ -1,0 +1,41 @@
+name: J3 Stored batch
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: j3-stored-batch-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  q35:
+    name: Q35 stored programs and receipts
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 20
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Build the native launch image
+        run: make -j4 OUT=out-j3 out-j3/guest-native-launch/BOOTX64.EFI
+      - name: Compare C-built programs through the stored batch CLI
+        run: python3 tests/check_guest_stored_batch.py --machine pc-q35-7.2 --build-dir out-j3
+      - name: Upload serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: j3-stored-batch-transcripts
+          path: out-j3/serial
+          if-no-files-found: ignore
+          retention-days: 14
