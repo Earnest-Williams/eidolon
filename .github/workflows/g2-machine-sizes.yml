@@ -1,0 +1,41 @@
+name: G2 Machine sizes
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g2-machine-sizes-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  q35:
+    name: Q35 from 256 MiB to 6 GiB
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Build the launch image and fixtures
+        run: make -j4 OUT=out-g2 out-g2/guest-native-launch/BOOTX64.EFI out-g2/guest/launch-user.elf out-g2/guest/launch-statics.elf
+      - name: Start and run large launches at each size
+        run: python3 tools/check_guest_machine_sizes.py --machine pc-q35-7.2 --build-dir out-g2
+      - name: Upload serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: g2-machine-sizes-transcripts
+          path: out-g2/serial
+          if-no-files-found: ignore
+          retention-days: 14

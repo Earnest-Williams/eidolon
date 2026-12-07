@@ -3,6 +3,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The kernel image must lie below this address. Sandbox page tables map
+   low memory one-to-one for the trap path, except the program range
+   above this address, and they map nothing above 4 GiB. Firmware loads
+   the image near the top of memory, so on a machine of 2 GiB or more
+   the seed moves it down before anything else runs. */
+#define EIDOLON_IMAGE_CEILING UINT64_C(0x60000000)
+
 struct trial_options;
 /* Interrupt routing from the ACPI MADT. status: 1 valid, 0 malformed,
    -1 no MADT (or this image did not look). ISA IRQ n is delivered on GSI

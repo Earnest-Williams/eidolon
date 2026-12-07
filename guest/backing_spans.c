@@ -15,7 +15,9 @@ static int range(const uint8_t *d,uint64_t *a,uint64_t *b) {
 }
 static int select_spans(const eidolon_handoff *h,unsigned want,unsigned chunk,unsigned gap,
                         unsigned partial,bp_plan *out) {
-    const uint64_t lower=UINT64_C(0x01000000), upper=UINT64_C(0x40000000);
+    /* Everything above 16 MiB. The kernel reaches frames through the
+       firmware's one-to-one tables, never through a sandbox's. */
+    const uint64_t lower=UINT64_C(0x01000000), upper=UINT64_C(1)<<46;
     if(!h || !out || !want || (gap && !chunk) || !h->memory_map ||
        h->descriptor_version!=1 || h->descriptor_bytes<BP_DESCRIPTOR ||
        !h->map_bytes || h->map_bytes>BP_MAX_MAP || h->map_bytes%h->descriptor_bytes) return 0;
