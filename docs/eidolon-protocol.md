@@ -57,6 +57,49 @@ Agreed by Earnest on 7 December 2026:
    implementation in C written from the specification and tested against
    the model, and a Lub port later with both as checks.
 
+Agreed by Earnest later on 7 December 2026, settling the plan's first
+open decisions:
+
+9. **A sandbox may span machines, and every object has one home
+   machine.** A sandbox is a principal with a presence on any number of
+   machines, running its code under each machine's core pool and budgets.
+   An object stays on its home machine unless explicitly moved or copied.
+   Every object reference carries its home.
+10. **SR-IOV is an optimization, not a requirement.** The IOMMU and the
+    network service isolate sandboxes on any card.
+11. **After the local rings, virtio-vsock to the host comes first,** so
+    agents and the local model stack on the host reach the full message
+    layer before any IP stack exists. The reference model covers several
+    machines from its first day, so the design does not wait for the
+    network.
+12. **A minimal UDP/IP stack of Eidolon's own** for the private network:
+    Ethernet, ARP, IPv4, UDP, DHCP and basic ICMP, with IPv6 later. Its
+    buffers are buffer capabilities. lwIP is ported only if outside
+    services need TCP, in its own sandbox, away from the fabric.
+13. **Congestion control starts as QUIC's (RFC 9002):** its loss
+    detection and congestion window, used as written. A delay-based
+    algorithm (Swift-like, as Falcon uses) is an upgrade alongside RDMA.
+14. **Cryptography comes from Monocypher,** small and free of dependencies:
+    X25519, ChaCha20-Poly1305 and BLAKE2b, so the handshake is
+    `Noise_IK_25519_ChaChaPoly_BLAKE2b`. Its audit status is confirmed
+    before EP7 adopts it.
+15. **Capability release depends on the trust zone.** Inside the private
+    network: explicit release with reference counts, and a dead
+    connection's imports dropped after a short grace deadline. At the
+    gateway: leases that outside holders must renew. Persistent references
+    are restored from object IDs either way. Revocation by the owner is
+    separate and always possible.
+16. **An unencrypted link is a relaxation, off by default.** Like every
+    relaxation in Eidolon, it is a switch that defaults to off, settable
+    system-wide or lower and inherited downward. Encryption stays on
+    unless a specific link is marked trusted. RDMA over RoCEv2, which
+    cannot encrypt, runs only on links with that relaxation on or on cards
+    with PSP.
+17. **Hardware order:** two Q35 machines on Earnest's desktop for EP0 to
+    EP10; the desktop's own network chip for EP11 if it is an Intel i225
+    or i226 (the igc family), otherwise an Intel card; a used pair of
+    ConnectX-4 Lx cards with one direct cable for EP14.
+
 ## Requirements
 
 **R1. Works on 1 GbE without offloads.** Every feature, including
@@ -212,9 +255,14 @@ secret.
   identity (Cap'n Proto's "SturdyRefs").
 - **Three parties:** if A sends B a capability to something on C, B
   connects to C directly instead of relaying through A.
-- **Release:** an importer tells the exporter when it drops a capability.
+- **Release:** inside the private network, an importer tells the exporter
+  when it drops a capability, and the exporter keeps a reference count.
   If a connection or machine fails, its imports are released after a
-  deadline (see [Several machines](#several-machines)).
+  short grace deadline (see [Several machines](#several-machines)).
+  Capabilities held through the gateway are leases the holder must renew
+  (decision 15).
+- **Homes:** every object reference names the object's home machine
+  (decision 9).
 
 ### Calls, pipelining and ordering
 
@@ -287,7 +335,8 @@ A reliable datagram protocol over UDP, the shape WireGuard runs on:
 - Message boundaries are preserved. Ordering is per capability, not per
   connection, so unrelated calls never wait for each other's
   retransmissions.
-- Congestion control from the start; the algorithm is an open decision.
+- Congestion control from the start: RFC 9002's loss detection and
+  congestion window, used as written (decision 13).
 - Path MTU discovery, with 1,280-byte datagrams always safe.
 
 ### RDMA as an upgrade
@@ -365,7 +414,8 @@ together:
   resident or the network service with a capability.
 - Where a card supports SR-IOV, a sandbox can have its own virtual
   function, isolated in hardware, so its data path skips the network
-  service without skipping protection.
+  service without skipping protection. This is an optimization, never a
+  requirement (decision 10).
 - **Revocation waits for the hardware:** invalidate the memory window,
   unmap and flush the IOMMU, wait for transfers in flight to complete,
   then scrub the frames. The frame model's quarantine step is where this
@@ -383,9 +433,10 @@ together:
   machine or its replica answers.
 - **No shared memory that stays consistent between machines.** Memory
   moves between machines only by transfer.
-- **Core pools stay per machine.** A sandbox's budgets are enforced on
-  each machine it uses. Whether one sandbox may span machines is an open
-  decision.
+- **A sandbox may span machines; each object has one home** (decision 9).
+  Core pools stay per machine, and a sandbox's budgets are enforced on
+  each machine where it has a presence. Moving or copying an object to
+  another machine is an explicit operation with a receipt.
 - **Capabilities held across a failure** are released by the exporter
   after a deadline, and the importer sees "unreachable" until it
   reconnects and restores them from persistent references.
@@ -398,10 +449,11 @@ together:
 - **On one machine:** the kernel's isolation is the protection; no
   cryptography is spent on local rings.
 - **On the private network:** Noise handshakes with each machine's
-  long-term key, and transport encryption in software (ChaCha20-Poly1305
-  on X25519 keys) from an audited library. A direct cable between two of
-  Earnest's machines is physically trusted, so encryption may be turned
-  off for that link only by an explicit setting.
+  long-term key (`Noise_IK_25519_ChaChaPoly_BLAKE2b`), and transport
+  encryption in software from Monocypher (decision 14). At 1 GbE this
+  costs little: software ChaCha20-Poly1305 runs well above the link's
+  125 MB/s on one core. Turning encryption off for a physically trusted
+  link is a relaxation that defaults to off, set per link (decision 16).
 - **Encryption on the card** is an upgrade: the Noise handshake installs
   PSP keys on cards that support it (ConnectX-7 and newer in NVIDIA's
   line). PSP prescribes no handshake, which is what makes this fit.
@@ -505,7 +557,8 @@ Python reference model; "Q35" means verified in QEMU.
 
 **EP0. Specification review (S).** This plan and the first schemas are
 reviewed against the namespace design, the receipt rules and the agent
-interface. *Done when* Earnest has settled the open decisions EP1 needs.
+interface. The decisions EP1 needs (9, 15 and 16) are settled. *Done
+when* Earnest has approved the reviewed schemas.
 
 **EP1. Schemas and generator (M).** The header, the error results and the
 first services (files and directories, matching today's broker
@@ -542,7 +595,7 @@ including cancellation races and broker restarts.
 
 **EP6. virtio-net and the network service (M).** An interrupt-driven
 virtio-net driver and a ring-3 network service with IPv4, ARP, DHCP and
-UDP (porting lwIP or writing a minimal stack, an open decision). *Done
+UDP, written as Eidolon's own minimal stack (decision 12). *Done
 when* two Q35 machines exchange UDP datagrams, and a sandbox without a
 network grant is refused.
 
@@ -592,10 +645,10 @@ RDMA.
 **EP16. Lub port (L).** When Lub can host it. *Done when* the Lub
 implementation agrees with both the C and the model on every trace.
 
-**Order:** EP0 → EP1 → EP2 and EP3 together → EP4 → EP5 → EP6 → EP7 →
-EP8, with EP9 and EP10 after EP5 and EP7 respectively. EP11 can follow
-EP7 at any point. EP12 must precede EP13 and EP14. EP15 needs EP7. EP16
-waits for Lub.
+**Order:** EP0 → EP1 → EP2 and EP3 together → EP4 → EP5 → EP9 (host
+agents over virtio-vsock, decision 11) → EP6 → EP7 → EP8, with EP10 after
+EP7. EP11 can follow EP7 at any point. EP12 must precede EP13 and EP14.
+EP15 needs EP7. EP16 waits for Lub.
 
 **Usable baseline:** EP0 to EP11. That is a working multi-machine Eidolon
 on ordinary cards.
@@ -646,19 +699,12 @@ then set the pace, at something like 10–20% of these hours.
 
 ## Decisions still open
 
-1. **Can one sandbox span machines,** or does each sandbox live on one
-   machine and talk to others?
-2. **Is SR-IOV a requirement** for sandboxes using RDMA, or only an
-   optimization?
-3. **Which link comes first after the local rings:** virtio-vsock for
-   host agents (EP9) or the network (EP6–EP7)?
-4. **The IP stack:** port lwIP, or write a minimal UDP/IP stack?
-5. **Congestion control:** a delay-based algorithm (Swift-like, as Falcon
-   uses) or loss-based to start?
-6. **Cryptography library:** Monocypher, libsodium or another audited
-   library?
-7. **Capability release:** reference counts with deadlines (as above), or
-   leases that must be renewed?
-8. **When to turn off encryption on a direct cable:** never, or by
-   explicit setting per link as proposed?
-9. **Which machines and cards come first** for EP11 and EP14.
+The nine decisions this plan first listed were settled on 7 December
+2026; they are [decisions 9 to 17](#decisions). Two checks remain before
+the milestones that depend on them:
+
+1. **Monocypher's audit status** is confirmed before EP7 (decision 14).
+2. **The desktop's network chip** is identified, for example with
+   `lspci -nn | grep -i ethernet`, before EP11 (decision 17).
+
+New open questions are added here as the work raises them.
