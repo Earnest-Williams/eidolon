@@ -613,6 +613,16 @@ _Noreturn void en_entry(uint64_t record) {
             }
             status=7;
         }
+        if(same(arg,"resident-loop")) {
+            unsigned char *p=en_map(GU_ANON_LOW,EN_PAGE);
+            if(!p || en_map(GU_ANON_LOW+EN_PAGE,EN_PAGE)) en_exit(11);
+            p[0]=71;
+            say("\nRESIDENT MEMORY LIMIT OK\n");
+            for(;;) {
+                if(!en_call(GU_VM_QUERY,GU_ANON_LOW,1,GU_PERM_WRITE) ||
+                   *(volatile unsigned char *)p!=71) en_exit(11);
+            }
+        }
         if(same(arg,"force-clock")) {
             gu_time now;
             /* Call first: the resident logs a denial on its own line. */

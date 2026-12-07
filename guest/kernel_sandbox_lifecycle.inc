@@ -21,6 +21,21 @@ static inline int launch_expired(gu_sandbox *sandbox) {
     return 0;
 #endif
 }
+#ifdef EIDOLON_AP_EXEC
+static int resident_ready(gu_sandbox *s,uint64_t now) {
+    launch_state *l=&s->launch;
+    const uint64_t epoch=now/CP_PERIOD_NS;
+    if(l->resident_epoch!=epoch) {
+        if(l->resident_periods!=UINT64_MAX) ++l->resident_periods;
+        l->resident_epoch=epoch;
+        s->call_count=0;
+        s->cpu_ticks=l->resident_ticks;
+        s->output_budget=GU_RESIDENT_OUTPUT_PER_PERIOD;
+    }
+    return s->call_count<GU_RESIDENT_CALLS_PER_PERIOD && s->cpu_ticks>=1000 &&
+           (CP_PERIOD_NS-now%CP_PERIOD_NS)/CP_TICK_NS>=1000;
+}
+#endif
 static void fault(gu_sandbox *sandbox,const char *reason) {
     worker_line_end(sandbox);
 #ifdef EIDOLON_LAUNCH_RESIDENT

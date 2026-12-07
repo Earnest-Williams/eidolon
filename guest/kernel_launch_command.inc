@@ -21,6 +21,7 @@ static void run_command(const char *cmd,int detach) {
     int have_path=0;
 #ifdef EIDOLON_AP_EXEC
     unsigned ap_slot=0,child_ap=0,pool=0;
+    unsigned resident=0,time_given=0,cpu_ms=0;
 #endif
     for(;;) {
         while(*p==' ') ++p;
@@ -29,6 +30,13 @@ static void run_command(const char *cmd,int detach) {
         while(*at && *at!=' ') ++at;
         const unsigned n=(unsigned)(at-p);
         if(!have_path && n>2 && p[0]=='-' && p[1]=='-') {
+#ifdef EIDOLON_AP_EXEC
+            if(launch_is(p,n,"--resident")) {
+                resident=1;
+                p=at;
+                continue;
+            }
+#endif
             const char *value=p+n;
             while(*value==' ') ++value;
             const char *end=value;
@@ -79,6 +87,12 @@ static void run_command(const char *cmd,int detach) {
                 }
                 if(!vn) { launch_refused("capability-not-granted"); return; }
 #ifdef EIDOLON_AP_EXEC
+            } else if(launch_is(p,n,"--cpu-ms")) {
+                uint64_t parsed=0;
+                if(!launch_decimal(value,vn,&parsed) || !parsed || parsed>GU_RESIDENT_CPU_MAX_MS) {
+                    launch_refused("invalid-resident-budget"); return;
+                }
+                cpu_ms=(unsigned)parsed;
             } else if(launch_is(p,n,"--pool")) {
                 uint64_t parsed=0;
                 if(!launch_decimal(value,vn,&parsed) || !parsed || parsed>=CP_POOLS ||
@@ -102,10 +116,14 @@ static void run_command(const char *cmd,int detach) {
                 const uint64_t limit=launch_is(p,n,"--time")?GU_LAUNCH_TIME_MAX_MS:
                                                               GU_LAUNCH_MEMORY_MAX;
                 if(!launch_decimal(value,vn,&parsed)) { launch_refused("invalid-option"); return; }
-                /* Every launch has a finite, positive deadline. */
                 if(launch_is(p,n,"--time") && !parsed) { launch_refused("invalid-option"); return; }
                 if(parsed>limit) { launch_refused("over-budget"); return; }
-                if(launch_is(p,n,"--time")) time_ms=parsed; else memory=parsed;
+                if(launch_is(p,n,"--time")) {
+                    time_ms=parsed;
+#ifdef EIDOLON_AP_EXEC
+                    time_given=1;
+#endif
+                } else memory=parsed;
             } else { launch_usage(); return; }
             p=end;
             continue;
@@ -133,7 +151,12 @@ static void run_command(const char *cmd,int detach) {
     }
 #endif
 #ifdef EIDOLON_AP_EXEC
-    {
+    if((cpu_ms && !resident) ||
+       (resident && (!detach || time_given || ap_slot || child_ap || pool ||
+                     (granted&(GU_CAP_SPAWN|GU_CAP_THREADS))))) {
+        launch_refused("invalid-resident-options"); return;
+    }
+    if(detach) {
         for(unsigned i=0;i<DETACHED_ROOTS;i++)
             if(!background[i].id && !background[i].sandbox.launch.retain_frames) {
                 root=&background[i];
@@ -262,6 +285,9 @@ static void run_command(const char *cmd,int detach) {
     s->launch.args=argv;
     s->launch.argc=argc;
     s->launch.time_ms=time_ms;
+#ifdef EIDOLON_AP_EXEC
+    if(resident) s->launch.time_ms=0;
+#endif
     s->launch.memory_bytes=memory;
 #ifdef EIDOLON_MODEL_LINK
     s->launch.model_wait_seconds=(unsigned)model_wait;
@@ -294,6 +320,14 @@ static void run_command(const char *cmd,int detach) {
     }
     s->launch.deadline_ns=now_ns+interval_ns;
     s->launch.cpu_left_ns=interval_ns;
+#ifdef EIDOLON_AP_EXEC
+    if(resident) {
+        s->launch.resident_ticks=(cpu_ms?cpu_ms:GU_RESIDENT_CPU_DEFAULT_MS)*1000000u/CP_TICK_NS;
+        s->launch.resident_epoch=UINT64_MAX;
+        s->launch.resident_since_ns=now_ns;
+        s->launch.deadline_ns=0;
+    }
+#endif
     s->launch.active=1;
     s->launch.root=s;
     const uint64_t generation=pin.generation;

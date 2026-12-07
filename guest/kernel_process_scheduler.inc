@@ -246,6 +246,9 @@ static int process_ready(gu_sandbox *s,gu_thread *thread) {
         else if(!c) thread->regs.rax=GU_CHILD_REFUSED;
         thread->waiting_for=0;
     }
+#ifdef EIDOLON_AP_EXEC
+    if(l->resident_ticks) return resident_ready(s,clk_monotonic_ns(&boot_clock));
+#endif
     return l->cpu_left_ns || !process_has_live_child(s);
 }
 static gu_thread *process_select_thread(gu_sandbox *s,gu_thread *primary) {
