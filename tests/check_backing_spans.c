@@ -47,9 +47,30 @@ int main(void) {
     memset(map,0,sizeof(map));
     desc(0,7,0,18*MIB/BP_PAGE,8);
     desc(1,7,1023*MIB,4*MIB/BP_PAGE,8);
-    assert(bp_select(&h,3*MIB/BP_PAGE,0,0,&p) && p.used==2 &&
-           bp_address(&p,0,0)==16*MIB && bp_address(&p,3*MIB/BP_PAGE-1,0)==1024*MIB-BP_PAGE);
-    assert(!bp_select(&h,3*MIB/BP_PAGE+1,0,0,&p));
+    /* Nothing below 16 MiB is eligible; memory past 1 GiB is. */
+    assert(bp_select(&h,6*MIB/BP_PAGE,0,0,&p) && p.used==2 &&
+           bp_address(&p,0,0)==16*MIB && bp_address(&p,6*MIB/BP_PAGE-1,0)==1027*MIB-BP_PAGE);
+    assert(!bp_select(&h,6*MIB/BP_PAGE+1,0,0,&p));
+    /* Everything eligible, within a minimum and a maximum. */
+    desc(2,7,UINT64_C(5120)*MIB,8*MIB/BP_PAGE,8);
+    previous=p;
+    assert(!bp_select_all(&h,14*MIB/BP_PAGE+1,UINT32_MAX,&p) && !memcmp(&p,&previous,sizeof(p)));
+    assert(bp_select_all(&h,1,UINT32_MAX,&p) && p.used==3 && p.pages==14*MIB/BP_PAGE &&
+           bp_address(&p,p.pages-1,0)==UINT64_C(5128)*MIB-BP_PAGE);
+    assert(bp_select_all(&h,1,3*MIB/BP_PAGE,&p) && p.pages==3*MIB/BP_PAGE && p.used==2);
+    /* A table is carved from the end of the last span that holds it,
+       and the frames that remain are renumbered. */
+    assert(bp_select_all(&h,1,UINT32_MAX,&p));
+    uint64_t table=0;
+    previous=p;
+    assert(!bp_carve(&p,8*MIB/BP_PAGE+1,&table) && !memcmp(&p,&previous,sizeof(p)));
+    assert(bp_carve(&p,MIB/BP_PAGE,&table) && table==UINT64_C(5127)*MIB &&
+           p.pages==13*MIB/BP_PAGE && bp_address(&p,p.pages-1,0)==UINT64_C(5127)*MIB-BP_PAGE);
+    assert(bp_carve(&p,7*MIB/BP_PAGE,&table) && table==UINT64_C(5120)*MIB && p.used==2 &&
+           p.pages==6*MIB/BP_PAGE && bp_address(&p,p.pages-1,0)==1027*MIB-BP_PAGE);
+    assert(!bp_trim(&p,p.pages+1) && bp_trim(&p,2*MIB/BP_PAGE+1) && p.used==2 &&
+           p.pages==2*MIB/BP_PAGE+1 && bp_address(&p,p.pages-1,0)==1023*MIB);
+    assert(bp_trim(&p,2*MIB/BP_PAGE) && p.used==1 && bp_address(&p,p.pages-1,0)==18*MIB-BP_PAGE);
 
     memset(map,0,sizeof(map));
     desc(0,7,32*MIB,32*MIB/BP_PAGE,8);
