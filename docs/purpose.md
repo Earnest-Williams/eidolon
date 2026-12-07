@@ -2,10 +2,9 @@
 
 [Project status](../PROJECT-STATUS.md) · [Future systems plan](future-systems-plan.md) · [Review of 7 December 2026](review-2026-12-07.md)
 
-**Status: draft for Earnest to correct.** Claude wrote this from Earnest's
-answers on 7 December 2026. It binds nothing until he confirms it. Once
-confirmed, every plan in this repository and in Lub is judged against it.
-Lines marked *(to confirm)* are Claude's inferences, not Earnest's words.
+**Status: confirmed by Earnest on 7 December 2026.** Claude wrote it from
+his answers that day and he corrected it. Every plan in this repository
+and in Lub is judged against it. To change it, change it here first.
 
 ## In one paragraph
 
@@ -17,6 +16,10 @@ sandbox, authority is always explicit, and whatever Eidolon meets, be it a
 device, a program or another computer, it works out what the thing is and
 what it can do, asks how much control it may have, and then puts it to
 whatever use it is good for.
+
+**First and foremost, Eidolon is a proof of concept.** It has to show
+that this way of sharing a computer works. It does not yet have to be
+anyone's everyday machine.
 
 ## The colleague
 
@@ -64,7 +67,7 @@ Two rules follow.
 - **Roles are found, not assumed.** Nobody expects a printer to run an
   image model. But if it could, and the results were good, Eidolon should
   discover that and do it. Whether something "makes sense" is judged by
-  trying it and measuring *(to confirm)*.
+  trying it and measuring.
 - **Nothing is damaged without being told.** Exploring is non-destructive
   unless Earnest says to go wild.
 
@@ -93,7 +96,7 @@ has over it.
   Until then Eidolon runs in QEMU, and after that on one machine with a
   few hand-written drivers.
 - The backlog's [tools and organs](future-systems-plan.md#design-backlog)
-  idea is this table's "tool" and "extension" *(to confirm)*.
+  idea is this table's "tool" and "extension".
 
 ## Authority and trust
 
@@ -104,7 +107,7 @@ has over it.
 - **Supervision varies by sandbox and loosens with time.** The system
   earns trust, and Earnest gives up direct control as it does. Trust, but
   verify: whatever was done without asking can be seen afterwards and
-  undone *(to confirm)*.
+  undone.
 - **Relaxations are switches that default to off,** set system-wide, per
   sandbox or lower, each level inheriting from the one above.
 
@@ -125,8 +128,9 @@ has over it.
 
 ## What Eidolon is not
 
-- **Not a desktop for sitting at.** A display and keyboard are
-  conveniences.
+- **Not a desktop from the start.** A desktop is not a bad thing; it is
+  just not what Eidolon is for first. Once it matures it may branch into
+  versions: desktop, workstation, server, whatever is wanted.
 - **Not POSIX.** POSIX exists only inside personalities.
 - **Not for anyone else.** It is Earnest's own; all rights reserved. It
   needs to build in itself, not on other hosts.
