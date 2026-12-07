@@ -1,0 +1,139 @@
+# What Eidolon is for
+
+[Project status](../PROJECT-STATUS.md) · [Future systems plan](future-systems-plan.md) · [Review of 7 December 2026](review-2026-12-07.md)
+
+**Status: draft for Earnest to correct.** Claude wrote this from Earnest's
+answers on 7 December 2026. It binds nothing until he confirms it. Once
+confirmed, every plan in this repository and in Lub is judged against it.
+Lines marked *(to confirm)* are Claude's inferences, not Earnest's words.
+
+## In one paragraph
+
+Eidolon is a computer that Earnest shares with an AI colleague who lives
+in it. The colleague tends and improves the machine, does long-running
+work, directs other agents, and talks to Earnest about what it finds.
+Eidolon's job is to make that safe and natural: everything runs in a
+sandbox, authority is always explicit, and whatever Eidolon meets, be it a
+device, a program or another computer, it works out what the thing is and
+what it can do, asks how much control it may have, and then puts it to
+whatever use it is good for.
+
+## The colleague
+
+It should feel like another person using the computer with Earnest.
+
+- **It lives inside Eidolon.** One long-lived agent is in control. It is a
+  principal with its own sandboxes, budgets and history, not a client
+  that connects. Other agents, inside or outside, work for it or beside
+  it.
+- **Its first job is the environment itself:** Lub, the tools, even the
+  operating system. It notices a problem, experiments in its spare time
+  in sandboxes and virtual machines, and when it has something good it
+  tells Earnest and they discuss it.
+- **It brings a conversation, not a form.** What it presents is what it
+  noticed, what it tried and what happened. A yes-or-no prompt is not the
+  shape of this.
+- **It hands out work and checks it.** It gives tasks to other agents and
+  reviews their work on Earnest's behalf, within limits he sets.
+- **Later, it is in the shell.** Earnest can say "Eidolon, write and run
+  the Lub to do X and Y", and it writes Lub he can read and runs it.
+- **It runs for a long time.** Its work includes jobs that take hours or
+  days.
+- **Earnest reaches it from another machine.** Nobody needs to sit at
+  Eidolon.
+- **Its models are local first,** and remote as well, chosen per task.
+
+## One loop for everything Eidolon meets
+
+Whatever it is, a device, a program or another computer:
+
+1. **Work out what it is,** from what it says about itself, from what is
+   known about things of its kind, and from careful probing.
+2. **Work out what it can do.**
+3. **Ask Earnest how much authority Eidolon may have over it.**
+4. **Use it for whatever it is good for,** inside that authority.
+5. **Keep what was learned,** so nothing is worked out twice.
+
+Attach a camera by USB. The colleague and Eidolon's own facilities
+determine what the camera is and what it can do, then ask what level of
+control they may have. If some task can usefully be handed to the camera,
+and that is within the authority given, they hand it over.
+
+Two rules follow.
+
+- **Roles are found, not assumed.** Nobody expects a printer to run an
+  image model. But if it could, and the results were good, Eidolon should
+  discover that and do it. Whether something "makes sense" is judged by
+  trying it and measuring *(to confirm)*.
+- **Nothing is damaged without being told.** Exploring is non-destructive
+  unless Earnest says to go wild.
+
+Drivers, the records Eidolon keeps about programs, compatibility layers
+and the use of other machines are all this loop, applied to different
+things. Eventually Eidolon builds itself for whatever machine it is on,
+drivers included, this way.
+
+## Other machines
+
+The environment is mixed on purpose. What another machine is to the main
+one depends on what it actually is and on what authority the main machine
+has over it.
+
+| The main machine sees it as | Because | So |
+| --- | --- | --- |
+| **Another Eidolon** | It is one | They work as peers. |
+| **An extension of itself** | It controls the machine completely | Its cores, storage and devices are the main machine's own. A sandbox can span the two. |
+| **A tool** | It can request or command a machine of any operating system, perhaps only for a while | It uses the machine for what that machine does natively. |
+| **A neighbour** | It has no authority; it can only ask | It asks. |
+
+- **Run things where they are native.** If Earnest wants to run a Windows
+  program and a Windows machine is available to request or command, use
+  that machine. A virtual machine is the fallback, not the first choice.
+- **Real hardware will mostly be small boards** such as Raspberry Pis.
+  Until then Eidolon runs in QEMU, and after that on one machine with a
+  few hand-written drivers.
+- The backlog's [tools and organs](future-systems-plan.md#design-backlog)
+  idea is this table's "tool" and "extension" *(to confirm)*.
+
+## Authority and trust
+
+- **The danger is the colleague's own mistakes** made with Earnest's
+  authority. Eidolon is not built first against hostile strangers.
+- **Everything is sandboxed,** trusted or not. Choosing a sandbox can be
+  implicit; widening what its code may touch is always explicit.
+- **Supervision varies by sandbox and loosens with time.** The system
+  earns trust, and Earnest gives up direct control as it does. Trust, but
+  verify: whatever was done without asking can be seen afterwards and
+  undone *(to confirm)*.
+- **Relaxations are switches that default to off,** set system-wide, per
+  sandbox or lower, each level inheriting from the one above.
+
+## Lub
+
+- **Lub is Eidolon's shell,** and Eidolon needs it. Its first job here is
+  to replace today's Luau shell and run what that shell runs.
+- **Lub is also sufficient to build Eidolon.** When Lub's goals conflict,
+  the systems tier that can build Eidolon wins.
+- **Eidolon takes precedence over Lub, narrowly.** Lub is worked on
+  alongside, partly so that many agents can work at once without
+  colliding in one repository.
+
+## What limits the work
+
+- **The cost of agent usage,** and agents getting in each other's way.
+- Not calendar time, and not hours of engineering.
+
+## What Eidolon is not
+
+- **Not a desktop for sitting at.** A display and keyboard are
+  conveniences.
+- **Not POSIX.** POSIX exists only inside personalities.
+- **Not for anyone else.** It is Earnest's own; all rights reserved. It
+  needs to build in itself, not on other hosts.
+- **Not stable.** No version of anything constrains a later one until
+  Earnest says so.
+
+## Not yet decided
+
+- When data that cannot be recreated will live only on EidolonFS.
+- Which model the colleague uses first, and where it runs.
