@@ -54,6 +54,9 @@ typedef struct {
 #ifdef EIDOLON_BUILD_HANDOFF
     unsigned handoff_mode;
 #endif
+#ifdef EIDOLON_CONVERSATION
+    uint8_t conversation_author[16];
+#endif
     void *root;
 #ifdef EIDOLON_AP_EXEC
     void *parent;

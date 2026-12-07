@@ -59,6 +59,9 @@ static void run_command(const char *cmd,int detach) {
 #ifdef EIDOLON_MODEL_LINK
                     else if(launch_is(item,len,"model")) granted|=GU_CAP_MODEL;
 #endif
+#ifdef EIDOLON_CONVERSATION
+                    else if(launch_is(item,len,"conversation")) granted|=GU_CAP_CONVERSATION;
+#endif
                     else if(len>5 && launch_is(item,5,"file:")) {
                         const unsigned fn=len-5;
                         if(!fn || fn>GU_ARG_BYTES_MAX || nfiles==GU_LAUNCH_FILES_MAX) {
@@ -145,6 +148,13 @@ static void run_command(const char *cmd,int detach) {
         p=at;
     }
     if(!have_path) { launch_usage(); return; }
+#ifdef EIDOLON_CONVERSATION
+    if((granted&GU_CAP_CONVERSATION) && ((granted&(GU_CAP_SPAWN|GU_CAP_THREADS)) || nwrites
+#ifdef EIDOLON_AP_EXEC
+       || ap_slot || child_ap || pool
+#endif
+       )) { launch_refused("conversation-needs-unshared-launch"); return; }
+#endif
 #ifdef EIDOLON_MODEL_LINK
     if((granted&GU_CAP_MODEL) && ((granted&(GU_CAP_SPAWN|GU_CAP_THREADS))
 #ifdef EIDOLON_AP_EXEC
@@ -301,6 +311,9 @@ static void run_command(const char *cmd,int detach) {
     s->launch.granted=granted|(s->launch.nfiles?GU_CAP_FILE_READ:0)|
                       (s->launch.dir.handle?GU_CAP_DIR_READ:0)|
                       (s->launch.write.handle?GU_CAP_FILE_WRITE:0);
+#ifdef EIDOLON_CONVERSATION
+    bytes(s->launch.conversation_author,pin.target.object.bytes,sizeof(s->launch.conversation_author));
+#endif
     s->launch.frame_parent=FRAME_SEED_NATIVE_PARENT;
     s->launch.managed=(granted&(GU_CAP_SPAWN|GU_CAP_THREADS))!=0;
 #ifdef EIDOLON_AP_EXEC

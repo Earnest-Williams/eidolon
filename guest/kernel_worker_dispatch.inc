@@ -175,6 +175,9 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
 #ifdef EIDOLON_MODEL_LINK
        || op==GU_MODEL_COMPLETE || op==GU_MODEL_READ
 #endif
+#ifdef EIDOLON_CONVERSATION
+       || op==GU_CONVERSATION_OPEN || op==GU_CONVERSATION_APPEND || op==GU_CONVERSATION_READ
+#endif
 #ifdef EIDOLON_BUILD_HANDOFF
        || op==GU_HANDOFF_APPEND || op==GU_HANDOFF_SEAL
 #endif
@@ -431,6 +434,16 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         } else {
             m->q.n=0;
             launch_denied(sandbox,"model","model");
+        }
+#endif
+#ifdef EIDOLON_CONVERSATION
+    } else if(op==GU_CONVERSATION_OPEN || op==GU_CONVERSATION_APPEND || op==GU_CONVERSATION_READ) {
+        if(!health && sandbox->launch.active && (sandbox->launch.granted&GU_CAP_CONVERSATION))
+            regs->rax=conversation_call(sandbox,op,regs->rdi,regs->rsi,m);
+        else {
+            m->q.n=0;
+            regs->rax=GU_CONVERSATION_ERROR;
+            launch_denied(sandbox,"conversation","conversation");
         }
 #endif
 #ifdef EIDOLON_BUILD_HANDOFF
