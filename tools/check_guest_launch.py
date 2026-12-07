@@ -39,7 +39,7 @@ def memory_report(s):
     return s.command("memory", TOP, b"frames total=")
 
 
-def large_memory(s, baseline, smp, logical):
+def large_memory(s, baseline, smp, logical, image):
     """M1 full backing and M2 sparse reservations share the same limits."""
     # A stored program maps 400 MiB, writes and reads every page, and gives
     # it all back; one more page past the budget is refused.
@@ -86,7 +86,7 @@ def large_memory(s, baseline, smp, logical):
         require(b"recovery" not in memory_report(s), "overcommit touched the recovery frames")
         s.command("end " + job.group(1).decode(), TOP, b"reason=ended-by-console")
         require(frame_totals(s) == baseline, "overlapping reservations left frames behind")
-    print(f"Q35 sparse memory {logical}: 400 MiB round trip, 500 MiB reserved/1 MiB touched, 300 MiB statics, "
+    print(f"Q35 sparse memory {image} {logical}: 400 MiB round trip, 500 MiB reserved/1 MiB touched, 300 MiB statics, "
           "address protections PASS", flush=True)
 
 
@@ -497,7 +497,7 @@ def exercise(args, code, variables, sector):
             ended(s, "run --grant threads --time 4000 /work/bin/launch-safe.elf thread-fault", 0, "fault",
                   (b"EIDOLON_GUEST_REVOKED fault=06",))
             require(frame_totals(s) == baseline, "a thread fault left its sandbox's frames live")
-            large_memory(s, baseline, args.smp if args.image == "guest-native-smp-probe" else 1, sector)
+            large_memory(s, baseline, args.smp if args.image == "guest-native-smp-probe" else 1, sector, args.image)
             if args.image == "guest-native-smp-probe":
                 if args.smp == 1:
                     refused(s, "run --ap 1 /work/bin/launch-safe.elf", b"application-processor-unavailable")
