@@ -1,6 +1,7 @@
 # Plan: storage lineage (F3 milestone 3)
 
-Status: final plan, not implemented. Revision 6, 2026-12-01.
+Status: implemented in [M103](eidolonfs-lineage-m103.md). This is the
+final plan, revision 6, 2026-12-01, kept as the record of why.
 
 This plan supersedes the receipt-window fence in #18 (commit d04c584) and
 the earlier "receipt epoch" idea. Every statement about the current code

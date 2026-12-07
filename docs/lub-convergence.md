@@ -3,8 +3,9 @@
 [Lub integration contract](lub-design.md) · [Launch contract](native-launch-contract.md) · [Lub roadmap](https://github.com/Earnest-Williams/lub/blob/main/docs/roadmap.md) · [Lub x86-64 ABI](https://github.com/Earnest-Williams/lub/blob/main/docs/spec/abi-x86-64.md)
 
 **Status: plan.** This is the one joint plan for the two repositories.
-Lub's roadmap links here rather than keeping a copy. Nothing in it is
-implemented yet, except where a step says so.
+Lub's roadmap links here rather than keeping a copy. Steps J0 to J6
+merged on 6 December 2026, as each step below records; J7 and J8 are
+open.
 
 Both projects are heading for the same point: acceptance test 3a in the
 [integration contract](lub-design.md#acceptance-tests-in-eidolon). A Lub
@@ -19,9 +20,9 @@ the end.
 
 1. **Neither repository waits for the other.** Every Eidolon step is
    worth doing in C without Lub. Every Lub step is worth doing on Linux
-   without Eidolon. This keeps the decision that
-   [Lub is deferred](lub-design.md): Eidolon's features are built first,
-   in C.
+   without Eidolon. Lub is [active alongside Eidolon](lub-design.md)
+   (7 December 2026, replacing the earlier deferral): Eidolon takes
+   precedence, narrowly, and its features are still built first, in C.
 2. **Pins, not live dependencies.** Eidolon makes
    [no compatibility commitments](current-verification.md#no-compatibility-commitments-yet),
    so its native ABI can change in any commit. Lub's Eidolon platform
@@ -47,7 +48,10 @@ launch limits), `guest/guest_abi.h` (call numbers, mailbox and stack
 addresses), `shell/eid_ipc.h` (mailbox layout) and `plan_image` in
 `guest/runtime.c` (executable admission). A pin bump reviews the diff of
 those four files, and of `guest/frame_pool.h` and `guest/runtime.h`,
-which set the image limits in [Platform limits](#platform-limits).
+which set the image limits in [Platform limits](#platform-limits). Since
+the pin, `guest/build_handoff.h` has added calls 24 and 25 and capability
+bit 512 for images built with the build handoff (J5); the next pin bump
+reviews that file too.
 
 ## The executable Eidolon admits
 
@@ -157,7 +161,8 @@ does not change. On Eidolon, at the ABI pin:
 | Mapped image pages, all `PT_LOAD`s together | 1,024 | `FP_NATIVE_IMAGE_FRAMES` |
 | File size | 4 MiB | `GU_RT_STATIC_ELF_FILE_MAX` |
 | Program headers | 32 | `plan_image` |
-| Anonymous memory per launch | 1 MiB by default, at most 40 MiB | `GU_LAUNCH_MEMORY_*` |
+| Anonymous memory budget per launch | 1 MiB by default, at most 40 MiB | `GU_LAUNCH_MEMORY_*` |
+| Anonymous memory that can be mapped | 20 MiB, only in `[0x60800000, 0x60C00000)` and `[0x62000000, 0x63000000)` | `gu_rt_pages`, `GU_NATIVE_VM_BYTES`, `GU_NATIVE_CC_BYTES` |
 | Arguments, capabilities | at most 8 arguments, 11 capabilities | `GU_ARG_COUNT_MAX`, `GU_LAUNCH_CAPS_MAX` |
 | Run time | 2 s by default, at most 60 s | `GU_LAUNCH_TIME_*` |
 
@@ -166,7 +171,7 @@ against the window and the page limit, not the memory budget. The S3
 limit on static storage is 1 GiB (`bootstrap-subset.md`), and the
 frozen differential suite compiles and runs a 1 GiB array. No layout can
 fit that into Eidolon's window, and moving statics to anonymous memory
-would not fit either, since that is capped at 40 MiB. Such a program
+would not fit either, since at most 20 MiB of it can be mapped. Such a program
 cannot run on Eidolon at all. Therefore:
 
 - **Linux keeps the S3 limits.** The 1 GiB case compiles and runs on
@@ -229,7 +234,7 @@ The calls a Lub platform layer needs first, from `guest/guest_abi.h`:
 | `GU_EXIT` | 4 | `%rdi` = status, **0 to 255** | does not return. A status above 255 faults the worker |
 | `GU_CAP_READ` | 11 | `%rdi` = file handle, `%rsi` = offset, `%rdx` = count (at most 4,096) | 1 with the bytes in the mailbox and their count in `n`; 0 on refusal. End of file is success with `n = 0` |
 | `GU_CAP_WRITE` | 23 | `%rdi` = write handle, `%rsi` = offset, `%rdx` = 0 replace or 1 at-offset; bytes and `n` in the mailbox | 1, or 0 on refusal. Stages the launch's one proposed edit; the controller commits or discards it after a normal exit |
-| `GU_VM_MAP` | 33 | `%rdi` = page-aligned address in the anonymous window `[0x60800000, 0x63000000)`, `%rsi` = length, a multiple of 4,096 and at most 2 MiB per call | non-zero on success; pages are RW, NX and zero. Counts against `memory_bytes` |
+| `GU_VM_MAP` | 33 | `%rdi` = page-aligned address in one of the two mappable ranges, `[0x60800000, 0x60C00000)` or `[0x62000000, 0x63000000)` (the rest of the anonymous window is refused), `%rsi` = length, a multiple of 4,096 and at most 2 MiB per call | non-zero on success; pages are RW, NX and zero. Counts against `memory_bytes` |
 
 A handle comes from the capability table: find the entry whose `kind`
 is `GU_CAP_FILE_READ` (16) or `GU_CAP_FILE_WRITE` (256). Console output
@@ -256,7 +261,7 @@ expected writes to both descriptors as one ordered stream (see J4).
 Each step names who does it and what makes it done. "Both" means each
 repository has a part.
 
-**J0. The admission check, shared (both).**
+**J0. The admission check, shared (both).** *Merged 6 December 2026 (Lub #22, Eidolon #56).*
 Eidolon: a host tool, `elf-admit FILE`, built from `guest/runtime.c` the
 way `check_native_loader` is, prints the `gu_static_elf_info` or the
 refusal. Commit the conforming fixture and the ten refusal variants from
@@ -265,7 +270,7 @@ builds `elf-admit`, and runs it on every ELF the Lub tests produce for
 the Eidolon layout. *Done when* both CIs run it and a deliberately bad
 layout fails Lub's CI.
 
-**J1. `lub1` at S3 parity on Linux (Lub).**
+**J1. `lub1` at S3 parity on Linux (Lub).** *Merged 6 December 2026 (Lub #23).*
 `lub1` is written in S3 and compiles S3. It emits the recommended layout
 from its first output. It passes the existing 388 hand-written cases and
 the generated and mutated programs against `lub0_model.py`, exactly as
@@ -279,7 +284,7 @@ the recommended segment order and flags. If S3 is too small to write
 `lub1`, amend S3 in `bootstrap-subset.md` first, as that specification
 already allows.
 
-**J2. The Eidolon platform layer for S3 (Lub).**
+**J2. The Eidolon platform layer for S3 (Lub).** *Merged 6 December 2026 (Lub #24).*
 An entry stub and the four mappings above, selected by a target option.
 The back end does not change. Lub's roadmap allows target support before
 P2a. The target supplies Eidolon's [platform limits](#platform-limits).
@@ -289,7 +294,7 @@ independent disassembler), or is over a platform limit and gets the
 "platform limit exceeded" diagnostic with no ELF. A program Linux
 accepts may not be refused on Eidolon for any other reason.
 
-**J3. A batch runner for stored programs (Eidolon).**
+**J3. A batch runner for stored programs (Eidolon).** *Merged 6 December 2026 (Eidolon #57).*
 A Q35 test that stores a list of ELFs and input files in `/work`, runs
 each with `run` and a file grant for its input, and returns per program:
 the console text, the exit status and the receipt's end reason (exit,
@@ -298,7 +303,7 @@ program, and is the harness every later step reuses. *Done when* it runs
 a set of C-built programs, including ones that fault and time out, and
 reports each correctly.
 
-**J4. The S3 corpus on Eidolon (both).**
+**J4. The S3 corpus on Eidolon (both).** *Merged 6 December 2026 (Eidolon #59).*
 J2's builds of the corpus go through J3. Expected results come from
 `lub0_model.py` at Eidolon's Lub pin. The model records writes to both
 descriptors as one ordered stream for this comparison, and runs with
@@ -308,7 +313,7 @@ refusal, not a run. Those cases test that the limit is enforced; they are
 not gaps in conformance. *Done when* every case matches. This is the platform conformance test: the same programs,
 the same oracle, two platforms.
 
-**J5. The build handoff with a C compiler (Eidolon).**
+**J5. The build handoff with a C compiler (Eidolon).** *Merged 6 December 2026 (Eidolon #58).*
 [Acceptance test 2](lub-design.md#the-build-job-and-handoff): a build job
 seals an artifact and manifest, the controller checks the digest and
 admission (J0's rules, in the resident), runs the exact bytes for trial
@@ -319,7 +324,7 @@ in [M24](native-xor-m24.md)) is rejected, and a missing result counts as
 a failure. *Done when* both the right and wrong candidates behave as
 stated and the confirmed version still runs after a rejection.
 
-**J6. M1 on Linux, with the Eidolon layout kept (Lub).**
+**J6. M1 on Linux, with the Eidolon layout kept (Lub).** *Merged 6 December 2026 (Lub #25, Eidolon #60).*
 `lub1` grows the M1 features: fixed-layout structs, checked results,
 DWARF line tables and call-frame information, and reproducible builds.
 The M1 program is also built for Eidolon and passes J0 and J3. *Done
@@ -355,8 +360,7 @@ as the integration contract states them, with two builds inside Eidolon
 byte-identical to each other and to the Linux-hosted build for the same
 inputs.
 
-J0 and J3 can start now and in parallel. J1 is the long pole. J5 needs
-nothing from Lub.
+J0 to J6 are merged. J7 and J8 remain.
 
 ## Shared tests
 

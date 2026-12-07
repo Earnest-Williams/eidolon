@@ -1,6 +1,9 @@
 # EidolonOS: M107 stored programs
 
-**Reference:** 4 December 2026, x86-64 UEFI, QEMU Q35 under TCG. The default
+**What it is for:** [the purpose page](docs/purpose.md), confirmed
+7 December 2026. Eidolon is first a proof of concept.
+
+**Reference:** 7 December 2026, x86-64 UEFI, QEMU Q35 under TCG. The default
 native image uses one vCPU. The opt-in SMP runtime is tested at 1, 2 and 4
 vCPUs, and the isolated AP bootstrap is tested up to 16 vCPUs.
 Eidolon is an experimental operating-system seed. It boots its own kernel,
@@ -62,8 +65,25 @@ give native Luau one explicit writable directory. The controller publishes
 the ordered edits and receipt together; the Q35 gate checks both sides of
 publication across broker loss.
 
+**Since M107 (5 to 7 December 2026):**
+
+- stored programs can hold a read-only directory grant and a write grant
+  that proposes one edit for the controller to commit or discard
+  ([launch contract](docs/native-launch-contract.md));
+- `ls` and `find` on the native console
+  ([current storage](docs/current-storage.md));
+- steps J0 to J6 of the [Lub convergence plan](docs/lub-convergence.md)
+  merged: stored ELF admission as a host gate, a batch runner for stored
+  programs, the Lub S3 corpus and M1 fixture run on Q35, and a build
+  handoff that validates a sealed C build before promoting a binding;
+- plans, none implemented: the [discovery design](docs/discovery-design.md)
+  (approved baseline), the [Eidolon protocol](docs/eidolon-protocol.md)
+  and [deterministic replay](docs/native-replay.md);
+- a [review of the plans and documents](docs/review-2026-12-07.md).
+
 ## Read this first
 
+- [What Eidolon is for](docs/purpose.md)
 - [Architecture and failure boundaries](docs/current-architecture.md)
 - [Storage, NVMe, packages, and recovery](docs/current-storage.md)
 - [Native Luau, memory, and broker](docs/current-runtime.md)

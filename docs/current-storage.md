@@ -13,7 +13,9 @@ Nothing on this page is a stable format or interface yet: see
 Modern VirtIO block and native NVMe are distinct device paths. The
 [early persistent fixture](durable-storage-m33.md) exercised a bounded named
 object store on both. The current native Luau filesystem profile uses the
-polled Q35 NVMe path. It maps supported 512-byte and 4 KiB logical sectors
+Q35 NVMe path, with completions by MSI-X interrupt by default since
+[M102](nvme-irq-hpet-crash-m102.md); polling is a setting and the
+fallback. It maps supported 512-byte and 4 KiB logical sectors
 onto 4 KiB filesystem blocks; they are not two EidolonFS formats. The driver
 has four queue pages and one transfer page. The filesystem receives copies
 rather than issuing DMA into application mappings.

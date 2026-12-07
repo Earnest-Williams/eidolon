@@ -58,8 +58,8 @@ lets a foreground program propose one edit that the controller commits or
 discards. Still separate: several edits per launch, writable-directory and
 shared-mapping grants, drafts from background jobs, durable receipts, and a
 native C library. Self-hosting goes through
-[Lub](lub-design.md), which is deferred: Eidolon's features are built
-first, in C, and migrated afterwards. Lub itself is developed in its own
+[Lub](lub-design.md), which is active alongside Eidolon: Eidolon's
+features are still built first, in C, and migrated afterwards. Lub itself is developed in its own
 [repository](https://github.com/Earnest-Williams/lub).
 
 ## Discovery

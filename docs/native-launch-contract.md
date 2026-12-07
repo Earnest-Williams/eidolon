@@ -210,10 +210,17 @@ create an M105-style copy-on-write filesystem workspace.
 
 **Bounded budgets.** At most 8 arguments including `argv[0]`, at most 64
 bytes each and 256 bytes in total. Time defaults to 2000 ms and is capped at
-60000 ms. Anonymous memory defaults to 1 MiB and is capped at 40 MiB, which
-is the whole anonymous window. An image may declare at most 1024 pages, the
-established worker image allowance. At most two file grants and eight
-handles fit in one launch.
+60000 ms. The anonymous-memory budget defaults to 1 MiB and may be set as
+high as 40 MiB, the size of the anonymous window `[0x60800000, 0x63000000)`.
+A launch can map less than that today: `GU_VM_MAP` accepts addresses only
+in `[0x60800000, 0x60C00000)` (4 MiB) and `[0x62000000, 0x63000000)`
+(16 MiB), so at most 20 MiB can be mapped, in those two ranges, and a map
+anywhere between them is refused whatever the budget (`gu_rt_pages` in
+`guest/runtime.c`). Bringing the budget's ceiling and the mappable ranges
+into line is open work. An image may declare at most 1024 pages, the
+established worker image allowance. At most two file grants fit in one
+launch, and its capability table holds at most 11 entries
+(`GU_LAUNCH_CAPS_MAX`).
 
 ## Pin, check, load
 

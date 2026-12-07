@@ -2,9 +2,15 @@
 
 [Lub](https://github.com/Earnest-Williams/lub) · [Lub design](https://github.com/Earnest-Williams/lub/blob/main/docs/design.md) · [Future systems plan](future-systems-plan.md) · [Launch contract](native-launch-contract.md)
 
-**Status: deferred.** The direction was agreed on 4 December 2026, after
-three external reviews. Eidolon's features are built first, in C, and
-migrated afterwards. Nothing here is implemented.
+**Status: active alongside Eidolon.** The direction was agreed on
+4 December 2026, after three external reviews, with Lub deferred. On
+7 December 2026 Earnest recorded that Lub is active: Eidolon takes
+precedence, narrowly, because Eidolon needs Lub as its shell, and working
+on both lets more agents work without colliding
+([purpose](purpose.md#lub)). Eidolon's features are still built first, in
+C, and migrated afterwards. The [convergence plan](lub-convergence.md)'s
+steps J0 to J6 are merged; acceptance tests 1 and 3a below are its steps
+J7 and J8, which are open.
 
 [Lub](https://github.com/Earnest-Williams/lub) is a superset of Lua and
 Luau with a typed systems tier and compile-time staging. The language, its

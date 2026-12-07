@@ -97,8 +97,9 @@ generality:
 
 - M107 loads a bounded static ELF from EidolonFS with explicit arguments,
   capabilities and finite budgets. It does not provide a general environment.
-- No program can start another, and the only processes are fixed roles
-  (the worker and the broker).
+- A stored program with the `spawn` grant can start a bounded child
+  (milestone 3, below). There is still no general process model, and the
+  standing processes are fixed roles (the worker and the broker).
 - The native call surface is too small for tools such as a compiler.
 - No C library targets the native interface; ported code uses musl
   through the minimal Linux personality.
@@ -417,8 +418,9 @@ is not a goal; building in Eidolon is.
 clang, `lld-link`/`ld.lld` and Python image tools. Eidolon's own C and
 assembly is about 24,000 lines; the Luau runtime it embeds is C++.
 
-**Status: deferred.** Eidolon's features are built first, in C, and
-migrated afterwards. The language and toolchain are developed in the
+**Status: active alongside Eidolon** (7 December 2026; deferred before
+that). Eidolon takes precedence, narrowly, and its features are still
+built first, in C, and migrated afterwards. The language and toolchain are developed in the
 separate, MIT-licensed [Lub repository](https://github.com/Earnest-Williams/lub);
 Eidolon's side is the [integration contract](lub-design.md), and Eidolon
 consumes Lub as a pinned input.
@@ -949,7 +951,8 @@ service should stay single-threaded indefinitely for simplicity.
 
 **Goal:** Network access for agents, package fetching, backups and time.
 
-**Where it stands:** None of the current docs mention networking. A VirtIO
+**Where it stands:** No network driver, stack or transport exists on x64.
+The design is [the Eidolon protocol](eidolon-protocol.md). A VirtIO
 request builder exists in the AArch64 experiment, and x64 trial images use
 VirtIO block, so VirtIO plumbing is not new.
 
@@ -961,31 +964,39 @@ VirtIO block, so VirtIO plumbing is not new.
   and QUIC only at a boundary gateway (decided 7 December 2026). Its
   milestones EP6, EP7 and EP11 are this section's work.
 - **virtio-net in QEMU first,** reusing the VirtIO groundwork.
-- **The TCP/IP stack runs in ring 3,** not the kernel, as an F2 program
-  with a capability for the network device. lwIP (BSD-licensed C) is a
-  reasonable port to start with; writing a stack is a larger project.
+- **The network stack runs in ring 3,** not the kernel, as an F2 program
+  with a capability for the network device. It is Eidolon's own minimal
+  stack: Ethernet, ARP, IPv4, UDP, DHCP and basic ICMP (protocol
+  decision 12). lwIP is ported only if an outside service needs TCP, in
+  its own sandbox.
 - **Network access is a capability.** Nothing reaches the network unless
   granted, and agents get network rights separately from file rights.
 - **TLS** needs a library and certificate roots, plus a clock (section 7)
   to check certificates.
-- **A real NIC** for your machine comes after the virtual one; which chip
-  it is decides the driver.
+- **A real card** comes after the virtual one. Protocol decision 17 chose
+  an Intel i225 or i226 first and the desktop's Realtek RTL8125 later.
+  That was settled before Earnest said real hardware will mostly be small
+  boards ([purpose](purpose.md#other-machines)), so the order needs
+  revisiting.
 
 **Milestones:**
 
 1. **virtio-net (M):** send and receive frames on Q35, interrupt-driven.
-2. **Stack (M):** DHCP, then a TCP connection to the host, in ring 3.
+2. **Stack (M):** DHCP, then UDP datagrams between two Q35 machines, in
+   ring 3 (the protocol's EP6).
 3. **Capabilities (M):** a program without a network grant is refused.
-4. **TLS and time (M):** a verified HTTPS fetch and network time.
-5. **Real NIC (M):** your machine's network chip.
+4. **TLS and time (M):** a verified HTTPS fetch and network time. This
+   needs TCP, which protocol decision 12 defers.
+5. **Real card (M):** the protocol's EP11.
 
 **Depends on:** F1; F2; entropy; clock.
 
 **Risks:** Attack surface. Keep the stack out of the kernel, and keep
 network rights narrow.
 
-**Decisions for Earnest:** Which network chip your machine has, and what
-the first real use is (agents, packages or backup).
+**Decisions for Earnest:** ~~Which network chip your machine has~~ (a
+Realtek RTL8125; protocol decision 17), and what the first real use is
+(agents, packages or backup).
 
 ## 10. Real graphics output (L)
 
@@ -1326,11 +1337,13 @@ until then.
 6. **Agents:** what may publish without human approval; which agents
    connect first, and from where?
 7. **Keyboard:** layouts beyond UK and US.
-8. **Clock:** full timestamp history, or latest times only?
+8. ~~**Clock:** full timestamp history, or latest times only?~~ Latest
+   times only (M99).
 9. **Multiprocessor:** how many CPUs first; any services kept
    single-threaded?
-10. **Networking:** your machine's network chip; the first real use; the
-    protocol's [open decisions](eidolon-protocol.md#decisions-still-open).
+10. **Networking:** ~~your machine's network chip~~ (protocol decision
+    17); the first real use. The protocol's own
+    [decisions](eidolon-protocol.md#decisions-still-open) are all settled.
 11. **Graphics:** is GOP-only enough on real hardware?
 12. **Encryption:** passphrase, seed or both; give up cross-object
     deduplication for encrypted data?
