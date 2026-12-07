@@ -126,3 +126,6 @@ unsigned frame_seed_span(unsigned index) {
     (void)bp_address(&plan,index,&span);
     return span;
 }
+int frame_seed_index(uint64_t physical,unsigned *index) {
+    return pool.frames && index && bp_index(&plan,physical,index);
+}

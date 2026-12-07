@@ -10,26 +10,37 @@
 #define RT_BUDGET_PARAMS
 #endif
 
-enum { PAGE=4096, P=1, RW=2, US=4, PDIRS=24, LARGE=128, ELF_MAX=GU_RT_IMAGE_MAX,
+enum { PAGE=4096, P=1, RW=2, US=4, LARGE=128, ELF_MAX=GU_RT_IMAGE_MAX,
        LOW_BYTES=24*1024*1024, HIGH_BYTES=16*1024*1024 };
 #define NX (UINT64_C(1)<<63)
 #define PAGE_ADDR UINT64_C(0x000ffffffffff000)
 #define ELF_BASE GU_RT_WINDOW_BASE
 #define ANON_LOW GU_ANON_LOW
 #define ANON_HIGH GU_ANON_HIGH
-#define ANON_END (ANON_HIGH+HIGH_BYTES)
 #define USTACK_TOP (GU_STACK+GU_RUNTIME_STACK)
-_Static_assert(ANON_LOW+LOW_BYTES==ANON_HIGH && ANON_END==GU_RT_WINDOW_END && ELF_BASE+PDIRS*UINT64_C(2097152)==ANON_END,"runtime window bounds");
-#ifndef EIDOLON_RT_DEMAND
+#ifdef EIDOLON_RT_DEMAND
+/* Stored programs map anywhere in [ANON_LOW, ANON_END) not already mapped. */
+#define ANON_END GU_RT_WINDOW_END
+_Static_assert(ANON_LOW+LOW_BYTES==ANON_HIGH && ANON_HIGH+HIGH_BYTES==GU_ANON_HIGH_END &&
+               GU_ANON_HIGH_END<=GU_RT_WINDOW_END && (ELF_BASE&((UINT64_C(1)<<30)-1))==UINT64_C(1)<<29 &&
+               GU_RT_WINDOW_END==UINT64_C(1)<<31,"the program range is the upper half of one directory");
+#else
+/* Fixed resident arrays back the window; it keeps its 48 MiB. */
+enum { PDIRS=24 };
+#define ANON_END (ANON_HIGH+HIGH_BYTES)
+_Static_assert(ANON_LOW+LOW_BYTES==ANON_HIGH && ANON_END==GU_ANON_HIGH_END && ELF_BASE+PDIRS*UINT64_C(2097152)==ANON_END,"runtime window bounds");
 static _Alignas(PAGE) uint64_t pt[PDIRS][512];
 static _Alignas(PAGE) uint8_t image[ELF_MAX];
 static _Alignas(PAGE) uint8_t anon_low[LOW_BYTES], anon_high[HIGH_BYTES];
-#else
+#endif
+#ifdef EIDOLON_RT_DEMAND
 enum { THREAD_FRAMES=GU_THREAD_MAIL_PAGES+GU_THREAD_STACK_PAGES, BACKING_PAGES=(GU_NATIVE_VM_BYTES+GU_NATIVE_CC_BYTES)/PAGE,
-       ROOT=0, PDPT=1, LOW=2, UP=6, HIGH=7, FIRST_LEAF=8,
-       CTRL_FRAMES=FP_NATIVE_TABLE_FRAMES+FP_NATIVE_MAIL_FRAMES };
-_Static_assert(PDIRS==GU_RT_LEAVES && BACKING_PAGES==GU_RT_BACKING_PAGES &&
-               FIRST_LEAF+PDIRS==FP_NATIVE_TABLE_FRAMES,"worker paging allowance");
+       ROOT=0, PDPT=1, LOW=2, UP=6, HIGH=7,
+       CTRL_FRAMES=FP_NATIVE_TABLE_FRAMES+FP_NATIVE_MAIL_FRAMES,
+       FIRST_PDE=(unsigned)((ELF_BASE>>21)&511), LEAVES=GU_RT_LEAVES,
+       ANON_LEAVES=(unsigned)((ANON_END-ANON_LOW)>>21) };
+_Static_assert(BACKING_PAGES==GU_RT_BACKING_PAGES && HIGH+1==FP_NATIVE_TABLE_FRAMES &&
+               FIRST_PDE+LEAVES==512,"worker paging allowance");
 _Static_assert(FP_NATIVE_MAIL_FRAMES==2 && sizeof(gu_mail)<=FP_NATIVE_MAIL_FRAMES*PAGE &&
                (GU_MAIL>>21)==(GU_STACK>>21) && ((GU_MAIL>>12)&511)+FP_NATIVE_MAIL_FRAMES<=512,
                "worker mailbox mapping bounds");
@@ -46,18 +57,47 @@ static uint64_t le(const uint8_t *p,unsigned n) {
     uint64_t x=0; for(unsigned i=0;i<n;i++) x|=(uint64_t)p[i]<<(8*i); return x;
 }
 #ifdef EIDOLON_RT_DEMAND
-static fp_lease *lease_slot(gu_address_space *space, uint64_t virt) {
-    unsigned i=virt<ANON_HIGH?(unsigned)((virt-ANON_LOW)/PAGE):
-        GU_NATIVE_VM_BYTES/PAGE+(unsigned)((virt-ANON_HIGH)/PAGE);
-    return &space->leases[i];
+/* The live lease of the frame a present entry names. Every frame a
+   sandbox maps is one it holds: anything else is a resident fault. */
+static fp_lease entry_lease(gu_address_space *space,fp_pool *p,uint64_t e) {
+    unsigned index;
+    fp_lease l;
+    if(!(e&P) || (e&LARGE) || !space->active_owner ||
+       !frame_seed_index(e&PAGE_ADDR,&index) || !fp_lease_at(p,index,space->active_owner,&l) ||
+       (uintptr_t)fp_physical(p,index)!=(e&PAGE_ADDR)) eidolon_park();
+    return l;
 }
-static int backing_begin(gu_address_space *space,fp_pool *p,unsigned fixed,
+static uint64_t *leaf(gu_address_space *space,uint64_t v) {
+    if(!space->window_pd || v<ELF_BASE || v>=GU_RT_WINDOW_END) return 0;
+    const uint64_t e=space->window_pd[(v>>21)&511];
+    return e&P?(uint64_t *)(uintptr_t)(e&PAGE_ADDR):0;
+}
+/* Take the leaf table that maps v from the sandbox's own account. */
+static uint64_t *leaf_take(gu_address_space *space,uint64_t v) {
+    uint64_t *t=leaf(space,v);
+    if(t || !space->window_pd || v<ELF_BASE || v>=GU_RT_WINDOW_END) return t;
+    fp_pool *p=frame_seed_pool();
+    fp_lease l;
+    if(!fp_take(p,space->active_owner,&l)) return 0;
+    t=(uint64_t *)(void *)fp_map(p,l);
+    if(!t) eidolon_park(); /* issued, owned, previously unmapped */
+    space->window_pd[(v>>21)&511]=(uintptr_t)t|P|RW|US;
+    ++space->leaf_tables;
+    return t;
+}
+/* Leaf tables a launch may need: those its image spans, and one per
+   2 MiB of anonymous memory it may map, up to the whole range. */
+static unsigned leaf_allowance(unsigned image_leaves,unsigned pages) {
+    const unsigned anon=pages<ANON_LEAVES?pages:ANON_LEAVES;
+    return image_leaves+anon<LEAVES?image_leaves+anon:LEAVES;
+}
+static int backing_begin(gu_address_space *space,fp_pool *p,unsigned fixed,unsigned leaves,
                          uint64_t parent,unsigned pages,unsigned total_budget,int stored) {
-    if(!p || space->active_owner || space->live_pages || space->image_pages || space->stack_pages || space->stack_pt || space->control_frames || space->root_pt)
+    if(!p || space->active_owner || space->live_pages || space->image_pages || space->stack_pages || space->stack_pt || space->control_frames || space->root_pt || space->window_pd || space->leaf_tables)
         return 0;
     if(pages>BACKING_PAGES) pages=BACKING_PAGES;
     if(total_budget && (fixed>total_budget || pages>total_budget-fixed)) return 0;
-    const unsigned budget=total_budget?total_budget:fixed+pages;
+    const unsigned budget=(total_budget?total_budget:fixed+pages)+leaves;
     unsigned reservation=budget;
 #ifdef EIDOLON_AP_EXEC
     /* The controller owns the only embedded worker. Give it the remaining
@@ -157,9 +197,11 @@ void gu_rt_backing_stats(gu_address_space *space, unsigned *live,unsigned *peak,
     *live=space->live_pages; *peak=space->peak_pages; *touched=space->spans_touched;
 }
 #endif
+/* The entry for v, or null where no leaf table maps it yet. */
 static uint64_t *slot(GU_RT_PARAMS uint64_t v) {
 #ifdef EIDOLON_RT_DEMAND
-    return &space->pt[(v-ELF_BASE)>>21][(v>>12)&511];
+    uint64_t *t=leaf(space,v);
+    return t?&t[(v>>12)&511]:0;
 #else
     return &pt[(v-ELF_BASE)>>21][(v>>12)&511];
 #endif
@@ -182,12 +224,23 @@ static unsigned char *user(GU_RT_PARAMS uint64_t v,unsigned w,unsigned x) {
 #endif
     } else {
         if(v<ELF_BASE || v>=ANON_END) return 0;
-        e=*slot(RT_SPACE v);
+        const uint64_t *entry=slot(RT_SPACE v);
+        if(!entry) return 0;
+        e=*entry;
     }
     if(!(e&P) || (w && !(e&RW)) || (x && (e&NX))) return 0;
     return (uint8_t *)(uintptr_t)((e&PAGE_ADDR)|(v&(PAGE-1)));
 }
+#ifdef EIDOLON_RT_DEMAND
+/* The leaf table must already be in place. */
+static void map(GU_RT_PARAMS uint64_t v,uint8_t *p,uint64_t flags) {
+    uint64_t *entry=slot(RT_SPACE v);
+    if(!entry) eidolon_park();
+    *entry=(uintptr_t)p|P|US|flags;
+}
+#else
 static void map(GU_RT_PARAMS uint64_t v,uint8_t *p,uint64_t flags) { *slot(RT_SPACE v)=(uintptr_t)p|P|US|flags; }
+#endif
 enum { ELF_HEADER=64, ELF_PHENT=56, ELF_SEGMENTS=32, ELF_LOAD=1,
        ELF_DYNAMIC=2, ELF_INTERP=3, ELF_TLS=7, ELF_GNU_STACK=0x6474e551 };
 typedef struct { uint64_t offset, address, file, memory; unsigned flags; } gu_load;
@@ -296,10 +349,10 @@ static void control_map(gu_address_space *space, fp_pool *p,fp_lease *fixed) {
     }
     pdpt[4]=(uintptr_t)up|P|RW|US;
     up[1]=(uintptr_t)space->stack_pt|P|RW|US;
-    for(unsigned i=0;i<PDIRS;i++) {
-        space->pt[i]=frames[FIRST_LEAF+i];
-        worker_pd[((ELF_BASE>>21)&511)+i]=(uintptr_t)space->pt[i]|P|RW|US;
-    }
+    /* The program range starts empty; leaf tables come when first needed. */
+    for(unsigned i=FIRST_PDE;i<512;i++) worker_pd[i]=0;
+    space->window_pd=worker_pd;
+    space->leaf_tables=0;
     const unsigned at=(GU_MAIL>>12)&511;
     for(unsigned i=0;i<FP_NATIVE_MAIL_FRAMES;i++) {
         space->mail_frames[i]=fp_map(p,fixed[i?CTRL_FRAMES-1:0]);
@@ -310,18 +363,19 @@ static void control_map(gu_address_space *space, fp_pool *p,fp_lease *fixed) {
 }
 static void backing_unmap(gu_address_space *space, uint64_t addr,uint64_t end) {
     fp_pool *p=frame_seed_pool();
-    for(uint64_t q=addr;q<end;q+=PAGE) {
-        uint64_t *pte=slot(RT_SPACE q);
-        fp_lease *l=lease_slot(space,q);
-        if(!(*pte&P) && !l->serial) continue;
+    for(uint64_t q=addr;q<end;) {
+        uint64_t *t=leaf(space,q);
+        if(!t) { q=(q|(UINT64_C(2097152)-1))+1; continue; }
+        uint64_t *pte=&t[(q>>12)&511];
+        q+=PAGE;
+        if(!(*pte&P)) continue;
         /* gu_resume restored host CR3; global guest PTEs and PCID
            are disabled. The frame allocator scrubs after revocation. */
-        if(!(*pte&P) || !space->active_owner || l->owner!=space->active_owner || !space->live_pages ||
-           (uintptr_t)fp_physical(p,l->index)!=(*pte&PAGE_ADDR)) eidolon_park();
+        const fp_lease l=entry_lease(space,p,*pte);
+        if(!space->live_pages) eidolon_park();
         *pte=0;
         __asm__ volatile("" ::: "memory");
-        if(!fp_unmapped(p,*l) || !fp_retire(p,*l) || !fp_scrub_lease(p,*l)) eidolon_park();
-        l->serial=0;
+        if(!fp_unmapped(p,l) || !fp_retire(p,l) || !fp_scrub_lease(p,l)) eidolon_park();
         --space->live_pages;
     }
 }
@@ -334,13 +388,11 @@ void gu_rt_backing_reclaim(gu_address_space *space) {
         if(space->control_frames!=CTRL_FRAMES || !space->root_pt || (running_cr3&PAGE_ADDR)==gu_rt_cr3(space))
             eidolon_park();
         for(unsigned i=0;i<GU_EXTRA_THREADS;i++) gu_rt_thread_release(space,i);
-        backing_unmap(space,ANON_LOW,ANON_LOW+GU_NATIVE_VM_BYTES);
-        backing_unmap(space,ANON_HIGH,ANON_HIGH+GU_NATIVE_CC_BYTES);
     }
     for(unsigned i=0;i<space->image_pages;i++) {
         fp_lease l=space->image_leases[i];
         uint64_t *pte=slot(RT_SPACE space->image_virtual[i]);
-        if(!(*pte&P) || l.owner!=space->active_owner ||
+        if(!pte || !(*pte&P) || l.owner!=space->active_owner ||
            (uintptr_t)fp_physical(p,l.index)!=(*pte&PAGE_ADDR)) eidolon_park();
         *pte=0;
         __asm__ volatile("" ::: "memory");
@@ -355,13 +407,27 @@ void gu_rt_backing_reclaim(gu_address_space *space) {
         __asm__ volatile("" ::: "memory");
         if(!fp_unmapped(p,l) || !fp_retire(p,l)) eidolon_park();
     }
+    /* With the image entries cleared, every page left in the range is
+       anonymous memory the program mapped. */
+    if(space->window_pd) backing_unmap(space,ELF_BASE,GU_RT_WINDOW_END);
     unsigned fixed=space->image_pages+space->stack_pages;
     if(space->control_frames) {
         /* No entry path still names this CR3. Invalidate the root and drop
            all resident aliases before retiring the mailbox and hierarchy. */
         space->root_pt[0]=0;
         space->root_pt=0;
-        for(unsigned i=0;i<PDIRS;i++) space->pt[i]=0;
+        __asm__ volatile("" ::: "memory");
+        for(unsigned i=FIRST_PDE;i<512;i++) {
+            const uint64_t e=space->window_pd[i];
+            if(!(e&P)) continue;
+            const fp_lease l=entry_lease(space,p,e);
+            space->window_pd[i]=0;
+            if(!space->leaf_tables || !fp_unmapped(p,l) || !fp_retire(p,l) || !fp_scrub_lease(p,l))
+                eidolon_park();
+            --space->leaf_tables;
+        }
+        if(space->leaf_tables) eidolon_park();
+        space->window_pd=0;
         for(unsigned i=0;i<FP_NATIVE_MAIL_FRAMES;i++) space->mail_frames[i]=0;
         space->stack_pt=0;
         __asm__ volatile("" ::: "memory");
@@ -395,14 +461,23 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
     const gu_elf_check checked=plan_image(reader,ctx,size,&plan,stored);
     if(checked!=GU_ELF_OK) return checked==GU_ELF_IO?GU_PREPARE_IO:GU_PREPARE_PLAN;
 #ifdef EIDOLON_RT_DEMAND
-    unsigned required=0;
+    unsigned required=0, image_leaves=0;
+    uint64_t spanned[LEAVES/64]={0};
     for(unsigned i=0;i<plan.nload;i++){
         const gu_load *l=&plan.loads[i];
-        required+=(unsigned)((align(l->address+l->memory)-(l->address&~(uint64_t)(PAGE-1)))/PAGE);
+        const uint64_t first=l->address&~(uint64_t)(PAGE-1), end=align(l->address+l->memory);
+        required+=(unsigned)((end-first)/PAGE);
+        for(uint64_t q=first;q<end;q=(q|(UINT64_C(2097152)-1))+1) {
+            const unsigned k=(unsigned)((q-ELF_BASE)>>21);
+            if(!(spanned[k/64]>>(k%64)&1)) ++image_leaves;
+            spanned[k/64]|=UINT64_C(1)<<(k%64);
+        }
     }
     if(!required || required>FP_NATIVE_IMAGE_FRAMES) return GU_PREPARE_PLAN;
     fp_pool *pool=frame_seed_pool();
-    if(!backing_begin(space,pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES,parent,pages,total_budget,stored)) return GU_PREPARE_MEMORY;
+    if(!backing_begin(space,pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES,
+                      leaf_allowance(image_leaves,pages<BACKING_PAGES?pages:BACKING_PAGES),
+                      parent,pages,total_budget,stored)) return GU_PREPARE_MEMORY;
     control_map(space,pool,space->image_leases+required+FP_NATIVE_STACK_FRAMES);
     int read_failed=0;
 #else
@@ -415,6 +490,8 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
         uint64_t v=l->address, first=v&~(uint64_t)(PAGE-1), end=align(v+l->memory);
 #ifdef EIDOLON_RT_DEMAND
         for(uint64_t q=first;q<end;q+=PAGE) {
+            /* The allowance covers every leaf the image spans. */
+            if(!leaf_take(space,q)) eidolon_park();
             uint8_t *phys=fp_map(pool,space->image_leases[space->image_pages]);
             if(!phys) eidolon_park();
             gu_zero_bytes(phys,PAGE);
@@ -572,24 +649,27 @@ int gu_rt_pages(GU_RT_PARAMS unsigned op,uint64_t addr,uint64_t n) {
 #endif
         if(addr<ELF_BASE || end>ELF_BASE+ELF_MAX) return 0;
         for(uint64_t q=addr;q<end;q+=PAGE)
-            if(!(*slot(RT_SPACE q)&P) || !(*slot(RT_SPACE q)&NX)) return 0;
+            if(!slot(RT_SPACE q) || !(*slot(RT_SPACE q)&P) || !(*slot(RT_SPACE q)&NX)) return 0;
         for(uint64_t q=addr;q<end;q+=PAGE) *slot(RT_SPACE q)&=~(uint64_t)RW;
         return 1;
     }
     if(op!=GU_VM_MAP && op!=GU_VM_UNMAP) return 0;
 #ifdef EIDOLON_RT_DEMAND
-    if(!space->active_owner ||
-       !((addr>=ANON_LOW && end<=ANON_LOW+GU_NATIVE_VM_BYTES) ||
-         (addr>=ANON_HIGH && end<=ANON_HIGH+GU_NATIVE_CC_BYTES))) return 0;
+    if(!space->active_owner || !space->window_pd || addr<ANON_LOW || end>ANON_END) return 0;
     if(op==GU_VM_UNMAP) { backing_unmap(space,addr,end); return 1; }
     if(n>GU_NATIVE_MAP_BATCH) return 0;
-    for(uint64_t q=addr;q<end;q+=PAGE) if(*slot(RT_SPACE q) || lease_slot(space,q)->serial) return 0;
+    for(uint64_t q=addr;q<end;q+=PAGE) {
+        const uint64_t *entry=slot(RT_SPACE q);
+        if(entry && *entry) return 0;
+    }
+    /* A batch spans at most two leaf tables. One left in place by a later
+       refusal stays charged to the sandbox and is reused. */
+    if(!leaf_take(space,addr) || !leaf_take(space,end-1)) return 0;
     fp_pool *p=frame_seed_pool();
     if(!fp_take_many(p,space->active_owner,(unsigned)(n/PAGE),space->batch)) return 0;
     for(uint64_t q=addr,i=0;q<end;q+=PAGE,i++) {
         uint8_t *phys=fp_map(p,space->batch[i]);
         if(!phys) eidolon_park(); /* issued, owned, previously unmapped */
-        *lease_slot(space,q)=space->batch[i];
         space->spans_touched|=UINT32_C(1)<<frame_seed_span(space->batch[i].index);
         map(RT_SPACE q,phys,RW|NX);
         ++space->live_pages;

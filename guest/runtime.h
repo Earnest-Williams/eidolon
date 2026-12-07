@@ -9,13 +9,19 @@ struct frame {
     uint64_t vec,error,rip,cs,flags,rsp,ss;
 };
 #define GU_RT_WINDOW_BASE UINT64_C(0x60000000)
-#define GU_RT_WINDOW_END UINT64_C(0x63000000)
+/* The program range: the upper half of the sandbox's page directory for
+   1 GiB to 2 GiB. Its page tables are taken when first needed. */
+#define GU_RT_WINDOW_END UINT64_C(0x80000000)
 #define GU_RT_IMAGE_MAX (4u*1024*1024)
 #define GU_RUNTIME_STACK (1024u*1024)
 #define GU_ANON_LOW UINT64_C(0x60800000)
 #define GU_NATIVE_VM_BYTES (4u*1024*1024)
 #define GU_NATIVE_CC_BYTES (16u*1024*1024)
 #define GU_ANON_HIGH UINT64_C(0x62000000)
+/* The embedded Luau worker's two arenas end here; its per-input map
+   budget covers them. Stored programs may map anywhere in
+   [GU_ANON_LOW, GU_RT_WINDOW_END) that is not already mapped. */
+#define GU_ANON_HIGH_END (GU_ANON_HIGH+GU_NATIVE_CC_BYTES)
 #define GU_PERSONALITY_CODE UINT64_C(0x100320000)
 #define GU_PERSONALITY_EVENT UINT64_C(0x100324000)
 #define GU_PERSONALITY_STACK UINT64_C(0x100326000)
@@ -24,7 +30,7 @@ enum { GU_VM_QUERY=32, GU_VM_MAP, GU_VM_UNMAP, GU_VM_READONLY, GU_VM_TLS,
        GU_EVENT_DONE, GU_EVENT_REFUSE, GU_EVENT_EXIT, GU_EVENT_LAUNCH };
 enum { GU_PERM_WRITE=1, GU_PERM_EXEC=2 };
 #define GU_NATIVE_MAP_BATCH (2u*1024*1024)
-#define GU_NATIVE_MAP_BUDGET (GU_RT_WINDOW_END-GU_ANON_LOW)
+#define GU_NATIVE_MAP_BUDGET (GU_ANON_HIGH_END-GU_ANON_LOW)
 typedef struct { uint64_t entry,phdr,phentsize,phnum,stack_top; } gu_image_start;
 /* File admission is distinct from the virtual image window. A successful
    inspection describes a layout, not authority to execute its bytes. */
@@ -49,12 +55,16 @@ typedef struct {
 } gu_event;
 #ifdef EIDOLON_RT_DEMAND
 #include "frame_pool.h"
-enum { GU_RT_LEAVES=24, GU_RT_BACKING_PAGES=(GU_NATIVE_VM_BYTES+GU_NATIVE_CC_BYTES)/4096 };
+enum { GU_RT_LEAVES=(unsigned)((GU_RT_WINDOW_END-GU_RT_WINDOW_BASE)>>21),
+       GU_RT_BACKING_PAGES=(GU_NATIVE_VM_BYTES+GU_NATIVE_CC_BYTES)/4096 };
+/* A page's lease is not copied here: it is rebuilt from the page-table
+   entry and the pool's own record, and checked against the owner. */
 typedef struct {
-    fp_lease leases[GU_RT_BACKING_PAGES], batch[GU_NATIVE_MAP_BATCH/4096];
+    fp_lease batch[GU_NATIVE_MAP_BATCH/4096];
     fp_lease image_leases[FP_NATIVE_FIXED_FRAMES];
     fp_lease thread_leases[GU_EXTRA_THREADS][GU_THREAD_MAIL_PAGES+GU_THREAD_STACK_PAGES];
-    uint64_t *pt[GU_RT_LEAVES], *stack_pt, *root_pt;
+    uint64_t *window_pd, *stack_pt, *root_pt;
+    unsigned leaf_tables;
     uint8_t *mail_frames[FP_NATIVE_MAIL_FRAMES];
     unsigned control_frames, stack_pages, image_pages;
     uint64_t image_virtual[FP_NATIVE_IMAGE_FRAMES];

@@ -36,7 +36,7 @@ static bool probe_personality() {
         return false;
     }
     uint64_t p=probe_linux(9,0,4096,3,0x22,UINT64_MAX,0);
-    if(p<GU_ANON_HIGH || p>GU_RT_WINDOW_END-4096 || p%4096) return false;
+    if(p<GU_ANON_HIGH || p>GU_ANON_HIGH_END-4096 || p%4096) return false;
     auto *page=reinterpret_cast<volatile unsigned char *>(p);
     for(unsigned i=0;i<4096;i++) if(page[i]) return false;
     page[0]=0x29;
