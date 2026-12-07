@@ -161,6 +161,17 @@ Where the build differs from the plan above:
   Everything the trap path touches while a sandbox's page tables are
   active is static data in the kernel image, which the existing
   image-range check keeps out of the program range.
+- **Machines of 2 GiB and 3 GiB no longer start.** Measured on Q35 on
+  7 December 2026: the firmware loads the kernel image about 33 MiB
+  below the top of low memory. At 256 MiB to 1.5 GiB that is below the
+  program range, and sandboxes run. At 2 GiB and 3 GiB the image sits at
+  `0x7df00000`, inside the range, so the image-range check refuses and
+  boot stops at `EIDOLON_GUEST_IMAGE_RANGE_REFUSED`. Both sizes worked
+  before M1, when the range ended at `0x63000000`. At 4 GiB the image
+  is loaded above 4 GiB (`0x140000000`), outside the low identity map,
+  and was refused before M1 too. The gate only runs 512 MiB and 256 MiB
+  machines, so it sees none of this. Until M5, run Eidolon with at most
+  1.5 GiB.
 - **Lub's Eidolon unit changed one limit:** statics may run to the end
   of the program range; file bytes stay in the 4 MiB window (Lub branch
   `eidolon-m1-statics`). The ABI and admission pins move once the
