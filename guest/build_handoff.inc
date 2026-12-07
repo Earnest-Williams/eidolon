@@ -2,10 +2,14 @@
 #define HANDOFF_ACTIVE_MANIFEST "/system/xor-build-manifest"
 
 enum { HANDOFF_TIMEOUT_MS=4000, HANDOFF_READ_HANDLE=1,
-       HANDOFF_WRITE_HANDLE=2, HANDOFF_STAGE_HANDLE=3 };
+       HANDOFF_WRITE_HANDLE=2, HANDOFF_STAGE_HANDLE=3,
+       HANDOFF_COMPILER_TIMEOUT_MS=GU_LAUNCH_TIME_MAX_MS, HANDOFF_COMPILER_MEMORY=192u*1024*1024,
+       HANDOFF_RUN_SEALED=3 };
 
 static struct {
     unsigned used, manifest_size;
+    uint64_t input_generation;
+    char trial_input[GU_ARG_BYTES_MAX+1];
     uint8_t input_hash[HANDOFF_INPUTS][HANDOFF_SHA_BYTES];
     uint8_t manifest[HANDOFF_MANIFEST_MAX];
     uint8_t artifact[GU_RT_STATIC_ELF_FILE_MAX];
@@ -118,7 +122,7 @@ static int handoff_admit(gu_elf_read read,void *ctx,size_t n) {
            layout.mapped_pages<=FP_NATIVE_IMAGE_FRAMES;
 }
 static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned mode,
-                                   const char *name,uint64_t files[HANDOFF_INPUTS]) {
+                                   const char *name,uint64_t files[HANDOFF_INPUTS],int compiler) {
     gu_sandbox *s=&worker_sandbox;
     launch_state *l=&s->launch;
     if(!boot_clock.calibrated || worker_draft_pending(s)) return "worker-unavailable";
@@ -130,8 +134,8 @@ static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned 
     l->size=n;
     l->args=argv;
     l->argc=1;
-    l->time_ms=HANDOFF_TIMEOUT_MS;
-    l->memory_bytes=GU_LAUNCH_MEMORY_DEFAULT;
+    l->time_ms=compiler?HANDOFF_COMPILER_TIMEOUT_MS:HANDOFF_TIMEOUT_MS;
+    l->memory_bytes=compiler?HANDOFF_COMPILER_MEMORY:GU_LAUNCH_MEMORY_DEFAULT;
     l->frame_parent=FRAME_SEED_NATIVE_PARENT;
     l->handoff_mode=mode;
     l->granted=GU_CAP_FILE_READ;
@@ -144,6 +148,11 @@ static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned 
         l->nfiles=HANDOFF_INPUTS;
         launch_caps(l);
         l->caps[l->ncaps++]=(gu_cap){GU_CAP_HANDOFF,HANDOFF_STAGE_HANDLE};
+    } else if(mode==HANDOFF_RUN_SEALED) {
+        l->files[0].handle=HANDOFF_READ_HANDLE;
+        l->files[0].lease=files[0];
+        l->nfiles=1;
+        launch_caps(l);
     } else {
         l->granted|=GU_CAP_FILE_WRITE;
         l->caps[0]=(gu_cap){GU_CAP_FILE_READ,HANDOFF_READ_HANDLE};
@@ -152,7 +161,7 @@ static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned 
     }
     l->active=1;
     l->root=s;
-    l->cpu_left_ns=(uint64_t)HANDOFF_TIMEOUT_MS*UINT64_C(1000000);
+    l->cpu_left_ns=l->time_ms*UINT64_C(1000000);
     const uint64_t now=clk_monotonic_ns(&boot_clock);
     if(now>UINT64_MAX-l->cpu_left_ns) {
         clear(l,sizeof(*l));
@@ -161,8 +170,8 @@ static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned 
     l->deadline_ns=now+l->cpu_left_ns;
     l->status=255;
     worker(0);
-    if(mode==HANDOFF_BUILD)
-        for(unsigned i=0;i<HANDOFF_INPUTS;i++) files[i]=l->files[i].lease;
+    if(mode!=HANDOFF_TRIAL)
+        for(unsigned i=0;i<(mode==HANDOFF_BUILD?HANDOFF_INPUTS:1);i++) files[i]=l->files[i].lease;
     const char *reason=l->reason?launch_end_name(l->reason):l->status?"nonzero-exit":0;
     launch_report(s,efs_generation(&fs));
     clear(l,sizeof(*l));
@@ -188,7 +197,7 @@ static int handoff_word(const char **arg,char path[GU_ARG_BYTES_MAX+1]) {
     *arg=s;
     return 1;
 }
-static void handoff_build(const char *args) {
+static void handoff_build(const char *args,int compiler) {
     if(handoff_workspace.manifest_size) { handoff_refuse("sealed-workspace-pending"); return; }
     char paths[1+HANDOFF_INPUTS][GU_ARG_BYTES_MAX+1];
     for(unsigned i=0;i<1+HANDOFF_INPUTS;i++)
@@ -212,7 +221,9 @@ static void handoff_build(const char *args) {
     }
     clear(handoff_workspace.artifact,sizeof(handoff_workspace.artifact));
     if(efs_generation(&fs)!=generation) goto close;
-    reason=handoff_execute(elf_check_read,&leases[0],build_n,HANDOFF_BUILD,paths[0],leases+1);
+    handoff_workspace.input_generation=generation;
+    bytes(handoff_workspace.trial_input,paths[2],dir_name_length(paths[2])+1);
+    reason=handoff_execute(elf_check_read,&leases[0],build_n,HANDOFF_BUILD,paths[0],leases+1,compiler);
 close:
     for(unsigned i=0;i<1+HANDOFF_INPUTS;i++)
         if(leases[i] && efs_lease_close(&fs,leases[i])!=EFS_OK) reason="storage-error";
@@ -226,7 +237,7 @@ static const char *handoff_test(void) {
     if(!handoff_oracle()) return "oracle-digest";
     handoff_result_n=0;
     const char *reason=handoff_execute(handoff_read_span,handoff_workspace.artifact,
-        handoff_workspace.used,HANDOFF_TRIAL,"xor-component",0);
+        handoff_workspace.used,HANDOFF_TRIAL,"xor-component",0,0);
     if(reason) return reason;
     if(!handoff_result_n) return "missing-result";
     if(!handoff_equal(handoff_expected,handoff_result,sizeof(handoff_result))) return "wrong-result";
@@ -262,14 +273,19 @@ static const char *handoff_artifact_hash(uint8_t digest[HANDOFF_SHA_BYTES]) {
     tw_hash(handoff_workspace.artifact,handoff_workspace.used,digest);
     return handoff_equal(digest,handoff_workspace.manifest,HANDOFF_SHA_BYTES)?0:"artifact-digest";
 }
-static void handoff_trial(void) {
-    if(!handoff_workspace.manifest_size) { handoff_refuse("no-sealed-workspace"); return; }
-    uint8_t digest[HANDOFF_SHA_BYTES];
+static const char *handoff_verify(uint8_t digest[HANDOFF_SHA_BYTES]) {
+    if(!handoff_workspace.manifest_size) return "no-sealed-workspace";
     const char *reason=handoff_artifact_hash(digest);
-    for(unsigned i=0;!reason && i<HANDOFF_INPUTS;i++)
+    if(reason) return reason;
+    for(unsigned i=0;i<HANDOFF_INPUTS;i++)
         if(!handoff_equal(handoff_workspace.input_hash[i],
                           handoff_workspace.manifest+(i+1)*HANDOFF_SHA_BYTES,HANDOFF_SHA_BYTES))
-            reason="input-digest";
+            return "input-digest";
+    return 0;
+}
+static void handoff_trial(void) {
+    uint8_t digest[HANDOFF_SHA_BYTES];
+    const char *reason=handoff_verify(digest);
     if(!reason) reason=handoff_test();
     if(!reason) reason=handoff_publish();
     if(reason) handoff_refuse(reason);
@@ -318,16 +334,64 @@ static void handoff_confirmed(void) {
     else handoff_digest("EIDOLON_HANDOFF_CONFIRMED",digest);
     handoff_clear();
 }
+static int handoff_operand(const char *args,char path[GU_ARG_BYTES_MAX+1]) {
+    if(!handoff_word(&args,path)) return 0;
+    while(*args==' ') ++args;
+    return !*args;
+}
+static void handoff_compare(const char *args) {
+    char path[GU_ARG_BYTES_MAX+1];
+    if(!handoff_operand(args,path)) { handoff_refuse("compare-path"); return; }
+    uint8_t digest[HANDOFF_SHA_BYTES];
+    const char *reason=handoff_verify(digest);
+    if(reason) { handoff_refuse(reason); return; }
+    uint64_t lease=0;
+    efs_info info;
+    if(efs_lease_open(&fs,path,&lease,&info)!=EFS_OK) { handoff_refuse("reference-unavailable"); return; }
+    if(info.size!=handoff_workspace.used) reason="different-bytes";
+    static uint8_t data[EI_DATA];
+    for(unsigned off=0;!reason && off<handoff_workspace.used;) {
+        unsigned n=handoff_workspace.used-off;
+        if(n>sizeof(data)) n=sizeof(data);
+        if(!elf_check_read(&lease,off,data,n)) reason="reference-unavailable";
+        else if(!handoff_equal(data,handoff_workspace.artifact+off,n)) reason="different-bytes";
+        off+=n;
+    }
+    if(efs_lease_close(&fs,lease)!=EFS_OK) reason="storage-error";
+    if(reason) handoff_refuse(reason);
+    else handoff_digest("EIDOLON_HANDOFF_MATCHED",digest);
+}
+static void handoff_run_sealed(void) {
+    uint8_t digest[HANDOFF_SHA_BYTES];
+    const char *reason=handoff_verify(digest);
+    if(reason) { handoff_refuse(reason); return; }
+    if(handoff_workspace.input_generation!=efs_generation(&fs)) { handoff_refuse("stale-input"); return; }
+    uint64_t lease[HANDOFF_INPUTS]={0};
+    efs_info info;
+    if(efs_lease_open(&fs,handoff_workspace.trial_input,&lease[0],&info)!=EFS_OK) {
+        handoff_refuse("input-unavailable");
+        return;
+    }
+    if(handoff_workspace.input_generation!=efs_generation(&fs)) reason="stale-input";
+    if(!reason) reason=handoff_execute(handoff_read_span,handoff_workspace.artifact,
+        handoff_workspace.used,HANDOFF_RUN_SEALED,"sealed-candidate",lease,0);
+    if(lease[0] && efs_lease_close(&fs,lease[0])!=EFS_OK) reason="storage-error";
+    if(reason) handoff_refuse(reason);
+    else handoff_digest("EIDOLON_HANDOFF_RAN",digest);
+}
 static void handoff_command(const char *args) {
     while(*args==' ') ++args;
     const char *fenced=maintenance_fenced();
     if(fenced) handoff_refuse(fenced);
-    else if(prefix(args,"build ")) handoff_build(args+6);
+    else if(prefix(args,"build --compiler ")) handoff_build(args+17,1);
+    else if(prefix(args,"build ")) handoff_build(args+6,0);
+    else if(prefix(args,"compare ")) handoff_compare(args+8);
+    else if(equals(args,"run-sealed")) handoff_run_sealed();
     else if(equals(args,"trial")) handoff_trial();
     else if(equals(args,"status")) handoff_status();
     else if(equals(args,"run")) handoff_confirmed();
     else if(equals(args,"discard")) {
         handoff_clear();
         serial_write("EIDOLON_HANDOFF_DISCARDED\n");
-    } else serial_write("usage: handoff build BUILDER.ELF SOURCE INPUT | trial | run | status | discard\n");
+    } else serial_write("usage: handoff build [--compiler] BUILDER.ELF SOURCE INPUT | compare REF | run-sealed | trial | run | status | discard\n");
 }

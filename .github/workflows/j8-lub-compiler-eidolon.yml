@@ -1,8 +1,5 @@
-name: J7 Lub compiler on Eidolon
+name: J8 Lub build handoff on Eidolon
 
-# Memory stage M1: lub1, built for Eidolon with ~167 MiB of zero-filled
-# statics, runs as a stored program on this revision and compiles a small
-# program to the same bytes as on Linux.
 on:
   pull_request:
     paths-ignore: ['**.md']
@@ -15,11 +12,11 @@ permissions:
   contents: read
 
 env:
-  LUB_PIN: 43b4acc26db2b38847575902e095d6ce36d84c9a
+  LUB_PIN: b4412985371f54f893783be4fb1b6f8c3fef261f
 
 jobs:
   q35:
-    name: Q35 lub1 as a stored program (${{ matrix.sector }} bytes)
+    name: Q35 native Lub compiler handoff (${{ matrix.sector }} bytes)
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 30
@@ -43,16 +40,16 @@ jobs:
           git -C "$RUNNER_TEMP/lub" fetch --no-tags --depth=1 https://github.com/Earnest-Williams/lub.git "$LUB_PIN"
           git -C "$RUNNER_TEMP/lub" checkout -q --detach FETCH_HEAD
       - name: Build this revision's Q35 guest
-        run: make -j4 OUT=out-j7 out-j7/guest-native-launch/BOOTX64.EFI
-      - name: Run lub1 on Eidolon
+        run: make -j4 OUT=out-j8 out-j8/guest-build-handoff/BOOTX64.EFI
+      - name: Require two byte-identical sealed builds and run the exact candidate
         run: |
           python3 tests/check_guest_lub_compiler.py --lub "$RUNNER_TEMP/lub" --lub-pin "$LUB_PIN" \
-            --build-dir out-j7 --sector "${{ matrix.sector }}"
+            --build-dir out-j8 --sector "${{ matrix.sector }}"
       - name: Upload serial transcript
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
-          name: j7-lub1-console-${{ matrix.sector }}
-          path: out-j7/serial
+          name: j8-lub1-handoff-${{ matrix.sector }}
+          path: out-j8/serial
           if-no-files-found: ignore
           retention-days: 14
