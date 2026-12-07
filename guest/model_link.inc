@@ -1,80 +1,182 @@
-enum { MODEL_COM=0x2f8, MODEL_REQUESTS=4, MODEL_LSR=5, MODEL_FIFO=16 };
-enum { MODEL_UNINITIALIZED, MODEL_READY, MODEL_UNSAFE };
-static unsigned model_link_state;
+#include "model_wire.h"
 
-_Static_assert(GU_MODEL_PROMPT_MAX<=EI_DATA && GU_MODEL_REPLY_MAX<=EI_DATA,
-               "model message fits the mailbox");
+enum { MODEL_COM=0x2f8, MODEL_REQUESTS=4, MODEL_LSR=5, MODEL_FIFO=16, MODEL_RX_STEP=128 };
+enum { MODEL_WAITING=1, MODEL_FAILED, MODEL_REPLIED, MODEL_READING };
 
-static int model_uart_ready(unsigned mask,uint64_t until) {
-    for(;;) {
-        if(clk_monotonic_ns(&boot_clock)>=until) return 0;
+typedef struct {
+    gu_sandbox *owner;
+    gu_thread *thread;
+    uint64_t sequence, deadline, started;
+    unsigned state, tx_at, tx_bytes, tx_prefix, tx_suffix, tx_escape, reply_size, reply_at;
+    mw_reader reader;
+    uint8_t tx[MW_HEADER+MW_MAX_REQUEST+MW_CHECK];
+    uint8_t rx[MW_HEADER+MW_MAX_REPLY+MW_CHECK];
+    uint8_t reply[MW_MAX_REPLY];
+} model_bus;
+
+static model_bus model;
+static unsigned model_initialized, model_shell_wait;
+static uint64_t model_shell_next;
+
+_Static_assert((unsigned)GU_MODEL_PROMPT_MAX<=EI_DATA && (unsigned)GU_MODEL_REPLY_MAX==MW_MAX_REPLY,
+               "model bounds");
+_Static_assert((unsigned)GU_MODEL_READ>(unsigned)GU_EVENT_LAUNCH,"model operation range");
+
+static void model_init(void) {
+    if(model_initialized) return;
+    x86_out8(MODEL_COM+3,0x03);
+    x86_out8(MODEL_COM+1,0x00);
+    x86_out8(MODEL_COM+3,0x83);
+    x86_out8(MODEL_COM,0x01);
+    x86_out8(MODEL_COM+1,0x00);
+    x86_out8(MODEL_COM+3,0x03);
+    x86_out8(MODEL_COM+2,0xc7);
+    x86_out8(MODEL_COM+4,0x03);
+    mw_reader_init(&model.reader,model.rx,sizeof(model.rx));
+    model_initialized=1;
+}
+
+static void model_clear(void) {
+    if(model.reply_size) clear(model.reply,model.reply_size);
+    model.owner=0;
+    model.thread=0;
+    model.state=0;
+    model.tx_bytes=model.tx_at=model.tx_prefix=model.tx_suffix=model.tx_escape=0;
+    model.reply_size=model.reply_at=0;
+}
+
+static void model_cancel(const gu_sandbox *s) {
+    if(model.owner==s) model_clear();
+}
+
+static void model_pump(void) {
+    if(!model_initialized) return;
+    const uint64_t now=clk_monotonic_ns(&boot_clock);
+    if(model.state==MODEL_READING && now>=model.deadline) model_clear();
+    if(model.state==MODEL_WAITING && now>=model.deadline) {
+        model.state=MODEL_FAILED;
+        model.tx_bytes=model.tx_at=model.tx_prefix=model.tx_suffix=model.tx_escape=0;
+    }
+    if(model.state==MODEL_WAITING && (x86_in8(MODEL_COM+MODEL_LSR)&0x20)) {
+        for(unsigned i=0;i<MODEL_FIFO;i++) {
+            unsigned byte;
+            if(model.tx_prefix) { byte=MW_DELIMITER; model.tx_prefix=0; }
+            else if(model.tx_escape) { byte=model.tx_escape; model.tx_escape=0; }
+            else if(model.tx_at<model.tx_bytes) {
+                byte=model.tx[model.tx_at++];
+                if(byte==MW_ESCAPE || byte==MW_DELIMITER) {
+                    model.tx_escape=byte^MW_ESC_XOR;
+                    byte=MW_ESCAPE;
+                }
+            } else if(model.tx_suffix) { byte=MW_DELIMITER; model.tx_suffix=0; }
+            else break;
+            x86_out8(MODEL_COM,byte);
+        }
+    }
+    for(unsigned i=0;i<MODEL_RX_STEP;i++) {
         const unsigned status=x86_in8(MODEL_COM+MODEL_LSR);
-        if(status==0xff || (status&0x1e)) return 0;
-        if(status&mask) return 1;
-        timed_sleep_for(1000000,66667);
+        if(status==0xff || !(status&1)) break;
+        const uint8_t byte=x86_in8(MODEL_COM);
+        if(status&0x1e) { model.reader.invalid=1; continue; }
+        mw_frame frame;
+        if(!mw_read(&model.reader,byte,&frame) || model.state!=MODEL_WAITING ||
+           frame.request!=model.sequence || frame.kind==MW_REQUEST) continue;
+        if(frame.kind==MW_REFUSED || clk_monotonic_ns(&boot_clock)>=model.deadline) {
+            model.state=MODEL_FAILED;
+        } else {
+            bytes(model.reply,frame.payload,frame.length);
+            model.reply_size=frame.length;
+            model.state=MODEL_REPLIED;
+        }
     }
 }
 
-static int model_send(const unsigned char *p,unsigned n,uint64_t until) {
-    for(unsigned i=0;i<n;) {
-        if(!model_uart_ready(0x20,until)) return 0;
-        const unsigned end=n-i>MODEL_FIFO?i+MODEL_FIFO:n;
-        do x86_out8(MODEL_COM,p[i++]); while(i<end);
+static uint64_t model_collect(gu_sandbox *s) {
+    if(s->launch.active && s->launch.deadline_ns) {
+        const uint64_t waited=clk_monotonic_ns(&boot_clock)-model.started;
+        const uint64_t old=s->launch.deadline_ns;
+        s->launch.deadline_ns=waited>UINT64_MAX-old?UINT64_MAX:old+waited;
     }
+    const unsigned replied=model.state==MODEL_REPLIED;
+    const unsigned size=model.reply_size;
+    if(!replied || !size) model_clear();
+    else {
+        const uint64_t now=clk_monotonic_ns(&boot_clock);
+        const uint64_t span=UINT64_C(30000000000);
+        model.deadline=now>UINT64_MAX-span?UINT64_MAX:now+span;
+        model.state=MODEL_READING;
+    }
+    return replied?(uint64_t)size+1:0;
+}
+
+#ifdef EIDOLON_AP_EXEC
+static int model_thread_ready(gu_sandbox *s,gu_thread *t) {
+    if(model.owner!=s || model.thread!=t || model.state==MODEL_READING) return 1;
+    if(model.state==MODEL_WAITING) return 0;
+    t->regs.rax=model_collect(s);
     return 1;
 }
+#endif
 
-static int model_receive(unsigned char *p,unsigned n,uint64_t until) {
-    for(unsigned i=0;i<n;i++) {
-        if(!model_uart_ready(1,until)) return 0;
-        p[i]=x86_in8(MODEL_COM);
-    }
-    return 1;
+static int model_permitted(const gu_sandbox *s) {
+    return s->launch.active?(s->launch.granted&GU_CAP_MODEL)!=0:
+                            s==&worker_sandbox && model_shell_wait;
 }
 
-static int model_exchange(gu_mail *m,unsigned n,uint64_t until) {
-    if(model_link_state==MODEL_UNINITIALIZED) {
-        x86_out8(MODEL_COM+3,0x03);
-        x86_out8(MODEL_COM+1,0x00);
-        x86_out8(MODEL_COM+3,0x83);
-        x86_out8(MODEL_COM,0x01);
-        x86_out8(MODEL_COM+1,0x00);
-        x86_out8(MODEL_COM+3,0x03);
-        x86_out8(MODEL_COM+2,0xc7);
-        x86_out8(MODEL_COM+4,0x03);
-        model_link_state=MODEL_UNSAFE;
-        const unsigned char greeting[]={'E','I','M','H'};
-        unsigned char ack[4];
-        if(!model_send(greeting,sizeof(greeting),until) ||
-           !model_receive(ack,sizeof(ack),until) ||
-           ack[0]!='E' || ack[1]!='I' || ack[2]!='M' || ack[3]!='A') return 0;
-    }
-    model_link_state=MODEL_UNSAFE;
-    const unsigned char request[]={'E','I','M','Q',n&255,n>>8};
-    unsigned char reply[7];
-    if(!model_send(request,sizeof(request),until) ||
-       !model_send(m->q.bytes,n,until) || !model_receive(reply,sizeof(reply),until)) return 0;
-    const unsigned status=reply[4], got=reply[5]|(unsigned)reply[6]<<8;
-    if(reply[0]!='E' || reply[1]!='I' || reply[2]!='M' || reply[3]!='R' ||
-       status>1 || (status && got) || got>GU_MODEL_REPLY_MAX ||
-       !model_receive(m->q.bytes,got,until)) return 0;
-    model_link_state=MODEL_READY;
-    m->q.n=got;
-    return !status;
-}
-/* The program is not running while the model answers, so the wait has
-   its own limit and does not count against the launch's time. */
-static int model_complete(launch_state *l,gu_mail *m) {
+static uint64_t model_complete(gu_sandbox *s,gu_thread *t,gu_mail *m) {
+    launch_state *l=&s->launch;
     const unsigned n=m->q.n;
     m->q.n=0;
-    if(!irq_ready || !n || n>GU_MODEL_PROMPT_MAX || !l->model_wait_seconds ||
-       l->model_requests==MODEL_REQUESTS || model_link_state==MODEL_UNSAFE) return 0;
+    if(!irq_ready || !n || n>GU_MODEL_PROMPT_MAX || model.sequence==UINT64_MAX) return 0;
+    if(model.owner==s && model.thread==t && model.state==MODEL_READING) model_clear();
+    if(model.owner) return 0;
     const uint64_t now=clk_monotonic_ns(&boot_clock);
-    const uint64_t span=(uint64_t)l->model_wait_seconds*UINT64_C(1000000000);
-    if(now>=l->deadline_ns || span>UINT64_MAX-now) return 0;
-    ++l->model_requests;
-    const int answered=model_exchange(m,n,now+span);
-    const uint64_t waited=clk_monotonic_ns(&boot_clock)-now;
-    l->deadline_ns=waited>UINT64_MAX-l->deadline_ns?UINT64_MAX:l->deadline_ns+waited;
-    return answered;
+    const unsigned wait=l->active?l->model_wait_seconds:model_shell_wait;
+    const uint64_t span=(uint64_t)wait*UINT64_C(1000000000);
+    if(!wait || (l->deadline_ns && now>=l->deadline_ns) || span>UINT64_MAX-now) return 0;
+    int reusable=!l->active;
+#ifdef EIDOLON_AP_EXEC
+    reusable|=l->resident_ticks!=0;
+#endif
+    if(reusable) {
+        uint64_t *next=l->active?&l->model_next:&model_shell_next;
+        if(now<*next || now>UINT64_MAX-UINT64_C(100000000)) return 0;
+        *next=now+UINT64_C(100000000);
+    } else {
+        if(l->model_requests>=MODEL_REQUESTS) return 0;
+        ++l->model_requests;
+    }
+    model_init();
+    model.owner=s;
+    model.thread=t;
+    model.started=now;
+    model.deadline=now+span;
+    model.state=MODEL_WAITING;
+    (void)mw_header(model.tx,MW_REQUEST,++model.sequence,n);
+    bytes(model.tx+MW_HEADER,m->q.bytes,n);
+    model.tx_bytes=MW_HEADER+n+MW_CHECK;
+    uint32_t crc=UINT32_MAX;
+    for(unsigned i=0;i<model.tx_bytes-MW_CHECK;i++) crc=mw_crc_byte(crc,model.tx[i]);
+    mw_put(model.tx+model.tx_bytes-MW_CHECK,MW_CHECK,(uint32_t)~crc);
+    model.tx_prefix=model.tx_suffix=1;
+#ifdef EIDOLON_AP_EXEC
+    if(l->detached) { model_pump(); return 0; }
+#endif
+    while(model.state==MODEL_WAITING) {
+        model_pump();
+        if(model.state==MODEL_WAITING) timed_sleep_for(1000000,66667);
+    }
+    return model_collect(s);
+}
+
+static uint64_t model_read(gu_sandbox *s,gu_thread *t,gu_mail *m,uint64_t offset,uint64_t count) {
+    m->q.n=0;
+    if(model.owner!=s || model.thread!=t || model.state!=MODEL_READING) return 0;
+    if(!count) { model_clear(); return 1; }
+    if(offset!=model.reply_at || count>EI_DATA || count>model.reply_size-model.reply_at) return 0;
+    bytes(m->q.bytes,model.reply+model.reply_at,(unsigned)count);
+    model.reply_at+=(unsigned)count;
+    m->q.n=(unsigned)count;
+    if(model.reply_at==model.reply_size) model_clear();
+    return 1;
 }

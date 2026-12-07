@@ -483,7 +483,7 @@ check-eid-qemu: eid $(OUT)/efs-shell-read/BOOTX64.EFI
 	$(PYTHON) tools/check_eid.py --eid "$(OUT)/host/eid" --qemu-machine "$(MACHINE)" --build-dir "$(OUT)"
 
 # M39: isolated serial guest worker, native NVMe controller, no guest VM yet.
-GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h guest/launch.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h src/lifecycle.h
+GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h guest/launch.h guest/model_link.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h src/lifecycle.h
 GUEST_ELF_LINK ?= ld.lld
 $(OUT)/guest/worker.bin: guest/user_entry.c guest/worker.ld $(GUEST_HEADERS) Makefile
 	mkdir -p $(@D)
@@ -704,7 +704,7 @@ $(OUT)/guest/launch-user.elf: guest/native_launch.c guest/native_user.c guest/na
 	$(CLANG) --target=x86_64-none-elf -c guest/native_jump.S -o $(@D)/launch-jump.o
 	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/launch-entry.o $(@D)/launch-runtime.o $(@D)/launch-jump.o -o "$@"
 $(eval $(call build_efi,guest-native-launch,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(NATIVE_ABI_FRAME_SOURCES) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_LAUNCH_TEST=1))
-$(eval $(call build_efi,guest-model-link,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/model_link.inc guest/model_link.h guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(NATIVE_ABI_FRAME_SOURCES) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_MODEL_LINK=1))
+$(eval $(call build_efi,guest-model-link,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/model_link.inc guest/model_link.h guest/model_wire.h guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(NATIVE_ABI_FRAME_SOURCES) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_MODEL_LINK=1))
 $(eval $(call build_efi,guest-build-handoff,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/build_handoff.h guest/build_handoff.inc $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(NATIVE_ABI_FRAME_SOURCES) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_BUILD_HANDOFF=1))
 $(OUT)/host/check_native_launch: tests/check_native_launch.c guest/runtime.c $(GUEST_HEADERS) Makefile
 	mkdir -p $(@D)
@@ -1068,6 +1068,7 @@ $(OUT)/ap-exec/ap_trampoline.obj: src/ap_trampoline.S Makefile
 	mkdir -p $(@D)
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DEIDOLON_AP_EXEC=1 -c $< -o $@
 $(eval $(call build_native_broker,guest-native-smp-probe,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
+$(eval $(call build_native_broker,guest-model-resident,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_MODEL_LINK=1,guest/model_link.inc guest/model_link.h guest/model_wire.h guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 $(eval $(call build_native_broker,guest-native-smp-stall,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_AP_EXEC_TEST=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 .PHONY: check-native-smp-bringup
 check-native-smp-bringup: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest-native-smp-stall/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/guest/launch-statics.elf

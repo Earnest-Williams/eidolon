@@ -2,40 +2,132 @@
 """Bridge private QEMU COM2 pipes to a local chat-completions server."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import os
+import socket
 import stat
 import struct
 import sys
+from threading import BoundedSemaphore, Event, Lock, Timer
 import time
+import zlib
 
-REQUEST = struct.Struct("<4sH")
-REPLY = struct.Struct("<4sBH")
-MAX_PROMPT = 512
-MAX_REPLY = 1024
-MAX_HTTP = 65536
-# Seconds to wait for the model. Keep it below Eidolon's own wait
-# (model.wait_seconds, 300 by default): a reply that arrives after Eidolon
-# has given up disables the link until the VM restarts.
+WIRE_HTTP_MAX = 512 * 1024
+WIRE_TOKEN_LIMIT = 8192
+WIRE_CONCURRENT = 2
 DEFAULT_TIMEOUT = 240
 MAX_TIMEOUT = 3600
 
 
-def read_exact(wire, count, allow_eof=False):
-    data = bytearray()
-    while len(data) < count:
-        part = wire.read(count - len(data))
-        if not part:
-            if allow_eof and not data:
-                return None
-            raise ValueError("truncated model frame")
-        data.extend(part)
-    return bytes(data)
+WIRE_VERSION = 2
+WIRE_REQUEST = 1
+WIRE_SUCCESS = 2
+WIRE_REFUSED = 3
+WIRE_DELIMITER = 0x7E
+WIRE_ESCAPE = 0x7D
+WIRE_ESCAPED = frozenset((WIRE_DELIMITER ^ 0x20, WIRE_ESCAPE ^ 0x20))
+WIRE_HEADER = struct.Struct("<BBQI")
+WIRE_CHECK = struct.Struct("<I")
+WIRE_MESSAGE = struct.Struct("<BH")
+WIRE_REQUEST_MAX = 4096
+WIRE_REPLY_MAX = 64 * 1024
+WIRE_MESSAGES_MAX = 8
+WIRE_ROLES = (None, "system", "user", "assistant")
+
+
+def encode_frame(kind, request_id, payload):
+    limits = {WIRE_REQUEST: WIRE_REQUEST_MAX, WIRE_SUCCESS: WIRE_REPLY_MAX, WIRE_REFUSED: 0}
+    if kind not in limits or not 0 < request_id < 1 << 64 or len(payload) > limits[kind]:
+        raise ValueError("invalid model frame")
+    packet = WIRE_HEADER.pack(WIRE_VERSION, kind, request_id, len(payload)) + payload
+    packet += WIRE_CHECK.pack(zlib.crc32(packet))
+    out = bytearray((WIRE_DELIMITER,))
+    for value in packet:
+        if value in (WIRE_DELIMITER, WIRE_ESCAPE):
+            out.extend((WIRE_ESCAPE, value ^ 0x20))
+        else:
+            out.append(value)
+    out.append(WIRE_DELIMITER)
+    return bytes(out)
+
+
+class ModelFrames:
+    def __init__(self, limits):
+        self.limits = dict(limits)
+        self.maximum = WIRE_HEADER.size + max(limits.values()) + WIRE_CHECK.size
+        self.buffer = bytearray()
+        self.opened = False
+        self.escaped = False
+        self.invalid = False
+
+    def feed(self, data):
+        for value in data:
+            if value == WIRE_DELIMITER:
+                frame = self._finish()
+                self.buffer.clear()
+                self.opened = True
+                self.escaped = self.invalid = False
+                if frame is not None:
+                    yield frame
+                continue
+            if not self.opened or self.invalid:
+                continue
+            if self.escaped:
+                self.escaped = False
+                if value not in WIRE_ESCAPED:
+                    self.invalid = True
+                    continue
+                value ^= 0x20
+            elif value == WIRE_ESCAPE:
+                self.escaped = True
+                continue
+            if len(self.buffer) == self.maximum:
+                self.invalid = True
+            else:
+                self.buffer.append(value)
+
+    def _finish(self):
+        data = self.buffer
+        if self.invalid or self.escaped or len(data) < WIRE_HEADER.size + WIRE_CHECK.size:
+            return None
+        version, kind, request_id, count = WIRE_HEADER.unpack_from(data)
+        end = len(data) - WIRE_CHECK.size
+        if (version != WIRE_VERSION or not request_id or kind not in self.limits or
+                count > self.limits[kind] or count != end - WIRE_HEADER.size):
+            return None
+        if zlib.crc32(data[:end]) != WIRE_CHECK.unpack_from(data, end)[0]:
+            return None
+        return kind, request_id, bytes(data[WIRE_HEADER.size:end])
+
+
+def decode_messages(payload):
+    if not payload or len(payload) > WIRE_REQUEST_MAX or not 1 <= payload[0] <= WIRE_MESSAGES_MAX:
+        raise ValueError("invalid model message array")
+    messages = []
+    at = 1
+    for _ in range(payload[0]):
+        if len(payload) - at < WIRE_MESSAGE.size:
+            raise ValueError("truncated model message header")
+        role, length = WIRE_MESSAGE.unpack_from(payload, at)
+        at += WIRE_MESSAGE.size
+        end = at + length
+        if not 0 < role < len(WIRE_ROLES) or end > len(payload):
+            raise ValueError("invalid model message")
+        messages.append({"role": WIRE_ROLES[role], "content": payload[at:end].decode("utf-8")})
+        at = end
+    if at != len(payload):
+        raise ValueError("unexpected model message data")
+    return messages
 
 
 def complete(port, model, prompt, timeout=DEFAULT_TIMEOUT):
-    """One completion, within timeout seconds from request to last byte."""
+    return complete_messages(port, model, [{"role": "user", "content": prompt}], timeout,
+                             WIRE_TOKEN_LIMIT, WIRE_HTTP_MAX, WIRE_REPLY_MAX)
+
+
+def complete_messages(port, model, messages, timeout, token_limit, http_limit, reply_limit):
     deadline = time.monotonic() + timeout
 
     def remaining():
@@ -46,69 +138,89 @@ def complete(port, model, prompt, timeout=DEFAULT_TIMEOUT):
 
     data = json.dumps({
         "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": 128,
+        "messages": messages,
+        "max_tokens": token_limit,
         "stream": False,
     }).encode("utf-8")
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=remaining())
+    expired = Event()
+    timer = None
     try:
+        conn.connect()
+        sock = conn.sock
+
+        def interrupt():
+            expired.set()
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        timer = Timer(remaining(), interrupt)
+        timer.daemon = True
+        timer.start()
         conn.request("POST", "/v1/chat/completions", data,
                      {"Content-Type": "application/json", "Accept": "application/json"})
-        # The connection hands its socket to the response; keep a name for it.
-        sock = conn.sock
-        sock.settimeout(remaining())
         with conn.getresponse() as response:
             if response.status != 200:
                 raise ValueError("model HTTP request failed")
-            # The body may arrive in pieces; the limit covers all of them.
-            body = bytearray()
-            while len(body) <= MAX_HTTP and not response.isclosed():
-                sock.settimeout(remaining())
-                part = response.read1(MAX_HTTP + 1 - len(body))
-                if not part:
-                    break
-                body.extend(part)
-        if len(body) > MAX_HTTP:
+            body = response.read(http_limit + 1)
+            remaining()
+        if len(body) > http_limit:
             raise ValueError("model HTTP response too large")
         text = json.loads(body)["choices"][0]["message"]["content"]
         if not isinstance(text, str):
             raise ValueError("model result is not text")
         result = text.encode("utf-8")
-        if len(result) > MAX_REPLY:
+        if len(result) > reply_limit:
             raise ValueError("model text too large")
+        remaining()
         return result
+    except (OSError, http.client.HTTPException) as exc:
+        if expired.is_set():
+            raise TimeoutError("model HTTP request timed out") from exc
+        raise
     finally:
+        if timer is not None:
+            timer.cancel()
+            timer.join()
         conn.close()
 
 
-def bridge(source, sink, port, model, timeout=DEFAULT_TIMEOUT):
-    tail = b""
-    for _ in range(MAX_HTTP):
-        part = source.read(1)
-        if not part:
-            return
-        tail = (tail + part)[-4:]
-        if tail == b"EIMH":
-            break
-    else:
-        raise ValueError("COM2 did not send a model greeting")
-    sink.write(b"EIMA")
-    sink.flush()
-    while True:
-        header = read_exact(source, REQUEST.size, allow_eof=True)
-        if header is None:
-            return
-        magic, count = REQUEST.unpack(header)
-        if magic != b"EIMQ" or not 1 <= count <= MAX_PROMPT:
-            raise ValueError("invalid model request header")
-        payload = read_exact(source, count)
+def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT):
+    frames = ModelFrames({WIRE_REQUEST: WIRE_REQUEST_MAX})
+    slots = BoundedSemaphore(WIRE_CONCURRENT)
+    write_lock = Lock()
+
+    def send(kind, request_id, payload=b""):
+        with write_lock:
+            sink.write(encode_frame(kind, request_id, payload))
+            sink.flush()
+
+    def handle(request_id, messages):
         try:
-            result = complete(port, model, payload.decode("utf-8"), timeout)
-            status = 0
-        except (OSError, ValueError, http.client.HTTPException, KeyError, TypeError, IndexError, RecursionError):
-            status, result = 1, b""
-        sink.write(REPLY.pack(b"EIMR", status, len(result)) + result)
-        sink.flush()
+            try:
+                reply = complete_messages(port, model, messages, timeout, WIRE_TOKEN_LIMIT,
+                                          WIRE_HTTP_MAX, WIRE_REPLY_MAX)
+            except (OSError, ValueError, http.client.HTTPException, KeyError, TypeError, IndexError, RecursionError):
+                send(WIRE_REFUSED, request_id)
+            else:
+                send(WIRE_SUCCESS, request_id, reply)
+        finally:
+            slots.release()
+
+    with ThreadPoolExecutor(max_workers=WIRE_CONCURRENT) as workers:
+        while part := source.read1(4096):
+            for _, request_id, payload in frames.feed(part):
+                try:
+                    messages = decode_messages(payload)
+                except ValueError:
+                    send(WIRE_REFUSED, request_id)
+                    continue
+                if slots.acquire(blocking=False):
+                    workers.submit(handle, request_id, messages)
+                else:
+                    send(WIRE_REFUSED, request_id)
 
 
 def open_fifo(path, flags, mode):
@@ -140,7 +252,7 @@ def main():
     try:
         with (open_fifo(args.pipe + ".out", os.O_RDONLY, "rb") as source,
               open_fifo(args.pipe + ".in", os.O_WRONLY, "wb") as sink):
-            bridge(source, sink, args.port, args.model, args.timeout)
+            bridge_v2(source, sink, args.port, args.model, args.timeout)
     except (OSError, ValueError) as exc:
         print(f"model host: {exc}", file=sys.stderr)
         return 1

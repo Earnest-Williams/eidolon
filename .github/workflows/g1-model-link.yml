@@ -27,10 +27,17 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - name: Build the model link image
-        run: make -j4 OUT=out-g1 out-g1/guest-model-link/BOOTX64.EFI
+      - name: Verify host and guest wire codecs
+        run: |
+          python3 tests/check_model_wire.py
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -O2 tests/check_model_wire.c -o /tmp/check_model_wire
+          /tmp/check_model_wire
+      - name: Build foreground and resident model link images
+        run: make -j4 OUT=out-g1 out-g1/guest-model-link/BOOTX64.EFI out-g1/guest-model-resident/BOOTX64.EFI
       - name: Verify both Q35 sector profiles against a local HTTP fixture
-        run: python3 tests/check_guest_model_link.py --machine pc-q35-7.2 --build-dir out-g1
+        run: |
+          python3 tests/check_guest_model_link.py --machine pc-q35-7.2 --build-dir out-g1
+          python3 tests/check_guest_model_link.py --machine pc-q35-7.2 --build-dir out-g1 --resident
       - name: Upload serial transcripts
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4

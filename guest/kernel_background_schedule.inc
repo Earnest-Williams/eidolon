@@ -51,6 +51,9 @@ static void pool_recall(void) {
     }
 }
 static int background_tick(void) {
+#ifdef EIDOLON_MODEL_LINK
+    model_pump();
+#endif
     pool_recall();
     unsigned tried=0,active_count=0;
     for(unsigned i=0;i<DETACHED_ROOTS;i++) {

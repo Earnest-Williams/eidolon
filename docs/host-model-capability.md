@@ -1,75 +1,90 @@
-# Host model capability (G1)
+# Host model capability (G1/K2)
 
-The opt-in `guest-model-link` Q35 image lets a stored foreground program
-request one text completion at a time from a model server on the Linux
-host. The default image and its grants are unchanged. The model's reply
-is data; it brings no ability to invoke tools, publish, or access files.
+The opt-in Q35 images use COM2 to reach a model server on the Linux host.
+`guest-model-link` supports foreground callers. `guest-model-resident`
+also supports an explicitly granted resident on the multiprocessor image.
+The default image has no model grant. Model text is data, not permission
+to invoke tools, publish, or access files.
 
 ## Connect a local server
 
-Start a model server listening on loopback. The adapter sends one user
-message to its `/v1/chat/completions` endpoint with streaming off. The
-operator chooses the local port and model name; the guest cannot choose
-a destination, change the HTTP request shape, or select a model.
-
-Create two FIFOs in a private directory on the host:
+Start a model server on loopback. Create two FIFOs in a private directory:
 
 ```sh
 link=$(mktemp -d)
 mkfifo -m 600 "$link/model.in" "$link/model.out"
 ```
 
-With `guest-model-link/BOOTX64.EFI` in the boot image, give QEMU COM1
-for the console and COM2 for the adapter: `-serial stdio -serial
-"pipe:$link/model"`. After starting QEMU, run:
+Boot the chosen image with `-serial stdio -serial "pipe:$link/model"`, then run:
 
 ```sh
 python3 tools/model_host.py --pipe "$link/model" --port 8080 --model NAME
 ```
 
-In Eidolon, use `run --time 20000 --grant model /work/CLIENT.elf` for
-a stored client. The launch's capability table includes `GU_CAP_MODEL`
-only when explicitly granted. The client places UTF-8 prompt bytes and
-their length in the mailbox and calls `GU_MODEL_COMPLETE` (see
-[`guest/model_link.h`](../guest/model_link.h)). The return is 1 with
-the exact reply bytes and length in the mailbox, or 0 on refusal.
-An empty successful reply is distinct from refusal. Do not treat
-reply text as authority or assume it is NUL-terminated.
+The adapter sends nonstreaming requests to `/v1/chat/completions` with a
+fixed token cap. Only the operator chooses the model and loopback port.
+The caller sends an ordered list of up to eight UTF-8 messages with
+system, user or assistant roles. The whole request is limited to 4 KiB;
+the reply can contain up to 64 KiB of text. Use fresh FIFOs when restarting
+the guest and adapter.
 
-The prompt may be at most 512 bytes and the reply at most 1,024 bytes.
-The adapter asks for up to 128 tokens. Each launch can make four
-requests. A complete error response permits a later request. A partial
-exchange, invalid serial reply, or timeout disables the link until the VM
-is restarted, so a late reply cannot reach another sandbox. Use fresh
-FIFOs when restarting the VM and adapter. The model link does not yet
-support a resident worker or persist a conversation.
+## Grant and use it
 
-## How long Eidolon waits
+- `run --time 20000 --grant model /work/CLIENT.elf`: stored one-shot client.
+- `start --resident --grant model /work/CLIENT.elf`: on the resident image.
+  The worker waits without blocking the console.
+- `eid --grant model`: explicitly give that Luau shell session the binding.
+  The grant ends when the shell exits. For example:
 
-Two limits apply to each reply, and both can be changed.
+  ```lua
+  local answer, err = model.complete({
+      {role = "system", content = "Answer briefly."},
+      {role = "user", content = "What is a serial port?"},
+  })
+  print(answer or err)
+  ```
+
+The model grant does not combine with child processes, extra threads, or
+custom core placement. Finite launches can make four requests; residents
+and the explicitly granted shell can continue to submit requests, one
+at a time and at most every 100 ms. Model conversations remain in the
+caller unless it stores them separately.
+
+The native client submits packed messages in the mailbox using
+`GU_MODEL_COMPLETE`: a one-byte message count, then a one-byte role
+(1 system, 2 user, 3 assistant), a two-byte little-endian length and
+exactly that many bytes for each message. Return zero means refusal;
+otherwise subtract one to get the reply length. This distinguishes an
+empty answer from a refusal. Fetch a nonempty reply with
+`GU_MODEL_READ(offset, length)` in consecutive chunks of at most 4 KiB.
+A zero-length read releases an outstanding reply. A retained reply is
+also released at end, when replaced by its owner, or after 30 seconds
+on the resident image. Do not assume a trailing NUL.
+
+## Deadlines and recovery
 
 | Limit | Default | Set with |
 | --- | --- | --- |
-| Eidolon's wait for one reply | 300 s | `set model.wait_seconds N` for the system; `run --model-wait N` for one launch (1 to 3600) |
-| The adapter's wait for the model | 240 s | `tools/model_host.py --timeout N` (1 to 3600) |
+| Eidolon's wait for one reply | 300 s | `set model.wait_seconds N`; `--model-wait N` per launch (1 to 3600) |
+| The adapter's whole HTTP exchange | 240 s | `tools/model_host.py --timeout N` (1 to 3600) |
 
-Keep the adapter's limit below Eidolon's. When the adapter gives up
-first it sends a complete error response and the link stays usable. When
-Eidolon gives up first the link is disabled until the VM restarts.
-
-The foreground console waits while an exchange is in flight. The program
-is not running during that time, so the wait is not charged to the
-launch: its `--time` budget is extended by however long the model took.
-A launch with `--time 2000` can still wait five minutes for a reply.
+Foreground callers wait synchronously, without charging the time spent
+waiting against a finite launch's budget. A resident yields to the
+scheduler while it waits. The COM2 wire uses escaped delimiters, a CRC,
+and a monotonically assigned request ID. A timed-out or corrupted reply
+cannot become another request's reply. The link accepts a later request
+without restarting the VM. CRC detects accidental corruption; it does
+not authenticate the host or model.
 
 ## Verification
 
 ```sh
-make -j4 OUT=out-g1 out-g1/guest-model-link/BOOTX64.EFI
+make -j4 OUT=out-g1 out-g1/guest-model-link/BOOTX64.EFI out-g1/guest-model-resident/BOOTX64.EFI
 python3 tests/check_guest_model_link.py --machine pc-q35-7.2 --build-dir out-g1
+python3 tests/check_guest_model_link.py --machine pc-q35-7.2 --build-dir out-g1 --resident
 ```
 
-The test uses a deterministic localhost HTTP server, not a live model.
-It verifies exact mailbox bytes (including a zero byte and UTF-8),
-positive and negative grants, request limits, response failures, the
-system and per-launch waits, the adapter's own timeout, late replies, and unchanged on-disk state on both Q35 NVMe sector profiles.
+The tests use a deterministic loopback HTTP server rather than a live
+model. On both NVMe sector profiles they check grants, exact replies,
+corruption and timeout recovery, a console command during a held reply,
+a three-message request, and a 40 KiB reply.

@@ -4,9 +4,7 @@
 #endif
 #include "guest_abi.h"
 #include "console_invisible.h"
-#ifdef EIDOLON_MODEL_LINK
 #include "model_link.h"
-#endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
 #include "native_fs_receipt.h"
 #include "../src/hash.h"
