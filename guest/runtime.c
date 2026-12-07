@@ -40,14 +40,14 @@ enum { THREAD_FRAMES=GU_THREAD_MAIL_PAGES+GU_THREAD_STACK_PAGES, BACKING_PAGES=(
        FIRST_PDE=(unsigned)((ELF_BASE>>21)&511), LEAVES=GU_RT_LEAVES,
        ANON_LEAVES=(unsigned)((ANON_END-ANON_LOW)>>21) };
 _Static_assert(BACKING_PAGES==GU_RT_BACKING_PAGES && HIGH+1==FP_NATIVE_TABLE_FRAMES &&
-               FIRST_PDE+LEAVES==512,"worker paging allowance");
+               FIRST_PDE+LEAVES==512 && LEAVES==FP_NATIVE_LEAF_FRAMES,"worker paging allowance");
 _Static_assert(FP_NATIVE_MAIL_FRAMES==2 && sizeof(gu_mail)<=FP_NATIVE_MAIL_FRAMES*PAGE &&
                (GU_MAIL>>21)==(GU_STACK>>21) && ((GU_MAIL>>12)&511)+FP_NATIVE_MAIL_FRAMES<=512,
                "worker mailbox mapping bounds");
 _Static_assert(ELF_MAX/PAGE==FP_NATIVE_IMAGE_FRAMES,"image frame allowance");
 _Static_assert(GU_RUNTIME_STACK/PAGE==FP_NATIVE_STACK_FRAMES,"stack frame allowance");
 _Static_assert(((GU_STACK>>12)&511)+FP_NATIVE_STACK_FRAMES<=512,"stack within high page table");
-_Static_assert(FP_NATIVE_FIXED_FRAMES+BACKING_PAGES+FRAME_SEED_RECOVERY_FRAMES+FRAME_SEED_NVME_FRAMES==FP_NATIVE_POOL_FRAMES,"full limits plus reserve");
+_Static_assert(FP_NATIVE_FIXED_FRAMES+BACKING_PAGES+FP_NATIVE_LEAF_FRAMES+FRAME_SEED_RECOVERY_FRAMES+FRAME_SEED_NVME_FRAMES==FP_NATIVE_POOL_FRAMES,"full limits plus reserve");
 #endif
 #ifndef EIDOLON_RT_DEMAND
 static uint8_t *stack_base;

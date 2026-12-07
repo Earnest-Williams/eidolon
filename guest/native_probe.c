@@ -111,7 +111,7 @@ _Noreturn void en_entry(void) {
         } else if(same(text,"budget-probe")) {
             budget_probe();
         } else if(same(text,"map-probe")) {
-            void *p=en_map(GU_RT_WINDOW_END-EN_PAGE,EN_PAGE);
+            void *p=en_map(GU_ANON_HIGH_END-EN_PAGE,EN_PAGE);
             if(!p || !en_unmap(p,EN_PAGE)) fail();
             say("map budget reset\n");
         } else if(same(text,"read")) (void)storage(EI_READ,arg,0,EI_DATA);

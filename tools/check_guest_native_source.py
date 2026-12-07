@@ -44,7 +44,7 @@ def require_image_release(log, pages, lifetimes):
 
     controls=re.findall(rb"EIDOLON_CONTROL_FRAMES_RELEASE before=([0-9a-f]+) after=([0-9a-f]+) owner=([0-9a-f]+)",log)
     require([tuple(int(v,16) for v in row) for row in controls]==
-            [(34,0,owner) for owner in range(FIRST_CHILD,FIRST_CHILD+lifetimes)],
+            [(10,0,owner) for owner in range(FIRST_CHILD,FIRST_CHILD+lifetimes)],
             f"native mailbox or page tables not fully returned: {controls!r}")
 
 
@@ -156,7 +156,7 @@ def exercise(args, code, variables, sector):
             s.command(":run authored.luau",PROMPT,result)
             s.command(":quit",TOP,b"no sealed draft")
             require_image_release(s.log,args.image_pages,1)
-        print(f"Native fixed backing {sector}: {args.image_pages} image, 256 stack and 34 control pages returned in each of 6 lifetimes",flush=True)
+        print(f"Native fixed backing {sector}: {args.image_pages} image, 256 stack and 10 control pages returned in each of 6 lifetimes",flush=True)
         print(f"Q35 native source {sector}: typed Luau, stored source, compiler unwind,"
               " deadline/OOM rollback, distinct drained owners, scoped commit and cold rerun PASS",flush=True)
 
