@@ -86,6 +86,13 @@ int fp_info(const fp_pool *p,fp_lease l,fp_record *out) {
     *out=r->record; out->serial=l.serial;
     return 1;
 }
+int fp_lease_at(const fp_pool *p,unsigned i,uint64_t owner,fp_lease *out) {
+    if(!p || !out || !owner || i>=p->frames) return 0;
+    const fp_run *r=&p->runs[locate(p,i)];
+    if(r->record.owner!=owner || r->record.state!=FP_OWNED) return 0;
+    *out=(fp_lease){i,owner,r->record.serial+(i-r->first)};
+    return 1;
+}
 static fp_record *isolate(fp_pool *p,unsigned i) {
     unsigned k=split(p,locate(p,i),i);
     split(p,k,i+1);

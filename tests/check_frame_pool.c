@@ -418,7 +418,7 @@ static void incarnation_scale(void) {
     puts("Frame pool host: worker-sized admission, two peers, NVMe and recovery coexist at capacity PASS");
 }
 static void codec_sibling_capacity(void) {
-    enum { native=FP_CAPACITY+FP_NATIVE_FIXED_FRAMES, codec=FP_NATIVE_CODEC_FRAMES,
+    enum { native=FP_CAPACITY+FP_NATIVE_FIXED_FRAMES+FP_NATIVE_LEAF_FRAMES, codec=FP_NATIVE_CODEC_FRAMES,
            service=FP_NATIVE_BROKER_SLOT_FRAMES, nvme=5, reserve=16 };
     _Static_assert(native+codec+2*service+nvme+reserve==FP_INTEGRATED_FRAMES,
                    "integrated test models the exact native reservations");
@@ -433,7 +433,7 @@ static void codec_sibling_capacity(void) {
            fp_take_many(&pool,3,service,a) && fp_take_many(&pool,4,service,b) &&
            fp_take_many(&pool,5,nvme,io) &&
            fp_open_incarnation(&pool,1,native,native,FP_NATIVE_FIXED_FRAMES,&worker,native_lease) &&
-           fp_take_many(&pool,worker,FP_CAPACITY,native_lease+FP_NATIVE_FIXED_FRAMES));
+           fp_take_many(&pool,worker,FP_CAPACITY+FP_NATIVE_LEAF_FRAMES,native_lease+FP_NATIVE_FIXED_FRAMES));
     assert(!fp_take(&pool,worker,&extra) && !extra.serial);
     for(unsigned round=0;round<2;round++) {
         const uint64_t old=decoder;

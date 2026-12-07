@@ -46,10 +46,10 @@ static uint64_t heap_brk(uint64_t end) {
 }
 static uint64_t mmap_anon(const volatile struct frame *f) {
     uint64_t n=f->rsi;
-    if(f->rdi || !n || n>GU_RT_WINDOW_END-GU_ANON_HIGH || f->rdx!=3 ||
+    if(f->rdi || !n || n>GU_ANON_HIGH_END-GU_ANON_HIGH || f->rdx!=3 ||
        f->r10!=0x22 || f->r8!=UINT64_MAX || f->r9) return FAIL(22);
     n=roundpage(n);
-    for(uint64_t p=GU_ANON_HIGH;p<=GU_RT_WINDOW_END-n;p+=PAGE)
+    for(uint64_t p=GU_ANON_HIGH;p<=GU_ANON_HIGH_END-n;p+=PAGE)
         if(call(GU_VM_MAP,p,n,0)) return p;
     return FAIL(12);
 }
@@ -153,7 +153,7 @@ void gu_entry(void) {
         result=c==1 && b && b<=GU_RT_IMAGE_MAX && call(GU_VM_READONLY,a,roundpage(b),0)?0:FAIL(22);
         break;
     case 11:
-        result=a>=GU_ANON_HIGH && a<GU_RT_WINDOW_END && b && b<=GU_RT_WINDOW_END-a &&
+        result=a>=GU_ANON_HIGH && a<GU_ANON_HIGH_END && b && b<=GU_ANON_HIGH_END-a &&
             call(GU_VM_UNMAP,a,roundpage(b),0)?0:FAIL(22);
         break;
     case 12: result=heap_brk(a); break;

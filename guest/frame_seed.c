@@ -89,7 +89,7 @@ int frame_seed_init(const eidolon_handoff *h) {
         +2*FP_NATIVE_BROKER_SLOT_FRAMES
 #endif
         ;
-    if(frames<fixed_accounts+FP_CAPACITY+FP_NATIVE_FIXED_FRAMES) return 0;
+    if(frames<fixed_accounts+FP_CAPACITY+FP_NATIVE_FIXED_FRAMES+FP_NATIVE_LEAF_FRAMES) return 0;
     const unsigned native=frames-fixed_accounts;
 #endif
     const fp_budget budgets[]={
@@ -125,4 +125,7 @@ unsigned frame_seed_span(unsigned index) {
     unsigned span=0;
     (void)bp_address(&plan,index,&span);
     return span;
+}
+int frame_seed_index(uint64_t physical,unsigned *index) {
+    return pool.frames && index && bp_index(&plan,physical,index);
 }

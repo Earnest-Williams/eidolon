@@ -12,4 +12,6 @@ int frame_seed_init(const eidolon_handoff *);
 fp_pool *frame_seed_pool(void);
 int frame_seed_summary(fp_summary *,fp_owner_row *,unsigned max);
 unsigned frame_seed_span(unsigned index);
+/* The pool index of a physical frame address, if the pool holds it. */
+int frame_seed_index(uint64_t physical,unsigned *index);
 #endif

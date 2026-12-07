@@ -3,11 +3,13 @@
 #include <stdint.h>
 enum { FP_BYTES=4096, FP_FRAMES=8, FP_FRAMES_MAX=1u<<24, FP_ACCOUNTS=32, FP_CAPACITY=5120, FP_NATIVE_IMAGE_FRAMES=1024,
        FP_NATIVE_STACK_FRAMES=256, FP_NATIVE_MAIL_FRAMES=2,
-       FP_NATIVE_TABLE_FRAMES=8+24,
+       FP_NATIVE_TABLE_FRAMES=8,
+       /* Leaf page tables for the whole 512 MiB program range. */
+       FP_NATIVE_LEAF_FRAMES=256,
        FP_NATIVE_FIXED_FRAMES=FP_NATIVE_IMAGE_FRAMES+FP_NATIVE_STACK_FRAMES+
                               FP_NATIVE_MAIL_FRAMES+FP_NATIVE_TABLE_FRAMES,
        FP_NATIVE_CODEC_FRAMES=42,
-       FP_NATIVE_POOL_FRAMES=FP_CAPACITY+FP_NATIVE_FIXED_FRAMES+21,
+       FP_NATIVE_POOL_FRAMES=FP_CAPACITY+FP_NATIVE_FIXED_FRAMES+FP_NATIVE_LEAF_FRAMES+21,
        FP_MAX_FRAMES=FP_NATIVE_POOL_FRAMES+FP_NATIVE_CODEC_FRAMES,
        FP_NATIVE_BROKER_CODE_FRAMES=4,
        FP_NATIVE_BROKER_SLOT_FRAMES=6+1+FP_NATIVE_BROKER_CODE_FRAMES,
@@ -47,6 +49,10 @@ int fp_init_spans(fp_pool *,fp_run *,unsigned frames,unsigned slots,
                   fp_resolve,const void *,unsigned reserve,uint64_t recovery);
 uint8_t *fp_physical(const fp_pool *,unsigned);
 int fp_info(const fp_pool *,fp_lease,fp_record *);
+/* The live lease of an owned frame, rebuilt from the pool's own record:
+ * the resident keeps no copy of it. Refuses frames the owner does not
+ * hold in the owned state. */
+int fp_lease_at(const fp_pool *,unsigned index,uint64_t owner,fp_lease *);
 /* Install a complete bounded budget table before the first allocation.
  * Parent zero denotes a root; list each parent before its children.
  * Owner IDs in [2^62,2^63) are reserved for dynamic child accounts.
