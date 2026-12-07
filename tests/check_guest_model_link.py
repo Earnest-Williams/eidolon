@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Event, Thread
+import time
 
 from check_guest_stored_batch import FLAGS, ROOT, checked
 
@@ -19,6 +20,10 @@ sys.path.insert(0, str(ROOT / "tools"))
 from check_boot import firmware
 from check_guest_worker import TOP, boot
 from mkefs import FIRST, build_image
+from model_host import complete
+
+# Longer than the slow launch's whole time budget and the system's wait.
+SLOW_SECONDS = 3
 
 
 def build_fixture(root):
@@ -50,13 +55,19 @@ def endpoint():
                 self.send_error(503)
                 return
             if prompt == "timeout":
-                allow_late.wait(5)
-            reply = {"m" * 512: "x\0é" + "q" * 1020, "empty": "", "timeout": "stale"}[prompt]
+                allow_late.wait(8)
+            if prompt == "slow":
+                time.sleep(SLOW_SECONDS)
+            reply = {"m" * 512: "x\0é" + "q" * 1020, "empty": "", "timeout": "stale",
+                     "slow": "patient"}[prompt]
             body = json.dumps({"choices": [{"message": {"content": reply}}]}).encode()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                return  # the adapter gave up first
             if prompt == "timeout":
                 responded.set()
 
@@ -76,9 +87,28 @@ def require(condition, detail):
         raise RuntimeError(detail)
 
 
+def host_timeout():
+    """The adapter's own limit ends a request the model does not answer."""
+    with endpoint() as (port, _, allow_late, _):
+        began = time.monotonic()
+        try:
+            complete(port, "fixture-model", "timeout", timeout=1)
+        except OSError:
+            pass
+        else:
+            raise RuntimeError("the adapter waited past its timeout")
+        require(time.monotonic() - began < 3, "the adapter's timeout was not honoured")
+        require(complete(port, "fixture-model", "slow", timeout=SLOW_SECONDS + 5) == b"patient",
+                "the adapter did not wait for a slow reply")
+        allow_late.set()
+    print("Host adapter: a one-second limit ends a silent request; a longer one waits PASS", flush=True)
+
+
 def profile(args, logical, elf, code, variables, root):
     image = root / f"model-{logical}.raw"
-    original = build_image(FIRST + 192, {"/work/probe.elf": elf}, stable_ids=True)
+    # The system waits two seconds for a model; one launch below asks for more.
+    original = build_image(FIRST + 192, {"/work/probe.elf": elf,
+                                         "/system/settings": b"model.wait_seconds=2\n"}, stable_ids=True)
     image.write_bytes(original)
     channel = root / f"m{logical}"
     for suffix in (".in", ".out"):
@@ -98,8 +128,19 @@ def profile(args, logical, elf, code, variables, root):
                                b"EIDOLON_LAUNCH_REFUSED reason=model-needs-foreground-launch")
                 serial.command("run --time 12000 --grant model /work/probe.elf granted", TOP,
                                b"EIDOLON_LAUNCH_END status=0 reason=exit")
+                serial.command("settings", TOP, b"model.wait_seconds=2 level=system")
+                for bad, reason in (("0", b"invalid-option"), ("3601", b"over-budget")):
+                    serial.command(f"run --model-wait {bad} --grant model /work/probe.elf granted", TOP,
+                                   b"EIDOLON_LAUNCH_REFUSED reason=" + reason)
+                # A reply slower than the launch's whole time budget and than
+                # the system's wait arrives, because this launch asks for a
+                # longer wait and the wait is not charged to the launch.
+                serial.command("run --time 1000 --model-wait 60 --grant model /work/probe.elf slow", TOP,
+                               b"EIDOLON_LAUNCH_END status=0 reason=exit")
+                # The system's two-second wait ends this exchange. The program
+                # is told, runs on, and exits by itself.
                 serial.command("run --time 1200 --grant model /work/probe.elf timeout", TOP,
-                               b"EIDOLON_LAUNCH_END status=0 reason=timeout")
+                               b"EIDOLON_LAUNCH_END status=104 reason=exit")
                 allow_late.set()
                 require(responded.wait(3), "late model backend did not reply")
                 serial.command("run --time 3000 --grant model /work/probe.elf poisoned", TOP,
@@ -107,7 +148,7 @@ def profile(args, logical, elf, code, variables, root):
                 expected = [
                     ("/v1/chat/completions", {"model": "fixture-model", "max_tokens": 128,
                      "stream": False, "messages": [{"role": "user", "content": prompt}]})
-                    for prompt in ("refuse", "m" * 512, "empty", "timeout")
+                    for prompt in ("refuse", "m" * 512, "empty", "slow", "timeout")
                 ]
                 require(seen == expected, f"unexpected HTTP requests: {seen!r}")
             finally:
@@ -116,7 +157,8 @@ def profile(args, logical, elf, code, variables, root):
                 if adapter.returncode not in (0, -15):
                     raise RuntimeError(f"model adapter failed: {err!r}")
     require(sha256(image.read_bytes()).digest() == sha256(original).digest(), "model runs changed storage")
-    print(f"Q35 {logical}: model authority, exact reply, refusal, bounded requests and stale reply isolation PASS",
+    print(f"Q35 {logical}: model authority, exact reply, refusal, bounded requests, configurable wait "
+          f"and stale reply isolation PASS",
           flush=True)
 
 
@@ -127,6 +169,7 @@ def main():
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     args = parser.parse_args()
     args.selector, args.cpu = "guest-model-link", "max"
+    host_timeout()
     code, variables = firmware()
     with tempfile.TemporaryDirectory(prefix="eid-g1-") as directory:
         root = Path(directory)

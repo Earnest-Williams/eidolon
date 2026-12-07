@@ -9,6 +9,7 @@ static const setting_def defs[SETTINGS_KEYS]={
     [SET_LOG_SAVE_BYTES]={"log.save_bytes","bound on /system/log in bytes",SETTING_UINT,65536,4096,65536,0},
     [SET_STORAGE_INTERRUPTS]={"storage.interrupts","NVMe completions by MSI-X interrupt (off: polled)",SETTING_BOOL,1,0,1,0},
     [SET_KEYBOARD_LAYOUT_LOCKED]={"keyboard.layout_locked","force the system keyboard layout in all sandboxes",SETTING_BOOL,0,0,1,0},
+    [SET_MODEL_WAIT_SECONDS]={"model.wait_seconds","longest wait for one model reply, in seconds",SETTING_UINT,300,1,3600,0},
 };
 
 const setting_def *setting_def_of(unsigned key) { return key<SETTINGS_KEYS?&defs[key]:0; }

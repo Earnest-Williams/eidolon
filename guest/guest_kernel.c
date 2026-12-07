@@ -106,7 +106,7 @@ typedef struct {
 typedef struct {
     unsigned active;
 #ifdef EIDOLON_MODEL_LINK
-    unsigned model_requests;
+    unsigned model_requests, model_wait_seconds;
 #endif
 #ifdef EIDOLON_BUILD_HANDOFF
     unsigned handoff_mode;
@@ -4927,7 +4927,11 @@ static void launch_receipts_command(void) {
     }
 }
 static void launch_usage(void) {
+#ifdef EIDOLON_MODEL_LINK
+    serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] [--model-wait SECONDS] /work/PATH [ARG...]\n");
+#else
     serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]\n");
+#endif
 }
 static int launch_release_files(gu_sandbox *sandbox) {
     int ok=1;
@@ -5769,6 +5773,10 @@ static void run_command(const char *cmd,int detach) {
     unsigned argc=0, nfiles=0, ndirs=0, nwrites=0;
     uint64_t time_ms=GU_LAUNCH_TIME_DEFAULT_MS, memory=GU_LAUNCH_MEMORY_DEFAULT;
     uint64_t granted=GU_CAP_CONSOLE;
+#ifdef EIDOLON_MODEL_LINK
+    /* The system setting, unless this launch names its own. */
+    uint64_t model_wait=setting_get(&gk_settings,SET_MODEL_WAIT_SECONDS,SETTINGS_SYSTEM,0);
+#endif
     const char *p=cmd;
     int have_path=0;
 #ifdef EIDOLON_AP_EXEC
@@ -5843,6 +5851,11 @@ static void run_command(const char *cmd,int detach) {
                 }
                 if(launch_is(p,n,"--ap")) ap_slot=(unsigned)parsed;
                 else child_ap=(unsigned)parsed;
+#endif
+#ifdef EIDOLON_MODEL_LINK
+            } else if(launch_is(p,n,"--model-wait")) {
+                if(!launch_decimal(value,vn,&model_wait) || !model_wait) { launch_refused("invalid-option"); return; }
+                if(model_wait>GU_MODEL_WAIT_MAX_SECONDS) { launch_refused("over-budget"); return; }
 #endif
             } else if(launch_is(p,n,"--time") || launch_is(p,n,"--memory")) {
                 uint64_t parsed=0;
@@ -6010,6 +6023,9 @@ static void run_command(const char *cmd,int detach) {
     s->launch.argc=argc;
     s->launch.time_ms=time_ms;
     s->launch.memory_bytes=memory;
+#ifdef EIDOLON_MODEL_LINK
+    s->launch.model_wait_seconds=(unsigned)model_wait;
+#endif
     s->launch.granted=granted|(s->launch.nfiles?GU_CAP_FILE_READ:0)|
                       (s->launch.dir.handle?GU_CAP_DIR_READ:0)|
                       (s->launch.write.handle?GU_CAP_FILE_WRITE:0);
