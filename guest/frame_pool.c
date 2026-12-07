@@ -7,7 +7,7 @@ static uint8_t *local(const void *context,unsigned i) {
 }
 int fp_init_spans(fp_pool *p,fp_run *runs,unsigned frames,unsigned slots,
                   fp_resolve resolve,const void *context,unsigned reserve,uint64_t recovery) {
-    if(!p || !runs || !resolve || !frames || frames>FP_INTEGRATED_FRAMES || slots<frames ||
+    if(!p || !runs || !resolve || !frames || frames>FP_FRAMES_MAX || slots<frames ||
        reserve>=frames || !!reserve!=!!recovery) return 0;
     p->sequence=p->dma_sequence=p->loan_sequence=0;
     p->budget_count=p->closed=0;
@@ -413,7 +413,7 @@ static int charged(const fp_record *r) {
 int fp_summarize(const fp_pool *p,fp_summary *sum,fp_owner_row *rows,unsigned max) {
     fp_summary s={0};
     if(!p || !sum || (max && !rows) || !p->runs ||
-       p->frames>FP_INTEGRATED_FRAMES || p->used>p->frames || !p->used) return 0;
+       p->frames>FP_FRAMES_MAX || p->used>p->frames || !p->used) return 0;
     unsigned next=0, shown=0;
     for(unsigned i=0;i<p->used;i++) {
         const fp_run *r=&p->runs[i];
