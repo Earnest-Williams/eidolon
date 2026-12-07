@@ -2,10 +2,11 @@
 
 [What Eidolon is for](purpose.md#size) · [Launch contract](native-launch-contract.md) · [Lub convergence](lub-convergence.md) · [Review of 7 December 2026](review-2026-12-07.md)
 
-**Status: M1 built** (pull requests #61, #62 and #63, 7 December 2026);
-M2 to M5 are plans. Written by Claude on 7 December 2026 at Earnest's
-request, from the code at `82737dc`. The table below is the state before
-M1; [M1 as built](#m1-as-built) records what changed.
+**Status: M1 and M2 built within the current 504 MiB program limit.**
+M3 to M5 are plans. The table below is the state before M1; see
+[M1 as built](#m1-as-built) and [M2 as built](#m2-as-built) for the
+changes. The original plan was written on 7 December 2026 from
+`82737dc`.
 
 ## Goal
 
@@ -85,9 +86,11 @@ Sizes are relative: S, M, L.
 **M2. Memory that costs nothing until touched (M).** A map reserves
 against the budget; a frame is taken and zeroed at the first touch, by
 the page-fault handler. A touch that cannot be served ends the program
-as out of memory. *Done when* a program maps 1 GiB, touches 1 MiB of it,
-and is charged for 1 MiB; and the frozen Lub tests with 1 GiB statics
-run on Eidolon.
+as out of memory. *Done within today's address window when* a program
+reserves 500 MiB, touches 1 MiB and is charged for 1 MiB of private data;
+and a launch with 300 MiB of statics runs within the default two seconds.
+The original 1 GiB sparse map and 1 GiB Lub statics cases require M5's
+larger window.
 
 **M3. Giving memory back (M).** When the pool runs short, memory moves
 to whoever needs it, in this order:
@@ -180,6 +183,41 @@ Where the build differs from the plan above:
   Eidolon pull requests merge.
 
 On a 512 MiB Q35 machine the pool holds about 114,500 frames (447 MiB).
+
+## M2 as built
+
+- Each stored sandbox tracks anonymous reservations in two bits per
+  virtual page: none, read-only, read/write or read/execute. File-backed
+  pages, the startup stack, and mailboxes are still eager. An ordinary
+  map creates an NX reservation and takes no data or leaf frames, even
+  for a single 500 MiB interval. A zero-only ELF tail inherits its segment
+  permissions, and a query can see its reservation before it is resident.
+- On a permitted not-present user fault the boot core takes a zeroed
+  page, plus its leaf page table if needed, as one allocation. A peer
+  that faulted on the same page can retry after that mapping is installed.
+  An unmapped address or a permission violation is still a processor
+  fault. Exhaustion on a valid first touch ends the sandbox as
+  `out-of-memory`; it does not end the console or peers.
+- Map reservations, ELF tails, and extra thread stacks/mailboxes share
+  the virtual budget. Data and leaf frames are charged only while backed.
+  Stored launches no longer hold physical guarantees for the entire
+  budget; the seed's broker, NVMe, codec and recovery reserves are not
+  lent. The embedded Luau worker's mapping interface stays eager per
+  map batch. Unmapping releases the reservation, backing and any now
+  empty leaf; exit also clears untouched reservations.
+- `check-guest-launch` and `check-native-smp-bringup` run the Q35
+  checks with both NVMe sector sizes: 500 MiB sparsely touched, a
+  300 MiB statics launch with only three resident data pages, post-unmap
+  and NX faults, and the full frame baseline. A separate 256 MiB Q35
+  case makes the pool exhaustion test finish before the guest CPU limit
+  and verifies the console and a new launch still work. With an AP, two
+  live reservations can exceed the physical pool while their touched
+  pages coexist. Background scheduling does not idle-sleep after a
+  successful backing fault, so large first-touch bursts can progress
+  without skipping console input checks. The resident entry limit still
+  applies to those faults, shown separately as `backing-faults` in
+  `jobs`. The resident launch gate checks that rate and runs a console
+  command midway through a burst.
 
 ## What M1 touches
 

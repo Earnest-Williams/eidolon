@@ -84,7 +84,7 @@ static uint64_t process_spawn(gu_sandbox *parent,const gu_spawn_request *request
     const uint64_t caps=GU_CAP_CONSOLE|GU_CAP_INPUT|GU_CAP_CLOCK|GU_CAP_RANDOM|GU_CAP_SPAWN|GU_CAP_THREADS;
     if(!(p->granted&GU_CAP_SPAWN) || request->capabilities&~(caps&p->granted) ||
        !request->time_ms || request->time_ms>GU_LAUNCH_TIME_MAX_MS ||
-       request->memory_bytes%PAGE || request->memory_bytes>GU_LAUNCH_MEMORY_MAX ||
+       request->memory_bytes%PAGE || request->memory_bytes>p->memory_bytes ||
        request->weight>1024 || process_serial==UINT64_MAX) return 0;
 #ifdef EIDOLON_AP_EXEC
     const unsigned own_pool=worker_pool(parent);
@@ -288,6 +288,7 @@ static void process_end_root(gu_sandbox *root) {
     process_drop_threads(root);
     worker_release(root,0);
 }
+enum { PROCESS_IMMEDIATE=2 };
 static int process_tick(gu_sandbox *root,gu_thread *primary,unsigned *cursor) {
     unsigned tried=0;
     for(unsigned attempt=0;attempt<=PROCESS_CHILDREN;attempt++) {
@@ -323,6 +324,7 @@ static int process_tick(gu_sandbox *root,gu_thread *primary,unsigned *cursor) {
         const int outcome=worker_step(s,t,0);
         if(outcome==WORKER_PENDING) continue;
         if(outcome==WORKER_SUBMITTED) return 1;
+        if(outcome==WORKER_BACKED) return PROCESS_IMMEDIATE;
         if(outcome==WORKER_RESUME) {
 #ifdef EIDOLON_AP_EXEC
             if(!s->launch.detached)

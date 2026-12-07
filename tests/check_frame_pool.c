@@ -363,6 +363,27 @@ static void nested_incarnations(void) {
     assert(fp_usage_read(&pool,root,&u) && !u.delegated && !u.subtree_used && u.reserve==6);
     puts("Frame pool host: nested incarnations cannot outlive or overdraw ancestors PASS");
 }
+static void elastic_incarnations(void) {
+    const uint64_t native=10,storage=20,recovery=UINT64_MAX;
+    const fp_budget roots[]={{native,5,0,0},{storage,2,2,0}};
+    assert(fp_init_spans(&pool,pool.small,FP_FRAMES,FP_FRAMES,incarnation_page,0,1,recovery));
+    assert(fp_configure(&pool,roots,2));
+    uint64_t parent, child, peer;
+    fp_lease a,b,c,data[2],disk[2],rescue;
+    assert(fp_open_incarnation(&pool,native,4,0,1,&parent,&a));
+    assert(fp_open_incarnation(&pool,parent,3,0,1,&child,&b));
+    assert(fp_open_incarnation(&pool,native,5,0,1,&peer,&c));
+    fp_usage usage;
+    assert(fp_usage_read(&pool,native,&usage) && usage.subtree_used==3 && !usage.delegated);
+    assert(fp_take_many(&pool,child,2,data));
+    fp_lease untouched={0};
+    assert(!fp_take(&pool,child,&untouched) && !fp_take(&pool,peer,&untouched) && !untouched.serial);
+    assert(fp_take_many(&pool,storage,2,disk) && fp_take(&pool,recovery,&rescue));
+    assert(rescue.index==FP_FRAMES-1 && disk[1].index<rescue.index);
+    assert(fp_retire(&pool,data[0]) && fp_scrub_lease(&pool,data[0]) && fp_take(&pool,peer,&untouched));
+    assert(untouched.index==data[0].index && untouched.serial>data[0].serial);
+    puts("Frame pool host: elastic incarnations charge only live frames, respect ancestry and leave service and recovery guarantees PASS");
+}
 static void incarnation_ids(void) {
     const uint64_t first=UINT64_C(1)<<62, end=UINT64_C(1)<<63;
     const fp_budget root={10,2,2,0}, reserved={first+7,1,1,0};
@@ -574,6 +595,7 @@ int main(void) {
     broker_slot_capacity();
     nested_incarnations();
     incarnation_ids();
+    elastic_incarnations();
     scale();
     return 0;
 }

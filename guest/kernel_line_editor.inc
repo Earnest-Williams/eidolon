@@ -26,13 +26,18 @@ static int input_expired(void) { return 0; }
    and the HLT run with interrupts off, and STI's one-instruction shadow
    covers the HLT, so an interrupt in between still wakes it. */
 #ifdef EIDOLON_AP_EXEC
+enum { BACKGROUND_NONE, BACKGROUND_WAIT, BACKGROUND_READY };
 static int background_tick(void);
 static void background_idle(void);
 #endif
 static void input_idle(void) {
     console_flush();
 #ifdef EIDOLON_AP_EXEC
-    if(background_tick()) { background_idle(); return; }
+    const int background=background_tick();
+    if(background!=BACKGROUND_NONE) {
+        if(background==BACKGROUND_WAIT) background_idle();
+        return;
+    }
 #endif
     if(irq_idle && !(x86_in8(0x3fd)&1) && !console_input_pending()) {
         /* A pending deadline needs a timed wake to be noticed. */

@@ -304,7 +304,7 @@ int fp_open_incarnation(fp_pool *p,uint64_t parent,unsigned limit,unsigned reser
                         unsigned fixed,uint64_t *owner,fp_lease *out) {
     unsigned j=account(p,parent),i=p->budget_count;
     if(j==FP_ACCOUNTS || closed(p,j) || i==FP_ACCOUNTS ||
-       !fixed || fixed>reserve || reserve>limit || limit>p->budgets[j].limit ||
+       !fixed || fixed>limit || reserve>limit || limit>p->budgets[j].limit ||
        !owner || !out || p->incarnation_sequence>=FP_INCAR_END-FP_INCAR_FIRST) return 0;
     fp_usage usage[FP_ACCOUNTS];
     snapshot(p,usage);
@@ -316,7 +316,7 @@ int fp_open_incarnation(fp_pool *p,uint64_t parent,unsigned limit,unsigned reser
     p->budget_count=i+1;
     /* Check the entire reservation before granting the fixed subset. No
        observer can see the tentative budget in this synchronous allocator. */
-    if(!can_take(p,id,reserve) || !fp_take_many(p,id,fixed,out)) {
+    if((reserve>fixed && !can_take(p,id,reserve)) || !fp_take_many(p,id,fixed,out)) {
         p->budget_count=i;
         p->budgets[i]=saved;
         return 0;

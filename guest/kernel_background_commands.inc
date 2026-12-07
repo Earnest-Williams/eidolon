@@ -10,6 +10,7 @@ static void background_list(void) {
             serial_write(" peak-ticks="); serial_dec(l->resident_peak,1);
             serial_write(" budget-ticks="); serial_dec(l->resident_ticks,1);
             serial_write(" age-ms="); serial_dec((clk_monotonic_ns(&boot_clock)-l->resident_since_ns)/1000000,1);
+            serial_write(" backing-faults="); serial_dec(l->resident_faults,1);
         }
         serial_write("\n");
     }

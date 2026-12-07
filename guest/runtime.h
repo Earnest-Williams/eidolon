@@ -59,12 +59,14 @@ typedef struct {
 #ifdef EIDOLON_RT_DEMAND
 #include "frame_pool.h"
 enum { GU_RT_LEAVES=(unsigned)((GU_RT_WINDOW_END-GU_RT_WINDOW_BASE)>>21),
-       GU_RT_BACKING_PAGES=(GU_NATIVE_VM_BYTES+GU_NATIVE_CC_BYTES)/4096 };
+       GU_RT_BACKING_PAGES=(GU_NATIVE_VM_BYTES+GU_NATIVE_CC_BYTES)/4096,
+       GU_RT_RESERVATION_WORDS=(GU_RT_WINDOW_END-GU_RT_WINDOW_BASE)/4096/32,
+       GU_RT_EAGER_LEAVES=GU_RT_IMAGE_MAX/(2*1024*1024) };
 /* A page's lease is not copied here: it is rebuilt from the page-table
    entry and the pool's own record, and checked against the owner. */
 typedef struct {
     fp_lease batch[GU_NATIVE_MAP_BATCH/4096];
-    fp_lease image_leases[FP_NATIVE_FIXED_FRAMES];
+    fp_lease image_leases[FP_NATIVE_FIXED_FRAMES+GU_RT_EAGER_LEAVES];
     fp_lease thread_leases[GU_EXTRA_THREADS][GU_THREAD_MAIL_PAGES+GU_THREAD_STACK_PAGES];
     uint64_t *window_pd, *stack_pt, *root_pt;
     unsigned leaf_tables;
@@ -72,7 +74,8 @@ typedef struct {
     unsigned control_frames, stack_pages, image_pages;
     uint64_t image_virtual[FP_NATIVE_IMAGE_FRAMES];
     uint64_t active_owner;
-    unsigned live_pages, peak_pages;
+    unsigned live_pages, peak_pages, reserved_pages, demand;
+    uint64_t virtual_pages[GU_RT_RESERVATION_WORDS];
     uint32_t spans_touched;
 } gu_address_space;
 #define GU_RT_PARAMS gu_address_space *space,
@@ -114,5 +117,7 @@ unsigned gu_rt_thread_frames(const gu_address_space *);
 uint64_t gu_rt_backing_owner(gu_address_space *);
 void gu_rt_backing_reclaim(gu_address_space *);
 void gu_rt_backing_stats(GU_RT_PARAMS unsigned *,unsigned *,uint32_t *);
+enum { GU_RT_FAULT_UNHANDLED, GU_RT_FAULT_RETRY, GU_RT_FAULT_OOM };
+unsigned gu_rt_fault(gu_address_space *,uint64_t,uint64_t);
 #endif
 #endif

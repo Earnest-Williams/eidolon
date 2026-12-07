@@ -55,7 +55,8 @@ static int background_tick(void) {
     model_pump();
 #endif
     pool_recall();
-    unsigned tried=0,active_count=0;
+    unsigned tried=0;
+    int next=BACKGROUND_NONE;
     for(unsigned i=0;i<DETACHED_ROOTS;i++) {
         unsigned chosen=DETACHED_ROOTS;
         for(unsigned j=0;j<DETACHED_ROOTS;j++) {
@@ -67,10 +68,12 @@ static int background_tick(void) {
         }
         if(chosen==DETACHED_ROOTS) break;
         tried|=1u<<chosen;
-        ++active_count;
+        if(next==BACKGROUND_NONE) next=BACKGROUND_WAIT;
         detached_root *root=&background[chosen];
-        if(process_tick(&root->sandbox,&root->thread,&root->cursor)<0) background_finish(root);
+        const int outcome=process_tick(&root->sandbox,&root->thread,&root->cursor);
+        if(outcome<0) background_finish(root);
+        else if(outcome==PROCESS_IMMEDIATE) next=BACKGROUND_READY;
     }
     background_cursor=(background_cursor+1)%DETACHED_ROOTS;
-    return active_count!=0;
+    return next;
 }

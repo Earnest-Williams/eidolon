@@ -75,7 +75,7 @@ static int worker(const gu_health *health) {
             (void)background_tick();
 #endif
             result=worker_step(sandbox,&worker_thread,health);
-        } while(result==WORKER_RESUME);
+        } while(result==WORKER_RESUME || result==WORKER_BACKED);
     worker_release(sandbox,health);
     return result;
 }

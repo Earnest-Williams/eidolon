@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 
 from check_boot import firmware
 from check_guest_native_source import frame_totals, image_load_pages
@@ -38,8 +39,8 @@ def memory_report(s):
     return s.command("memory", TOP, b"frames total=")
 
 
-def large_memory(s, baseline, smp):
-    """M1: programs use the machine's memory, within their budget."""
+def large_memory(s, baseline, smp, logical):
+    """M1 full backing and M2 sparse reservations share the same limits."""
     # A stored program maps 400 MiB, writes and reads every page, and gives
     # it all back; one more page past the budget is refused.
     ended(s, f"run --memory {400 * MIB} --time 60000 /work/bin/launch-safe.elf map-big", 2, "exit",
@@ -59,22 +60,52 @@ def large_memory(s, baseline, smp):
     refused(s, f"run --memory {STATICS - 4096} /work/bin/statics.elf statics", b"over-budget")
     refused(s, "run /work/bin/statics.elf statics", b"over-budget")
     require(frame_totals(s) == baseline, "a launch with large statics did not return every frame")
-    # More than the pool holds is refused cleanly, and the recovery reserve
-    # is never lent.
-    ended(s, f"run --memory {MEMORY_MAX} /work/bin/launch-safe.elf", 0, "out-of-memory")
-    require(frame_totals(s) == baseline, "a launch larger than the pool took frames")
-    require(b"recovery" not in memory_report(s), "a refused launch touched the recovery frames")
+    # Physical exhaustion happens on a fault, not on a virtual reservation.
+    demand = 500 * MIB
+    out = ended(s, f"run --memory {demand} /work/bin/launch-safe.elf map-reserve", 2, "exit",
+                (b"LAUNCH RESERVATION READY", b"LAUNCH RESERVATION TOUCHED 1 MIB",
+                 b"EIDOLON_BACKING_RELEASE before=0000000000000001 peak=0000000000000100"))
+    require(frame_totals(s) == baseline, f"a sparse launch leaked frames: {out!r}")
+    ended(s, f"run --memory {STATICS} /work/bin/statics.elf statics-sparse", 2, "exit",
+          (b"LAUNCH SPARSE STATICS READY",
+           b"EIDOLON_BACKING_RELEASE before=0000000000000003 peak=0000000000000003"))
+    for case, error in (("map-cold-unmapped", b"0006"), ("map-cold-nx", b"0014")):
+        ended(s, f"run /work/bin/launch-safe.elf {case}", 0, "fault",
+              (b"EIDOLON_GUEST_REVOKED fault=0e error=" + error,
+               b"EIDOLON_BACKING_RELEASE before=0000000000000000 peak=0000000000000000"))
+        require(frame_totals(s) == baseline, f"{case} allocated a frame")
+    require(b"recovery" not in memory_report(s), "sparse mappings touched the recovery frames")
     if smp > 1:
-        # Two launches that together ask for more than the pool holds: the
-        # first is served, the second refused, and nothing is left over.
-        out = s.command(f"start --ap 1 --memory {STATICS} --time 8000 /work/bin/launch-safe.elf spin", TOP)
+        out = s.command(f"start --ap 1 --memory {STATICS} --time 15000 /work/bin/launch-safe.elf map-hold", TOP)
         job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
-        require(job is not None, f"the first large launch was not served: {out!r}")
-        ended(s, f"run --memory {200 * MIB} /work/bin/launch-safe.elf", 0, "out-of-memory")
-        require(b"recovery" not in memory_report(s), "an overcommitted launch touched the recovery frames")
+        require(job, f"the AP launch was not admitted: {out!r}")
+        if b"LAUNCH RESERVATION TOUCHED 1 MIB" not in out:
+            s.wait(b"LAUNCH RESERVATION TOUCHED 1 MIB")
+        ended(s, f"run --memory {200 * MIB} /work/bin/launch-safe.elf map-reserve", 2, "exit",
+              (b"LAUNCH RESERVATION TOUCHED 1 MIB",))
+        require(b"recovery" not in memory_report(s), "overcommit touched the recovery frames")
         s.command("end " + job.group(1).decode(), TOP, b"reason=ended-by-console")
-        require(frame_totals(s) == baseline, "two large launches left frames behind")
-    print("large memory: 400 MiB round trip, map anywhere, 300 MiB statics, pool refusal PASS", flush=True)
+        require(frame_totals(s) == baseline, "overlapping reservations left frames behind")
+    print(f"Q35 sparse memory {logical}: 400 MiB round trip, 500 MiB reserved/1 MiB touched, 300 MiB statics, "
+          "address protections PASS", flush=True)
+
+
+def first_touch_oom(args, code, variables, root, disk, logical, label):
+    small = argparse.Namespace(**{**vars(args), "memory": 256})
+    demand = 500 * MIB
+    with boot(small, code, variables, root, disk, logical, label+"-demand-oom") as s:
+        baseline = frame_totals(s)
+        out = ended(s, f"run --memory {demand} --time 60000 /work/bin/launch-safe.elf map-fill-to-oom",
+                    0, "out-of-memory", (b"LAUNCH RESERVATION READY", b"EIDOLON_GUEST_REVOKED out-of-memory"))
+        peak = re.search(rb"EIDOLON_BACKING_RELEASE before=[a-f0-9]+ peak=([a-f0-9]+)", out)
+        require(peak and 128 * MIB // 4096 < int(peak.group(1), 16) < baseline[0],
+                f"expected physical exhaustion after >128 MiB touched: {out!r}")
+        require(b"recovery" not in memory_report(s), "physical exhaustion touched the recovery frames")
+        require(frame_totals(s) == baseline, "a first-touch OOM left frames behind")
+        ended(s, "run /work/bin/launch-safe.elf recovery", 2, "exit")
+        require(frame_totals(s) == baseline, "the launch after OOM left frames behind")
+    print(f"Q35 first-touch OOM {logical}: refused at pool limit, console and subsequent launch alive, full reclamation PASS",
+          flush=True)
 
 
 def ended(s, command, status, reason, expected=()):
@@ -431,6 +462,11 @@ def exercise(args, code, variables, sector):
                 waiting = s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=1")
                 halts = re.search(rb"idle-halts=(\d+)", waiting)
                 require(halts is not None and int(halts.group(1)) > 0, repr(waiting))
+                time.sleep(0.03)
+                held = s.command("jobs", TOP, b"EIDOLON_BG_JOBS live=1")
+                later = re.search(rb"idle-halts=(\d+)", held)
+                require(later and int(later.group(1)) > int(halts.group(1)),
+                        f"console did not sleep while the only job waited for input: {held!r}")
                 out = s.command("input " + job.group(1).decode() + " next", TOP)
                 if b"EIDOLON_LAUNCH_END" not in out:
                     out += s.wait(b"EIDOLON_LAUNCH_END") + s.wait(b"\r\n")
@@ -461,7 +497,7 @@ def exercise(args, code, variables, sector):
             ended(s, "run --grant threads --time 4000 /work/bin/launch-safe.elf thread-fault", 0, "fault",
                   (b"EIDOLON_GUEST_REVOKED fault=06",))
             require(frame_totals(s) == baseline, "a thread fault left its sandbox's frames live")
-            large_memory(s, baseline, args.smp if args.image == "guest-native-smp-probe" else 1)
+            large_memory(s, baseline, args.smp if args.image == "guest-native-smp-probe" else 1, sector)
             if args.image == "guest-native-smp-probe":
                 if args.smp == 1:
                     refused(s, "run --ap 1 /work/bin/launch-safe.elf", b"application-processor-unavailable")
@@ -657,6 +693,8 @@ def exercise(args, code, variables, sector):
         legacy.write_bytes(build_image(192, {"/work/bin/launch.elf": program}))
         with boot(args, code, variables, root / "legacy", legacy, sector, label + "-legacy") as s:
             refused(s, "run /work/bin/launch.elf", b"identity-unavailable")
+        if args.fixtures:
+            first_touch_oom(args, code, variables, root / "demand-oom", disk, sector, label)
         # (e) the same program runs again after a cold reboot.
         with boot(args, code, variables, root / "cold", disk, sector, label + "-cold") as s:
             baseline = frame_totals(s)
