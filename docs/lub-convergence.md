@@ -41,22 +41,20 @@ the end.
    expectations. This follows
    [who declares a trial healthy](lub-design.md#who-declares-a-trial-healthy).
 
-**ABI pin at the time of writing:** Eidolon
-`258628651d418edbbb91edad9b7619c7bf8f0e7e` (memory stage M1, moved
-7 December 2026 in Lub #26 from `5224234`; J4 and J6 keep their own,
-older pins). The files that define the
-ABI at that pin are `guest/launch.h` (start-up record, capability kinds,
-launch limits), `guest/guest_abi.h` (call numbers, mailbox and stack
-addresses), `shell/eid_ipc.h` (mailbox layout) and `plan_image` in
-`guest/runtime.c` (executable admission). A pin bump reviews the diff of
-those four files, and of `guest/frame_pool.h` and `guest/runtime.h`,
-which set the image limits in [Platform limits](#platform-limits). The
-M1 bump changed three of them: `GU_LAUNCH_MEMORY_MAX` (40 to 504 MiB),
-`plan_image` (zero-filled statics may run to `0x80000000` and are
-anonymous memory under the budget) and `gu_static_elf_info` (a new
-`static_pages`). `guest/build_handoff.h` (calls 24 and 25 and capability
-bit 512, for images built with the build handoff, J5) is now inside the
-pin, so the next bump reviews it with the others.
+**ABI pin for J8:** Eidolon
+`6f7091575fa6dc106eedeacb093b2652bdb664d3` (from memory stage M1
+`258628651d418edbbb91edad9b7619c7bf8f0e7e`; J4 and J6 keep their own
+older pins). Review the ABI diff in `guest/launch.h` (startup record,
+capabilities and launch limits), `guest/guest_abi.h` (calls, mailbox and
+stack), `shell/eid_ipc.h` (mailbox layout), `guest/runtime.c` (admission),
+`guest/frame_pool.h` and `guest/runtime.h` (limits), and
+`guest/build_handoff.h` (J5 handoff). Between the M1 and J8 pins the
+launch header gained resident quota constants, and the frame-pool
+index and empty-page-table recycling changed. The startup record, the
+J5 calls and capability, mailbox, program-header admission and image
+limits stayed the same. The M1 pin was the change that raised the
+anonymous-memory launch cap from 40 to 504 MiB and allowed zero-filled
+statics past the 4 MiB file image to fill the 512 MiB program range.
 
 ## The executable Eidolon admits
 
@@ -363,15 +361,21 @@ both Q35 CPU profiles select, validate and promote the right variant,
 and a wrong one is rejected.
 
 **J8. The compiler inside Eidolon (both).**
-`lub1` itself runs as a stored program under J5's build job, with a read
-grant on its source and the handoff for its output. A compiler's output
-is larger than one proposed edit, so this needs J5's sealed workspace,
-not the single write grant. *Done when* it is acceptance test 1 and 3a
-as the integration contract states them, with two builds inside Eidolon
-byte-identical to each other and to the Linux-hosted build for the same
-inputs.
+The J8 build gate runs a stored Lub compiler on Q35 with the J5 grants:
+the source as the first file and the declared trial input as the
+second. Lub computes the three manifest digests independently of the
+resident. The controller checks them and compares the exact sealed
+artifact with the Linux-hosted compiler's reference byte for byte.
+It repeats from a cold boot, checking both NVMe sector sizes. The
+sealed artifact must pass loader admission and a fixed-layout struct
+and checked read-through-EOF smoke test. A mismatched reference or
+trial input is tested, and the proof commands never publish a binding.
 
-J0 to J6 are merged. J7 and J8 remain.
+This gate replaces the M1 console-rendered comparison. It proves the
+compiler and handoff part of [acceptance tests 1 and 3a](lub-design.md#acceptance-tests-in-eidolon).
+The two-profile Lub XOR build, independent XOR trial, and promotion
+remain the J7 integration step; the J8 smoke is not a substitute for
+them. J5's C candidate promotion and rejection gate still runs.
 
 ## Shared tests
 
@@ -443,13 +447,14 @@ mailbox: 32 raw SHA-256 bytes of the artifact, two 32-byte input digests
 in grant order, then 1–256 bytes of printable ASCII, tab or newline
 build log. Seal freezes both artifact and manifest; later appends and
 seals are refused. Only a normal zero exit retains a sealed workspace.
-These calls do not change the pinned ABI; before Lub targets them for
-J8, a separate reviewed pin update will be needed.
+J8 targets these calls at the reviewed pin above without changing their
+numbers or wire format.
 
 `handoff trial` checks the claimed hashes against resident-computed
 ones, admits and launches the exact sealed bytes, then checks the
 staged result. Trial authority is limited to the read-only vectors
 and a private result sink; neither sandbox can write the active name.
+
 Only the controller can atomically move the binding at
 `/system/xor-component` and record `/system/xor-build-manifest` in the
 same EFS generation. It streams the artifact into unreferenced blocks
@@ -464,6 +469,23 @@ The `J5 Build handoff` workflow uses Q35 TCG and both 512-byte and
 artifact above 256 KiB), wrong and missing results, digest and
 admission refusals, canaries, and confirmed execution after rejection
 and after a cold boot. It does not test physical hardware.
+
+### J8 compiler build and byte check
+
+`handoff build --compiler /work/LUB1.elf /work/SOURCE /work/INPUT` uses
+the same grants and seal as J5, with a 60,000 ms deadline and a 192 MiB
+anonymous-memory budget. The ordinary J5 build and trial keep their
+4,000 ms deadline and 1 MiB budget. The artifact workspace still
+accepts at most 4 MiB and retains only a sealed zero exit.
+
+`handoff compare /work/REFERENCE.elf` verifies the seal and compares
+every byte through a pinned, read-only reference view. It does not
+turn matching SHA-256 text into evidence of byte equality.
+`handoff run-sealed` verifies the seal, admits and executes the
+exact artifact with only the second declared input, from the
+original committed generation. It never promotes, and the console
+operator still discards the seal explicitly. A successful exit here
+is not interchangeable with a validated XOR result.
 
 ## Hints
 

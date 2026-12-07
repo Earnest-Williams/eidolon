@@ -1,12 +1,4 @@
-"""The Lub compiler, built for Eidolon, runs as a stored program (M1).
-
-lub1 declares about 167 MiB of zero-filled statics. Stage M1 of
-docs/native-memory-plan.md maps them as anonymous memory under the launch's
-memory budget, so the compiler is admitted and runs. This builds lub1 for
-the Eidolon target at a pinned Lub revision, compiles a small program with
-it on Q35, and requires console output identical to the same compiler's
-output on Linux, as the resident renders it.
-"""
+"""Build identical ELF bytes on Linux and in two fresh Eidolon build jobs."""
 import argparse
 from hashlib import sha256
 import os
@@ -18,89 +10,128 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-
-from check_guest_stored_batch import IMAGE, Case, run_batch
-
-HOST_SECONDS = 120
-PAGE = 4096
-MIB = 1024 * 1024
-IMAGE_PAGES = 1024
-# More statics than the 4 MiB image window could ever hold.
-STATICS_FLOOR = 100 * MIB
-TIME_MS = 60000
+from check_boot import firmware
+from check_guest_worker import TOP, boot, require
+from mkefs import build_image
 
 
-def check(*args, **kwargs):
-    return subprocess.run(args, check=True, timeout=HOST_SECONDS, **kwargs)
+def checked(*cmd, **kw):
+    return subprocess.run(cmd, check=True, timeout=120, **kw).stdout
 
 
-def require_pin(root, pin):
-    actual = check("git", "-C", root, "rev-parse", "HEAD", capture_output=True, text=True).stdout.strip()
-    if actual != pin:
-        raise ValueError(f"Lub: expected {pin}, found {actual}")
-    check("git", "-C", root, "diff", "--quiet", pin, "--")
+def compile_on_linux(host, source):
+    built = checked(host, input=source, capture_output=True)
+    require(built.startswith(b"\x7fELF"), "Linux compiler did not emit an ELF")
+    return built
 
 
-def eidolon_source(lub):
-    """lub1's own source with the Eidolon platform unit, in manifest order."""
-    units = (lub / "bootstrap/lub1/manifest").read_text(encoding="ascii").splitlines()
-    parts = []
-    for unit in units:
-        path = lub / "platform/eidolon/s3.lub" if unit == "@platform" else lub / "bootstrap/lub1" / unit
-        parts.append(path.read_bytes())
-    return b"".join(parts)
+def check_layout(admit, path):
+    report = checked(admit, path, capture_output=True)
+    match = re.search(rb"\bstatic_pages=(\d+) mapped_pages=(\d+)\s*$", report)
+    require(match, f"elf-admit did not describe {path}: {report!r}")
+    return tuple(map(int, match.groups()))
 
 
-def rendered(output):
-    """Console text as the resident shows it: other bytes become '?'."""
-    text = "".join(chr(b) if b in (9, 10) or 32 <= b < 127 else "?" for b in output)
-    return text if text.endswith("\n") else text + "\n"
+def marker(kind, reference):
+    return f"EIDOLON_HANDOFF_{kind} sha256={sha256(reference).hexdigest()}\r\n".encode()
 
 
-def exercise(args):
-    require_pin(args.lub, args.lub_pin)
-    with tempfile.TemporaryDirectory(prefix="eidolon-lub-compiler-") as work:
-        root = Path(work)
-        host, admit = root / "lub1-eidolon", root / "elf-admit"
-        check("sh", args.lub / "tools/build_lub1_eidolon.sh", host)
-        check("sh", ROOT / "tools/build_elf_admit.sh", admit)
-        compiled = check(host, input=eidolon_source(args.lub), cwd=root, capture_output=True)
-        if compiled.stderr or not compiled.stdout:
-            raise ValueError(f"lub1 for Eidolon did not build: {compiled.stderr!r}")
-        compiler = root / "lub1.elf"
-        compiler.write_bytes(compiled.stdout)
-        layout = check(admit, compiler, capture_output=True, text=True).stdout
-        found = re.search(r"\bstatic_pages=(\d+) mapped_pages=(\d+)\s*$", layout)
-        if not found:
-            raise ValueError(f"elf-admit did not describe lub1: {layout!r}")
-        statics, pages = int(found[1]), int(found[2])
-        if statics * PAGE < STATICS_FLOOR or not 1 <= pages <= IMAGE_PAGES:
-            raise ValueError(f"lub1 is not the large-statics case M1 is for: {layout!r}")
-        memory = (statics * PAGE + MIB - 1) // MIB * MIB + 4 * MIB
+def check_build(serial, cmd, success, marker_text):
+    transcript = serial.command(cmd, TOP, marker_text)
+    end = b"EIDOLON_LAUNCH_END status=0 reason=exit"
+    require((end in transcript) == success, f"{cmd}: unexpected launch outcome {transcript!r}")
+    return transcript
 
-        program = args.lub / "tests/bootstrap/m1_smoke.lub"
-        expected = check(host, input=program.read_bytes(), cwd=root, capture_output=True)
-        if expected.stderr or not expected.stdout:
-            raise ValueError(f"the Linux build did not compile the fixture: {expected.stderr!r}")
-        observed = run_batch(args, [Case("lub1 compiles m1_smoke", compiler, program, TIME_MS, memory)])
-        wanted = [{
-            "name": "lub1 compiles m1_smoke", "console": rendered(expected.stdout),
-            "status": 0, "reason": "exit", "receipt": 1,
-        }]
-        if observed != wanted:
-            summary = [{k: v for k, v in row.items() if k != "console"} for row in observed]
-            raise ValueError(f"lub1 on Eidolon differed from Linux: {summary!r}")
-        print(
-            f"Q35 {args.sector}: lub1 with {statics * PAGE // MIB} MiB of statics in a "
-            f"{memory // MIB} MiB budget compiled m1_smoke to the same "
-            f"{len(expected.stdout)} bytes as on Linux "
-            f"(SHA-256 {sha256(expected.stdout).hexdigest()}) PASS",
-            flush=True,
-        )
+
+def exercise(args, directory):
+    head = checked("git", "-C", args.lub, "rev-parse", "HEAD", capture_output=True).strip()
+    require(head.decode() == args.lub_pin, f"Lub: expected {args.lub_pin}, found {head.decode()}")
+    checked("git", "-C", args.lub, "diff", "--quiet", args.lub_pin, "--")
+    host = directory / "host"
+    admit = directory / "admit"
+    checked("sh", args.lub / "tools/build_lub1_eidolon.sh", host)
+    checked("sh", ROOT / "tools/build_elf_admit.sh", admit)
+    generate = args.lub / "platform/eidolon/emit_handoff_source.py"
+    emitter_unit = directory / "handoff-platform.lub"
+    emitter_unit.write_bytes(checked("python3", generate, "--platform-unit", capture_output=True))
+    emitter = directory / "emitter"
+    checked("sh", args.lub / "tools/build_lub1.sh", emitter,
+            env={**os.environ, "LUB1_PLATFORM_UNIT": str(emitter_unit)})
+    compiler_source = checked("python3", generate, capture_output=True)
+    compiler = directory / "compiler.elf"
+    compiler.write_bytes(compile_on_linux(emitter, compiler_source))
+    require(compile_on_linux(emitter, compiler_source) == compiler.read_bytes(),
+            "the native compiler bootstrap did not reproduce")
+    statics, pages = check_layout(admit, compiler)
+    require(100 * 256 < statics < 192 * 256 and 1 <= pages <= 1024,
+            f"fixture no longer tests a large admitted compiler: {statics}, {pages}")
+
+    smoke = (ROOT / "tests/fixtures/lub_j8_smoke.lub").read_bytes()
+    oracle = directory / "oracle.elf"
+    oracle.write_bytes(compile_on_linux(host, smoke))
+    reference = oracle.read_bytes()
+    require(compile_on_linux(host, smoke) == reference, "the Linux reference did not reproduce")
+    require(len(reference) > 4096 and reference[8] == 0, "fixture no longer exercises binary chunking")
+    check_layout(admit, oracle)
+    near = bytearray(reference)
+    near[8] = 1
+
+    data = bytes((i * 29 + 17) & 255 for i in range(5140))
+    files = {
+        "/work/lub1.elf": compiler.read_bytes(),
+        "/work/smoke.lub": smoke,
+        "/work/bad.lub": b"systems function main(): i32 return unknown_name end\n",
+        "/work/input": data,
+        "/work/bad-input": bytes([data[0] ^ 1]) + data[1:],
+        "/work/reference.elf": reference,
+        "/work/bad-reference.elf": bytes(near),
+    }
+    disk = directory / "state.raw"
+    original = build_image(256, files, stable_ids=True)
+    disk.write_bytes(original)
+    code, variables = firmware()
+    build = "handoff build --compiler /work/lub1.elf /work/smoke.lub /work/input"
+    for attempt in (1, 2):
+        name = f"j8-lub1-{args.sector}-{attempt}"
+        with boot(args, code, variables, directory / name, disk, args.sector, name) as serial:
+            if attempt == 1:
+                check_build(serial, build.replace(" --compiler", ""), False,
+                            b"EIDOLON_HANDOFF_REFUSED reason=out-of-memory")
+                check_build(serial, build.replace("/smoke.lub", "/bad.lub"), False,
+                            b"EIDOLON_HANDOFF_REFUSED reason=nonzero-exit")
+                serial.command("handoff compare /work/reference.elf", TOP,
+                               b"EIDOLON_HANDOFF_REFUSED reason=no-sealed-workspace")
+            check_build(serial, build, True, marker("SEALED", reference))
+            serial.command("handoff status", TOP, b"EIDOLON_HANDOFF_ACTIVE none")
+            serial.command("handoff compare /work/bad-reference.elf", TOP,
+                           b"EIDOLON_HANDOFF_REFUSED reason=different-bytes")
+            serial.command("handoff compare /work/reference.elf", TOP, marker("MATCHED", reference))
+            check_build(serial, "handoff run-sealed", True, marker("RAN", reference))
+            serial.command("handoff discard", TOP, b"EIDOLON_HANDOFF_DISCARDED")
+            serial.command("handoff run-sealed", TOP, b"EIDOLON_HANDOFF_REFUSED reason=no-sealed-workspace")
+            if attempt == 1:
+                check_build(serial, build.replace("/work/input", "/work/bad-input"), True,
+                            marker("SEALED", reference))
+                denied = check_build(serial, "handoff run-sealed", False,
+                                     b"EIDOLON_HANDOFF_REFUSED reason=nonzero-exit")
+                require(b"EIDOLON_LAUNCH_END status=1 reason=exit" in denied,
+                        "the sealed candidate accepted the wrong declared input")
+                serial.command("handoff discard", TOP, b"EIDOLON_HANDOFF_DISCARDED")
+                check_build(serial, "run --grant file:/work/input /work/reference.elf", True,
+                            b"EIDOLON_LAUNCH_END status=0 reason=exit")
+        require(disk.read_bytes() == original, f"{name} changed the disk")
+    seed = (args.lub / "bootstrap/x86_64/lub0.s").read_bytes()
+    print(f"Lub {args.lub_pin} seed-source sha256={sha256(seed).hexdigest()} "
+          f"compiler-source sha256={sha256(compiler_source).hexdigest()} "
+          f"compiler-elf sha256={sha256(compiler.read_bytes()).hexdigest()} "
+          f"canary-source sha256={sha256(smoke).hexdigest()} trial-input sha256={sha256(data).hexdigest()}",
+          flush=True)
+    print(f"Q35 {args.sector}: two cold Lub builds matched {len(reference)} raw Linux bytes and executed "
+          f"the checked ABI smoke from the seal (SHA-256 {sha256(reference).hexdigest()}) PASS", flush=True)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lub", required=True, type=Path)
     parser.add_argument("--lub-pin", required=True)
     parser.add_argument("--build-dir", required=True, type=Path)
@@ -108,11 +139,11 @@ def main():
     parser.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
     parser.add_argument("--sector", required=True, type=int, choices=(512, 4096))
     args = parser.parse_args()
-    args.selector, args.cpu, args.log_tag = IMAGE, "max", "j7-lub1"
-    for attr in ("lub", "build_dir"):
-        setattr(args, attr, getattr(args, attr).resolve())
+    args.selector, args.cpu = "guest-build-handoff", "max"
+    args.lub, args.build_dir = args.lub.resolve(), args.build_dir.resolve()
     try:
-        exercise(args)
+        with tempfile.TemporaryDirectory(prefix="eidolon-lub-compiler-") as work:
+            exercise(args, Path(work))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
 

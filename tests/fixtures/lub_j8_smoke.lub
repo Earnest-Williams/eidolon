@@ -1,0 +1,54 @@
+--!lub
+struct Reading
+    tag: u8
+    count: i32
+    total: i64
+end
+
+error ReadingError
+    BadInput
+end
+
+systems static checked_total: i64 = -1
+systems static input_bytes: [5141]u8 = {..zero}
+
+static_assert(size(Reading) == 16, "Reading layout")
+static_assert(offset(Reading, "count") == 4, "Reading count offset")
+
+systems function read_measurement(): !ReadingError (Reading)
+    local n: i64 = 0
+    while n < 5140 do
+        local got: i64 = sys_read(0, input_bytes:sub(n, 5140))
+        if got <= 0 then return error(ReadingError.BadInput) end
+        n = n+got
+    end
+    if sys_read(0, input_bytes:sub(5140, 5141)) ~= 0 then
+        return error(ReadingError.BadInput)
+    end
+    local i: i64 = 0
+    local total: i64 = 0
+    while i < n do
+        local expected: i64 = (i*29+17) & 255
+        if i64(input_bytes[i]) ~= expected then
+            return error(ReadingError.BadInput)
+        end
+        total = total+expected
+        i = i+1
+    end
+    return Reading{tag = 42, count = i32(n), total = total}
+end
+
+systems function check_reading(): !ReadingError (i32)
+    local result = try read_measurement()
+    if result.tag ~= 42 or result.count ~= 5140 then
+        return error(ReadingError.BadInput)
+    end
+    checked_total = result.total
+    return 0
+end
+
+systems function main(): i32
+    local result = check_reading()
+    if checked_total ~= 655322 then return 1 end
+    return 0
+end
