@@ -1281,11 +1281,12 @@ until then.
     homes: section 2 (images) and section 13 (crash dumps).
 - **Deterministic replay.** Record a stored native program's run and
   replay it exactly, serving every input from the recording. Written up
-  as a plan in [deterministic replay](native-replay.md) (7 December 2026),
-  including closing `rdtsc`, `rdrand` and `cpuid` as sources of
-  nondeterminism and recording thread order. It also makes the inspection
-  item above cheaper: a recording can replace retaining a dead sandbox's
-  memory.
+  as a plan in [deterministic replay](native-replay.md) (7 December 2026,
+  revision 2, decisions taken). It gives every stored launch one
+  deterministic machine, recorded or not: `rdtsc` and `cpuid` are trapped
+  and answered by the kernel, `rdrand` and its relatives are absent, and
+  thread order is recorded. It also makes the inspection item above
+  cheaper: a recording can replace retaining a dead sandbox's memory.
 - **Tools and organs.** A lifecycle class for attached resources by
   permanence and expected availability, not by function: an organ is a
   persistent resource bound durably; a tool is attached temporarily, with

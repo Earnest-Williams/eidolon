@@ -1,368 +1,531 @@
-# Deterministic replay of native programs: plan
+# Deterministic replay of native programs: plan (revision 2)
 
-[Launch contract (M107)](native-launch-contract.md) · [Processes, threads and core pools](native-processes-and-core-pools.md) · [Future systems plan](future-systems-plan.md) · [Lub convergence plan](lub-convergence.md)
+[Launch contract (M107)](native-launch-contract.md) · [Processes, threads and core pools](native-processes-and-core-pools.md) · [Discovery design](discovery-design.md) · [Future systems plan](future-systems-plan.md) · [Lub convergence plan](lub-convergence.md)
 
-**Status: plan.** Nothing here is implemented. Written on 7 December 2026
-against `main` at `8d6c55f`; the code facts below were checked there.
+**Status: plan, revision 2, decisions taken.** Nothing here is
+implemented. Written on 7 December 2026; it replaces revision 1 of the
+same date. Code facts were read at `main` `63fa409`, whose code is
+identical to `8d6c55f`. Nothing here was run on Q35: every code fact below
+comes from reading the source, and R0 turns each one into a test. The
+[decisions](#decisions-taken) were settled the same day.
+
+## What changed from revision 1
+
+- **Closing leaks is no longer tied to recording.** Every stored launch
+  runs on the same deterministic machine whether or not it is recorded.
+- **Four leaks revision 1 missed are added:** data-segment selectors that
+  pass from one sandbox to the next, `sgdt` revealing the core, control
+  registers that differ between the boot core and the others, and `rdpru`
+  on AMD. `rdtsc` is also an ungranted clock today.
+- **Recording is generic.** One hook where a thread resumes, for every
+  call number, instead of a per-call table. The dispatcher is not the
+  single place calls complete; there are five.
+- **Replay substitutes handlers only.** The mailbox transport, memory
+  mapping and scheduling stay the real code. Memory maps are forced to the
+  logged result, not compared with it.
+- **"Scan and refuse" becomes "scan, trap and emulate."** The scan flags
+  about a third of ordinary megabyte-sized programs falsely, and the
+  repository's own C++ runtime contains the real instructions.
+- **Replaying the test suite is a milestone,** placed straight after
+  replay exists. It is the audit that keeps running.
+- **Threads:** Lub programs replay preemption exactly on any machine,
+  QEMU included, through compiler-inserted yield points. Performance
+  counters are needed only for foreign threaded code, and come last.
+- **Durable recordings follow the discovery design's rules** for
+  execution identities and observation records, not a new access rule.
 
 ## Goal
 
-Record a stored native program's run, then replay it later so that it
-behaves exactly as it did: the same output, the same staged edit, the
-same exit status, the same fault at the same instruction. Replay serves
-every result from the recording and never touches the world.
+Record a stored native program's run, then replay it so that it behaves
+exactly as it did. Two guarantees, kept apart:
 
-This makes every failed trial, timeout and fault debuggable after the
-fact, on any machine with the same CPU profile, even after the files it
-read have changed. It extends the project's use of interpreters as
-differential oracles from compilers to whole program runs. It is also the
-first half of tracing every byte on disk to the program that wrote it.
+- **Exact replay.** Same image, same machine contract, same CPU profile.
+  Every native call, every result, the registers at each call, and the end
+  are identical. Replay touches nothing outside itself.
+- **Comparison.** A different image (a fix, another compiler's output, a
+  Lub port) is run against a recording. Only the effects and the end are
+  compared. It is useful up to the first call that differs, and promises
+  nothing after it.
 
-## Why it is nearly possible now
+## Rules
 
-Since [M107](native-launch-contract.md), a stored program's contact with
-the outside world is narrow:
+1. **One machine, recorded or not.** Recording observes. It never changes
+   what a program can see or how it is scheduled, apart from the thread
+   rule in R7. Otherwise a fault that disappears when recorded cannot be
+   debugged, which is the case replay exists for.
+2. **Record at the handler boundary, for every call number.** An entry is
+   what the program presented and what the kernel gave back. No call needs
+   its own recording code, and a call added later is recorded unchanged.
+3. **Replay substitutes handlers, nothing else.** Trap entry, mailbox
+   copy-in and copy-out, memory mapping and thread switching are the same
+   code in both modes.
+4. **In replay the log is the only authority** for results and ends.
+   Replay has its own time budget; the original's budgets are not enforced
+   a second time.
+5. **Trap before refusing.** An instruction that reads the machine is
+   trapped and answered deterministically. Refusal is for what cannot be
+   trapped.
+6. **The gate is the audit.** Every stored-program test is recorded and
+   replayed; a divergence fails the gate.
+7. **No format commitment.** A log names its format and kernel revision;
+   replay refuses any other. No migration code, as
+   [AGENTS.md](../AGENTS.md) requires. Until Earnest says otherwise,
+   recordings are regenerated, not archived.
 
-- **Every input and effect is a native call:** `int $0x80` with the
-  operation in `%rax`, arguments in `%rdi`, `%rsi` and `%rdx`, and data
-  in the thread's mailbox. A Linux `syscall` faults the worker.
-- **It starts in a fixed state:** all general registers zero except
-  `%rsp` and `%rdi`, a start-up record built from the launch's arguments,
-  freshly zeroed frames, and fixed addresses.
-- **Its code cannot change.** Images are loaded with no page both
-  writable and executable. Anonymous memory is always mapped writable and
-  non-executable (`RW|NX` in `guest/runtime.c`), and `GU_VM_READONLY`
-  accepts only pages that are already non-executable. So the only
-  executable bytes a program ever has are its image's executable segments,
-  fixed at admission.
-- **Interrupts are invisible to it.** A single-threaded program cannot
-  observe a timer interrupt or a context switch except through time,
-  which it can only read through native calls or `rdtsc`.
+## What the code does today
 
-So a single-threaded program's behaviour is a function of its image, its
-start-up record, the results of its native calls, and a few instructions
-that read the machine directly. Recording the call results and closing
-those instructions is enough.
+**Holds, and replay relies on it:**
 
-## Scope
+| Fact | Where |
+| --- | --- |
+| `int $0x80` is the only way in: `EFER.SCE` cleared, `SYSENTER_CS` zeroed | `guest/guest_kernel.c:491` |
+| No page is writable and executable: the loader refuses such a segment; anonymous memory is `RW\|NX` | `guest/runtime.c:236`, `:594` |
+| `xgetbv`, AVX and `rdfsbase` fault in ring 3: `CR4.OSXSAVE` and `FSGSBASE` are cleared | `guest/guest_kernel.c:487` |
+| Each thread starts with a fixed FPU state, and its 15 general registers, FXSAVE image and FS base are saved per thread | `guest/guest_kernel.c:1989`, `:4961`; `guest/guest_enter.S` |
+| The mailbox is a resident snapshot, copied in whole at a call and out whole when the thread resumes | `guest/runtime.c:137` |
+| `GU_SERVICE` and `GU_HEALTH_INIT` are reachable from a launch and already deterministic (denied; zero) | `guest/guest_kernel.c:2919`, `:2750` |
 
-- **In:** stored native programs started by `run` (M107) and the
-  children they spawn, on x86-64.
-- **First:** single-threaded programs. Threads follow in R8 and R9.
-- **Out, for now:** the native Luau worker, Linux personality programs,
-  resident services and anything that is not a stored launch. Each can be
-  added later under the same rules.
-- **Same CPU profile.** Replay is guaranteed on a machine with the same
-  CPU profile as the recording (see [Sources](#sources-of-nondeterminism)).
+**Does not hold yet:**
+
+| # | Finding | Where |
+| --- | --- | --- |
+| F1 | `rdtsc` and `rdtscp` run in ring 3, so a launch without the `clock` grant can still time itself. On AMD Zen 2 and later `rdpru` does the same. | `CR4.TSD` is never set |
+| F2 | **Data-segment selectors are never saved or reset.** `DS`, `ES`, `FS` and `GS` are loaded once at install; neither trap entry nor `gu_resume` touches them. A selector one thread loads (`0x1b` or null) is what the next thread on that core reads back. This passes bits between sandboxes and is an input no native call delivers. | `guest/guest_enter.S:11–14`, and nowhere else |
+| F3 | **`sgdt` reveals the core.** Each application processor has its own GDT, and `CR4.UMIP` is not set, so `sgdt`, `sidt`, `sldt`, `str` and `smsw` run in ring 3. | `src/ap_probe.c:281–286` |
+| F4 | **Cores do not share one control-register state.** The boot core keeps the firmware's CR0 and CR4 with three bits cleared; the others build CR4 as `0x620` from reset. Nothing checks that the ring-3-visible bits agree. | `guest/guest_kernel.c:487`, `src/ap_trampoline.S:28–31` |
+| F5 | **Calls complete in five places.** The dispatcher; the application-processor fast path for `GU_CLOCK` and `GU_VM_QUERY`, which never reaches the dispatcher; child-wait completion; virtual line and key delivery; and key-wait expiry. All but the fast path meet at the copy-out on resume. | `guest/guest_kernel.c:2225`, `:5286`, `:5690`, `:2443` |
+| F6 | `GU_THREAD_START` returns a system-wide serial, so its result depends on other sandboxes. | `guest/guest_kernel.c:4968` |
+| F7 | Request and output budgets are reset by input and enforced inside handlers. A replay that skips handlers must not enforce them, or a long interactive run ends early with `request-limit`. | `guest/guest_kernel.c:2742`, `:2439`, `:2878` |
+| F8 | The vendored C++ runtime contains real `rdrand` (1), `rdseed` (4) and `cpuid` (15) in `std::random_device`; `libgcc.a` has 13 `cpuid` and one `xgetbv`. | `vendor/native-cxx-gcc14/` |
+
+`GU_VM_READONLY` and `GU_VM_TLS` are handled only on the Linux personality
+path (`guest/guest_kernel.c:2633`); a stored launch gets zero from both.
 
 ## Sources of nondeterminism
 
 ### Native calls
 
-Every native call available to a stored launch is classified. R0 checks
-this table against the code and the launch contract.
+Recording treats all calls alike (rule 2). Only replay needs classes, and
+the default class is the safe one:
 
-| Calls (numbers) | Class | Recorded | During replay |
-| --- | --- | --- | --- |
-| `GU_LINE` (2), `GU_PASTE_LINE` (7), `GU_KEY` (10) | Input | Result and mailbox bytes written | Served from the log |
-| `GU_CLOCK` (8), `GU_RANDOM` (9), `GU_BUDGET` (5) | Input | Result and mailbox bytes written | Served from the log |
-| `GU_CAP_READ` (11), `GU_DIR_ENTRY` (20), `GU_DIR_OPEN` (21) | Input | Result and mailbox bytes written | Served from the log; files are never opened |
-| `GU_OUTPUT` (3) | Effect | Bytes sent and the result (output can be refused by budget) | Bytes compared with the log, shown on the replay console, never sent to the original console |
-| `GU_CAP_WRITE` (23), `GU_HANDOFF_APPEND` (24), `GU_HANDOFF_SEAL` (25), `GU_PUBLISH` (12) | Effect | Arguments, bytes and result | Compared with the log; nothing is staged, sealed or published |
-| `GU_SPAWN` (13), `GU_CHILD_WAIT` (14), `GU_CHILD_END` (15), `GU_CHILD_CLOSE` (16) | Child tree | Result and mailbox bytes; each child has its own log (R6) | Served from the log; children are not started unless replayed too |
-| `GU_VM_QUERY` (32), `GU_VM_MAP` (33), `GU_VM_UNMAP` (34), `GU_VM_READONLY` (35), `GU_VM_TLS` (36), `GU_VM_MAP_REQUIRED` (17) | Memory | Result (a map can be refused when the machine is short of frames) | Performed for real, then checked against the logged result |
-| `GU_CAP_CLOSE` (22) | Bookkeeping | Result | Checked against the log |
-| `GU_THREAD_START` (18), `GU_THREAD_EXIT` (19) | Threads | See [Threads](#threads) | See [Threads](#threads) |
-| `GU_EXIT` (4) | End | Status | Checked against the log |
-| `GU_SERVICE` (1), `GU_HEALTH_INIT` (6) | To confirm | R0 decides whether stored launches can reach them | Refused while recording until classified |
+| Class | Calls | In replay |
+| --- | --- | --- |
+| **Served** (default, including unknown numbers) | Input, clock, random, budget, capability reads, directory calls, output, writes, handoff, publish, service, child calls | The handler does not run. Offered bytes are compared; the logged result and mailbox change are applied. |
+| **Performed and forced** | `GU_VM_MAP`, `GU_VM_MAP_REQUIRED`, `GU_VM_UNMAP`, `GU_THREAD_START`, `GU_THREAD_EXIT` | If the log says refused, replay refuses without trying. If the log says done, replay does it and returns the logged value. If replay cannot do it (the machine is short of frames), that is a replay-environment failure, not a divergence. |
+| **Performed and checked** | `GU_VM_QUERY`, `GU_EXIT` | Run for real and compared. |
 
 ### Instructions that read the machine
 
-| Instruction | Today | Plan |
+| Instruction | Closed by | On QEMU TCG |
 | --- | --- | --- |
-| `rdtsc`, `rdtscp` (cycle counter) | Allowed in ring 3: CR4's time-stamp-disable bit (TSD, bit 2) is not set | Set TSD so they fault, and emulate them in the kernel with a virtual counter (R1) |
-| `rdpmc` (performance counters) | Faults unless CR4.PCE is set | Assert PCE is clear on every worker entry (R1) |
-| `rdrand`, `rdseed` (hardware randomness), `rdpid` (which core) | Allowed in ring 3; cannot be trapped without virtualization hardware | Found at admission by a byte scan of executable segments (R2) |
-| `cpuid` | Allowed; its results include per-core fields (APIC IDs) and differ between machines | CPUID faulting where the CPU supports it, otherwise pin and record (R7) |
-| Approximate floating-point (`rcpps`, `rsqrtps` and similar), some x87 transcendentals | Results can differ between CPU vendors | Covered by requiring the same CPU profile; replay's divergence check reports it if not |
-| `xgetbv` | Reads enabled state features | Deterministic for one configuration; the configuration is in the log's header |
+| `rdtsc`, `rdtscp` | `CR4.TSD`, then emulation with the virtual counter | Yes |
+| `rdpru` (AMD) | `CR4.TSD` makes it `#UD` in ring 3 | Same, if offered |
+| `rdpmc` | `CR4.PCE` clear | Yes |
+| `sgdt`, `sidt`, `sldt`, `str`, `smsw` | `CR4.UMIP` where the CPU has it. Without it, a recording is pinned to one core and the header says so. | Yes, if the CPU model enables it |
+| Segment-register loads | Selectors saved and restored per thread (F2) | Yes |
+| `cpuid` | The guard (R4): trapped and answered from a virtual profile. CPUID faulting where the CPU offers it. | Guard: expected, tested first in R4. Faulting: to confirm in R0. |
+| `rdrand`, `rdseed`, `rdpid`, `xbegin` | Absent from the virtual profile, so correct programs never run them. The guard turns an attempt into an invalid-instruction fault. | As the guard |
+| `xgetbv` | `#UD` today. It becomes a source when AVX is enabled for stored programs (J7 needs that); the switch to XSAVE must then keep which state components are in use the same on every resume. | n/a |
+| Approximate floating point, undefined flags, FXSAVE detail | The CPU profile | Profile differs from hardware |
+
+**The CPU profile** is: vendor, family, model and stepping; the hypervisor
+signature (so TCG, KVM and bare metal are three profiles); the virtual
+CPUID table; and the ring-3 contract bits. Exact replay needs an equal
+profile and refuses otherwise with a named reason. A run recorded under
+TCG is not promised to replay on hardware.
 
 ### Ends that come from outside
 
-A time-budget expiry, a console kill, or the sandbox being ended because
-an application processor stopped responding can happen between any two
-instructions. Without an instruction counter, replay reproduces such a
-run up to its last native call, then reports "the original run was ended
-from outside here, by *cause*". R10 makes this exact where precise
-counters exist.
+A timeout, a console `end`, a parent ending a child, or `core-offline` can
+land between any two instructions. The end record always holds the full
+register file of every thread, so "where was it?" is answered from the log
+alone. Replay runs to the last call and reports the cause. R9 makes the
+stop exact.
 
-## Recording
+## The machine contract (R0)
 
-- **How it starts.** `run --record` (name to settle in R3) records one
-  launch. Recording is a launch option, not a relaxation: it adds no
-  authority. Whether trials record by default is an open decision.
-- **Where it hooks.** In the native-call dispatcher in
-  `guest/guest_kernel.c`, after a call completes and before the thread
-  resumes, including blocking calls when they finally complete.
-- **What a call wrote.** Rather than instrument every call, the recorder
-  compares the thread's mailbox frames before and after the call and logs
-  the changed byte ranges, plus `%rax`. R0 verifies the invariant this
-  relies on: for every call, the kernel changes a program's memory only
-  through its mailbox and its registers. Any call that writes elsewhere is
-  extended or refused while recording.
-- **The header** records: the log format, the kernel revision, the image's
-  SHA-256, the start-up record's bytes (including handle values), the
-  launch's arguments and budgets, the CPU profile, CR4, XCR0, and the
-  admission scan's classification.
-- **Each entry** records: a sequence number, the thread, the operation and
-  its three arguments, the result, the mailbox changes, and for effects
-  the bytes the program offered. Emulated `rdtsc` readings are entries
-  too, with the instruction address.
-- **The end** records the cause (exit, fault with vector and address,
-  timeout, kill, out of memory) and the status.
-- **Budget.** The log lives in kernel-owned frames charged to the
-  launching principal's account, with a size limit (default and maximum to
-  settle in R3). If the limit is reached, recording stops, the log is
-  marked partial at that entry, and the run continues unrecorded.
-- **Sealing.** At the end, the log is sealed with a SHA-256 over its bytes,
-  and the launch receipt names that digest.
-- **Storage.** Boot-local first, in a bounded ring like the launch
-  receipts. R5 stores logs durably through the normal draft and publish
-  path.
-- **Confidentiality.** A log holds everything the program read. Reading a
-  log needs rights covering every grant the recorded launch held, or being
-  the launch's owner. A log is never a way around a grant.
+One function establishes ring 3's view on **every** core and asserts the
+cores agree: `CR4.TSD` set, `PCE` clear, `UMIP` set where present,
+`OSXSAVE` and `FSGSBASE` clear, `OSFXSR` and `OSXMMEXCPT` set; `CR0.AM`,
+`EM` and `TS` fixed; `EFER.SCE` clear. The values go in every log header.
 
-## Replay
+- **Selectors (F2).** `DS`, `ES`, `FS` and `GS` selectors join the saved
+  thread state. They must be saved and restored, not reset: a reset on
+  each return would let a program see every interrupt.
+- **The virtual counter (F1).** `rdtsc` and `rdtscp` fault and are
+  emulated; `rdtscp` returns zero in `%rcx`. With the `clock` grant the
+  counter is the monotonic clock in nanoseconds, and each reading is a log
+  entry. **Without the grant it is a count of readings,** a pure function
+  of the program's own behaviour: no time leaks, and nothing needs
+  logging. Two ring-3 readers exist in the tree and must keep working: the
+  Luau seed fallback (`guest/native_luau_lib.c:79`) and the Linux
+  personality's start-up cookie (`guest/personality_linux.c:129`).
+- **The invariant checker.** A test mode that, around every call, checks
+  that no register but `%rax` changed and no mapped user page outside the
+  thread's mailbox changed. Run single-threaded over a fixture that uses
+  every call, including the four deferred completions in F5.
+- **Per-sandbox thread serials (F6).** Not required for replay, but the
+  system-wide serial is a small channel and is cheap to fix here.
 
-- **How it starts.** `replay <log>`. Replay admits the image only if its
-  SHA-256 matches the header, unless the caller explicitly asks to replay
-  a *different* image against the log, which is how a fix is checked.
-- **The world is the log.** The worker starts from the recorded start-up
-  record. Each native call is checked against the next entry: same
-  operation, same arguments, and for effects the same offered bytes. If it
-  matches, the recorded mailbox changes and result are applied and the
-  thread resumes. Nothing reaches storage, the console's input, the
-  handoff or the controller.
-- **Divergence.** At the first mismatch, replay stops and reports the
-  entry, what was expected and what happened. A divergence means a leak
-  this plan missed, a different image, or a different CPU profile. All
-  three are worth knowing.
-- **The end** is checked against the recorded cause and status.
-- **Replay has its own time budget,** separate from the original's, since
-  replay may run at a different speed. Recorded timing reaches the program
-  only through the log.
-- **Replay works without the original files,** because every byte read is
-  in the log.
-- **Later:** stepping to an entry, inspecting memory at that point, and
-  post-mortem inspection without retaining the original sandbox. This is
-  the [design backlog's](future-systems-plan.md#design-backlog)
-  inspection item, made cheaper: a recording replaces keeping a dead
-  sandbox's memory.
+## Recording (R1)
 
-## Closing the leaks
+- **Where it hooks.** At the copy-out on resume
+  (`guest/guest_kernel.c:2443`), which every completed call passes, and in
+  `worker_ap_local`, which does its own copy. Each thread keeps one "open
+  call" record from trap entry: the operation, the registers, and, for
+  a call that copies the mailbox in, the mailbox as the program presented
+  it.
+- **An entry** holds: an order stamp shared by the whole process tree; the
+  thread; the operation and its three arguments; a digest of the full
+  register file and FXSAVE image at entry; a digest of the presented
+  mailbox; the registers the kernel changed; the mailbox bytes the kernel
+  changed, as ranges; and, for the known effect calls, the bytes offered.
+  Emulated instructions are entries with their own operation numbers.
+- **The header** holds: the log format and kernel revision; the image's
+  SHA-256; the start-up record's bytes; arguments, grants and budgets; the
+  CPU profile and machine contract; and the image's guard class (R4).
+- **The end** holds the cause, the status, and every thread's registers
+  and FXSAVE image. A processor fault adds the vector, error code and
+  faulting address.
+- **How it starts.** A setting that is off by default (decision 4), or
+  a launch option (name to settle). It adds no authority.
+- **Budget.** Kernel-owned frames charged to the launching principal. The
+  request limit already bounds one input window at 16,384 calls of at most
+  4 KiB, about 64 MiB; the log limit is a policy choice below that. At the
+  limit, recording stops, the log is marked partial at that entry, and the
+  run continues. By rule 1 that changes nothing the program can see.
+- **Payloads are stored once.** Mailbox payloads are kept in a table keyed
+  by digest, and entries refer to them. A program that reads the same
+  block twice costs one copy.
+- **Sealing and storage.** SHA-256 over the log; the launch receipt names
+  the digest. Boot-local first, in a bounded ring like the launch
+  receipts.
 
-### The cycle counter (R1)
+## Replay (R2)
 
-Set CR4.TSD for user mode. `rdtsc` and `rdtscp` then raise a
-general-protection fault in ring 3; the kernel keeps using them in ring 0.
-The fault handler recognizes the two instructions at the faulting
-address (`0F 31` and `0F 01 F9`), returns a **virtual counter**, advances
-past the instruction and resumes. `rdtscp` also writes 0 to `%rcx`
-(its processor field), so it no longer reveals the core.
+- **How it starts.** `replay <log>` admits the image only if its SHA-256
+  matches. `replay --image FILE <log>` is the comparison mode.
+- **Each call.** The real trap path runs and copies the mailbox in. The
+  replayer checks the operation, the arguments and both digests against
+  the next entry, then acts by class (table above). Served calls apply the
+  logged register and mailbox changes to the resident snapshot, and the
+  real copy-out delivers them. This keeps the whole-mailbox overwrite on
+  resume, which matters once threads share the address space.
+- **Divergence** stops replay at the first mismatch and reports the entry,
+  what was expected and what happened. Checking the register digest at
+  every call finds a divergence at the call after it happens, not at the
+  first changed output.
+- **Ends inside handlers** (`output-limit`, `request-limit`, a required
+  map refused, an input wait timing out) come from the end record, at the
+  entry the log names.
+- **Comparison mode** ignores register and mailbox digests and memory
+  calls. It serves inputs in order and compares offered effect bytes and
+  the end. Whoever may run it may already read the log; its output is as
+  sensitive as the log.
+- **Later:** stepping to an entry and inspecting memory there. This is the
+  [design backlog's](future-systems-plan.md#design-backlog) post-mortem
+  inspection without keeping the dead sandbox.
 
-The virtual counter is derived from the monotonic clock at a fixed nominal
-rate, so it means the same on every machine. While recording, each
-reading is a log entry; during replay it is served from the log.
+## The gate (R3)
 
-Setting TSD affects every ring-3 program. The Linux personality catches
-its programs' faults through its own path, so R1 must emulate `rdtsc`
-before that path sees the fault, and test a personality program that
-uses it.
+Every stored-program case in the Q35 launch gate, and every program J3's
+batch runner stores, runs twice: recorded, then replayed. A divergence
+fails the gate. It runs on 1, 2 and 4 virtual CPUs. One fixture reads a
+source deliberately left open in a test build, and the gate must catch it;
+that proves the detector works. From here on, a leak this plan missed
+shows up as a red gate, not as a surprise during debugging.
 
-### Hardware randomness and the core number (R2)
+## The virtual CPU profile and the guard (R4)
 
-`rdrand`, `rdseed` and `rdpid` cannot be trapped in ring 3 without
-virtualization hardware. Instead, the admission check scans each
-executable segment's bytes at **every byte offset**, not only where a
-disassembler would start an instruction, for:
+**Why not scan and refuse.** The every-offset scan is sound: with code
+fixed at admission it cannot miss an instruction. But it cannot tell an
+instruction from bytes that look like one. Measured on 672 Linux x86-64
+executables (407 MiB of code, a stand-in corpus, not Eidolon programs): of
+the 20 with 1–4 MiB of code, the size of Eidolon's image cap, 9 had an
+`rdrand`-family candidate and 7 of those contain no such instruction; 15
+had a `cpuid` candidate, 8 of them falsely. Refusal would make "may
+diverge" the normal case. And F8 shows a real C++ program trips it for
+good reason.
 
-- `0F C7` followed by a ModRM byte with `mod = 11` and `reg = 6` or `7`,
-  which covers `rdrand`, `rdseed` and `rdpid`;
-- `0F A2`, `cpuid`, for R7's classification.
+**The scan stays, and classifies.** Each candidate is expanded into its
+possible instruction starts: the candidate's first byte, and each earlier
+byte for as long as those bytes are prefixes. The image is then one of:
 
-Because a program's executable bytes are fixed at admission (see
-[Why it is nearly possible now](#why-it-is-nearly-possible-now)), scanning
-every offset cannot miss an instruction, even one hidden inside another.
-It can produce false positives, where data in a code segment happens to
-contain those bytes. The scan runs across the boundary between adjacent
-executable segments too.
+- **clean**: no candidates. Exact against any program.
+- **guarded**: every start is covered by an instruction breakpoint.
+- **overflow**: more starts than the guard can cover. Recorded only if the
+  caller accepts possible divergence, with the run pinned to one core.
 
-The result is a classification in the launch receipt, not a refusal:
-ordinary runs are unaffected. Recording refuses a program classified as
-using `rdrand`, `rdseed` or `rdpid`, with a named reason, unless the
-caller accepts a recording that may diverge. Lub's compilers never emit
-these instructions; randomness comes from `GU_RANDOM`.
+**The guard.** The four debug registers hold instruction breakpoints at
+the candidate starts. Ring 3 cannot read or write them. A breakpoint
+fires before the instruction runs, and only if execution really begins
+there, so bytes that are data, or the inside of another instruction, cost
+nothing. On a hit the kernel acts:
 
-### CPUID (R7)
+- `cpuid`: answered from the virtual profile, then skipped.
+- `rdrand`, `rdseed`, `rdpid`, `xbegin`: an invalid-instruction end. The
+  virtual profile says the CPU lacks them, and a CPU that lacks them
+  faults.
 
-`cpuid` is stable on one core of one machine, but some fields differ per
-core (APIC IDs), and most differ between machines. Where the CPU supports
-CPUID faulting, Eidolon makes `cpuid` fault in ring 3 and serves results
-from a fixed CPU profile, recorded in the header. Which processors and
-which QEMU configurations support CPUID faulting must be checked in R7.
-Where it is unavailable, recording pins a single-threaded program to one
-core, the header records the core and the CPU profile, and replay
-requires both.
+The first version covers images with at most four starts. In the same
+corpus, 633 of 640 programs under 1 MiB and 14 of 20 between 1 and 4 MiB
+had at most four candidates. The second version handles more by keeping candidate pages non-executable and loading a
+page's starts into the debug registers when execution enters it.
+
+**The virtual profile** is one fixed CPUID table for all stored launches:
+no APIC or topology detail that differs by core, and no `rdrand`,
+`rdseed`, `rdpid`, TSX, `rdpru`, wait-package or performance-counter bits.
+Where the CPU offers CPUID faulting (Intel's, or AMD's `CpuidUserDis`), it
+serves the same table without the guard, and every image is exact for
+`cpuid`.
+
+**What the guard does not promise.** A program can suppress a breakpoint
+on purpose: a ring-3 `iretq` can set the resume flag for one instruction,
+and the instruction after a load of `SS` may also escape (R4's first task
+is to test both on TCG, KVM and hardware). Such a program gains no
+authority. It can only make its own recording diverge, and replay reports
+that. The header records `guarded`, never `clean`, so a reader knows which
+guarantee a recording carries.
+
+**Future executable memory.** Any later call that makes memory executable
+(a JIT for Lub is a design goal) must freeze the bytes, scan them and
+register their starts at that moment. The rule is: every executable byte
+was scanned while it could no longer change.
+
+## Durable recordings (R5)
+
+- **Identity.** A recording belongs to an execution. It is linked by the
+  durable execution ID the [discovery design](discovery-design.md) gives
+  each launch (§4.5), with the launch receipt naming the log's digest.
+- **Access.** A recording is an observation of the launching principal and
+  follows the same rule as other observation records (§4.3): it lives in
+  that principal's domain and is visible to them and whoever they grant.
+  Revision 1's rule (every grant the launch held) is dropped in favour of
+  the one rule the system already has.
+- **Secrets.** A log holds every byte the program read, including typed
+  input and entropy. A program that made a key from `GU_RANDOM` has that
+  key's material in its log. Hence recording is off by default
+  (decision 4), a `no-record` mark on a launch overrides any inherited
+  setting, and the header says whether the launch held the `input` or
+  `random` grant, so retention can treat those logs separately
+  (decision 5).
+- **File reads.** Each read entry carries the object identity, generation,
+  offset, length and digest. Bytes are stored (once) until EidolonFS has
+  dependent retention; after that a sealed log may hold the generation and
+  drop the bytes.
+
+## Child trees (R6)
+
+Sandboxes share no memory, so each has its own log, and a parent's log
+names its children's digests. The tree-wide order stamp lets a tree replay
+put console output back in its original order. Each member also replays
+alone, with its children served from its own log.
 
 ## Threads
 
-Threads share memory, so the order of their memory accesses is an input
-too. Recording call results is not enough.
+Threads share memory, so the order they run in is an input.
 
-**R8: cooperative recording.** While recording, all of a sandbox's
-threads run on one core, one at a time, and switch only at native calls.
-The log records which thread ran each entry. A new wait-and-wake native
-call (a futex-like primitive the thread runtime does not have yet) makes
-blocking visible, so locks built on it switch threads at known points.
-A thread that runs to the end of its time slice without a native call
-cannot be recorded exactly by this method; the log marks it and replay
-reports it as needing precise preemption.
+**R7: one at a time.** While recording, a sandbox has one running thread
+at a time, on any core of its pool, and switches only at native calls.
+This is a scheduling limit on the sandbox, not a pin to a core, so pools,
+lending and resizing work as usual. It needs a wait-and-wake call, which
+the thread contract lacks anyway: today a thread can only spin or poll. A
+thread that exhausts its slice without a call is marked in the log, and
+replay reports that the run needs R8 or R10.
 
-**R9: precise preemption.** Recording preempts threads with a timer as
-usual, and logs each preemption point as a count of retired conditional
-branches plus the instruction address and a register checksum, the
-method the `rr` debugger uses. Replay programs the same counter to stop at
-the same point. This needs performance counters that count retired
-branches exactly. They are available on real hardware and under KVM; QEMU
-under TCG, which Eidolon's CI uses, is not expected to provide them, so
-R9 is tested on hardware or KVM and reported as unsupported elsewhere.
-Counting accuracy on some AMD processors has needed workarounds in `rr`;
-R9 checks the processors it targets.
+**R8: yield points, for code Eidolon compiles.** Lub already plans one
+poll at loop back-edges and function entry, for collection, cancellation,
+budgets and debugger breaks. [Lub decision
+0003](https://github.com/Earnest-Williams/lub/blob/main/docs/decisions/0003-polls-count-down.md)
+makes that poll a countdown, in every build (decision 7). At zero the
+thread calls `GU_YIELD`, and the kernel returns any pending request and
+the next allowance. That result is an ordinary log entry, so preemption
+replays exactly on any machine, TCG included, with no performance
+counters. Nothing outside a thread writes a flag for its polls to read;
+that would itself be an unrecorded input. Lub's isolates need less still: where messages are
+all they share, only the order of messages is recorded. Both are Lub
+roadmap items.
 
-Recording a threaded program serializes it on one core. That is fine for
-debugging and trials; it is not meant for every production run.
+**R10: performance counters, for foreign threaded code.** As revision 1's
+R9: preemption points recorded as a count of retired conditional branches
+plus the instruction address, the method `rr` uses. Hardware and KVM only;
+TCG reports it unsupported. It is last because nothing in Eidolon's own
+toolchain needs it.
+
+## Exact outside ends (R9)
+
+For a single thread, without counters. The end record holds the registers
+and a digest of writable memory at the moment of the end. Replay runs to
+the last call, sets a breakpoint at the recorded instruction address, and
+at each hit compares registers, then the memory digest. The first full
+match is the stop. If the same state occurs earlier, the program was in a
+cycle and the two points cannot be told apart by any later behaviour.
+Replay's own budget bounds the search; if it runs out, replay says so.
+The digest costs one pass over at most 40 MiB, paid only by a recorded
+run that is ended from outside. The search uses one debug register, so
+until the guard's second version R9 covers images whose guard needs at
+most three.
 
 ## Milestones
 
-Hours are for one experienced engineer, including tests.
+Hours are estimates for one experienced engineer, including tests.
 
-**R0. Audit (S, 30–60 h).** Check the call table against the code and
-the launch contract; decide `GU_SERVICE` and `GU_HEALTH_INIT`; confirm
-that every call changes a program's memory only through its mailbox and
-registers. *Done when* the table matches the code, and a test mode that
-checksums every other mapped user page around each call finds no change
-across a fixture using every call.
+**R0. Machine contract and audit (M, 60–120 h).** *Done when:*
+- the contract is identical on every core at 1, 2 and 4 virtual CPUs;
+- `rdtsc` readings come from the kernel; without the `clock` grant they
+  are the same on every run; `rdpmc` faults; `sgdt` faults where UMIP
+  exists;
+- a two-sandbox fixture cannot pass a value through any segment register,
+  and a selector a thread loads survives an interrupt;
+- the Luau seed fallback and a personality program reading `rdtsc` work;
+- the invariant checker passes a fixture using every call and every
+  deferred completion;
+- R0 reports whether the pinned QEMU offers CPUID faulting.
 
-**R1. The cycle counter and performance counters (S, 30–60 h).** CR4.TSD
-set; `rdtsc` and `rdtscp` emulated with the virtual counter; CR4.PCE
-asserted clear. *Done when* a fixture's `rdtsc` and `rdtscp` readings come
-from the kernel and increase, `rdpmc` faults, and a Linux personality
-program that reads `rdtsc` still works.
+**R1. Recording, one thread (M, 80–150 h).** *Done when* a fixture using
+every call produces a log matching an independently written expectation; a
+clock call answered on an application processor appears in order; an
+unassigned call number is recorded with no code change; the log is charged
+to the right account; a log at its limit is marked partial while the run
+carries on.
 
-**R2. Admission scan (S, 30–60 h).** The every-offset scan and its
-classification in the launch receipt. *Done when* fixtures using each of
-`rdrand`, `rdseed`, `rdpid` and `cpuid` are classified, including one with
-the instruction hidden inside another instruction's bytes; a fixture with
-the bytes only in constant data is a documented false positive; and no
-clean fixture is flagged.
+**R2. Replay, one thread (M, 100–200 h).** *Done when:*
+- every R1 fixture replays with identical output, staged edit and end;
+- a faulting fixture replays to the same fault, address and registers;
+- a rebuilt image with one changed call diverges at that call, by name;
+- a map the original was refused is refused in replay with frames free,
+  and a replay short of frames reports its environment, not a divergence;
+- a run longer than one request window replays to its end;
+- replay changes nothing on disk, prompts nobody and publishes nothing,
+  and works after the files the program read are changed or deleted;
+- comparison mode accepts an image rebuilt with a different layout.
 
-**R3. Recording, one thread (M, 80–150 h).** The option, the mailbox
-comparison, the header, entries, end, budget, partial logs, sealing and
-the boot-local ring. *Done when* a fixture using every input and effect
-call produces a log matching an independently written expectation; the
-log is charged to the right account; and a log that hits its limit is
-marked partial at the right entry while the run carries on.
+**R3. The gate (S, 30–60 h).** *Done when* every stored-program gate case
+records and replays on 1, 2 and 4 virtual CPUs, and the deliberate-leak
+fixture fails the gate.
 
-**R4. Replay, one thread (M, 100–200 h).** *Done when:*
-- every R3 fixture replays with byte-identical output, staged edits and
-  end;
-- a fixture that faults replays to the same fault at the same address;
-- a rebuilt image with one changed call diverges at that call, with a
-  named report;
-- replay changes nothing on disk (the volume is byte-identical
-  afterwards), prompts nobody and publishes nothing;
-- replay succeeds after the files the program read are changed or
-  deleted;
-- a timed-out run replays to its last call and reports the outside end.
+**R4. Virtual profile and guard (M–L, 100–200 h).** Breakpoint behaviour
+tested first. *Done when:*
+- fixtures using `cpuid`, `rdrand`, `rdseed`, `rdpid` and `xbegin` are
+  classified, trapped and answered as specified;
+- an instruction hidden inside another's bytes is trapped when jumped to,
+  and not when the enclosing instruction runs;
+- a C++ fixture using `std::random_device` from the vendored runtime
+  records and replays;
+- every existing gate program behaves the same with the guard on;
+- an image over the guard's capacity is classified `overflow`.
 
-**R5. Durable logs (S, 40–80 h).** Sealed logs stored through the draft
-and publish path and linked from durable launch receipts. *Done when* a
-log recorded before a cold reboot replays after it, and a principal
-without the recorded launch's grants cannot read it.
+**R5. Durable recordings (S–M, 40–100 h).** Needs durable launch receipts
+and execution identities. *Done when* a log recorded before a cold reboot
+replays after it, a principal outside the owner's grants cannot read it,
+and a `no-record` launch leaves none.
 
-**R6. Child trees (M, 60–120 h).** Each child its own log, the parent's
-log naming its children's digests. *Done when* a parent with two children
-replays as a tree and each member replays alone with its children's
-results served from the log.
+**R6. Child trees (M, 60–120 h).** *Done when* a parent with two children
+replays as a tree with console output in the original order, and each
+member replays alone.
 
-**R7. CPUID (M, 60–150 h).** CPUID faulting where available, with a
-recorded profile; pinning and a recorded core otherwise. *Done when*
-replay under a different Q35 CPU model either matches through faulting or
-refuses with a named reason, and a two-core recording without faulting
-pins and replays.
+**R7. Threads, one at a time (M, 100–200 h).** *Done when* a fixture with
+several threads and locks built on wait-and-wake replays exactly across
+1,000 seeded recordings while its pool is resized, and a spinning fixture
+is marked.
 
-**R8. Threads, cooperative (M, 100–200 h).** The wait-and-wake call and
-serialized recording. *Done when* a fixture with several threads and
-locks built on wait-and-wake replays exactly across 1,000 seeded
-recordings, and a fixture that spins without native calls is reported as
-needing precise preemption.
+**R8. Yield points and isolates (M on Eidolon's side, 60–120 h; the
+compiler work is Lub's).** *Done when* a Lub fixture with a spinning
+thread records and replays exactly under TCG.
 
-**R9. Threads, precise preemption (L, 200–400 h).** *Done when* the
-spinning fixture records and replays exactly on real hardware or KVM, and
-TCG runs report that precise preemption is unsupported.
+**R9. Exact outside ends (S–M, 40–100 h).** *Done when* a single-threaded
+run ended by timeout and one ended from the console replay to the recorded
+instruction, and a run whose search exceeds replay's budget says so.
 
-**R10. Exact outside ends (S, 40–80 h, after R9).** *Done when* a
-timed-out or killed run replays to the exact instruction where it ended,
-wherever R9's counters exist.
+**R10. Performance-counter preemption (L, 200–400 h).** *Done when* a
+foreign spinning fixture replays exactly on hardware or KVM, and TCG
+reports it unsupported.
 
-**Totals:** about **310–610 hours** for single-threaded replay with
-durable logs (R0–R5), and **770–1,560** for everything.
+**Totals:** about **270–530 hours** to exact single-threaded replay
+enforced by the gate (R0–R3); **410–830** with the guard and durable
+recordings (R0–R5); **870–1,770** for everything.
 
-**Order:** R0 → R1 and R2 together → R3 → R4 → R5 → R6. R7 can follow R4
-at any point. R8 needs R4; R9 needs R8; R10 needs R9.
+**Order:** R0 → R1 → R2 → R3, then R4. R5 waits for durable receipts. R6
+needs R2. R7 needs R2 and the wait-and-wake call. R8 needs R7 and Lub. R9
+needs R2. R10 needs R7.
+
+| Revision 1 | Revision 2 |
+| --- | --- |
+| R0 audit, R1 cycle counter | R0, widened to the whole contract |
+| R2 admission scan, R7 CPUID | R4 |
+| R3 recording, R4 replay | R1, R2 |
+| (none) | R3 the gate |
+| R5 durable logs, R6 child trees | R5, R6 |
+| R8 cooperative threads | R7 |
+| (none) | R8 yield points and isolates |
+| R10 exact outside ends (needed R9) | R9 (needs only R2) |
+| R9 precise preemption | R10 |
 
 ## Uses once it exists
 
 - **Trials.** The convergence plan's trial steps (J4, J5) record every
   candidate. A failed trial ships with a log that reproduces it.
-- **Oracles.** Recorded runs become test fixtures: a new kernel, compiler
-  or Lub port must replay old logs without divergence.
-- **Provenance.** With durable logs (R5) and durable launch receipts,
-  every staged edit links to the exact program bytes, inputs and grants
-  that produced it.
+- **Oracles.** Within one kernel revision, recorded runs are fixtures.
+  Across revisions and compilers, comparison mode applies, and recordings
+  are regenerated (rule 7).
+- **Provenance.** With R5, every staged edit links to the program bytes,
+  inputs and grants that produced it. Reads are native calls, so this
+  holds for guarded and overflow images too.
 - **The discovery tool.** "Which run wrote this, and what did it read?"
-  becomes a query over receipts and logs.
+  is a query over receipts and logs, under the caller's own authority.
 
 ## Risks
 
-- **A leak this plan missed.** Mitigation: the divergence check reports it
-  at the first different call; R0's audit and R2's scan narrow the field.
-- **False positives in the scan** refusing to record useful programs.
-  Mitigation: classification, not refusal; an explicit "may diverge"
-  option; compilers under Eidolon's control never emit the instructions.
-- **Log size.** Programs that read large files produce large logs.
-  Mitigation: the size limit and partial logs now; recording a file read
-  as an object reference and digest instead of its bytes is an open
-  decision.
-- **Performance counters on target hardware** may be missing or
-  inaccurate. Mitigation: R8 works without them; R9 checks each target
-  processor.
-- **Recording slows threaded programs** by serializing them. Mitigation:
-  recording threaded programs is opt-in.
+- **A leak this plan also missed.** R3 exists for this. The remaining
+  exposure is a leak no gate program exercises.
+- **The guard behaves differently on TCG, KVM and hardware.** R4 tests
+  breakpoints before building on them. If they prove unreliable, the
+  fallback is revision 1's: classify, pin and accept divergence.
+- **Trapping `rdtsc` slows programs that read it often,** and with the
+  `clock` grant each reading is a log entry. A loop on `rdtsc` fills its
+  log; it then goes partial, as designed.
+- **Always-on yield points cost Lub code a little** on every loop: a
+  decrement and a rarely taken branch where a flag test was planned. Lub
+  measures it when its first back end emits polls.
+- **Secrets in logs.** See R5 and decisions 4 and 5.
 
-## Decisions for Earnest
+## Decisions taken
 
-1. **Trap `rdtsc` always, or only while recording?** Recommended: always.
-   Every program then gets the same virtual counter, one timing channel
-   closes, and the cost is a fault per reading.
-2. **The virtual counter's rate:** a fixed nominal rate such as 1 GHz,
-   derived from the monotonic clock?
-3. **Programs using `rdrand`, `rdseed` or `rdpid`:** refuse to record them
-   (recommended), or refuse to launch them at all?
-4. **Record by default** for trials, for every launch, or only on request?
-5. **Where durable logs live,** and whether their access rule (the
-   recorded launch's grants, or its owner) is right.
-6. **File reads in logs:** store the bytes (simple, larger), or an object
-   reference and digest when the generation is retained (smaller, but
-   replay then needs the generation)?
+Earnest accepted 1, 2 and 4 on 7 December 2026 and asked that the other
+five be settled to follow from them. They were, the same day, by the
+plan's author (Claude); each says which accepted decision it rests on.
+
+1. **One machine, recorded or not** (Earnest). Every stored launch gets
+   trapped `rdtsc`, virtual `cpuid` and per-thread selectors, whether or
+   not it is recorded. This also closes `rdtsc` as an ungranted clock.
+2. **`rdtsc` without the `clock` grant returns a count of readings,** not
+   time (Earnest). With the grant it returns monotonic nanoseconds.
+3. **`rdrand`, `rdseed`, `rdpid` and `xbegin` end the program as invalid
+   instructions.** From 1: the one machine has one virtual CPU, and that
+   CPU lacks them. Emulating them would make the profile claim one thing
+   and the machine do another. Randomness comes from `GU_RANDOM`.
+4. **Recording is a switch that defaults to off** (Earnest), set
+   system-wide, per sandbox profile and per launch, each level inheriting
+   from the one above, and lockable, like the other switches in
+   [settings that inherit](future-systems-plan.md#4-settings-that-inherit-m).
+   Trial profiles turn it on.
+5. **A launch holding the `input` or `random` grant is recorded like any
+   other** when the switch is on. From 4: the switch is already off unless
+   someone turned it on, and a log is visible only to the launching
+   principal, who typed that input and was entitled to that entropy. A
+   second rule would leave some failed runs with no recording, and those
+   are the runs recording is for. Two safeguards instead: `no-record` on a
+   launch always wins, and the header marks which of the two grants the
+   launch held.
+6. **The guard's limit is accepted.** From 1: an always-on machine cannot
+   refuse ordinary programs, so candidates are trapped, not refused, and a
+   program that defeats its own guard only spoils its own recording.
+   `clean` remains the strict class, and a caller may require it.
+7. **Lub output always has yield points,** not only in a recording build.
+   From 1: a recording build would be a different program from the one
+   that failed. Recorded in Lub as decision 0003.
+8. **File reads are stored as bytes, once,** with identity, generation
+   and digest on every entry; a sealed log may hold the generation and
+   drop the bytes once EidolonFS has dependent retention. From 4: a
+   recording someone asked for must replay after the files change, which
+   is the point of asking.
