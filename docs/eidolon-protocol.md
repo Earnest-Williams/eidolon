@@ -50,6 +50,10 @@ Agreed by Earnest on 7 December 2026:
 5. **RDMA is in scope** as a per-connection upgrade for bulk data.
    Zero-copy is a system-wide invariant, stated in
    [Memory, zero-copy and isolation](#memory-zero-copy-and-isolation).
+   *Left out of the plan for now (Earnest, later on 7 December 2026):*
+   it would serve only links to a machine Eidolon treats as an extension
+   of itself, and nothing near needs it. The buffer design that allows it
+   stays. See [To review later](#to-review-later).
 6. **Lub is the schema language from day one.** Messages are written as
    Lub systems-tier `struct`s.
 7. **Several machines are core from the start,** not a later extension.
@@ -65,6 +69,11 @@ open decisions:
    machines, running its code under each machine's core pool and budgets.
    An object stays on its home machine unless explicitly moved or copied.
    Every object reference carries its home.
+   *Narrowed (Earnest, later on 7 December 2026):* a sandbox spans
+   machines only onto a machine Eidolon treats as an extension of itself,
+   one of the four roles in [the purpose page](purpose.md#other-machines).
+   With a peer, a tool or a neighbour, a sandbox stays on one machine. See
+   [To review later](#to-review-later).
 10. **SR-IOV is an optimization, not a requirement.** The IOMMU and the
     network service isolate sandboxes on any card.
 11. **After the local rings, virtio-vsock to the host comes first,** so
@@ -110,6 +119,10 @@ open decisions:
     publish full datasheets, so it is not the first real driver. It gets
     its own driver later, written from the open Linux (`r8169`) and BSD
     drivers, because many consumer boards carry it.
+    *Set aside (Earnest, later on 7 December 2026):* hardware waits until
+    he is quite confident in Eidolon, and will then mostly be small ARM
+    boards. Until then every machine in every role is a virtual machine.
+    The order above is redone when hardware is near.
 
 ## Requirements
 
@@ -632,7 +645,7 @@ the [M69 chunking study](efs-chunking-study-m69.md)) with a missing-chunk
 negotiation. *Done when* syncing a large file after a small edit sends
 only the changed chunks, on both transports.
 
-**EP11. A real card (M).** A driver for an Intel 1 GbE or 2.5 GbE card
+**EP11. A real card (M). Waits for hardware (decision 17).** A driver for an Intel 1 GbE or 2.5 GbE card
 (the e1000e or igc families, which have published datasheets). *Done
 when* two physical machines pass EP7's and EP8's tests.
 
@@ -640,12 +653,12 @@ when* two physical machines pass EP7's and EP8's tests.
 milestones, with DMA mapped per device and per sandbox. *Done when* a
 deliberately stray DMA is blocked and revocation flushes before reuse.
 
-**EP13. Software RoCE (M).** RoCEv2 in software over virtio-net, memory
+**EP13. Software RoCE (M). Parked (decision 5).** RoCEv2 in software over virtio-net, memory
 windows tied to buffer capabilities, one-sided transfers for bulk data.
 *Done when* bulk transfers between two Q35 machines use RDMA semantics,
 and a revoked window refuses access before its frames are scrubbed.
 
-**EP14. RDMA hardware (L).** A ConnectX-4 Lx class driver (mlx5).
+**EP14. RDMA hardware (L). Parked (decision 5).** A ConnectX-4 Lx class driver (mlx5).
 *Done when* two physical machines pass EP13's tests on the cards.
 
 **EP15. Gateway (M).** QUIC at the edge, as a membrane. *Done when* an
@@ -716,3 +729,20 @@ followed are done: Monocypher's audit status is recorded under decision
 14, and the desktop's network chip under decision 17. Nothing is open.
 
 New open questions are added here as the work raises them.
+
+### To review later
+
+Earnest set these aside on 7 December 2026 and asked that they be looked
+at again, not dropped:
+
+- **A sandbox that spans machines** beyond extensions (decision 9). The
+  idea came from wanting a Plan 9-like view in which everything attached
+  to the main machine appears as part of it.
+- **RDMA** (decision 5, EP13 and EP14), which followed from that idea.
+- **The hardware order** (decision 17, EP11), once Eidolon is trusted
+  enough to leave virtual machines.
+
+Also open since the [review of 7 December 2026](review-2026-12-07.md):
+the protocol has no design for the *tool* and *neighbour* roles, and its
+first agent milestone (EP9) comes after the runtime, while the purpose
+needs a line from inside Eidolon to a model first.

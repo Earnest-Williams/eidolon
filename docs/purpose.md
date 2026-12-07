@@ -92,11 +92,41 @@ has over it.
 - **Run things where they are native.** If Earnest wants to run a Windows
   program and a Windows machine is available to request or command, use
   that machine. A virtual machine is the fallback, not the first choice.
-- **Real hardware will mostly be small boards** such as Raspberry Pis.
-  Until then Eidolon runs in QEMU, and after that on one machine with a
-  few hand-written drivers.
+- **Hardware waits.** Earnest wants to be quite confident in Eidolon
+  before it runs on real hardware. Until then every machine, in every
+  role, is a virtual machine: other Eidolons, tools running other
+  operating systems, and stand-ins for small ARM boards. When hardware
+  comes, it starts with a few hand-written drivers and will mostly be
+  small boards such as Raspberry Pis.
 - The backlog's [tools and organs](future-systems-plan.md#design-backlog)
   idea is this table's "tool" and "extension".
+
+## What the proof of concept has to show
+
+Five demonstrations, confirmed by Earnest on 7 December 2026. Each is the
+smallest thing that shows one part of the purpose.
+
+1. **The colleague lives there.** An agent runs inside Eidolon for days,
+   as a principal with its own sandbox, reaching a model through a
+   capability.
+2. **It tends the environment and brings a conversation.** It notices
+   something wrong or slow in Lub or a tool, builds a candidate in a
+   sandbox, measures it, and opens a conversation with Earnest on his
+   other machine. He agrees, and the change goes in. Later the same for
+   the operating system, with the candidate booted in a virtual machine.
+3. **The one loop, on a real kind of thing.** A USB camera is attached.
+   Eidolon and the agent work out what it is and what it says it can do,
+   ask what control they may have, fetch one picture, and keep what they
+   learned.
+4. **Roles are found, and work goes where it is native.** The Linux host
+   serves as a tool: it runs the model and boots virtual machines on
+   request. A second Eidolon serves as a peer.
+5. **Trust grows, and is verified.** One sandbox is allowed to publish
+   one kind of change unasked. The change is visible afterwards and is
+   undone once.
+
+The first colleague can be very rudimentary: a Luau program on today's
+shell, moved to Lub when Lub replaces that shell.
 
 ## Authority and trust
 
