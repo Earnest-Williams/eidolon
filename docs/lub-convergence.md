@@ -109,10 +109,13 @@ Each `PT_LOAD`:
 - has `p_memsz > 0` and `p_filesz <= p_memsz` (the difference is
   zero-filled, which is how statics and `.bss` work);
 - has `p_align` exactly 4096, and `p_offset ≡ p_vaddr (mod 4096)`;
-- lies entirely in the image window `[0x60000000, 0x60400000)`;
+- starts in the image window `[0x60000000, 0x60400000)`, and its file
+  bytes lie in it; zero-filled statics past them may run on to the end
+  of the program range, `0x80000000`;
 - shares no 4 KiB page with any other `PT_LOAD`, so every segment starts
   on a fresh page in memory;
-- together with the others, maps at most 1,024 pages.
+- together with the others, has at most 1,024 pages that hold file
+  bytes.
 
 The program-header table must lie inside the file bytes of a
 `PT_LOAD` that is **not writable**. The entry point must lie inside the
@@ -157,28 +160,31 @@ does not change. On Eidolon, at the ABI pin:
 
 | Limit | Value | Source |
 | --- | --- | --- |
-| Image window | `[0x60000000, 0x60400000)`, 4 MiB, every `PT_LOAD` inside it | `GU_RT_IMAGE_MAX`, `plan_image` |
-| Mapped image pages, all `PT_LOAD`s together | 1,024 | `FP_NATIVE_IMAGE_FRAMES` |
+| Image window | `[0x60000000, 0x60400000)`, 4 MiB; every `PT_LOAD` starts in it and its file bytes lie in it | `GU_RT_IMAGE_MAX`, `plan_image` |
+| Zero-filled statics | may run on to `0x80000000`; anonymous memory under the memory budget | `plan_image`, `static_pages` |
+| Image pages holding file bytes, all `PT_LOAD`s together | 1,024 | `FP_NATIVE_IMAGE_FRAMES` |
 | File size | 4 MiB | `GU_RT_STATIC_ELF_FILE_MAX` |
 | Program headers | 32 | `plan_image` |
-| Anonymous memory budget per launch | 1 MiB by default, at most 40 MiB | `GU_LAUNCH_MEMORY_*` |
-| Anonymous memory that can be mapped | 20 MiB, only in `[0x60800000, 0x60C00000)` and `[0x62000000, 0x63000000)` | `gu_rt_pages`, `GU_NATIVE_VM_BYTES`, `GU_NATIVE_CC_BYTES` |
+| Memory budget per launch | 1 MiB by default, at most 504 MiB; covers maps and statics | `GU_LAUNCH_MEMORY_*` |
+| Anonymous memory that can be mapped | anywhere in `[0x60800000, 0x80000000)` not already mapped | `gu_rt_pages` |
 | Arguments, capabilities | at most 8 arguments, 11 capabilities | `GU_ARG_COUNT_MAX`, `GU_LAUNCH_CAPS_MAX` |
 | Run time | 2 s by default, at most 60 s | `GU_LAUNCH_TIME_*` |
 
-Statics are image pages, including zero-filled ones, so they count
-against the window and the page limit, not the memory budget. The S3
-limit on static storage is 1 GiB (`bootstrap-subset.md`), and the
-frozen differential suite compiles and runs a 1 GiB array. No layout can
-fit that into Eidolon's window, and moving statics to anonymous memory
-would not fit either, since at most 20 MiB of it can be mapped. Such a program
-cannot run on Eidolon at all. Therefore:
+Since memory stage M1, zero-filled statics are anonymous memory charged
+to the memory budget; only pages that hold file bytes count against the
+window and the page limit. A program with large statics needs
+`run --memory` at least that large. The S3 limit on static storage is
+1 GiB (`bootstrap-subset.md`), and the frozen differential suite compiles
+and runs a 1 GiB array. That still does not fit the 512 MiB program
+range, so such a program cannot run on Eidolon until stage M2 or later.
+Therefore:
 
 - **Linux keeps the S3 limits.** The 1 GiB case compiles and runs on
   Linux, with the same segment shape and a large zero-filled data
   segment. `lub1` stays at full parity with `lub0`.
 - **The Eidolon target refuses at compile time.** If a chunk's image
-  would exceed the window or the page limit, `lub1` targeting Eidolon
+  would put file bytes past the window, or statics past the program
+  range, `lub1` targeting Eidolon
   writes a named diagnostic, `lub1: platform limit exceeded at byte N`,
   exits with status 1 and emits no ELF. This follows the seed's existing
   "bootstrap limit exceeded" pattern. The diagnostic names the platform
@@ -234,7 +240,7 @@ The calls a Lub platform layer needs first, from `guest/guest_abi.h`:
 | `GU_EXIT` | 4 | `%rdi` = status, **0 to 255** | does not return. A status above 255 faults the worker |
 | `GU_CAP_READ` | 11 | `%rdi` = file handle, `%rsi` = offset, `%rdx` = count (at most 4,096) | 1 with the bytes in the mailbox and their count in `n`; 0 on refusal. End of file is success with `n = 0` |
 | `GU_CAP_WRITE` | 23 | `%rdi` = write handle, `%rsi` = offset, `%rdx` = 0 replace or 1 at-offset; bytes and `n` in the mailbox | 1, or 0 on refusal. Stages the launch's one proposed edit; the controller commits or discards it after a normal exit |
-| `GU_VM_MAP` | 33 | `%rdi` = page-aligned address in one of the two mappable ranges, `[0x60800000, 0x60C00000)` or `[0x62000000, 0x63000000)` (the rest of the anonymous window is refused), `%rsi` = length, a multiple of 4,096 and at most 2 MiB per call | non-zero on success; pages are RW, NX and zero. Counts against `memory_bytes` |
+| `GU_VM_MAP` | 33 | `%rdi` = page-aligned address in `[0x60800000, 0x80000000)`, not already mapped, `%rsi` = length, a multiple of 4,096 and at most 2 MiB per call | non-zero on success; pages are RW, NX and zero. Counts against `memory_bytes` |
 
 A handle comes from the capability table: find the entry whose `kind`
 is `GU_CAP_FILE_READ` (16) or `GU_CAP_FILE_WRITE` (256). Console output
@@ -476,7 +482,7 @@ and after a cold boot. It does not test physical hardware.
   separately on Linux need an ordered combined form for Eidolon.
 - **Budgets are part of the result.** A launch has a time budget
   (default 2 s, at most 60 s) and a memory budget (default 1 MiB of
-  anonymous memory, at most 40 MiB). A test that times out on Q35 under
+  memory, at most 504 MiB). A test that times out on Q35 under
   emulation may pass natively, so J3 records the end reason, and J4
   sets explicit budgets rather than relying on the defaults.
 - **Watch the pin, not `main`.** When Eidolon changes a call number or a

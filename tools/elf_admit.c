@@ -62,8 +62,9 @@ int main(int argc, char **argv) {
     if (!admitted)
         return refuse();
     if (printf("admit entry=0x%" PRIx64 " phdr=0x%" PRIx64
-               " load_segments=%u mapped_pages=%u\n",
-               info.entry, info.phdr, info.load_segments, info.mapped_pages) < 0 ||
+               " load_segments=%u static_pages=%u mapped_pages=%u\n",
+               info.entry, info.phdr, info.load_segments, info.static_pages,
+               info.mapped_pages) < 0 ||
         fflush(stdout) == EOF)
         return 2;
     return 0;

@@ -1,0 +1,58 @@
+name: J7 Lub compiler on Eidolon
+
+# Memory stage M1: lub1, built for Eidolon with ~167 MiB of zero-filled
+# statics, runs as a stored program on this revision and compiles a small
+# program to the same bytes as on Linux.
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LUB_PIN: cfb9c19a26f81353f97bfa73c1c5bfafe14ece85
+
+jobs:
+  q35:
+    name: Q35 lub1 as a stored program (${{ matrix.sector }} bytes)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [512, 4096]
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned Lub sources
+        shell: bash
+        run: |
+          [[ "$LUB_PIN" =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$RUNNER_TEMP/lub"
+          git -C "$RUNNER_TEMP/lub" fetch --no-tags --depth=1 https://github.com/Earnest-Williams/lub.git "$LUB_PIN"
+          git -C "$RUNNER_TEMP/lub" checkout -q --detach FETCH_HEAD
+      - name: Build this revision's Q35 guest
+        run: make -j4 OUT=out-j7 out-j7/guest-native-launch/BOOTX64.EFI
+      - name: Run lub1 on Eidolon
+        run: |
+          python3 tests/check_guest_lub_compiler.py --lub "$RUNNER_TEMP/lub" --lub-pin "$LUB_PIN" \
+            --build-dir out-j7 --sector "${{ matrix.sector }}"
+      - name: Upload serial transcript
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: j7-lub1-console-${{ matrix.sector }}
+          path: out-j7/serial
+          if-no-files-found: ignore
+          retention-days: 14

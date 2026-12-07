@@ -35,9 +35,12 @@ typedef struct { uint64_t entry,phdr,phentsize,phnum,stack_top; } gu_image_start
 /* File admission is distinct from the virtual image window. A successful
    inspection describes a layout, not authority to execute its bytes. */
 #define GU_RT_STATIC_ELF_FILE_MAX (4u*1024*1024)
+/* mapped_pages hold file bytes and count against the image limit;
+   static_pages are zero-filled statics, mapped as anonymous memory and
+   charged to the memory budget. */
 typedef struct {
     uint64_t entry,phdr;
-    unsigned load_segments,mapped_pages;
+    unsigned load_segments,mapped_pages,static_pages;
 } gu_static_elf_info;
 /* Inspect an immutable byte span without mapping or running it. On refusal,
    leave the caller's result unchanged. */

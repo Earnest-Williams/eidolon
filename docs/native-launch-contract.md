@@ -212,15 +212,17 @@ create an M105-style copy-on-write filesystem workspace.
 borrowed virtual machines; [the purpose](purpose.md#size) is for limits
 to come from the machine and the sandbox's budget. At most 8 arguments including `argv[0]`, at most 64
 bytes each and 256 bytes in total. Time defaults to 2000 ms and is capped at
-60000 ms. The anonymous-memory budget defaults to 1 MiB and may be set as
-high as 40 MiB, the size of the anonymous window `[0x60800000, 0x63000000)`.
-A launch can map less than that today: `GU_VM_MAP` accepts addresses only
-in `[0x60800000, 0x60C00000)` (4 MiB) and `[0x62000000, 0x63000000)`
-(16 MiB), so at most 20 MiB can be mapped, in those two ranges, and a map
-anywhere between them is refused whatever the budget (`gu_rt_pages` in
-`guest/runtime.c`). Bringing the budget's ceiling and the mappable ranges
-into line is open work. An image may declare at most 1024 pages, the
-established worker image allowance. At most two file grants fit in one
+60000 ms. The memory budget defaults to 1 MiB and may be set as high as
+504 MiB, the size of the anonymous range `[0x60800000, 0x80000000)`; a
+map anywhere in that range that is not already mapped succeeds within the
+budget (`gu_rt_pages` in `guest/runtime.c`). The budget covers mapped
+pages, secondary thread stacks and mailboxes, and zero-filled statics. A
+launch is admitted only if the frame pool can reserve its whole budget,
+so on a 512 MiB machine (about 447 MiB of frames) a 504 MiB launch ends
+with `out-of-memory`. An image may hold at most 1024 pages of file bytes,
+the established worker image allowance; pages that hold only
+zero-filled statics are not image pages (memory stage M1,
+[plan](native-memory-plan.md)). At most two file grants fit in one
 launch, and its capability table holds at most 11 entries
 (`GU_LAUNCH_CAPS_MAX`).
 

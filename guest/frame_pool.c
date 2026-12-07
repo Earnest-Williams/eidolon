@@ -60,8 +60,11 @@ static int join(fp_pool *p,unsigned a) {
     if(a+1>=p->used) return 0;
     fp_run *x=&p->runs[a], *y=x+1;
     fp_record *u=&x->record,*v=&y->record;
+    /* Mapped runs join too, so a program's memory stays a few runs and
+       every split and join moves a few descriptors, not one per page. */
     if(y->first==p->frames-p->reserve || u->state!=v->state || u->owner!=v->owner ||
-       u->mapped || v->mapped || u->dma || v->dma || u->loan || v->loan ||
+       u->mapped!=v->mapped || u->loan_mapped || v->loan_mapped ||
+       u->dma || v->dma || u->loan || v->loan || u->borrower || v->borrower ||
        (u->owner && u->serial+x->count!=v->serial) ||
        (uintptr_t)fp_physical(p,y->first)-(uintptr_t)fp_physical(p,y->first-1)!=FP_BYTES) return 0;
     x->count+=y->count;
@@ -300,6 +303,7 @@ uint8_t *fp_map(fp_pool *p,fp_lease l) {
     fp_record r;
     if(!fp_info(p,l,&r) || r.state!=FP_OWNED || r.mapped || r.loan) return 0;
     isolate(p,l.index)->mapped=1;
+    compact(p,l.index);
     return fp_physical(p,l.index);
 }
 int fp_unmapped(fp_pool *p,fp_lease l) {

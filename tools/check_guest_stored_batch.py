@@ -62,8 +62,8 @@ def read_manifest(path):
             raise ValueError(f"case {i}: names must be nonempty and unique")
         if type(ms) is not int or not 1 <= ms <= 60000:
             raise ValueError(f"{name}: time_ms must be an integer from 1 to 60000")
-        if type(memory) is not int or not 0 <= memory <= 40 * 1024 * 1024:
-            raise ValueError(f"{name}: memory_bytes must be an integer from 0 to 41943040")
+        if type(memory) is not int or not 0 <= memory <= 504 * 1024 * 1024:
+            raise ValueError(f"{name}: memory_bytes must be an integer from 0 to 528482304")
         for value in (elf, data):
             if not isinstance(value, str) or not value or not (path.parent / value).is_file():
                 raise ValueError(f"{name}: elf and input must name regular files")

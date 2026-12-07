@@ -11,5 +11,8 @@ SECTIONS {
     .data : { *(.data .data.*) } :data
     .bss : { *(.bss .bss.*) } :data
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.llvm_addrsig) }
-    ASSERT(. < 0x60400000, "native guest image exceeds its ELF window")
+    /* File bytes stay in the 4 MiB image window; zero-filled statics may
+       run on to the end of the program range. */
+    ASSERT(ADDR(.bss) <= 0x60400000, "native guest image exceeds its ELF window")
+    ASSERT(. <= 0x80000000, "native guest statics exceed the program range")
 }

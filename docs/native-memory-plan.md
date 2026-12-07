@@ -2,9 +2,10 @@
 
 [What Eidolon is for](purpose.md#size) · [Launch contract](native-launch-contract.md) · [Lub convergence](lub-convergence.md) · [Review of 7 December 2026](review-2026-12-07.md)
 
-**Status: plan, decisions taken.** Nothing here is implemented. Written
-by Claude on 7 December 2026 at Earnest's request, from the code at
-`82737dc`. Code facts were read, not run.
+**Status: M1 built** (pull requests #61, #62 and #63, 7 December 2026);
+M2 to M5 are plans. Written by Claude on 7 December 2026 at Earnest's
+request, from the code at `82737dc`. The table below is the state before
+M1; [M1 as built](#m1-as-built) records what changed.
 
 ## Goal
 
@@ -123,6 +124,44 @@ paged in. This is the server-scale case and the review's G9. It needs
 its own design before work starts.
 
 **Order:** M1, M2, M3, then M4 and M5 in either order.
+
+## M1 as built
+
+Each done-when item has a test:
+
+| Item | Test |
+| --- | --- |
+| 400 MiB mapped, written, read back, returned | `check_guest_launch.py`, `map-big` |
+| a map anywhere in range succeeds; outside it, refused | `map-anywhere`; past the budget, `map-big` and `oom` |
+| more than the pool holds is refused cleanly; two launches over the pool on the multiprocessor image; recovery frames untouched | `large_memory` in `check_guest_launch.py` |
+| the Lub compiler, unchanged, admitted and compiling a small program | `tests/check_guest_lub_compiler.py`, workflow J7 |
+| every existing gate | CI on each pull request |
+
+Where the build differs from the plan above:
+
+- **No lease table at all.** A page's lease is rebuilt from its
+  page-table entry and the pool's own record (`fp_lease_at`) and checked
+  against the owner. Each address space is about 120 KiB smaller.
+- **Mapped runs join.** The pool kept one descriptor run per mapped
+  page, and every split or join moved all the runs after it. That was
+  fine at 5,120 frames and quadratic at 100,000. Mapped neighbours now
+  share a run.
+- **Threads count against the memory budget in the kernel.** Before,
+  the frame account limited them implicitly. It now also holds a
+  launch's page tables, so it is no longer the limit.
+- **Only stored programs move statics.** Embedded images keep their
+  zero-filled pages as image pages, so the Luau worker's accounting does
+  not change.
+- **The shadow needs no new check.** Every test machine has 512 MiB.
+  Everything the trap path touches while a sandbox's page tables are
+  active is static data in the kernel image, which the existing
+  image-range check keeps out of the program range.
+- **Lub's Eidolon unit changed one limit:** statics may run to the end
+  of the program range; file bytes stay in the 4 MiB window (Lub branch
+  `eidolon-m1-statics`). The ABI and admission pins move once the
+  Eidolon pull requests merge.
+
+On a 512 MiB Q35 machine the pool holds about 114,500 frames (447 MiB).
 
 ## What M1 touches
 

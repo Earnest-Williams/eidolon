@@ -1312,7 +1312,7 @@ static unsigned launch_fixture_payload_fail,launch_payload_reads;
 _Static_assert(GU_LAUNCH_CAPS_MAX>=6+GU_LAUNCH_FILES_MAX+GU_LAUNCH_DIRS_MAX+GU_LAUNCH_WRITES_MAX,
                "capability table fits every grant");
 _Static_assert(GU_DIR_NAME_MAX==EFS_PATH,"a listed name always fits an entry");
-_Static_assert(GU_LAUNCH_MEMORY_MAX==GU_NATIVE_MAP_BUDGET,"launch memory cap is the anonymous window");
+_Static_assert(GU_LAUNCH_MEMORY_MAX==GU_RT_WINDOW_END-GU_ANON_LOW,"launch memory cap is what a program can map");
 typedef struct {
     uint64_t serial, maps_denied;
     unsigned status, generation;
@@ -5902,7 +5902,8 @@ static void run_command(const char *cmd,int detach) {
         launch_refused(oversize?"file-too-large":"unsupported-layout");
         return;
     }
-    if(layout.mapped_pages>FP_NATIVE_IMAGE_FRAMES) {
+    /* Zero-filled statics are mapped under the memory budget. */
+    if(layout.mapped_pages>FP_NATIVE_IMAGE_FRAMES || (uint64_t)layout.static_pages*PAGE>memory) {
         (void)efs_lease_close(&fs,lease);
         launch_refused("over-budget");
         return;

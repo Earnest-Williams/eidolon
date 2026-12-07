@@ -33,9 +33,10 @@ static int inspect_read(void *ctx,uint64_t offset,void *out,size_t n) {
     return 1;
 }
 static void reject_inspection(const unsigned char *bytes,size_t n) {
-    gu_static_elf_info result={1,2,3,4};
+    gu_static_elf_info result={1,2,3,4,5};
     assert(!gu_rt_inspect_static(bytes,n,&result));
-    assert(result.entry==1 && result.phdr==2 && result.load_segments==3 && result.mapped_pages==4);
+    assert(result.entry==1 && result.phdr==2 && result.load_segments==3 && result.mapped_pages==4 &&
+           result.static_pages==5);
 }
 static void reject(const unsigned char *bytes,size_t n) {
     reject_inspection(bytes,n);
@@ -122,10 +123,11 @@ int main(int argc,char **argv) {
            streamed.load_segments==info.load_segments && streamed.mapped_pages==info.mapped_pages);
     for(unsigned fail=1;fail<=2;fail++) {
         src=(inspect_source){good,size,0,fail};
-        streamed=(gu_static_elf_info){1,2,3,4};
+        streamed=(gu_static_elf_info){1,2,3,4,5};
         assert(gu_rt_inspect_static_read(inspect_read,&src,size,&streamed)==GU_ELF_IO);
         assert(src.reads==fail && streamed.entry==1 && streamed.phdr==2 &&
-               streamed.load_segments==3 && streamed.mapped_pages==4);
+               streamed.load_segments==3 && streamed.mapped_pages==4 &&
+               streamed.static_pages==5);
     }
     src=(inspect_source){good,size,0,0};
     assert(gu_rt_inspect_static_read(inspect_read,&src,GU_RT_STATIC_ELF_FILE_MAX+1u,&streamed)==GU_ELF_INVALID);
@@ -155,7 +157,7 @@ int main(int argc,char **argv) {
         if(get(good+at,4)==0x6474e551) sp=at;
     }
     assert(text && data && sp);
-    assert(info.load_segments==loads && info.mapped_pages==pages);
+    assert(info.load_segments==loads && info.mapped_pages+info.static_pages==pages);
     assert(ph+56*count>64 && ph+56*count<=size);
     reject_inspection(good,ph+56*count-1);
     /* Unsupported stored ABI metadata does not change the embedded policy. */
