@@ -30,7 +30,11 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
     const int scheduled=sandbox->launch.managed;
     uint64_t cpu_start=0;
     if(scheduled) {
-        if(launch_expired(sandbox) || !sandbox->launch.cpu_left_ns) {
+        if(launch_expired(sandbox) || (!sandbox->launch.cpu_left_ns
+#ifdef EIDOLON_AP_EXEC
+                                      && !sandbox->launch.resident_ticks
+#endif
+                                     )) {
 #ifdef EIDOLON_AP_EXEC
             worker_ap_quiesce(sandbox,1);
             if(sandbox->launch.stranded) return WORKER_EXIT;
@@ -159,7 +163,17 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
     if(scheduled) {
         if(!bsp_worker_timer.scale) worker_timer_check(&bsp_worker_timer,0);
         if(!bsp_worker_timer.scale) { fault(sandbox,"bsp-timer-unsupported"); return WORKER_EXIT; }
-        const uint64_t allotted=sandbox->launch.cpu_left_ns/CP_TICK_NS;
+        uint64_t allotted=sandbox->launch.cpu_left_ns/CP_TICK_NS;
+        if(sandbox->launch.resident_ticks) {
+            const uint64_t now=clk_monotonic_ns(&boot_clock);
+            const uint64_t boundary_ns=CP_PERIOD_NS-now%CP_PERIOD_NS;
+            if(boundary_ns<1000u*CP_TICK_NS+2000 || now/CP_PERIOD_NS!=sandbox->launch.resident_epoch) {
+                --sandbox->call_count;
+                return WORKER_PENDING;
+            }
+            const uint64_t boundary=(boundary_ns-2000)/CP_TICK_NS;
+            allotted=boundary<sandbox->cpu_ticks?boundary:sandbox->cpu_ticks;
+        }
         if(result->programmed>allotted) result->programmed=(unsigned)allotted;
         reload=cp_timer_load(bsp_worker_timer,result->programmed);
         if(!reload || launch_expired(sandbox)) { fault(sandbox,"timeout"); return WORKER_EXIT; }

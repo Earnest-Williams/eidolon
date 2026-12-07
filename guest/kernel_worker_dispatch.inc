@@ -19,12 +19,26 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     if(!result.charged) sandbox->cpu_ticks-=result.programmed-result.remaining;
 #ifdef EIDOLON_LAUNCH_RESIDENT
     const int scheduled=sandbox->launch.managed;
+#ifdef EIDOLON_AP_EXEC
+    const unsigned resident=sandbox->launch.resident_ticks;
+    if(resident) {
+        const unsigned used=resident-sandbox->cpu_ticks;
+        if(used>sandbox->launch.resident_peak) sandbox->launch.resident_peak=used;
+        if(regs->vec==128 && sandbox->launch.resident_calls!=UINT64_MAX) ++sandbox->launch.resident_calls;
+    } else
+#endif
     if(scheduled && !result.charged) {
         uint64_t *left=&sandbox->launch.cpu_left_ns;
         *left=result.elapsed_ns<*left?*left-result.elapsed_ns:0;
     }
 #endif
     if(regs->vec==64) {
+#ifdef EIDOLON_AP_EXEC
+        if(resident) {
+            --sandbox->call_count;
+            return WORKER_RESUME;
+        }
+#endif
 #ifdef EIDOLON_LAUNCH_RESIDENT
         if(scheduled && sandbox->cpu_ticks && sandbox->launch.cpu_left_ns && !launch_expired(sandbox)) {
             --sandbox->call_count;
@@ -46,14 +60,24 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         if(launch_expired(sandbox)) { fault(sandbox,"timeout"); return 0; }
         /* Not a request: do not charge it against the call budget. */
         --sandbox->call_count;
+#ifdef EIDOLON_AP_EXEC
+        if(resident) return WORKER_RESUME;
+#endif
         if(!sandbox->cpu_ticks) sandbox->cpu_ticks=1;
         return WORKER_RESUME;
     }
     if(launch_expired(sandbox)
 #ifdef EIDOLON_LAUNCH_RESIDENT
-       || (scheduled && !sandbox->launch.cpu_left_ns)
+       || (scheduled && !sandbox->launch.cpu_left_ns
+#ifdef EIDOLON_AP_EXEC
+           && !resident
+#endif
+          )
 #endif
     ) { fault(sandbox,"timeout"); return 0; }
+#ifdef EIDOLON_AP_EXEC
+    if(!resident)
+#endif
     if(!sandbox->cpu_ticks) { sandbox->cpu_ticks=1; return WORKER_RESUME; }
 #if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
     /* Deliver an admissible user exception without interpreting its
@@ -350,6 +374,9 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
 #endif
     else if(op==GU_OUTPUT) {
         unsigned n=m->q.n;
+#ifdef EIDOLON_AP_EXEC
+        if(resident && n<=EI_DATA && n>sandbox->output_budget) { regs->rax=1; return WORKER_RESUME; }
+#endif
         if(n>EI_DATA || n>sandbox->output_budget) { fault(sandbox,"output-limit"); return 0; }
 #ifdef EIDOLON_LAUNCH_RESIDENT
         if(!LAUNCH_ALLOWED(sandbox,GU_CAP_CONSOLE)) {

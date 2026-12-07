@@ -1098,3 +1098,7 @@ check-guest-machine-sizes: $(OUT)/guest-native-launch/BOOTX64.EFI $(OUT)/guest/l
 .PHONY: check-guest-kernel-parts
 check-guest-kernel-parts: $(OUT)/boot/BOOTX64.EFI $(OUT)/guest-worker/BOOTX64.EFI $(OUT)/guest-model-link/BOOTX64.EFI
 	+$(PYTHON) tools/check_guest_kernel_parts.py --make "$(MAKE)" --build-dir "$(OUT)"
+
+.PHONY: check-guest-resident-launch
+check-guest-resident-launch: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
+	$(PYTHON) tools/check_guest_resident_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)"

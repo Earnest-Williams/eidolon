@@ -179,6 +179,13 @@
         "write-at-boundary-4096": "Q35 native write-at boundary 4096: cold receipt and exact bytes across two blocks PASS"
       }
     },
+    "native-resident-launch": {
+      "target": "check-guest-resident-launch",
+      "expect": {
+        "512": "Q35 resident launch 512:.* PASS",
+        "4096": "Q35 resident launch 4096:.* PASS"
+      }
+    },
     "native-smp-bringup": {
       "target": "check-native-smp-bringup",
       "expect": {
@@ -509,6 +516,10 @@
     }
   },
   "claims": {
+    "native-resident-lifetime": {
+      "claim": "A background resident outlives the legacy launch limits with periodic CPU and call budgets, keeps its fixed memory cap, and releases its frames on explicit end.",
+      "checks": ["native-resident-launch"]
+    },
     "guest-kernel-incremental-build": {
       "claim": "Every guest kernel fragment is included once. Changing a fragment invalidates the sampled guest images without invalidating the unrelated boot image.",
       "checks": ["guest-kernel-parts"]

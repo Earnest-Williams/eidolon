@@ -2,7 +2,16 @@ static void background_list(void) {
     unsigned active_count=0;
     for(unsigned i=0;i<DETACHED_ROOTS;i++) if(background[i].id) {
         ++active_count;
-        serial_write("EIDOLON_BG_JOB id="); serial_dec(background[i].id,1); serial_write("\n");
+        serial_write("EIDOLON_BG_JOB id="); serial_dec(background[i].id,1);
+        const launch_state *l=&background[i].sandbox.launch;
+        if(l->resident_ticks) {
+            serial_write(" resident periods="); serial_dec(l->resident_periods,1);
+            serial_write(" calls="); serial_dec(l->resident_calls,1);
+            serial_write(" peak-ticks="); serial_dec(l->resident_peak,1);
+            serial_write(" budget-ticks="); serial_dec(l->resident_ticks,1);
+            serial_write(" age-ms="); serial_dec((clk_monotonic_ns(&boot_clock)-l->resident_since_ns)/1000000,1);
+        }
+        serial_write("\n");
     }
     serial_write("EIDOLON_BG_JOBS live="); serial_dec(active_count,1);
     serial_write(" idle-halts="); serial_dec(background_halts,1); serial_write("\n");

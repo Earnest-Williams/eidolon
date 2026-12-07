@@ -108,6 +108,9 @@ static void launch_usage(void) {
 #else
     serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]\n");
 #endif
+#ifdef EIDOLON_AP_EXEC
+    serial_write("usage: start --resident [--cpu-ms MS] [--grant LIST] [--memory BYTES] /work/PATH [ARG...]\n");
+#endif
 }
 static int launch_release_files(gu_sandbox *sandbox) {
     int ok=1;
