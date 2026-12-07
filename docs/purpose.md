@@ -159,6 +159,9 @@ shell, moved to Lub when Lub replaces that shell.
 - **Eidolon must handle large programs and large data.** A limit comes
   from the machine and from the budget a sandbox is given, not from a
   constant in the code. Perhaps not arbitrarily large; perhaps so.
+- **Small is welcome too.** Nothing here is against making Lub or
+  anything else smaller, so long as no feature, function or comfort is
+  lost. If everything ran on a pocket calculator, fantastic.
 - **A real case:** a 250-billion-parameter model is about 1 TB at 32 bits
   a parameter. Earnest runs that on Fedora today, and it is painful. He
   uses mixture-of-experts models, which touch only part of their weights
