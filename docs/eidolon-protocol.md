@@ -96,9 +96,13 @@ open decisions:
     cannot encrypt, runs only on links with that relaxation on or on cards
     with PSP.
 17. **Hardware order:** two Q35 machines on Earnest's desktop for EP0 to
-    EP10; the desktop's own network chip for EP11 if it is an Intel i225
-    or i226 (the igc family), otherwise an Intel card; a used pair of
-    ConnectX-4 Lx cards with one direct cable for EP14.
+    EP10; an Intel i225 or i226 card (the igc family) in each physical
+    machine for EP11; a used pair of ConnectX-4 Lx cards with one direct
+    cable for EP14. The desktop's onboard chip is a Realtek RTL8125
+    2.5GbE (`10ec:8125`, checked 7 December 2026). Realtek does not
+    publish full datasheets, so it is not the first real driver. It gets
+    its own driver later, written from the open Linux (`r8169`) and BSD
+    drivers, because many consumer boards carry it.
 
 ## Requirements
 
@@ -700,11 +704,9 @@ then set the pace, at something like 10–20% of these hours.
 ## Decisions still open
 
 The nine decisions this plan first listed were settled on 7 December
-2026; they are [decisions 9 to 17](#decisions). Two checks remain before
-the milestones that depend on them:
+2026; they are [decisions 9 to 17](#decisions). One check remains before
+the milestone that depends on it:
 
 1. **Monocypher's audit status** is confirmed before EP7 (decision 14).
-2. **The desktop's network chip** is identified, for example with
-   `lspci -nn | grep -i ethernet`, before EP11 (decision 17).
 
 New open questions are added here as the work raises them.
