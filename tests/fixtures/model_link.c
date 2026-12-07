@@ -22,6 +22,11 @@ _Noreturn void en_entry(uint64_t record) {
         (void)ask("timeout",7);
         en_exit(104);
     }
+    if(argv[1][0]=='s') {
+        /* The backend takes longer than this launch's whole time budget. */
+        if(!ask("slow",4) || mail->q.n!=7 || mail->q.bytes[0]!='p' || mail->q.bytes[6]!='t') en_exit(112);
+        en_exit(0);
+    }
     if(argv[1][0]=='p')
         en_exit(!ask("poisoned",8)?0:105);
     static char prompt[GU_MODEL_PROMPT_MAX+1];

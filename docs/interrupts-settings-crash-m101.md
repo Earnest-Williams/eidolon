@@ -136,6 +136,7 @@ workspaces, and documents need per-object settings. The store is
 | `log.autosave` | `on`, `off` | `off` |
 | `log.console` | `debug`, `info`, `warn`, `error` | `info` |
 | `log.save_bytes` | 4096 to 65536 | 65536 |
+| `model.wait_seconds` | 1 to 3600 | 300 |
 
 The console commands are:
 

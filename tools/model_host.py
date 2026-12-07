@@ -8,12 +8,18 @@ import os
 import stat
 import struct
 import sys
+import time
 
 REQUEST = struct.Struct("<4sH")
 REPLY = struct.Struct("<4sBH")
 MAX_PROMPT = 512
 MAX_REPLY = 1024
 MAX_HTTP = 65536
+# Seconds to wait for the model. Keep it below Eidolon's own wait
+# (model.wait_seconds, 300 by default): a reply that arrives after Eidolon
+# has given up disables the link until the VM restarts.
+DEFAULT_TIMEOUT = 240
+MAX_TIMEOUT = 3600
 
 
 def read_exact(wire, count, allow_eof=False):
@@ -28,21 +34,40 @@ def read_exact(wire, count, allow_eof=False):
     return bytes(data)
 
 
-def complete(port, model, prompt):
+def complete(port, model, prompt, timeout=DEFAULT_TIMEOUT):
+    """One completion, within timeout seconds from request to last byte."""
+    deadline = time.monotonic() + timeout
+
+    def remaining():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("model HTTP request timed out")
+        return left
+
     data = json.dumps({
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": 128,
         "stream": False,
     }).encode("utf-8")
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=remaining())
     try:
         conn.request("POST", "/v1/chat/completions", data,
                      {"Content-Type": "application/json", "Accept": "application/json"})
+        # The connection hands its socket to the response; keep a name for it.
+        sock = conn.sock
+        sock.settimeout(remaining())
         with conn.getresponse() as response:
             if response.status != 200:
                 raise ValueError("model HTTP request failed")
-            body = response.read(MAX_HTTP + 1)
+            # The body may arrive in pieces; the limit covers all of them.
+            body = bytearray()
+            while len(body) <= MAX_HTTP and not response.isclosed():
+                sock.settimeout(remaining())
+                part = response.read1(MAX_HTTP + 1 - len(body))
+                if not part:
+                    break
+                body.extend(part)
         if len(body) > MAX_HTTP:
             raise ValueError("model HTTP response too large")
         text = json.loads(body)["choices"][0]["message"]["content"]
@@ -56,7 +81,7 @@ def complete(port, model, prompt):
         conn.close()
 
 
-def bridge(source, sink, port, model):
+def bridge(source, sink, port, model, timeout=DEFAULT_TIMEOUT):
     tail = b""
     for _ in range(MAX_HTTP):
         part = source.read(1)
@@ -78,7 +103,7 @@ def bridge(source, sink, port, model):
             raise ValueError("invalid model request header")
         payload = read_exact(source, count)
         try:
-            result = complete(port, model, payload.decode("utf-8"))
+            result = complete(port, model, payload.decode("utf-8"), timeout)
             status = 0
         except (OSError, ValueError, http.client.HTTPException, KeyError, TypeError, IndexError, RecursionError):
             status, result = 1, b""
@@ -104,13 +129,18 @@ def main():
     parser.add_argument("--pipe", required=True, help="base path of private COM2 .in and .out FIFOs")
     parser.add_argument("--port", type=int, required=True, help="model HTTP port on 127.0.0.1")
     parser.add_argument("--model", required=True, help="operator-selected local model")
+    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
+                        help=f"seconds to wait for each model reply (default {DEFAULT_TIMEOUT}); "
+                             "keep it below Eidolon's model.wait_seconds")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535 or not args.model:
         parser.error("port must be 1..65535 and model must not be empty")
+    if not 1 <= args.timeout <= MAX_TIMEOUT:
+        parser.error(f"timeout must be 1..{MAX_TIMEOUT} seconds")
     try:
         with (open_fifo(args.pipe + ".out", os.O_RDONLY, "rb") as source,
               open_fifo(args.pipe + ".in", os.O_WRONLY, "wb") as sink):
-            bridge(source, sink, args.port, args.model)
+            bridge(source, sink, args.port, args.model, args.timeout)
     except (OSError, ValueError) as exc:
         print(f"model host: {exc}", file=sys.stderr)
         return 1

@@ -38,13 +38,29 @@ reply text as authority or assume it is NUL-terminated.
 
 The prompt may be at most 512 bytes and the reply at most 1,024 bytes.
 The adapter asks for up to 128 tokens. Each launch can make four
-requests. The foreground console waits while an exchange is in flight,
-at most 15 seconds or the remaining launch time, whichever is less.
-A complete error response permits a later request. A partial exchange,
-invalid serial reply, or timeout disables the link until the VM is
-restarted, so a late reply cannot reach another sandbox. Use fresh FIFOs
-when restarting the VM and adapter. The model link does not yet support
-a resident worker or persist a conversation.
+requests. A complete error response permits a later request. A partial
+exchange, invalid serial reply, or timeout disables the link until the VM
+is restarted, so a late reply cannot reach another sandbox. Use fresh
+FIFOs when restarting the VM and adapter. The model link does not yet
+support a resident worker or persist a conversation.
+
+## How long Eidolon waits
+
+Two limits apply to each reply, and both can be changed.
+
+| Limit | Default | Set with |
+| --- | --- | --- |
+| Eidolon's wait for one reply | 300 s | `set model.wait_seconds N` for the system; `run --model-wait N` for one launch (1 to 3600) |
+| The adapter's wait for the model | 240 s | `tools/model_host.py --timeout N` (1 to 3600) |
+
+Keep the adapter's limit below Eidolon's. When the adapter gives up
+first it sends a complete error response and the link stays usable. When
+Eidolon gives up first the link is disabled until the VM restarts.
+
+The foreground console waits while an exchange is in flight. The program
+is not running during that time, so the wait is not charged to the
+launch: its `--time` budget is extended by however long the model took.
+A launch with `--time 2000` can still wait five minutes for a reply.
 
 ## Verification
 
@@ -55,5 +71,5 @@ python3 tests/check_guest_model_link.py --machine pc-q35-7.2 --build-dir out-g1
 
 The test uses a deterministic localhost HTTP server, not a live model.
 It verifies exact mailbox bytes (including a zero byte and UTF-8),
-positive and negative grants, request limits, response failures, timeout,
-late replies, and unchanged on-disk state on both Q35 NVMe sector profiles.
+positive and negative grants, request limits, response failures, the
+system and per-launch waits, the adapter's own timeout, late replies, and unchanged on-disk state on both Q35 NVMe sector profiles.

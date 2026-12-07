@@ -534,6 +534,7 @@ def settings_profile(args: argparse.Namespace, root: Path) -> str:
                 "log.autosave": "off level=default",
                 "log.console": "warn level=system",
                 "log.save_bytes": "65536 level=default",
+                "model.wait_seconds": "300 level=default",
                 "storage.interrupts": "on level=default",
             },
             f"settings {shown}",

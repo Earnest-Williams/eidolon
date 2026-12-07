@@ -32,15 +32,7 @@ static int model_receive(unsigned char *p,unsigned n,uint64_t until) {
     return 1;
 }
 
-static int model_complete(launch_state *l,gu_mail *m) {
-    const unsigned n=m->q.n;
-    m->q.n=0;
-    if(!irq_ready || !n || n>GU_MODEL_PROMPT_MAX ||
-       l->model_requests==MODEL_REQUESTS || model_link_state==MODEL_UNSAFE) return 0;
-    const uint64_t now=clk_monotonic_ns(&boot_clock), span=UINT64_C(15000000000);
-    if(now>=l->deadline_ns) return 0;
-    const uint64_t until=l->deadline_ns-now>span?now+span:l->deadline_ns;
-    ++l->model_requests;
+static int model_exchange(gu_mail *m,unsigned n,uint64_t until) {
     if(model_link_state==MODEL_UNINITIALIZED) {
         x86_out8(MODEL_COM+3,0x03);
         x86_out8(MODEL_COM+1,0x00);
@@ -69,4 +61,20 @@ static int model_complete(launch_state *l,gu_mail *m) {
     model_link_state=MODEL_READY;
     m->q.n=got;
     return !status;
+}
+/* The program is not running while the model answers, so the wait has
+   its own limit and does not count against the launch's time. */
+static int model_complete(launch_state *l,gu_mail *m) {
+    const unsigned n=m->q.n;
+    m->q.n=0;
+    if(!irq_ready || !n || n>GU_MODEL_PROMPT_MAX || !l->model_wait_seconds ||
+       l->model_requests==MODEL_REQUESTS || model_link_state==MODEL_UNSAFE) return 0;
+    const uint64_t now=clk_monotonic_ns(&boot_clock);
+    const uint64_t span=(uint64_t)l->model_wait_seconds*UINT64_C(1000000000);
+    if(now>=l->deadline_ns || span>UINT64_MAX-now) return 0;
+    ++l->model_requests;
+    const int answered=model_exchange(m,n,now+span);
+    const uint64_t waited=clk_monotonic_ns(&boot_clock)-now;
+    l->deadline_ns=waited>UINT64_MAX-l->deadline_ns?UINT64_MAX:l->deadline_ns+waited;
+    return answered;
 }
