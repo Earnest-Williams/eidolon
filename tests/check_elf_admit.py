@@ -18,7 +18,13 @@ R, RX, RW, RWX = 4, 5, 6, 7
 ENTRY = BASE + PAGE
 DATA = BASE + 2 * PAGE
 STACK = 3
-ADMIT = "admit entry=0x60001000 phdr=0x60000040 load_segments=3 mapped_pages=3\n"
+ADMIT = "admit entry=0x60001000 phdr=0x60000040 load_segments=3 static_pages=0 mapped_pages=3\n"
+# Zero-filled statics may run past the 4 MiB image window to the end of the
+# program range; they are counted apart from the pages that hold file bytes.
+RANGE_END = 0x80000000
+STATICS = 200 * 1024 * 1024
+ADMIT_STATICS = ("admit entry=0x60001000 phdr=0x60000040 load_segments=3 "
+                 f"static_pages={STATICS // PAGE - 1} mapped_pages=3\n")
 REFUSE = "refuse: invalid stored ELF\n"
 
 
@@ -68,6 +74,8 @@ def fixtures():
         "nonzero-flags": change("<I", 48, 1),
         "data-entry": change("<Q", 24, DATA),
         "below-window": change("<Q", phdr_offset(2, 16), BASE - PAGE),
+        "large-statics": change("<Q", phdr_offset(2, 40), STATICS),
+        "statics-past-range": change("<Q", phdr_offset(2, 40), RANGE_END - DATA + 1),
     }
 
 
@@ -93,9 +101,11 @@ def check_fixtures(tool, directory):
         path.write_bytes(blob)
         if name == "conforming":
             expect(tool, path, 0, ADMIT, "")
+        elif name == "large-statics":
+            expect(tool, path, 0, ADMIT_STATICS, "")
         else:
             expect(tool, path, 1, "", REFUSE)
-    print(f"elf-admit: 1 admitted, {len(corpus) - 1} layout refusals verified")
+    print(f"elf-admit: 2 admitted, {len(corpus) - 2} layout refusals verified")
 
 
 def check_cli(tool, directory):

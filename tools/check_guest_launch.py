@@ -26,6 +26,50 @@ BOUNDARY_OFFSET = 4095
 BOUNDARY_ORIGINAL = (bytes((i * 37 + i // 251) & 255 for i in range(BOUNDARY_OFFSET)) +
                      b"56" + bytes(range(39, 3, -1)))
 BOUNDARY_COMMITTED = BOUNDARY_ORIGINAL[:BOUNDARY_OFFSET] + b"XY" + BOUNDARY_ORIGINAL[BOUNDARY_OFFSET+2:]
+MIB = 1024 * 1024
+# What a program can map: [0x60800000, 0x80000000).
+MEMORY_MAX = 504 * MIB
+# launch-statics.elf declares 300 MiB of zero-filled statics.
+STATICS = 300 * MIB
+
+
+def memory_report(s):
+    """The frame summary, which names the recovery owner only if it holds frames."""
+    return s.command("memory", TOP, b"frames total=")
+
+
+def large_memory(s, baseline, smp):
+    """M1: programs use the machine's memory, within their budget."""
+    # A stored program maps 400 MiB, writes and reads every page, and gives
+    # it all back; one more page past the budget is refused.
+    ended(s, f"run --memory {400 * MIB} --time 60000 /work/bin/launch-safe.elf map-big", 2, "exit",
+          (b"LAUNCH BIG MAP 400 MIB WRITTEN READ RETURNED OK",))
+    require(frame_totals(s) == baseline, "a 400 MiB launch did not return every frame")
+    # Any page of the anonymous range maps; nothing outside it does.
+    ended(s, f"run --memory {8 * MIB} /work/bin/launch-safe.elf map-anywhere", 2, "exit",
+          (b"LAUNCH MAP ANYWHERE OK",))
+    # Zero-filled statics are anonymous memory under the budget.
+    ended(s, f"run --memory {STATICS} --time 60000 /work/bin/statics.elf statics", 2, "exit",
+          (b"LAUNCH STATICS 300 MIB ZERO WRITTEN READ OK",))
+    refused(s, f"run --memory {STATICS - 4096} /work/bin/statics.elf statics", b"over-budget")
+    refused(s, "run /work/bin/statics.elf statics", b"over-budget")
+    require(frame_totals(s) == baseline, "a launch with large statics did not return every frame")
+    # More than the pool holds is refused cleanly, and the recovery reserve
+    # is never lent.
+    ended(s, f"run --memory {MEMORY_MAX} /work/bin/launch-safe.elf", 0, "out-of-memory")
+    require(frame_totals(s) == baseline, "a launch larger than the pool took frames")
+    require(b"recovery" not in memory_report(s), "a refused launch touched the recovery frames")
+    if smp > 1:
+        # Two launches that together ask for more than the pool holds: the
+        # first is served, the second refused, and nothing is left over.
+        out = s.command(f"start --ap 1 --memory {STATICS} --time 8000 /work/bin/launch-safe.elf spin", TOP)
+        job = re.search(rb"EIDOLON_BG_START id=(\d+)", out)
+        require(job is not None, f"the first large launch was not served: {out!r}")
+        ended(s, f"run --memory {200 * MIB} /work/bin/launch-safe.elf", 0, "out-of-memory")
+        require(b"recovery" not in memory_report(s), "an overcommitted launch touched the recovery frames")
+        s.command("end " + job.group(1).decode(), TOP, b"reason=ended-by-console")
+        require(frame_totals(s) == baseline, "two large launches left frames behind")
+    print("large memory: 400 MiB round trip, map anywhere, 300 MiB statics, pool refusal PASS", flush=True)
 
 
 def ended(s, command, status, reason, expected=()):
@@ -201,6 +245,7 @@ def exercise(args, code, variables, sector):
         payloads = {
             "/work/bin/launch.elf": program,
             "/work/bin/launch-safe.elf": program,
+            "/work/bin/statics.elf": (args.build_dir / "guest/launch-statics.elf").read_bytes(),
             "/work/bin/truncated.elf": program[:64],
             "/work/bin/malformed.elf": b"not an ELF at all" * 8,
             "/work/data.txt": b"granted bytes\n",
@@ -309,7 +354,7 @@ def exercise(args, code, variables, sector):
             refused(s, "run --grant file:/work/data.txt /work/bin/launch.elf " + "a" * 65,
                     b"over-budget")
             refused(s, "run /work/bin/launch.elf " + " ".join("abcdefgh"), b"over-budget")
-            refused(s, "run --memory 41943041 /work/bin/launch.elf", b"over-budget")
+            refused(s, f"run --memory {MEMORY_MAX + 1} /work/bin/launch.elf", b"over-budget")
             refused(s, "run --time 60001 /work/bin/launch.elf", b"over-budget")
             refused(s, "run --time soon /work/bin/launch.elf", b"invalid-option")
             refused(s, "run --time 0 /work/bin/launch.elf", b"invalid-option")
@@ -411,6 +456,7 @@ def exercise(args, code, variables, sector):
             ended(s, "run --grant threads --time 4000 /work/bin/launch-safe.elf thread-fault", 0, "fault",
                   (b"EIDOLON_GUEST_REVOKED fault=06",))
             require(frame_totals(s) == baseline, "a thread fault left its sandbox's frames live")
+            large_memory(s, baseline, args.smp if args.image == "guest-native-smp-probe" else 1)
             if args.image == "guest-native-smp-probe":
                 if args.smp == 1:
                     refused(s, "run --ap 1 /work/bin/launch-safe.elf", b"application-processor-unavailable")

@@ -276,10 +276,17 @@ static void scale(void) {
         assert(page==spread(0,i) && !page[0]);
         page[0]=0x2b;
     }
+    /* Mapped neighbours share a run; unmapping every other frame makes
+       each one differ from both of its neighbours. */
+    assert(pool.used<16);
+    for(unsigned i=1;i<FP_CAPACITY;i+=2) assert(fp_unmapped(&pool,whole[i]));
     assert(pool.used==FP_CAPACITY);
     for(unsigned i=0;i<FP_CAPACITY;i++) {
-        assert(!fp_retire(&pool,whole[i]));
-        assert(fp_unmapped(&pool,whole[i]) && fp_retire(&pool,whole[i]));
+        if(!(i&1)) {
+            assert(!fp_retire(&pool,whole[i]));
+            assert(fp_unmapped(&pool,whole[i]));
+        }
+        assert(fp_retire(&pool,whole[i]));
     }
     assert(pool.used==3 && fp_scrub(&pool,FP_CAPACITY)==FP_CAPACITY && pool.used==3);
     fp_usage u;

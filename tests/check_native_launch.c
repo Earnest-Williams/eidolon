@@ -93,7 +93,8 @@ static void load_paths(void) {
     assert(!memcmp(pd,previous,sizeof pd));
     gu_static_elf_info info;
     assert(gu_rt_inspect_static(fixture,n,&info));
-    assert(info.entry==TEXT+0x40 && info.load_segments==2 && info.mapped_pages==3);
+    /* The data segment's second page holds no file bytes: it is a static. */
+    assert(info.entry==TEXT+0x40 && info.load_segments==2 && info.mapped_pages==2 && info.static_pages==1);
     assert(!gu_rt_inspect_static(fixture,ELF_HEADER+2*ELF_PHENT,&info));
     fixture[8]=1;
     assert(!gu_rt_inspect_static(fixture,n,&info));

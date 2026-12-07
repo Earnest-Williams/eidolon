@@ -38,7 +38,8 @@ enum { THREAD_FRAMES=GU_THREAD_MAIL_PAGES+GU_THREAD_STACK_PAGES, BACKING_PAGES=(
        ROOT=0, PDPT=1, LOW=2, UP=6, HIGH=7,
        CTRL_FRAMES=FP_NATIVE_TABLE_FRAMES+FP_NATIVE_MAIL_FRAMES,
        FIRST_PDE=(unsigned)((ELF_BASE>>21)&511), LEAVES=GU_RT_LEAVES,
-       ANON_LEAVES=(unsigned)((ANON_END-ANON_LOW)>>21) };
+       ANON_LEAVES=(unsigned)((ANON_END-ANON_LOW)>>21),
+       ANON_PAGES=(unsigned)((ANON_END-ANON_LOW)/PAGE) };
 _Static_assert(BACKING_PAGES==GU_RT_BACKING_PAGES && HIGH+1==FP_NATIVE_TABLE_FRAMES &&
                FIRST_PDE+LEAVES==512 && LEAVES==FP_NATIVE_LEAF_FRAMES,"worker paging allowance");
 _Static_assert(FP_NATIVE_MAIL_FRAMES==2 && sizeof(gu_mail)<=FP_NATIVE_MAIL_FRAMES*PAGE &&
@@ -95,7 +96,6 @@ static int backing_begin(gu_address_space *space,fp_pool *p,unsigned fixed,unsig
                          uint64_t parent,unsigned pages,unsigned total_budget,int stored) {
     if(!p || space->active_owner || space->live_pages || space->image_pages || space->stack_pages || space->stack_pt || space->control_frames || space->root_pt || space->window_pd || space->leaf_tables)
         return 0;
-    if(pages>BACKING_PAGES) pages=BACKING_PAGES;
     if(total_budget && (fixed>total_budget || pages>total_budget-fixed)) return 0;
     const unsigned budget=(total_budget?total_budget:fixed+pages)+leaves;
     unsigned reservation=budget;
@@ -252,7 +252,17 @@ static int span_read(void *ctx,uint64_t offset,void *out,size_t n) {
     gu_copy_bytes(out,(const uint8_t *)ctx+offset,n);
     return 1;
 }
-static gu_elf_check plan_image(gu_elf_read reader,void *ctx,size_t size,gu_elf *plan,int stored) {
+/* Pages of a segment that hold file bytes start at its first page; the
+   rest, zero-filled statics and .bss, start here. */
+static uint64_t statics_start(const gu_load *l) {
+    return l->file?align(l->address+l->file):l->address&~(uint64_t)(PAGE-1);
+}
+/* Statics end at statics_end: the program range for stored programs,
+   where pages without file bytes are anonymous memory; zero where every
+   page is an image page in the 4 MiB window. File bytes always lie in
+   the window. */
+static gu_elf_check plan_image(gu_elf_read reader,void *ctx,size_t size,gu_elf *plan,int stored,
+                               uint64_t statics_end) {
     uint8_t elf[ELF_HEADER], table[ELF_SEGMENTS*ELF_PHENT];
     if(!reader || size<ELF_HEADER) return GU_ELF_INVALID;
     if(!reader(ctx,0,elf,sizeof(elf))) return GU_ELF_IO;
@@ -286,8 +296,9 @@ static gu_elf_check plan_image(gu_elf_read reader,void *ctx,size_t size,gu_elf *
             continue;
         }
         uint64_t a=le(p+8,8),v=le(p+16,8),file=le(p+32,8),mem=le(p+40,8);
+        const uint64_t end=statics_end?statics_end:ELF_BASE+ELF_MAX;
         if(!(flags&4) || flags>7 || (flags&3)==3 || !mem || file>mem || a>size || file>size-a ||
-           v<ELF_BASE || v>=ELF_BASE+ELF_MAX || mem>ELF_BASE+ELF_MAX-v ||
+           v<ELF_BASE || v>=ELF_BASE+ELF_MAX || mem>end-v || file>ELF_BASE+ELF_MAX-v ||
            ((a^v)&(PAGE-1)) || le(p+48,8)!=PAGE) return GU_ELF_INVALID;
         for(unsigned j=0;j<plan->nload;j++) {
             const gu_load *other=&plan->loads[j];
@@ -314,15 +325,16 @@ static gu_elf_check plan_image(gu_elf_read reader,void *ctx,size_t size,gu_elf *
 gu_elf_check gu_rt_inspect_static_read(gu_elf_read reader,void *ctx,size_t size,gu_static_elf_info *info) {
     gu_elf plan;
     if(!info || size>GU_RT_STATIC_ELF_FILE_MAX) return GU_ELF_INVALID;
-    gu_elf_check rc=plan_image(reader,ctx,size,&plan,1);
+    gu_elf_check rc=plan_image(reader,ctx,size,&plan,1,GU_RT_WINDOW_END);
     if(rc!=GU_ELF_OK) return rc;
-    unsigned pages=0;
+    unsigned pages=0, statics=0;
     for(unsigned i=0;i<plan.nload;i++) {
         const gu_load *l=&plan.loads[i];
-        const uint64_t first=l->address&~(uint64_t)(PAGE-1);
-        pages+=(unsigned)((align(l->address+l->memory)-first)/PAGE);
+        const uint64_t first=l->address&~(uint64_t)(PAGE-1), zero=statics_start(l);
+        pages+=(unsigned)((zero-first)/PAGE);
+        statics+=(unsigned)((align(l->address+l->memory)-zero)/PAGE);
     }
-    *info=(gu_static_elf_info){plan.start.entry,plan.start.phdr,plan.nload,pages};
+    *info=(gu_static_elf_info){plan.start.entry,plan.start.phdr,plan.nload,pages,statics};
     return GU_ELF_OK;
 }
 
@@ -458,15 +470,24 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
 #endif
     gu_elf plan;
     if(!start) return GU_PREPARE_PLAN;
-    const gu_elf_check checked=plan_image(reader,ctx,size,&plan,stored);
+#ifdef EIDOLON_RT_DEMAND
+    /* A stored program's zero-filled statics are anonymous memory under
+       its budget; an embedded image keeps them as image pages. */
+    const uint64_t statics_end=stored?GU_RT_WINDOW_END:0;
+#else
+    const uint64_t statics_end=0;
+#endif
+    const gu_elf_check checked=plan_image(reader,ctx,size,&plan,stored,statics_end);
     if(checked!=GU_ELF_OK) return checked==GU_ELF_IO?GU_PREPARE_IO:GU_PREPARE_PLAN;
 #ifdef EIDOLON_RT_DEMAND
-    unsigned required=0, image_leaves=0;
+    unsigned required=0, statics=0, image_leaves=0;
     uint64_t spanned[LEAVES/64]={0};
     for(unsigned i=0;i<plan.nload;i++){
         const gu_load *l=&plan.loads[i];
         const uint64_t first=l->address&~(uint64_t)(PAGE-1), end=align(l->address+l->memory);
-        required+=(unsigned)((end-first)/PAGE);
+        const uint64_t zero=statics_end?statics_start(l):end;
+        required+=(unsigned)((zero-first)/PAGE);
+        statics+=(unsigned)((end-zero)/PAGE);
         for(uint64_t q=first;q<end;q=(q|(UINT64_C(2097152)-1))+1) {
             const unsigned k=(unsigned)((q-ELF_BASE)>>21);
             if(!(spanned[k/64]>>(k%64)&1)) ++image_leaves;
@@ -474,10 +495,13 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
         }
     }
     if(!required || required>FP_NATIVE_IMAGE_FRAMES) return GU_PREPARE_PLAN;
+    const unsigned most=stored?ANON_PAGES:BACKING_PAGES;
+    if(pages>most) pages=most;
+    if(statics>pages) return GU_PREPARE_MEMORY;
     fp_pool *pool=frame_seed_pool();
     if(!backing_begin(space,pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES,
-                      leaf_allowance(image_leaves,pages<BACKING_PAGES?pages:BACKING_PAGES),
-                      parent,pages,total_budget,stored)) return GU_PREPARE_MEMORY;
+                      leaf_allowance(image_leaves,pages),parent,pages,total_budget,stored))
+        return GU_PREPARE_MEMORY;
     control_map(space,pool,space->image_leases+required+FP_NATIVE_STACK_FRAMES);
     int read_failed=0;
 #else
@@ -489,6 +513,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
         const gu_load *l=&plan.loads[i];
         uint64_t v=l->address, first=v&~(uint64_t)(PAGE-1), end=align(v+l->memory);
 #ifdef EIDOLON_RT_DEMAND
+        if(statics_end) end=statics_start(l);
         for(uint64_t q=first;q<end;q+=PAGE) {
             /* The allowance covers every leaf the image spans. */
             if(!leaf_take(space,q)) eidolon_park();
@@ -536,6 +561,25 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
         gu_rt_backing_reclaim(space);
         return GU_PREPARE_IO;
     }
+    for(unsigned i=0;statics && i<plan.nload;i++) {
+        const gu_load *l=&plan.loads[i];
+        const uint64_t flags=(l->flags&2?RW:0)|(l->flags&1?0:NX), end=align(l->address+l->memory);
+        for(uint64_t q=statics_start(l);q<end;) {
+            /* The budget covers the statics and the allowance their leaves. */
+            const uint64_t stop=end-q<GU_NATIVE_MAP_BATCH?end:q+GU_NATIVE_MAP_BATCH;
+            const unsigned n=(unsigned)((stop-q)/PAGE);
+            if(!fp_take_many(pool,space->active_owner,n,space->batch)) eidolon_park();
+            for(unsigned k=0;k<n;k++,q+=PAGE) {
+                if(!leaf_take(space,q)) eidolon_park();
+                uint8_t *phys=fp_map(pool,space->batch[k]);
+                if(!phys) eidolon_park();
+                space->spans_touched|=UINT32_C(1)<<frame_seed_span(space->batch[k].index);
+                map(RT_SPACE q,phys,flags);
+                ++space->live_pages;
+            }
+        }
+    }
+    if(space->peak_pages<space->live_pages) space->peak_pages=space->live_pages;
 #endif
     *start=plan.start;
     return GU_PREPARE_OK;

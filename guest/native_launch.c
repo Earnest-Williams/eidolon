@@ -313,6 +313,65 @@ static void process_probe(void) {
     say("PROCESS TREE END RESTORED OK\n");
 }
 static unsigned thread_ready[2], thread_release, thread_failed;
+/* Initialized data keeps the small statics on a page with file bytes, so
+   this fixture needs no memory budget to start. */
+static volatile unsigned data_marker=0x4c41554e;
+#ifdef LAUNCH_STATICS_BYTES
+/* Zero-filled statics far past the image window: mapped as anonymous
+   memory and charged to the launch's memory budget. */
+static volatile uint8_t statics[LAUNCH_STATICS_BYTES];
+static void statics_probe(void) {
+    for(uint64_t i=0;i<LAUNCH_STATICS_BYTES;i+=EN_PAGE) if(statics[i]) en_exit(40);
+    for(uint64_t i=0;i<LAUNCH_STATICS_BYTES;i+=EN_PAGE) statics[i]=(uint8_t)(i>>12);
+    for(uint64_t i=0;i<LAUNCH_STATICS_BYTES;i+=EN_PAGE) if(statics[i]!=(uint8_t)(i>>12)) en_exit(41);
+    say("LAUNCH STATICS ");
+    number(LAUNCH_STATICS_BYTES>>20);
+    say(" MIB ZERO WRITTEN READ OK\n");
+}
+#endif
+/* Map the whole budget in 2 MiB batches, write and read back every page,
+   check that one more page is refused, and give it all back. */
+static void map_big(const gu_startup *startup) {
+    const uint64_t window=GU_RT_WINDOW_END-GU_ANON_LOW;
+    uint64_t bytes=startup->memory_bytes<window?startup->memory_bytes:window;
+    bytes&=~(uint64_t)(GU_NATIVE_MAP_BATCH-1);
+    for(uint64_t at=0;at<bytes;at+=GU_NATIVE_MAP_BATCH)
+        if(!en_map(GU_ANON_LOW+at,GU_NATIVE_MAP_BATCH)) { say("LAUNCH BIG MAP SHORT\n"); en_exit(42); }
+    if(bytes<window && en_map(GU_ANON_LOW+bytes,EN_PAGE)) { say("LAUNCH BIG MAP OVER BUDGET\n"); en_exit(43); }
+    for(uint64_t at=0;at<bytes;at+=EN_PAGE) {
+        volatile uint64_t *p=(volatile uint64_t *)(uintptr_t)(GU_ANON_LOW+at);
+        if(p[0] || p[511]) en_exit(44);
+        p[0]=at^UINT64_C(0x5a5a5a5a5a5a5a5a);
+        p[511]=~at;
+    }
+    for(uint64_t at=0;at<bytes;at+=EN_PAGE) {
+        volatile uint64_t *p=(volatile uint64_t *)(uintptr_t)(GU_ANON_LOW+at);
+        if(p[0]!=(at^UINT64_C(0x5a5a5a5a5a5a5a5a)) || p[511]!=~at) en_exit(45);
+    }
+    if(!en_unmap((void *)(uintptr_t)GU_ANON_LOW,bytes)) en_exit(46);
+    say("LAUNCH BIG MAP ");
+    number(bytes>>20);
+    say(" MIB WRITTEN READ RETURNED OK\n");
+}
+/* Any page of the anonymous range maps; nothing outside it does. */
+static void map_anywhere(void) {
+    static const uint64_t inside[]={GU_ANON_LOW,UINT64_C(0x6f000000),UINT64_C(0x7a5ff000),
+                                    GU_RT_WINDOW_END-EN_PAGE};
+    static const uint64_t outside[]={GU_ANON_LOW-EN_PAGE,GU_RT_WINDOW_END,UINT64_C(0x60001000)};
+    for(unsigned i=0;i<sizeof(inside)/sizeof(*inside);i++) {
+        volatile uint8_t *p=en_map(inside[i],EN_PAGE);
+        if(!p || p[0] || en_map(inside[i],EN_PAGE)) en_exit(47);
+        p[4095]=(uint8_t)(i+1);
+    }
+    for(unsigned i=0;i<sizeof(outside)/sizeof(*outside);i++)
+        if(en_map(outside[i],EN_PAGE)) en_exit(48);
+    if(en_map(GU_RT_WINDOW_END-EN_PAGE,2*EN_PAGE)) en_exit(49);
+    for(unsigned i=0;i<sizeof(inside)/sizeof(*inside);i++) {
+        if(((volatile uint8_t *)(uintptr_t)inside[i])[4095]!=(uint8_t)(i+1)) en_exit(50);
+        if(!en_unmap((void *)(uintptr_t)inside[i],EN_PAGE)) en_exit(51);
+    }
+    say("LAUNCH MAP ANYWHERE OK\n");
+}
 static void sibling(uint64_t index) {
     char text[24];
     gu_time t;
@@ -367,6 +426,7 @@ static void thread_probe(void) {
 _Noreturn void en_entry(uint64_t record) {
     gu_startup startup;
     if(!en_startup(record,&startup)) { say("LAUNCH STARTUP REFUSED\n"); en_exit(10); }
+    if(data_marker!=0x4c41554e) en_exit(11);
     const volatile uint64_t *argv=(const volatile uint64_t *)(uintptr_t)startup.argv;
     if(startup.argc==1 && argv[0] && same((const char *)(uintptr_t)argv[0],"<child>")) child_main(&startup);
     say("LAUNCH ARGS ");
@@ -481,6 +541,11 @@ _Noreturn void en_entry(uint64_t record) {
         if(same(arg,"dir-revoke")) dir_revoke();
         if(same(arg,"dir-revoke-child")) dir_revoke_child();
         if(same(arg,"thread-test")) thread_probe();
+        if(same(arg,"map-big")) map_big(&startup);
+        if(same(arg,"map-anywhere")) map_anywhere();
+#ifdef LAUNCH_STATICS_BYTES
+        if(same(arg,"statics")) statics_probe();
+#endif
         if(same(arg,"thread-unmap")) thread_unmap();
         if(same(arg,"thread-fault")) {
             require_child(en_thread_start(sibling_fault,0));

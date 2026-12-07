@@ -5,7 +5,9 @@
 enum { GU_LAUNCH_VERSION=1,
        GU_ARG_COUNT_MAX=8, GU_ARG_BYTES_MAX=64, GU_ARG_TOTAL_MAX=256,
        GU_LAUNCH_TIME_DEFAULT_MS=2000, GU_LAUNCH_TIME_MAX_MS=60000,
-       GU_LAUNCH_MEMORY_DEFAULT=1024*1024, GU_LAUNCH_MEMORY_MAX=40*1024*1024,
+       GU_LAUNCH_MEMORY_DEFAULT=1024*1024,
+       /* What a program can map: [0x60800000, 0x80000000). */
+       GU_LAUNCH_MEMORY_MAX=504*1024*1024,
        GU_LAUNCH_CAPS_MAX=11, GU_LAUNCH_FILES_MAX=2, GU_LAUNCH_RECEIPTS=4,
        /* One read-only directory grant, and at most this many files opened
           through it and held at once. */
