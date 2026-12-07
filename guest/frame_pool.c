@@ -5,6 +5,45 @@ static void zero(uint8_t *p) { gu_zero_bytes(p,FP_BYTES); }
 static uint8_t *local(const void *context,unsigned i) {
     return (uint8_t *)context+(size_t)i*FP_BYTES;
 }
+static uint64_t *word(const fp_pool *p,unsigned level,unsigned w) {
+    return &p->runs[p->level_at[level]+w].bits;
+}
+static void mark(fp_pool *p,unsigned i) {
+    for(unsigned level=0;level<p->levels;level++,i>>=6) {
+        uint64_t *w=word(p,level,i>>6);
+        const uint64_t was=*w;
+        *w=was|UINT64_C(1)<<(i&63);
+        if(was) return;
+    }
+}
+static void unmark(fp_pool *p,unsigned i) {
+    for(unsigned level=0;level<p->levels;level++,i>>=6) {
+        uint64_t *w=word(p,level,i>>6);
+        *w&=~(UINT64_C(1)<<(i&63));
+        if(*w) return;
+    }
+}
+static int marked(const fp_pool *p,unsigned i) {
+    return (*word(p,0,i>>6)>>(i&63))&1;
+}
+/* The last marked position at or below i on this level. Frame 0 always
+   starts a run, so one exists on every level. */
+static unsigned marked_below(const fp_pool *p,unsigned level,unsigned i) {
+    unsigned w=i>>6;
+    uint64_t v=*word(p,level,w)&(~UINT64_C(0)>>(63-(i&63)));
+    if(!v) {
+        if(level+1<p->levels) w=marked_below(p,level+1,w-1);
+        else do --w; while(!*word(p,level,w));
+        v=*word(p,level,w);
+    }
+    return w*64+63-(unsigned)__builtin_clzll(v);
+}
+static void start(fp_pool *p,unsigned i,unsigned count,fp_record record) {
+    fp_run *r=&p->runs[i];
+    r->first=i; r->count=count; r->record=record;
+    mark(p,i);
+    ++p->used;
+}
 int fp_init_spans(fp_pool *p,fp_run *runs,unsigned frames,unsigned slots,
                   fp_resolve resolve,const void *context,unsigned reserve,uint64_t recovery) {
     if(!p || !runs || !resolve || !frames || frames>FP_FRAMES_MAX || slots<frames ||
@@ -15,13 +54,21 @@ int fp_init_spans(fp_pool *p,fp_run *runs,unsigned frames,unsigned slots,
     gu_zero_bytes(p->budgets,sizeof(p->budgets));
     p->runs=runs; p->frames=frames; p->reserve=reserve; p->recovery=recovery;
     p->resolve=resolve; p->context=context;
-    p->used=0;
+    p->used=p->levels=0;
+    unsigned words=frames, at=0;
+    do {
+        words=(words+63)/64;
+        p->level_at[p->levels++]=at;
+        for(unsigned k=0;k<words;k++) runs[at+k].bits=0;
+        at+=words;
+    } while(words>1 && p->levels<FP_LEVELS);
     uintptr_t previous=0;
+    unsigned open=0;
     for(unsigned i=0;i<frames;i++) {
         uintptr_t address=(uintptr_t)resolve(context,i);
         if(!i || i==frames-reserve || address-previous!=FP_BYTES)
-            runs[p->used++]=(fp_run){.first=i,.count=1,.record.state=FP_FRESH};
-        else ++runs[p->used-1].count;
+            start(p,open=i,1,(fp_record){.state=FP_FRESH});
+        else ++runs[open].count;
         previous=address;
     }
     return 1;
@@ -34,47 +81,42 @@ void fp_init(fp_pool *p,uint8_t backing[FP_FRAMES][FP_BYTES]) {
 uint8_t *fp_physical(const fp_pool *p,unsigned i) {
     return i<p->frames?p->resolve(p->context,i):0;
 }
-static unsigned locate(const fp_pool *p,unsigned i) {
-    unsigned a=0,b=p->used;
-    while(a+1<b) {
-        unsigned m=a+(b-a)/2;
-        if(p->runs[m].first<=i) a=m; else b=m;
-    }
-    return a;
-}
+/* A run is named by its first frame; the run after it starts at
+   first+count, and the pool ends at frames. */
+static unsigned locate(const fp_pool *p,unsigned i) { return marked_below(p,0,i); }
+/* Make frame i, in the run at r or just past it, start a run. */
 static unsigned split(fp_pool *p,unsigned r,unsigned i) {
-    fp_run head=p->runs[r];
-    if(i==head.first) return r;
-    if(i==head.first+head.count) return r+1;
-    for(unsigned k=p->used;k>r+1;k--) p->runs[k]=p->runs[k-1];
-    ++p->used;
-    p->runs[r+1]=head;
-    unsigned offset=i-head.first;
-    p->runs[r].count=offset;
-    p->runs[r+1].first=i;
-    p->runs[r+1].count=head.count-offset;
-    if(head.record.owner) p->runs[r+1].record.serial+=offset;
-    return r+1;
+    fp_run *head=&p->runs[r];
+    if(i==r || i==r+head->count) return i;
+    fp_record record=head->record;
+    const unsigned offset=i-r;
+    if(record.owner) record.serial+=offset;
+    start(p,i,head->count-offset,record);
+    head->count=offset;
+    return i;
 }
 static int join(fp_pool *p,unsigned a) {
-    if(a+1>=p->used) return 0;
-    fp_run *x=&p->runs[a], *y=x+1;
+    const unsigned b=a+p->runs[a].count;
+    if(b>=p->frames) return 0;
+    fp_run *x=&p->runs[a], *y=&p->runs[b];
     fp_record *u=&x->record,*v=&y->record;
-    /* Mapped runs join too, so a program's memory stays a few runs and
-       every split and join moves a few descriptors, not one per page. */
+    /* Mapped runs join too, so a program's memory stays a few runs. */
     if(y->first==p->frames-p->reserve || u->state!=v->state || u->owner!=v->owner ||
        u->mapped!=v->mapped || u->loan_mapped || v->loan_mapped ||
        u->dma || v->dma || u->loan || v->loan || u->borrower || v->borrower ||
        (u->owner && u->serial+x->count!=v->serial) ||
        (uintptr_t)fp_physical(p,y->first)-(uintptr_t)fp_physical(p,y->first-1)!=FP_BYTES) return 0;
     x->count+=y->count;
-    for(unsigned i=a+1;i+1<p->used;i++) p->runs[i]=p->runs[i+1];
+    unmark(p,b);
     --p->used;
     return 1;
 }
 static void compact(fp_pool *p,unsigned i) {
     unsigned r=locate(p,i);
-    if(r && join(p,r-1)) --r;
+    if(r) {
+        const unsigned before=locate(p,r-1);
+        if(join(p,before)) r=before;
+    }
     (void)join(p,r);
 }
 static const fp_run *lookup(const fp_pool *p,fp_lease l) {
@@ -137,7 +179,7 @@ static int closed(const fp_pool *p,unsigned i) { return (p->closed&(1u<<i))!=0; 
 static void snapshot(const fp_pool *p,fp_usage *usage) {
     const unsigned n=p->budget_count;
     for(unsigned i=0;i<n;i++) usage[i]=(fp_usage){.limit=p->budgets[i].limit};
-    for(unsigned f=0;f<p->used;f++) {
+    for(unsigned f=0;f<p->frames;f+=p->runs[f].count) {
         const fp_record *r=&p->runs[f].record;
         unsigned count=p->runs[f].count;
         unsigned i=account(p,r->owner);
@@ -172,7 +214,7 @@ int fp_close_budget(fp_pool *p,uint64_t owner) {
     fp_usage usage[FP_ACCOUNTS];
     snapshot(p,usage);
     if(usage[slot].owned) return 0;
-    for(unsigned i=0;i<p->used;i++)
+    for(unsigned i=0;i<p->frames;i+=p->runs[i].count)
         if(p->runs[i].record.borrower==owner) return 0;
     /* A parent closes only after every child is closed and drained,
        even when its delegation happens to be zero frames. */
@@ -200,7 +242,7 @@ int fp_renew_root(fp_pool *p,uint64_t old_owner,uint64_t new_owner) {
         unsigned own=u->owned+u->dirty+u->quarantined;
         if(own<u->reserve) held+=u->reserve-own;
     }
-    for(unsigned j=0;j<p->used;j++)
+    for(unsigned j=0;j<p->frames;j+=p->runs[j].count)
         if(p->runs[j].first<p->frames-p->reserve && vacant(p->runs[j].record.state))
             free+=p->runs[j].count;
     if(held>free) return 0;
@@ -214,7 +256,7 @@ static int can_take(const fp_pool *p,uint64_t owner,unsigned n) {
     unsigned boundary=p->frames-p->reserve;
     unsigned low=owner==p->recovery?boundary:0, high=owner==p->recovery?p->frames:boundary;
     unsigned free=0,held=0;
-    for(unsigned i=0;i<p->used;i++)
+    for(unsigned i=0;i<p->frames;i+=p->runs[i].count)
         if(vacant(p->runs[i].record.state) && p->runs[i].first>=low && p->runs[i].first<high)
             free+=p->runs[i].count;
     if(p->budget_count && owner!=p->recovery) {
@@ -243,7 +285,7 @@ int fp_take_many(fp_pool *p,uint64_t owner,unsigned n,fp_lease *out) {
     if(!out || !can_take(p,owner,n)) return 0;
     unsigned boundary=p->frames-p->reserve;
     unsigned low=owner==p->recovery?boundary:0, high=owner==p->recovery?p->frames:boundary;
-    for(unsigned k=0,j=0;k<p->used && j<n;k++) {
+    for(unsigned k=0,j=0;k<p->frames && j<n;k+=p->runs[k].count) {
         const fp_run *r=&p->runs[k];
         unsigned first=r->first;
         if(!vacant(r->record.state) || first<low || first>=high) continue;
@@ -424,11 +466,13 @@ static int charged(const fp_record *r) {
 int fp_summarize(const fp_pool *p,fp_summary *sum,fp_owner_row *rows,unsigned max) {
     fp_summary s={0};
     if(!p || !sum || (max && !rows) || !p->runs ||
-       p->frames>FP_FRAMES_MAX || p->used>p->frames || !p->used) return 0;
-    unsigned next=0, shown=0;
-    for(unsigned i=0;i<p->used;i++) {
-        const fp_run *r=&p->runs[i];
-        if(r->first!=next || !r->count || r->count>p->frames-next) return 0;
+       p->frames>FP_FRAMES_MAX || p->used>p->frames || !p->used ||
+       !p->levels || p->levels>FP_LEVELS || p->level_at[0]) return 0;
+    unsigned next=0, shown=0, seen=0;
+    while(next<p->frames) {
+        const fp_run *r=&p->runs[next];
+        if(!marked(p,next) || r->first!=next || !r->count || r->count>p->frames-next ||
+           ++seen>p->used) return 0;
         next+=r->count;
         const fp_record *x=&r->record;
         switch(x->state) {
@@ -442,24 +486,24 @@ int fp_summarize(const fp_pool *p,fp_summary *sum,fp_owner_row *rows,unsigned ma
         if(x->dma) s.dma+=r->count;
         if(x->borrower) s.loaned+=r->count;
     }
-    if(next!=p->frames) return 0;
+    if(seen!=p->used) return 0;
     /* Aggregate all runs of each owner before deciding whether it belongs
        in the largest max holders. No allocation, and all scans are
        bounded by the validated run count. Equal totals keep run order. */
-    for(unsigned i=0;i<p->used;i++) {
+    for(unsigned i=0;i<p->frames;i+=p->runs[i].count) {
         const fp_record *x=&p->runs[i].record;
         if(!charged(x)) continue;
         unsigned earlier=0;
         while(earlier<i) {
             const fp_record *r=&p->runs[earlier].record;
             if(r->owner==x->owner && charged(r)) break;
-            ++earlier;
+            earlier+=p->runs[earlier].count;
         }
         if(earlier<i) continue;
         ++s.owners;
         if(!max) continue;
         fp_owner_row row={.owner=x->owner};
-        for(unsigned j=i;j<p->used;j++) {
+        for(unsigned j=i;j<p->frames;j+=p->runs[j].count) {
             const fp_run *r=&p->runs[j];
             const fp_record *q=&r->record;
             if(q->owner!=row.owner || !charged(q)) continue;
