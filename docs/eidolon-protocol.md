@@ -742,6 +742,9 @@ at again, not dropped:
 - **The hardware order** (decision 17, EP11), once Eidolon is trusted
   enough to leave virtual machines.
 
+A workload that would bring the first two back: a model too large for one
+machine, such as the 1 TB case on [the purpose page](purpose.md#size).
+
 Also open since the [review of 7 December 2026](review-2026-12-07.md):
 the protocol has no design for the *tool* and *neighbour* roles, and its
 first agent milestone (EP9) comes after the runtime, while the purpose

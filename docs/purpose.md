@@ -151,6 +151,17 @@ shell, moved to Lub when Lub replaces that shell.
   alongside, partly so that many agents can work at once without
   colliding in one repository.
 
+## Size
+
+- **Today's small limits are manners, not design.** They were kept small
+  so as not to take large amounts of memory inside virtual machines
+  running on computers that are not Earnest's.
+- **Eidolon must handle large programs and large data.** A limit comes
+  from the machine and from the budget a sandbox is given, not from a
+  constant in the code. Perhaps not arbitrarily large; perhaps so.
+- **A real case:** a 250-billion-parameter model is about 1 TB at 32 bits
+  a parameter. Earnest runs that on Fedora today, and it is painful.
+
 ## What limits the work
 
 - **The cost of agent usage,** and agents getting in each other's way.

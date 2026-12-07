@@ -208,7 +208,9 @@ use private frames. The optional write grant lets the program
 propose one file edit; only the controller can publish it. It does not
 create an M105-style copy-on-write filesystem workspace.
 
-**Bounded budgets.** At most 8 arguments including `argv[0]`, at most 64
+**Bounded budgets.** These bounds are prototype manners, kept small for
+borrowed virtual machines; [the purpose](purpose.md#size) is for limits
+to come from the machine and the sandbox's budget. At most 8 arguments including `argv[0]`, at most 64
 bytes each and 256 bytes in total. Time defaults to 2000 ms and is capped at
 60000 ms. The anonymous-memory budget defaults to 1 MiB and may be set as
 high as 40 MiB, the size of the anonymous window `[0x60800000, 0x63000000)`.
