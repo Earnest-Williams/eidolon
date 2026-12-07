@@ -1,0 +1,41 @@
+name: G1 Host model link
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g1-model-link-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  q35:
+    name: Q35 model capability over COM2
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 20
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Build the model link image
+        run: make -j4 OUT=out-g1 out-g1/guest-model-link/BOOTX64.EFI
+      - name: Verify both Q35 sector profiles against a local HTTP fixture
+        run: python3 tests/check_guest_model_link.py --machine pc-q35-7.2 --build-dir out-g1
+      - name: Upload serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: g1-model-link-transcripts
+          path: out-g1/serial
+          if-no-files-found: ignore
+          retention-days: 14

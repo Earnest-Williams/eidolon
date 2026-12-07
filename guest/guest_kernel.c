@@ -4,6 +4,9 @@
 #endif
 #include "guest_abi.h"
 #include "console_invisible.h"
+#ifdef EIDOLON_MODEL_LINK
+#include "model_link.h"
+#endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
 #include "native_fs_receipt.h"
 #include "../src/hash.h"
@@ -102,6 +105,9 @@ typedef struct {
 #define EIDOLON_LAUNCH_RESIDENT 1
 typedef struct {
     unsigned active;
+#ifdef EIDOLON_MODEL_LINK
+    unsigned model_requests;
+#endif
 #ifdef EIDOLON_BUILD_HANDOFF
     unsigned handoff_mode;
 #endif
@@ -310,6 +316,9 @@ static hpet_state hpet;
 static unsigned hpet_ready, hpet_stalled;
 static uint64_t gk_tsc(void);
 static void timed_sleep(void);
+#ifdef EIDOLON_MODEL_LINK
+static void timed_sleep_for(unsigned,unsigned);
+#endif
 /* The main counter moves within about 1 ms (TSC time, or a bounded spin
    before calibration). */
 static int hpet_advances(void) {
@@ -1320,6 +1329,11 @@ typedef struct {
 } launch_receipt;
 static launch_receipt launch_receipts[GU_LAUNCH_RECEIPTS];
 static uint64_t launch_serial;
+#ifdef EIDOLON_MODEL_LINK
+#include "model_link.inc"
+_Static_assert(GU_LAUNCH_CAPS_MAX>=7+GU_LAUNCH_FILES_MAX+GU_LAUNCH_DIRS_MAX+GU_LAUNCH_WRITES_MAX,
+               "capability table fits the model grant");
+#endif
 static int launch_allowed(gu_sandbox *sandbox,uint64_t kind) {
     return !sandbox->launch.active || (sandbox->launch.granted&kind)!=0;
 }
@@ -2676,6 +2690,9 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
 #ifdef EIDOLON_LAUNCH_RESIDENT
        || op==GU_CAP_READ || (op>=GU_SPAWN && op<=GU_CHILD_CLOSE)
        || op==GU_DIR_ENTRY || op==GU_DIR_OPEN || op==GU_CAP_WRITE
+#ifdef EIDOLON_MODEL_LINK
+       || op==GU_MODEL_COMPLETE
+#endif
 #ifdef EIDOLON_BUILD_HANDOFF
        || op==GU_HANDOFF_APPEND || op==GU_HANDOFF_SEAL
 #endif
@@ -2911,6 +2928,14 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         regs->rax=launch_close(sandbox,regs->rdi);
     } else if(op==GU_CAP_WRITE) {
         regs->rax=launch_write(sandbox,regs->rdi,regs->rsi,regs->rdx,m);
+#ifdef EIDOLON_MODEL_LINK
+    } else if(op==GU_MODEL_COMPLETE) {
+        if(!health && sandbox->launch.active && !sandbox->launch.managed &&
+           (sandbox->launch.granted&GU_CAP_MODEL)) {
+            regs->rax=model_complete(&sandbox->launch,m);
+            if(launch_expired(sandbox)) { fault(sandbox,"timeout"); return 0; }
+        } else launch_denied(sandbox,"model","model");
+#endif
 #ifdef EIDOLON_BUILD_HANDOFF
     } else if(op==GU_HANDOFF_APPEND || op==GU_HANDOFF_SEAL) {
         if(sandbox->launch.handoff_mode==HANDOFF_BUILD)
@@ -4002,18 +4027,21 @@ static void entropy_report(const char *prefix) {
    stopped is taken here, in kernel mode, so it cannot end a program's next
    slice. A USB keyboard raises no interrupt; its controller queues key
    reports by itself (src/usb_keyboard.c), so 30 ms only bounds latency. */
-static void timed_sleep(void) {
+static void timed_sleep_for(unsigned ns,unsigned apic_ticks) {
     if(hpet_ready) {
-        hpet_arm(&hpet,30000000);
+        hpet_arm(&hpet,ns);
         __asm__ volatile("sti; hlt; cli":::"memory");
         hpet_disarm(&hpet);
     } else {
         apic[0x320/4]=64;
-        apic[0x380/4]=2000000;
+        apic[0x380/4]=apic_ticks;
         __asm__ volatile("sti; hlt; cli":::"memory");
         apic[0x380/4]=0;
     }
     __asm__ volatile("sti; nop; cli":::"memory");
+}
+static void timed_sleep(void) {
+    timed_sleep_for(30000000,2000000);
 }
 /* storage.interrupts applies once routing is known. */
 #ifdef EIDOLON_AP_EXEC
@@ -4912,7 +4940,11 @@ static int launch_release_files(gu_sandbox *sandbox) {
     return ok;
 }
 static void launch_caps(launch_state *l) {
-    static const uint64_t order[]={GU_CAP_CONSOLE,GU_CAP_INPUT,GU_CAP_CLOCK,GU_CAP_RANDOM,GU_CAP_SPAWN,GU_CAP_THREADS};
+    static const uint64_t order[]={GU_CAP_CONSOLE,GU_CAP_INPUT,GU_CAP_CLOCK,GU_CAP_RANDOM,GU_CAP_SPAWN,GU_CAP_THREADS
+#ifdef EIDOLON_MODEL_LINK
+        ,GU_CAP_MODEL
+#endif
+    };
     l->ncaps=0;
     for(unsigned i=0;i<sizeof(order)/sizeof(order[0]);i++)
         if(l->granted&order[i]) l->caps[l->ncaps++]=(gu_cap){order[i],0};
@@ -5767,6 +5799,9 @@ static void run_command(const char *cmd,int detach) {
                     else if(launch_is(item,len,"random")) granted|=GU_CAP_RANDOM;
                     else if(launch_is(item,len,"spawn")) granted|=GU_CAP_SPAWN;
                     else if(launch_is(item,len,"threads")) granted|=GU_CAP_THREADS;
+#ifdef EIDOLON_MODEL_LINK
+                    else if(launch_is(item,len,"model")) granted|=GU_CAP_MODEL;
+#endif
                     else if(len>5 && launch_is(item,5,"file:")) {
                         const unsigned fn=len-5;
                         if(!fn || fn>GU_ARG_BYTES_MAX || nfiles==GU_LAUNCH_FILES_MAX) {
@@ -5838,6 +5873,11 @@ static void run_command(const char *cmd,int detach) {
         p=at;
     }
     if(!have_path) { launch_usage(); return; }
+#ifdef EIDOLON_MODEL_LINK
+    if((granted&GU_CAP_MODEL) && (detach || (granted&(GU_CAP_SPAWN|GU_CAP_THREADS)))) {
+        launch_refused("model-needs-foreground-launch"); return;
+    }
+#endif
 #ifdef EIDOLON_AP_EXEC
     {
         for(unsigned i=0;i<DETACHED_ROOTS;i++)
