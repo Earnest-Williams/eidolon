@@ -5,6 +5,9 @@
 #include "guest_abi.h"
 #include "console_invisible.h"
 #include "model_link.h"
+#ifdef EIDOLON_CONVERSATION
+#include "conversation.h"
+#endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
 #include "native_fs_receipt.h"
 #include "../src/hash.h"
@@ -75,6 +78,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 
 #include "kernel_worker_slice.inc"
 
+#ifdef EIDOLON_CONVERSATION
+#include "conversation.inc"
+#endif
 #include "kernel_worker_dispatch.inc"
 #include "kernel_worker_release.inc"
 #include "kernel_package_commands.inc"
@@ -86,6 +92,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #include "kernel_storage_commands.inc"
 #ifdef EIDOLON_LAUNCH_RESIDENT
 #include "kernel_launch_reporting.inc"
+#ifdef EIDOLON_CONVERSATION
+#include "kernel_conversation_console.inc"
+#endif
 #include "kernel_process_threads.inc"
 
 #include "kernel_pool_accounting.inc"

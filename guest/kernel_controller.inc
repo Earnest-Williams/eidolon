@@ -236,6 +236,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(equals(cmd,"elf check")) serial_write("usage: elf check /work/PATH\n");
         else if(prefix(cmd,"elf check ")) elf_check_command(cmd+10);
 #ifdef EIDOLON_LAUNCH_RESIDENT
+#ifdef EIDOLON_CONVERSATION
+        else if(equals(cmd,"conversation") || prefix(cmd,"conversation ")) conversation_command(cmd+12);
+#endif
         else if(equals(cmd,"run")) launch_usage();
         else if(prefix(cmd,"run ")) run_command(cmd+4,0);
 #ifdef EIDOLON_BUILD_HANDOFF

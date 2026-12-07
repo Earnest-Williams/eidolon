@@ -128,6 +128,9 @@ static void launch_caps(launch_state *l) {
 #ifdef EIDOLON_MODEL_LINK
         ,GU_CAP_MODEL
 #endif
+#ifdef EIDOLON_CONVERSATION
+        ,GU_CAP_CONVERSATION
+#endif
     };
     l->ncaps=0;
     for(unsigned i=0;i<sizeof(order)/sizeof(order[0]);i++)
