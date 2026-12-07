@@ -1,6 +1,12 @@
 {
   "schema": 1,
   "checks": {
+    "guest-kernel-parts": {
+      "target": "check-guest-kernel-parts",
+      "expect": {
+        "incremental": "Guest kernel parts: .* incremental dependencies PASS"
+      }
+    },
     "native-source": {
       "target": "check-guest-native-source",
       "expect": {
@@ -503,6 +509,10 @@
     }
   },
   "claims": {
+    "guest-kernel-incremental-build": {
+      "claim": "Every guest kernel fragment is included once. Changing a fragment invalidates the sampled guest images without invalidating the unrelated boot image.",
+      "checks": ["guest-kernel-parts"]
+    },
     "x64-pci-ecam": {
       "claim": "On QEMU Q35, x64 boot inventory checks one segment-zero ACPI MCFG window against the enabled 256 MiB host-bridge window and the firmware memory map, reads the PCIe root port’s extended AER header at 0x100, and retains conventional discovery when MCFG is refused.",
       "checks": ["pci-ecam"]
