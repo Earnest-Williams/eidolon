@@ -1322,6 +1322,7 @@ _Static_assert(GU_LAUNCH_CAPS_MAX>=6+GU_LAUNCH_FILES_MAX+GU_LAUNCH_DIRS_MAX+GU_L
                "capability table fits every grant");
 _Static_assert(GU_DIR_NAME_MAX==EFS_PATH,"a listed name always fits an entry");
 _Static_assert(GU_LAUNCH_MEMORY_MAX==GU_RT_WINDOW_END-GU_ANON_LOW,"launch memory cap is what a program can map");
+_Static_assert(EIDOLON_IMAGE_CEILING<=GU_RT_WINDOW_BASE,"the seed keeps the kernel image below the program range");
 typedef struct {
     uint64_t serial, maps_denied;
     unsigned status, generation;

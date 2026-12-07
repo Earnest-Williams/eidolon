@@ -1082,3 +1082,8 @@ $(OUT)/host/check_core_pool: tests/check_core_pool.c src/core_pool.c src/core_po
 .PHONY: check-core-pools
 check-core-pools: $(OUT)/host/check_core_pool
 	$(OUT)/host/check_core_pool
+
+# Machines from 256 MiB to 6 GiB: the seed moves the kernel image below the
+# program range and the pool takes every eligible frame.
+check-guest-machine-sizes: $(OUT)/guest-native-launch/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/guest/launch-statics.elf
+	$(PYTHON) tools/check_guest_machine_sizes.py --machine "$(MACHINE)" --build-dir "$(OUT)"
