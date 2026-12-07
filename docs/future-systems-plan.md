@@ -380,7 +380,7 @@ the same verdicts. Eidolon takes their mechanisms, not their assumptions.
 
 | Influence | Taken | Not taken | Where |
 | --- | --- | --- | --- |
-| Plan 9 | Private namespaces per sandbox; 9P as an interoperability adapter. | 9P as the native protocol; a namespace as authority. | [Namespace design](eidolonfs-namespace-design.md); section 5. |
+| Plan 9 | Private namespaces per sandbox. | 9P in any form, native or as an adapter (decided 7 December 2026); a namespace as authority. | [Namespace design](eidolonfs-namespace-design.md); [the Eidolon protocol](eidolon-protocol.md). |
 | BeOS / Haiku | Typed attributes, transactional indexes, live queries. | A database engine inside storage. | Section 14. |
 | Exokernel / Nemesis | Protection separate from policy; personalities as library OSes; accountable budgets. | Decentralised durability (multiplexing the disk among file systems). | F2; section 5. |
 | Singularity / Midori | Manifests; typed contracts; optional same-principal compartments. | Language safety as the only boundary; mandatory sealing of every process. | F2. |
@@ -710,20 +710,18 @@ agent protocol and no way for an agent outside the machine to connect.
 - **Running code** is a granted right. Code runs as Luau first, then as
   native F2 programs in their own sandboxes, with CPU, memory, storage
   and output budgets.
-- **A versioned request and response protocol,** headless (no console
-  lane). The transport starts with the local mailbox; for agents on the
-  host, such as a local model stack, a virtio-vsock channel avoids needing
-  full networking; later, the network (section 9).
+- **The Eidolon protocol,** headless (no console lane), is the one
+  interface for agents, sandboxes, host tools and other machines. Its
+  design and build plan are in [the Eidolon protocol](eidolon-protocol.md)
+  (decided 7 December 2026). Local rings come first; for agents on the
+  host, such as a local model stack, virtio-vsock avoids needing full
+  networking; then the network (section 9).
 - **Every action is recorded** with the agent's identity, extending
   receipts into an audit log.
-- **9P as an adapter.** The native interface is typed object and service
-  operations, with receipts, cancellation and capability passing. A 9P
-  endpoint maps a subset (files and directories) for existing tools.
-  Exporting Eidolon's files to the host needs Eidolon's own 9P server and
-  a transport: QEMU's virtio-9p shares *host* files into a guest, not the
-  reverse. 9P's authentication messages carry Eidolon's own mechanism,
-  since the protocol prescribes none. The transport and any wire extensions
-  are not decided.
+- **No 9P (decided 7 December 2026).** The native interface is typed
+  object and service operations, with receipts, cancellation and
+  capability passing. Host tools use it directly, through a small client
+  over virtio-vsock; there is no 9P adapter.
 - **Contracts and manifests,** as in F2.
 - **Resource policy.** The kernel enforces allocations and reservations;
   each sandbox picks its own policy inside them, such as latency first,
@@ -756,9 +754,10 @@ agent protocol and no way for an agent outside the machine to connect.
 5. **Lending (M):** lent memory is reclaimed within its deadline when the
    owner needs it, through each stage up to terminating the borrower; the
    recovery reserve is never touched; DMA-pinned pages are never lent.
-6. **9P endpoint (M):** a host tool lists and reads files in a granted
-   directory over 9P; its writes become drafts that only the controller
-   publishes; anything outside the grant is refused.
+6. **Host file access (M):** a host tool lists and reads files in a
+   granted directory over the Eidolon protocol; its writes become drafts
+   that only the controller publishes; anything outside the grant is
+   refused. This is milestone EP9 of [the Eidolon protocol](eidolon-protocol.md).
 
 **Depends on:** capability broker operations and CoW workspaces (wave 0);
 settings; logging; a clock; F2 for running non-Luau code; F3 for
@@ -956,6 +955,11 @@ VirtIO block, so VirtIO plumbing is not new.
 
 **Approach:**
 
+- **The protocol on top** is [the Eidolon protocol](eidolon-protocol.md):
+  a Noise-authenticated reliable datagram transport over UDP inside the
+  private network, working on a plain 1 GbE card, with RDMA as an upgrade
+  and QUIC only at a boundary gateway (decided 7 December 2026). Its
+  milestones EP6, EP7 and EP11 are this section's work.
 - **virtio-net in QEMU first,** reusing the VirtIO groundwork.
 - **The TCP/IP stack runs in ring 3,** not the kernel, as an F2 program
   with a capability for the network device. lwIP (BSD-licensed C) is a
@@ -1317,7 +1321,8 @@ until then.
 8. **Clock:** full timestamp history, or latest times only?
 9. **Multiprocessor:** how many CPUs first; any services kept
    single-threaded?
-10. **Networking:** your machine's network chip; the first real use.
+10. **Networking:** your machine's network chip; the first real use; the
+    protocol's [open decisions](eidolon-protocol.md#decisions-still-open).
 11. **Graphics:** is GOP-only enough on real hardware?
 12. **Encryption:** passphrase, seed or both; give up cross-object
     deduplication for encrypted data?
