@@ -1,7 +1,7 @@
 #ifndef EIDOLON_FRAME_POOL_H
 #define EIDOLON_FRAME_POOL_H
 #include <stdint.h>
-enum { FP_BYTES=4096, FP_FRAMES=8, FP_ACCOUNTS=32, FP_CAPACITY=5120, FP_NATIVE_IMAGE_FRAMES=1024,
+enum { FP_BYTES=4096, FP_FRAMES=8, FP_FRAMES_MAX=1u<<24, FP_ACCOUNTS=32, FP_CAPACITY=5120, FP_NATIVE_IMAGE_FRAMES=1024,
        FP_NATIVE_STACK_FRAMES=256, FP_NATIVE_MAIL_FRAMES=2,
        FP_NATIVE_TABLE_FRAMES=8+24,
        FP_NATIVE_FIXED_FRAMES=FP_NATIVE_IMAGE_FRAMES+FP_NATIVE_STACK_FRAMES+
@@ -38,7 +38,7 @@ typedef struct {
 /* Trusted resident, synchronous, one allocator and a single CPU mapping per
  * lease. Owner IDs name sandbox instances, not reusable task slots. */
 void fp_init(fp_pool *,uint8_t backing[FP_FRAMES][FP_BYTES]);
-/* At most FP_INTEGRATED_FRAMES frames. Supply one descriptor slot per frame to
+/* At most FP_FRAMES_MAX frames. Supply one descriptor slot per frame to
  * guarantee that all admitted pages can diverge, even during recovery.
  * The immutable resolver must return distinct resident addresses. Fresh
  * physical pages are scrubbed only when first granted. The final reserve

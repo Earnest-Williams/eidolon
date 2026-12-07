@@ -13,7 +13,8 @@ static int range(const uint8_t *d,uint64_t *a,uint64_t *b) {
     *b=*a+pages*BP_PAGE;
     return 1;
 }
-int bp_select(const eidolon_handoff *h,unsigned want,unsigned chunk,unsigned gap,bp_plan *out) {
+static int select_spans(const eidolon_handoff *h,unsigned want,unsigned chunk,unsigned gap,
+                        unsigned partial,bp_plan *out) {
     const uint64_t lower=UINT64_C(0x01000000), upper=UINT64_C(0x40000000);
     if(!h || !out || !want || (gap && !chunk) || !h->memory_map ||
        h->descriptor_version!=1 || h->descriptor_bytes<BP_DESCRIPTOR ||
@@ -44,7 +45,11 @@ int bp_select(const eidolon_handoff *h,unsigned want,unsigned chunk,unsigned gap
             unsigned take=(unsigned)((b-a)/BP_PAGE);
             if(chunk && take>chunk) take=chunk;
             if(take>want-plan.pages) take=want-plan.pages;
-            if(plan.used==BP_SPANS) return 0;
+            if(plan.used==BP_SPANS) {
+                if(!partial) return 0;
+                want=plan.pages;
+                break;
+            }
             plan.span[plan.used++]=(bp_span){a,plan.pages,take};
             plan.pages+=take;
             a+=(uint64_t)take*BP_PAGE;
@@ -53,7 +58,7 @@ int bp_select(const eidolon_handoff *h,unsigned want,unsigned chunk,unsigned gap
             a+=skip;
         }
     }
-    if(plan.pages!=want) return 0;
+    if(partial?plan.pages<partial:plan.pages!=want) return 0;
     for(unsigned i=0;i<plan.used;i++) {
         out->span[i].base=plan.span[i].base;
         out->span[i].first=plan.span[i].first;
@@ -61,6 +66,45 @@ int bp_select(const eidolon_handoff *h,unsigned want,unsigned chunk,unsigned gap
     }
     out->used=plan.used;
     out->pages=plan.pages;
+    return 1;
+}
+int bp_select(const eidolon_handoff *h,unsigned want,unsigned chunk,unsigned gap,bp_plan *out) {
+    return select_spans(h,want,chunk,gap,0,out);
+}
+int bp_select_all(const eidolon_handoff *h,unsigned min,unsigned max,bp_plan *out) {
+    return min && min<=max && select_spans(h,max,0,0,min,out);
+}
+static void renumber(bp_plan *p) {
+    unsigned first=0,used=0;
+    for(unsigned i=0;i<p->used;i++) {
+        if(!p->span[i].count) continue;
+        p->span[used]=p->span[i];
+        p->span[used++].first=first;
+        first+=p->span[i].count;
+    }
+    p->used=used;
+    p->pages=first;
+}
+int bp_carve(bp_plan *p,unsigned pages,uint64_t *base) {
+    if(!p || !base || !pages) return 0;
+    for(unsigned i=p->used;i--;) {
+        bp_span *s=&p->span[i];
+        if(s->count<pages) continue;
+        s->count-=pages;
+        *base=s->base+(uint64_t)s->count*BP_PAGE;
+        renumber(p);
+        return 1;
+    }
+    return 0;
+}
+int bp_trim(bp_plan *p,unsigned pages) {
+    if(!p || !pages || pages>p->pages) return 0;
+    unsigned left=pages;
+    for(unsigned i=0;i<p->used;i++) {
+        if(p->span[i].count>left) p->span[i].count=left;
+        left-=p->span[i].count;
+    }
+    renumber(p);
     return 1;
 }
 uint64_t bp_address(const bp_plan *p,unsigned i,unsigned *span) {
