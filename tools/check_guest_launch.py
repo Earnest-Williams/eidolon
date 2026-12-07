@@ -48,6 +48,11 @@ def large_memory(s, baseline, smp):
     # Any page of the anonymous range maps; nothing outside it does.
     ended(s, f"run --memory {8 * MIB} /work/bin/launch-safe.elf map-anywhere", 2, "exit",
           (b"LAUNCH MAP ANYWHERE OK",))
+    # Page tables that map nothing are given back: a small budget can map
+    # and return a page in every part of the range, then map all of itself.
+    ended(s, "run --memory 40960 --time 20000 /work/bin/launch-safe.elf map-hop", 2, "exit",
+          (b"LAUNCH MAP HOP OK",))
+    require(frame_totals(s) == baseline, "hopping maps left frames behind")
     # Zero-filled statics are anonymous memory under the budget.
     ended(s, f"run --memory {STATICS} --time 60000 /work/bin/statics.elf statics", 2, "exit",
           (b"LAUNCH STATICS 300 MIB ZERO WRITTEN READ OK",))

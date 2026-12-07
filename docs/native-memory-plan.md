@@ -146,6 +146,11 @@ Where the build differs from the plan above:
   page, and every split or join moved all the runs after it. That was
   fine at 5,120 frames and quadratic at 100,000. Mapped neighbours now
   share a run.
+- **Empty page tables are given back.** A leaf table that no longer
+  maps anything returns to the sandbox's account at once. As first
+  merged it stayed until the program ended, so a program that mapped and
+  unmapped across many 2 MiB regions used up its budget on page tables
+  and then could map nothing (found and fixed the same day).
 - **Threads count against the memory budget in the kernel.** Before,
   the frame account limited them implicitly. It now also holds a
   launch's page tables, so it is no longer the limit.

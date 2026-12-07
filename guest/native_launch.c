@@ -353,6 +353,23 @@ static void map_big(const gu_startup *startup) {
     number(bytes>>20);
     say(" MIB WRITTEN READ RETURNED OK\n");
 }
+/* One page at a time, mapped and returned, across the whole range: page
+   tables that no longer map anything must not use up the budget. Then
+   the whole budget still maps, spread one page to each 2 MiB. */
+static void map_hop(const gu_startup *startup) {
+    const uint64_t step=GU_NATIVE_MAP_BATCH, regions=(GU_RT_WINDOW_END-GU_ANON_LOW)/step;
+    for(uint64_t i=0;i<regions;i++) {
+        volatile uint8_t *p=en_map(GU_ANON_LOW+i*step,EN_PAGE);
+        if(!p) { say("LAUNCH MAP HOP REFUSED AT "); number(i); say("\n"); en_exit(52); }
+        p[0]=(uint8_t)i;
+        if(!en_unmap((void *)(uintptr_t)(GU_ANON_LOW+i*step),EN_PAGE)) en_exit(53);
+    }
+    const uint64_t pages=startup->memory_bytes/EN_PAGE;
+    for(uint64_t i=0;i<pages && i<regions;i++)
+        if(!en_map(GU_ANON_LOW+i*step+EN_PAGE,EN_PAGE)) en_exit(54);
+    if(pages<regions && en_map(GU_ANON_LOW+pages*step,EN_PAGE)) en_exit(55);
+    say("LAUNCH MAP HOP OK\n");
+}
 /* Any page of the anonymous range maps; nothing outside it does. */
 static void map_anywhere(void) {
     static const uint64_t inside[]={GU_ANON_LOW,UINT64_C(0x6f000000),UINT64_C(0x7a5ff000),
@@ -543,6 +560,7 @@ _Noreturn void en_entry(uint64_t record) {
         if(same(arg,"thread-test")) thread_probe();
         if(same(arg,"map-big")) map_big(&startup);
         if(same(arg,"map-anywhere")) map_anywhere();
+        if(same(arg,"map-hop")) map_hop(&startup);
 #ifdef LAUNCH_STATICS_BYTES
         if(same(arg,"statics")) statics_probe();
 #endif

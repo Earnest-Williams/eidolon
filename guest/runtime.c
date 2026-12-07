@@ -86,6 +86,23 @@ static uint64_t *leaf_take(gu_address_space *space,uint64_t v) {
     ++space->leaf_tables;
     return t;
 }
+/* Give back the leaf table that maps v once nothing is mapped through
+   it. Every leaf then holds a live page, so a launch never needs more
+   leaves than its allowance, wherever it maps and unmaps. */
+static void leaf_drop_empty(gu_address_space *space,uint64_t v) {
+    const uint64_t *t=leaf(space,v);
+    if(!t) return;
+    for(unsigned i=0;i<512;i++) if(t[i]) return;
+    fp_pool *p=frame_seed_pool();
+    uint64_t *pde=&space->window_pd[(v>>21)&511];
+    const fp_lease l=entry_lease(space,p,*pde);
+    /* The worker is stopped and its CR3 is reloaded before it resumes. */
+    *pde=0;
+    __asm__ volatile("" ::: "memory");
+    if(!space->leaf_tables || !fp_unmapped(p,l) || !fp_retire(p,l) || !fp_scrub_lease(p,l))
+        eidolon_park();
+    --space->leaf_tables;
+}
 /* Leaf tables a launch may need: those its image spans, and one per
    2 MiB of anonymous memory it may map, up to the whole range. */
 static unsigned leaf_allowance(unsigned image_leaves,unsigned pages) {
@@ -376,19 +393,22 @@ static void control_map(gu_address_space *space, fp_pool *p,fp_lease *fixed) {
 static void backing_unmap(gu_address_space *space, uint64_t addr,uint64_t end) {
     fp_pool *p=frame_seed_pool();
     for(uint64_t q=addr;q<end;) {
+        const uint64_t next=(q|(UINT64_C(2097152)-1))+1, stop=next<end?next:end;
         uint64_t *t=leaf(space,q);
-        if(!t) { q=(q|(UINT64_C(2097152)-1))+1; continue; }
-        uint64_t *pte=&t[(q>>12)&511];
-        q+=PAGE;
-        if(!(*pte&P)) continue;
-        /* gu_resume restored host CR3; global guest PTEs and PCID
-           are disabled. The frame allocator scrubs after revocation. */
-        const fp_lease l=entry_lease(space,p,*pte);
-        if(!space->live_pages) eidolon_park();
-        *pte=0;
-        __asm__ volatile("" ::: "memory");
-        if(!fp_unmapped(p,l) || !fp_retire(p,l) || !fp_scrub_lease(p,l)) eidolon_park();
-        --space->live_pages;
+        if(!t) { q=stop; continue; }
+        for(;q<stop;q+=PAGE) {
+            uint64_t *pte=&t[(q>>12)&511];
+            if(!(*pte&P)) continue;
+            /* gu_resume restored host CR3; global guest PTEs and PCID
+               are disabled. The frame allocator scrubs after revocation. */
+            const fp_lease l=entry_lease(space,p,*pte);
+            if(!space->live_pages) eidolon_park();
+            *pte=0;
+            __asm__ volatile("" ::: "memory");
+            if(!fp_unmapped(p,l) || !fp_retire(p,l) || !fp_scrub_lease(p,l)) eidolon_park();
+            --space->live_pages;
+        }
+        leaf_drop_empty(space,stop-PAGE);
     }
 }
 void gu_rt_backing_reclaim(gu_address_space *space) {
@@ -706,11 +726,14 @@ int gu_rt_pages(GU_RT_PARAMS unsigned op,uint64_t addr,uint64_t n) {
         const uint64_t *entry=slot(RT_SPACE q);
         if(entry && *entry) return 0;
     }
-    /* A batch spans at most two leaf tables. One left in place by a later
-       refusal stays charged to the sandbox and is reused. */
-    if(!leaf_take(space,addr) || !leaf_take(space,end-1)) return 0;
+    /* A batch spans at most two leaf tables; a refusal leaves none empty. */
     fp_pool *p=frame_seed_pool();
-    if(!fp_take_many(p,space->active_owner,(unsigned)(n/PAGE),space->batch)) return 0;
+    if(!leaf_take(space,addr) || !leaf_take(space,end-1) ||
+       !fp_take_many(p,space->active_owner,(unsigned)(n/PAGE),space->batch)) {
+        leaf_drop_empty(space,addr);
+        leaf_drop_empty(space,end-PAGE);
+        return 0;
+    }
     for(uint64_t q=addr,i=0;q<end;q+=PAGE,i++) {
         uint8_t *phys=fp_map(p,space->batch[i]);
         if(!phys) eidolon_park(); /* issued, owned, previously unmapped */
