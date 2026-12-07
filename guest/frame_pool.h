@@ -25,10 +25,18 @@ typedef struct { uint64_t owner; unsigned limit, reserve; uint64_t parent; } fp_
 typedef struct {
     unsigned limit, reserve, owned, dirty, quarantined, subtree_used, delegated;
 } fp_usage;
-typedef struct { unsigned first,count; fp_record record; } fp_run;
+/* A run of frames in one state lives in the slot of its first frame, so
+   splitting and joining runs moves nothing. bits belongs to the index of
+   run starts, which borrows one word from each of the first slots. */
+typedef struct { unsigned first,count; fp_record record; uint64_t bits; } fp_run;
+enum { FP_LEVELS=4 };
 typedef uint8_t *(*fp_resolve)(const void *,unsigned);
 typedef struct {
     fp_run small[FP_FRAMES], *runs;
+    /* Level 0 has a bit per frame, set where a run starts. Each level
+       above has a bit per word of the level below, set where that word
+       is not zero. level_at is the slot holding a level's first word. */
+    unsigned levels, level_at[FP_LEVELS];
     unsigned frames, used, reserve;
     uint64_t recovery;
     fp_resolve resolve;

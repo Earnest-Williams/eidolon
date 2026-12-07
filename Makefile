@@ -888,9 +888,15 @@ check-guest-frame-pool: $(OUT)/guest-frame-pool/BOOTX64.EFI
 $(OUT)/host/check_frame_pool: tests/check_frame_pool.c guest/frame_pool.c guest/frame_pool.h guest/byte_ops.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/check_frame_pool.c guest/frame_pool.c -o "$@"
+$(OUT)/host/check_frame_pool_model $(OUT)/host/check_frame_pool_model_large: tests/check_frame_pool_model.c guest/frame_pool.c guest/frame_pool.h guest/byte_ops.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie $(if $(filter %_large,$@),-DN=9000) tests/check_frame_pool_model.c guest/frame_pool.c -o "$@"
 .PHONY: check-frame-pool-host
-check-frame-pool-host: $(OUT)/host/check_frame_pool
+check-frame-pool-host: $(OUT)/host/check_frame_pool $(OUT)/host/check_frame_pool_model $(OUT)/host/check_frame_pool_model_large
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_frame_pool
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_frame_pool_model 200000 1
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_frame_pool_model 200000 2
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_frame_pool_model_large 300000 3
 
 # M84: validate a trusted release archive, never the working tree's objects.
 RELEASE_SCOPE ?= full
