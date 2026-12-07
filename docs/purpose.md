@@ -160,7 +160,12 @@ shell, moved to Lub when Lub replaces that shell.
   from the machine and from the budget a sandbox is given, not from a
   constant in the code. Perhaps not arbitrarily large; perhaps so.
 - **A real case:** a 250-billion-parameter model is about 1 TB at 32 bits
-  a parameter. Earnest runs that on Fedora today, and it is painful.
+  a parameter. Earnest runs that on Fedora today, and it is painful. He
+  uses mixture-of-experts models, which touch only part of their weights
+  at a time.
+- **The range of machines is wide.** At one end is a two-socket server
+  board with 256 GB of RAM today and room for 1 TB. At the other is a
+  Raspberry Pi 5. Eidolon has to suit both.
 
 ## What limits the work
 
