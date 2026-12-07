@@ -48,6 +48,7 @@ def check(a, code, variables, sector):
             refused(s, f"start --resident --cpu-ms 51 {PROGRAM}", b"invalid-resident-budget")
             refused(s, f"start --cpu-ms 5 {PROGRAM}", b"invalid-resident-options")
             refused(s, f"start --resident --grant spawn {PROGRAM}", b"invalid-resident-options")
+            refused(s, f"run --grant write:/work/out.txt {PROGRAM}", b"write-needs-foreground-launch")
             require(frame_totals(s) == baseline, "resident option refusal leaked frames")
             spin = resident_job(s, 3, "spin", 0)
             time.sleep(0.8)

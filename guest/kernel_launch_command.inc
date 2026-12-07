@@ -156,7 +156,7 @@ static void run_command(const char *cmd,int detach) {
                      (granted&(GU_CAP_SPAWN|GU_CAP_THREADS))))) {
         launch_refused("invalid-resident-options"); return;
     }
-    if(detach) {
+    {
         for(unsigned i=0;i<DETACHED_ROOTS;i++)
             if(!background[i].id && !background[i].sandbox.launch.retain_frames) {
                 root=&background[i];
