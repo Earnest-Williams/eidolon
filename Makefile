@@ -52,8 +52,9 @@ $(OUT)/host/check_compose: tests/check_compose.c src/compose.c $(HEADERS) Makefi
 # Images that pass these in their flags also get them on the shared objects
 # below, so the linker can drop unreferenced functions everywhere.
 SECTION_FLAGS = -ffunction-sections -fdata-sections
+GUEST_KERNEL_PARTS := $(wildcard guest/kernel_*.inc)
 define build_efi
-$(OUT)/$(1)/BOOTX64.EFI: $(SOURCES) $(HEADERS) $(TRIAL_HEADERS) $(4) $(6) Makefile
+$(OUT)/$(1)/BOOTX64.EFI: $(SOURCES) $(HEADERS) $(TRIAL_HEADERS) $(4) $(6) $(if $(filter guest/guest_kernel.c,$(4)),$(GUEST_KERNEL_PARTS)) Makefile
 	mkdir -p $$(@D)
 	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(if $(filter src/probe_acpi.c,$(4)),-DEIDOLON_SEED_ACPI=1) $(if $(filter src/display.c,$(4)),-DEIDOLON_SEED_DISPLAY=1) $(if $(filter src/pci_ecam.c,$(4)),-DEIDOLON_SEED_ECAM=1) $(5) -c src/seed.c -o $$(@D)/seed.obj
 	$(CLANG) $(COMMON) -DEIDOLON_BLOCK_TEST_MODE=$(3) $(if $(filter src/pci_ecam.c,$(4)),-DEIDOLON_PCI_ECAM=1) $(5) -c src/kernel.c -o $$(@D)/kernel.obj
@@ -1093,3 +1094,7 @@ check-core-pools: $(OUT)/host/check_core_pool
 # program range and the pool takes every eligible frame.
 check-guest-machine-sizes: $(OUT)/guest-native-launch/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/guest/launch-statics.elf
 	$(PYTHON) tools/check_guest_machine_sizes.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+.PHONY: check-guest-kernel-parts
+check-guest-kernel-parts: $(OUT)/boot/BOOTX64.EFI $(OUT)/guest-worker/BOOTX64.EFI $(OUT)/guest-model-link/BOOTX64.EFI
+	+$(PYTHON) tools/check_guest_kernel_parts.py --make "$(MAKE)" --build-dir "$(OUT)"

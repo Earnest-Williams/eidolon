@@ -1,0 +1,266 @@
+static void bytes(void *out,const void *in,size_t n) {
+#ifdef EIDOLON_GUEST_NATIVE
+    gu_copy_bytes(out,in,n);
+#else
+    volatile unsigned char *d=out; const unsigned char *s=in;
+    for(size_t i=0;i<n;i++) d[i]=s[i];
+#endif
+}
+static void clear(void *out,size_t n) {
+#ifdef EIDOLON_GUEST_NATIVE
+    gu_zero_bytes(out,n);
+#else
+    volatile unsigned char *d=out; for(size_t i=0;i<n;i++) d[i]=0;
+#endif
+}
+static uint64_t msr(unsigned n) {
+    unsigned a,d;
+    __asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(n));
+    return (uint64_t)d<<32|a;
+}
+static void set_msr(unsigned n,uint64_t v) {
+    __asm__ volatile("wrmsr"::"a"((unsigned)v),"d"((unsigned)(v>>32)),"c"(n):"memory");
+}
+static unsigned features(unsigned leaf,unsigned sub,unsigned reg) {
+    unsigned a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(leaf),"c"(sub));
+    return reg==0?a:reg==1?b:reg==2?c:d;
+}
+static void gate(unsigned n,void (*fn)(void),unsigned dpl) {
+    uint64_t addr=(uintptr_t)fn;
+    idt[n]=(struct gate){(uint16_t)addr,8,0,(uint8_t)(0x8e|(dpl<<5)),(uint16_t)(addr>>16),(uint32_t)(addr>>32),0};
+}
+#ifndef EIDOLON_RT_DEMAND
+static void map_user(uint64_t virt,const uint8_t *phys,unsigned n,uint64_t flags) {
+    for(unsigned i=0;i<n;i++) pages[((virt>>12)&511)+i]=(uintptr_t)(phys+i*PAGE)|P|US|flags;
+}
+#endif
+#ifdef EIDOLON_GUEST_LUAU
+extern const uint8_t __ImageBase[];
+static unsigned peek(const uint8_t *p,unsigned n) {
+    unsigned v=0; for(unsigned i=0;i<n;i++) v|=(unsigned)p[i]<<(8*i);
+    return v;
+}
+static int safe_image_range(void) {
+    const uint8_t *p=__ImageBase;
+    const uint64_t base=(uintptr_t)p;
+    if(base>=IDENTITY_LIMIT || peek(p,2)!=0x5a4d) return 0;
+    unsigned off=peek(p+60,4);
+    if(off>PAGE-84 || peek(p+off,4)!=0x4550 || peek(p+off+24,2)!=0x20b) return 0;
+    uint64_t size=peek(p+off+24+56,4);
+    return size && size<=IDENTITY_LIMIT-base &&
+        (base+size<=GU_RT_WINDOW_BASE || base>=GU_RT_WINDOW_END);
+}
+#endif
+static int platform(void) {
+#ifdef EIDOLON_GUEST_LUAU
+    if(!safe_image_range()) { serial_write("EIDOLON_GUEST_IMAGE_RANGE_REFUSED\n"); return 0; }
+#endif
+    uintptr_t sp,cr4;
+    __asm__ volatile("mov %%rsp,%0; mov %%cr4,%1":"=r"(sp),"=r"(cr4));
+    if(sp>=IDENTITY_LIMIT || (uintptr_t)(trap_stack+sizeof(trap_stack))>=IDENTITY_LIMIT ||
+#ifndef EIDOLON_RT_DEMAND
+       (uintptr_t)(user_stack+sizeof(user_stack))>=IDENTITY_LIMIT ||
+#endif
+       !(cr4&(1u<<9)) || (cr4&(1u<<12)) ||
+       features(0x80000000,0,0)<0x80000001 || !(features(0x80000001,0,3)&(1u<<20)) ||
+       !(features(1,0,3)&(1u<<9))) return 0;
+#if defined(EIDOLON_RT_DEMAND) || defined(EIDOLON_BROKER_CLIENT_LEASES)
+    if(cr4&(UINT64_C(1)<<17)) return 0; /* recycle only without PCID */
+#endif
+    uint64_t a=msr(0x1b);
+    if((a&0xC00)!=0x800 || (a&UINT64_C(0x000ffffffffff000))!=0xfee00000) return 0;
+    apic=(volatile uint32_t *)(uintptr_t)0xfee00000;
+    /* Drop firmware global entries, unsaved AVX, and user-controlled FS/GS bases. */
+    cr4&=~((UINT64_C(1)<<7)|(UINT64_C(1)<<16)|(UINT64_C(1)<<18));
+    __asm__ volatile("mov %0,%%cr4"::"r"(cr4):"memory");
+    /* Keep the fixed interrupt ABI as the only user privilege transition;
+       do not inherit firmware fast syscall entry points. */
+    set_msr(0xc0000080,(msr(0xc0000080)|(1u<<11))&~UINT64_C(1));
+    if(features(1,0,3)&(1u<<11)) set_msr(0x174,0);
+#ifndef EIDOLON_GUEST_LUAU
+    size_t image=(uintptr_t)gu_blob_end-(uintptr_t)gu_blob_start;
+    if(!image || image>sizeof(code)) return 0;
+    bytes(code,gu_blob_start,image);
+#endif
+    pml4[0]=(uintptr_t)pdpt|P|RW|US;
+    for(unsigned g=0;g<4;g++) {
+        pdpt[g]=(uintptr_t)low[g]|P|RW;
+        for(unsigned i=0;i<512;i++) low[g][i]=((uint64_t)g<<30)|((uint64_t)i<<21)|P|RW|LARGE;
+    }
+    pdpt[4]=(uintptr_t)up|P|RW|US;
+#ifndef EIDOLON_RT_DEMAND
+    up[1]=(uintptr_t)pages|P|RW|US;
+#ifndef EIDOLON_GUEST_LUAU
+    map_user(GU_CODE,code,(unsigned)((image+PAGE-1)/PAGE),0);
+#else
+    pdpt[1]|=US; /* each low identity PDE independently stays supervisor-only */
+#ifndef EIDOLON_GUEST_NATIVE
+    size_t personality_bytes=(uintptr_t)gu_personality_blob_end-(uintptr_t)gu_personality_blob;
+    if(!personality_bytes || personality_bytes>sizeof(personality_code)) return 0;
+    bytes(personality_code,gu_personality_blob,personality_bytes);
+    map_user(GU_PERSONALITY_CODE,personality_code,(unsigned)((personality_bytes+PAGE-1)/PAGE),0);
+    map_user(GU_PERSONALITY_EVENT,personality_event,1,RW|NX);
+    map_user(GU_PERSONALITY_STACK,personality_stack,GU_PERSONALITY_STACK_BYTES/PAGE,RW|NX);
+#endif
+#endif
+    map_user(GU_MAIL,mail,2,RW|NX);
+    map_user(GU_STACK,user_stack,sizeof(user_stack)/PAGE,RW|NX);
+#endif
+    gdt[1]=UINT64_C(0x00af9a000000ffff); gdt[2]=UINT64_C(0x00cf92000000ffff);
+    gdt[3]=UINT64_C(0x00cff2000000ffff); gdt[4]=UINT64_C(0x00affa000000ffff);
+    uint64_t base=(uintptr_t)&task;
+    gdt[5]=(sizeof(task)-1)|((base&0xffffff)<<16)|UINT64_C(0x0000890000000000)|((base&0xff000000)<<32);
+    gdt[6]=base>>32;
+    task.rsp[0]=(uintptr_t)trap_stack+sizeof(trap_stack);
+    task.ist[0]=(uintptr_t)fault_stack+sizeof(fault_stack);
+    task.iomap=sizeof(task);
+    for(unsigned i=0;i<256;i++) gate(i,gu_default,0);
+    const unsigned errors[]={8,10,11,12,17,21,29,30};
+    for(unsigned i=0;i<sizeof(errors)/sizeof(*errors);i++) gate(errors[i],gu_othererr,0);
+    gate(6,gu_ud,0); gate(13,gu_gp,0); gate(14,gu_pf,0);
+    gate(64,gu_irq,0); gate(128,gu_sys,3); gate(255,gu_spurious,0);
+    gate(IRQ_KEYBOARD,gu_irq_keyboard,0); gate(IRQ_SERIAL,gu_irq_serial,0);
+    gate(IRQ_NVME,gu_irq_nvme,0); gate(IRQ_HPET,gu_irq_hpet,0);
+    gate(8,gu_df,0); idt[8].ist=1;
+    struct table gd={sizeof(gdt)-1,(uintptr_t)gdt},id={sizeof(idt)-1,(uintptr_t)idt};
+    gu_install(&gd,&id);
+    gu_boot_apic_id=features(1,0,1)>>24;
+#ifdef EIDOLON_AP_EXEC
+    gate(0xf2,ap_work_wake,0);
+    gate(IRQ_AP_PREEMPT,gu_irq_ap_preempt,0);
+#endif
+    set_msr(0xc0000101,(uintptr_t)&boot_cpu_context);
+    set_msr(0xc0000102,0);
+    x86_out8(0x21,0xff); x86_out8(0xa1,0xff);
+    apic[0x80/4]=0; apic[0xf0/4]=0x1ff;
+    apic[0x320/4]=0x10040; apic[0x3e0/4]=3;
+    return 1;
+}
+#ifdef EIDOLON_PKG_CODECS
+enum { CODEC_RX=4, CODEC_STACK=4, CODEC_INPUT=(OC_ENCODED_MAX+PAGE-1)/PAGE,
+       CODEC_OUTPUT=OC_MAX/PAGE };
+extern const uint8_t gu_codec_blob[],gu_codec_blob_end[];
+#if EIDOLON_PKG_TEST
+static unsigned codec_spin;
+#endif
+#ifndef EIDOLON_RT_DEMAND
+static _Alignas(PAGE) uint64_t codec_pt[512];
+static _Alignas(PAGE) uint8_t codec_rx[CODEC_RX*PAGE],codec_stack[CODEC_STACK*PAGE],
+    codec_in[CODEC_INPUT*PAGE],codec_out[OC_MAX];
+static void codec_map(uint64_t virt,uint8_t *phys,unsigned count,uint64_t flags) {
+    for(unsigned i=0;i<count;i++) codec_pt[((virt>>12)&511)+i]=(uintptr_t)(phys+i*PAGE)|P|US|flags;
+}
+#else
+_Static_assert(OC_MAX%PAGE==0 && 1+CODEC_RX+CODEC_STACK+CODEC_INPUT+CODEC_OUTPUT==FP_NATIVE_CODEC_FRAMES,
+               "codec reservation matches isolated working pages");
+static unsigned codec_pages(size_t n) { return (unsigned)((n+PAGE-1)/PAGE); }
+static void codec_region(fp_pool *p,fp_lease *l,uint64_t *pt,uint64_t va,unsigned count,
+                         const uint8_t *src,size_t n,uint64_t flags) {
+    for(unsigned i=0;i<count;i++) {
+        uint8_t *page=fp_map(p,l[i]);
+        if(!page) eidolon_park();
+        if(n) {
+            const size_t take=n>PAGE?PAGE:n;
+            bytes(page,src,take); src+=take; n-=take;
+        }
+        pt[((va>>12)&511)+i]=(uintptr_t)page|P|US|flags;
+    }
+}
+#endif
+int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t want) {
+    size_t rx=(uintptr_t)gu_codec_blob_end-(uintptr_t)gu_codec_blob;
+    if(!rx || rx>CODEC_RX*PAGE || n>OC_ENCODED_MAX || want>OC_MAX) return OC_FORMAT;
+#ifdef EIDOLON_RT_DEMAND
+    fp_pool *p=frame_seed_pool();
+    const unsigned code=codec_pages(rx), input=codec_pages(n), output=codec_pages(want);
+    const unsigned out_start=1+code+CODEC_STACK+input, count=out_start+output;
+    fp_lease l[FP_NATIVE_CODEC_FRAMES];
+    uint64_t codec_owner=0;
+    /* This sibling budget can admit a decode while the suspended Luau
+       caller retains its entire reservation. Nothing is mapped on refusal. */
+    if(!p || !fp_open_incarnation(p,FRAME_SEED_CODEC_PARENT,FP_NATIVE_CODEC_FRAMES,
+                                   FP_NATIVE_CODEC_FRAMES,count,&codec_owner,l)) {
+        serial_write("EIDOLON_CODEC_REFUSED backing\n");
+        return OC_MEMORY;
+    }
+    uint64_t *codec_pt=(uint64_t *)(void *)fp_map(p,l[0]);
+    if(!codec_pt) eidolon_park();
+    codec_region(p,l+1,codec_pt,GU_CODE,code,gu_codec_blob,rx,0);
+    codec_region(p,l+1+code,codec_pt,GU_STACK,CODEC_STACK,0,0,RW|NX);
+    codec_region(p,l+1+code+CODEC_STACK,codec_pt,OC_IN,input,encoded,n,NX);
+    codec_region(p,l+out_start,codec_pt,OC_OUT,output,0,0,RW|NX);
+#else
+    bytes(codec_rx,gu_codec_blob,rx);
+    clear(codec_pt,sizeof(codec_pt)); clear(codec_stack,sizeof(codec_stack));
+    clear(codec_in,sizeof(codec_in)); clear(codec_out,sizeof(codec_out));
+    bytes(codec_in,encoded,n);
+    codec_map(GU_CODE,codec_rx,(unsigned)((rx+PAGE-1)/PAGE),0);
+    codec_map(GU_STACK,codec_stack,CODEC_STACK,RW|NX);
+    codec_map(OC_IN,codec_in,(unsigned)((n+PAGE-1)/PAGE),NX);
+    codec_map(OC_OUT,codec_out,(unsigned)((want+PAGE-1)/PAGE),RW|NX);
+#endif
+
+    /* Use the resident codec/broker tables, not a native caller's private
+       CR3. On compatibility builds, hide the shared low user subtree. */
+    uint64_t caller_low=pdpt[1],caller_high=up[1];
+    pdpt[1]&=~(uint64_t)US; /* includes native image and arenas */
+    up[1]=(uintptr_t)codec_pt|P|RW|US;
+    gu_thread job;
+    clear(&job,sizeof(job));
+    job.fx[0]=0x7f; job.fx[1]=3; job.fx[24]=0x80; job.fx[25]=0x1f;
+    job.regs.rip=GU_CODE; job.regs.rsp=GU_STACK_END-8;
+    job.regs.cs=0x23; job.regs.ss=0x1b; job.regs.flags=0x202;
+    job.regs.rdi=mode; job.regs.rsi=n; job.regs.rdx=want;
+#if EIDOLON_PKG_TEST
+    job.regs.rcx=codec_spin; codec_spin=0;
+#endif
+    unsigned ticks=8000000;
+    int rc=OC_TRAP;
+    apic[0x320/4]=64;
+    for(;;) {
+        apic[0x380/4]=ticks;
+        gu_resume(&job,(uintptr_t)pml4);
+        ticks=apic[0x390/4]; apic[0x380/4]=0;
+        if(job.regs.vec==64) {
+            apic[0xb0/4]=0;
+            rc=OC_TIMER;
+            break;
+        }
+        const int interrupted=gk_irq_exit(job.regs.vec); /* always EOI */
+        if(!ticks || interrupted) {
+            if(!ticks) ticks=1;
+            continue;
+        }
+        if(job.regs.vec==128 && job.regs.rax==OC_FINISH)
+            rc=job.regs.rdx==UINT64_MAX?OC_FORMAT:job.regs.rdx!=want?OC_LENGTH:OC_OK;
+        break;
+    }
+    pdpt[1]=caller_low; up[1]=caller_high;
+    /* An invalid result cannot leave a prefix in the caller's buffer. */
+#ifdef EIDOLON_RT_DEMAND
+    if(rc==OC_OK) for(unsigned i=0;want;i++) {
+        const size_t take=want>PAGE?PAGE:want;
+        bytes(out,fp_physical(p,l[out_start+i].index),take);
+        out+=take; want-=take;
+    }
+    /* Restoring host CR3 flushed guest translations and the supervisor
+       root no longer references this codec leaf. Reclaim on every exit. */
+    clear(codec_pt,PAGE);
+    __asm__ volatile("":::"memory");
+    for(unsigned i=0;i<count;i++)
+        if(!fp_unmapped(p,l[i]) || !fp_retire(p,l[i])) eidolon_park();
+    if(!fp_scrub_many(p,codec_owner,l,count) || !fp_close_budget(p,codec_owner) ||
+       !fp_drop_incarnation(p,codec_owner)) eidolon_park();
+#else
+    if(rc==OC_OK) bytes(out,codec_out,want);
+#endif
+    if(rc==OC_TIMER) serial_write("EIDOLON_CODEC_REVOKED timer\n");
+    else if(rc==OC_LENGTH) serial_write("EIDOLON_CODEC_REJECTED length\n");
+    else if(rc==OC_TRAP) serial_write("EIDOLON_CODEC_REVOKED trap\n");
+    return rc;
+}
+#endif
+#ifndef EIDOLON_BROKER
+static int console_echo=1;
+#endif
