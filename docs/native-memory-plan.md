@@ -2,9 +2,9 @@
 
 [What Eidolon is for](purpose.md#size) · [Launch contract](native-launch-contract.md) · [Lub convergence](lub-convergence.md) · [Review of 7 December 2026](review-2026-12-07.md)
 
-**Status: plan.** Nothing here is implemented. Written by Claude on
-7 December 2026 at Earnest's request, from the code at `82737dc`. Code
-facts were read, not run.
+**Status: plan, decisions taken.** Nothing here is implemented. Written
+by Claude on 7 December 2026 at Earnest's request, from the code at
+`82737dc`. Code facts were read, not run.
 
 ## Goal
 
@@ -16,6 +16,10 @@ megabytes, not 20. The same design must not stand in the way of the
 Making things smaller is welcome too, so long as no feature, function or
 comfort is lost. This plan removes limits that are only manners; it does
 not ask anything to grow.
+
+**The rule (Earnest, 7 December 2026):** a program is given the memory
+it needs, gets more as it needs more, and gives back what it is not
+using when something else needs it. Nothing is set aside in fixed shares.
 
 ## Where the limits are today
 
@@ -57,9 +61,9 @@ Sizes are relative: S, M, L.
   where they are.
 - The record of mapped pages is allocated with each page table, not as
   one flat table per address space.
-- The pool takes its frames from what the firmware reports, up to a
-  configured share, in place of the fixed 5,120. Its descriptor table is
-  sized for that share.
+- The pool takes all the free memory the firmware reports, less the
+  kernel's own needs and the recovery reserve, in place of the fixed
+  5,120. Its descriptor table is sized for the machine.
 - Zero-filled statics are mapped as anonymous memory under the memory
   budget, not as image pages. The 4 MiB limit then applies to what is in
   the file.
@@ -84,20 +88,41 @@ as out of memory. *Done when* a program maps 1 GiB, touches 1 MiB of it,
 and is charged for 1 MiB; and the frozen Lub tests with 1 GiB statics
 run on Eidolon.
 
-**M3. Limits are settings (S).** The pool's share and each sandbox's
-ceiling come from [settings that inherit](future-systems-plan.md#4-settings-that-inherit-m):
-system, then sandbox, then launch. The defaults stay small, which keeps
-the manners. *Done when* one image runs the gate with small defaults and
-a 400 MiB launch with the setting raised.
+**M3. Giving memory back (M).** When the pool runs short, memory moves
+to whoever needs it, in this order:
 
-**M4. Past one page directory (L).** Programs move out of the low
+1. Memory reserved but never touched is not held at all (M2 gives this).
+2. A program is asked to return what it is not using, and its allocator
+   unmaps free pages. The request reaches the program at a native call
+   or a yield point, never as a write into its memory, so a recorded run
+   still replays ([Lub decision 0003](https://github.com/Earnest-Williams/lub/blob/main/docs/decisions/0003-polls-count-down.md)).
+3. A sandbox holding more than its guarantee, which does not return it by
+   a deadline, loses it: eviction, then the end of the program. This is
+   the future plan's decided rule that capacity beyond a guarantee is lent
+   only with a way and a deadline to reclaim it
+   ([section 5](future-systems-plan.md#5-an-interface-for-agents-l)).
+
+A sandbox's guarantee is never taken. The recovery reserve is never lent.
+
+*Done when* one program holds freed but still mapped memory, a second
+needs it, and the first is asked and returns it; a program over its
+guarantee that ignores the request is ended at the deadline; and a
+program within its guarantee is never asked for more than it offered.
+
+**M4. Limits are settings (S).** Each sandbox's guarantee and ceiling
+come from [settings that inherit](future-systems-plan.md#4-settings-that-inherit-m):
+system, then sandbox, then launch. The default ceilings stay small, which
+keeps the manners on borrowed machines. *Done when* one image runs the
+gate with small defaults and a 400 MiB launch with the setting raised.
+
+**M5. Past one page directory (L).** Programs move out of the low
 identity-mapped region into top-level slots of their own, 512 GiB each.
 Large pages (2 MiB, then 1 GiB). Mapped pages recorded as ranges, not one
 entry per page. Placement across sockets. Objects mapped from storage and
 paged in. This is the server-scale case and the review's G9. It needs
 its own design before work starts.
 
-**Order:** M1, then M2 and M3 in either order, then M4.
+**Order:** M1, M2, M3, then M4 and M5 in either order.
 
 ## What M1 touches
 
@@ -119,21 +144,24 @@ its own design before work starts.
   sandbox's own view. That is harmless in a 512 MiB machine. In a larger
   one, nothing the kernel touches while a sandbox's page tables are
   active may live there. M1 must check this at boot and refuse otherwise;
-  M4 removes the problem.
+  M5 removes the problem.
 - **Counts are tied together by compile-time checks** in `runtime.c` and
   `frame_pool.h`. They will fail the build until every one agrees, which
   is the point of them.
 - **The descriptor table is one entry per frame.** At 512 MiB that is a
-  few megabytes and acceptable. At server scale it is not; M4 changes it.
+  few megabytes and acceptable. At server scale it is not; M5 changes it.
 - **The file being changed is the one everyone changes.** Land M1 as a
   short series of small pull requests, each passing the gate.
 - **Replay** ([plan](native-replay.md)) performs memory calls for real
   and forces their results. Demand backing in M2 adds an end that comes
   from outside the program; the replay plan already has that class.
 
-## Decisions for Earnest
+## Decisions taken
 
-1. The pool's default share of the machine in M1: all free memory but a
-   fixed reserve, or a fraction?
-2. May the ABI pin move for M1, since statics and the mappable range
-   change what Lub's Eidolon platform must check?
+Earnest, 7 December 2026:
+
+1. **No fixed share.** A program gets the memory it needs, more as it
+   needs it, and unused memory is taken back when something else needs
+   it. The pool is all the machine's free memory (M1), charged when
+   touched (M2) and reclaimed under pressure (M3).
+2. **The ABI pin may move** for M1.
