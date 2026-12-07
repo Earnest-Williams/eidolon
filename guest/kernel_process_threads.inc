@@ -31,10 +31,8 @@ static uint64_t process_thread_start(gu_sandbox *sandbox,const struct frame *reg
     /* A thread's stack and mailbox count against the launch's memory
        budget, as mapped pages do. The frame account also holds the
        launch's page tables, so it is not the limit. */
-    unsigned live=0, peak=0;
-    uint32_t touched=0;
-    gu_rt_backing_stats(&sandbox->address_space,&live,&peak,&touched);
-    const uint64_t used=(uint64_t)(live+gu_rt_thread_frames(&sandbox->address_space))*PAGE,
+    const gu_address_space *space=&sandbox->address_space;
+    const uint64_t used=(uint64_t)(space->reserved_pages+gu_rt_thread_frames(space))*PAGE,
                    need=(uint64_t)(GU_THREAD_MAIL_PAGES+GU_THREAD_STACK_PAGES)*PAGE;
     if(used>sandbox->launch.memory_bytes || need>sandbox->launch.memory_bytes-used) return 0;
     const uint64_t top=gu_rt_thread_create(&sandbox->address_space,slot);

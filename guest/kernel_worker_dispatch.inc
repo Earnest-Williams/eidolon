@@ -141,6 +141,19 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     if(regs->vec!=128) {
         const uint64_t address=result.address;
         if(regs->vec==14) {
+#ifdef EIDOLON_RT_DEMAND
+            const unsigned memory=gu_rt_fault(&sandbox->address_space,address,regs->error);
+            if(memory==GU_RT_FAULT_RETRY) {
+#ifdef EIDOLON_AP_EXEC
+                if(resident) {
+                    if(sandbox->launch.resident_faults!=UINT64_MAX) ++sandbox->launch.resident_faults;
+                } else
+#endif
+                    --sandbox->call_count;
+                return WORKER_BACKED;
+            }
+            if(memory==GU_RT_FAULT_OOM) { fault(sandbox,"out-of-memory"); return WORKER_EXIT; }
+#endif
             const uint64_t guard=
 #ifdef EIDOLON_RT_DEMAND
                 thread->mail_index?GU_THREAD_BASE+(thread->mail_index-1)*GU_THREAD_STRIDE+
@@ -358,17 +371,11 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         if(op==GU_VM_MAP_REQUIRED && launch_storage_session(sandbox)) return WORKER_RESUME;
 #ifdef EIDOLON_LAUNCH_RESIDENT
         if(sandbox->launch.active) {
-            /* A launch's budget limits live anonymous memory: an unmap
-               gives its pages back. Past it a map fails and the
-               program carries on; only failed admission ends a run. */
-            unsigned live=0, peak=0;
-            uint32_t touched=0;
-            gu_rt_backing_stats(SPACE_ARGS(sandbox) &live,&peak,&touched);
-            const uint64_t live_bytes=(uint64_t)(live+gu_rt_thread_frames(&sandbox->address_space))*PAGE;
-            const int fits=n<=sandbox->launch.memory_bytes && live_bytes<=sandbox->launch.memory_bytes-n;
-            if(!fits) ++sandbox->launch.maps_denied;
-            else if(n<=GU_NATIVE_MAP_BATCH && gu_rt_pages(SPACE_ARGS(sandbox) GU_VM_MAP,regs->rdi,n))
-                regs->rax=1;
+            const gu_address_space *space=&sandbox->address_space;
+            const uint64_t reserved=(uint64_t)(space->reserved_pages+gu_rt_thread_frames(space))*PAGE;
+            if(n>sandbox->launch.memory_bytes || reserved>sandbox->launch.memory_bytes-n)
+                ++sandbox->launch.maps_denied;
+            else if(gu_rt_pages(SPACE_ARGS(sandbox) GU_VM_MAP,regs->rdi,n)) regs->rax=1;
         } else
 #endif
         if(n<=GU_NATIVE_MAP_BATCH && n<=sandbox->map_budget && gu_rt_pages(SPACE_ARGS(sandbox) GU_VM_MAP,regs->rdi,n)) {

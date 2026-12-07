@@ -74,9 +74,10 @@ children per launch tree (16 child entries system-wide), six extra threads
 per sandbox, and eight background roots. Up to 64 open file pins share a
 bounded extent table with 4,096 entries. The separate workspace snapshot
 and pinned launches can coexist; both retain their own storage views.
-The controller's Luau runtime can reserve only the capacity not already
-promised to launches. That memory reservation ends when the Luau session
-exits, even if it leaves a sealed workspace; the storage snapshot remains.
+The controller's Luau runtime draws frames from the same native pool
+without holding capacity for future maps. Its frames are given back
+when the session exits, even if it leaves a sealed workspace; the
+storage snapshot remains.
 Dedicated and shared pools reserve the boot physical core. One logical
 processor per eligible physical core runs work; its SMT siblings are
 not separately offerable. Each AP's local timer is calibrated against the
@@ -101,6 +102,10 @@ Physical spans come from the validated firmware handoff. Contiguous runs
 can split per frame without reissuing the lease identity. Batch admission
 checks capacity and ancestors' limits/reservations before mutating ownership.
 Normal allocation may not consume the 16 recovery frames.
+[Stored launches](native-memory-plan.md#m2-as-built) reserve virtual
+data pages, including zero-filled ELF tails, without holding physical
+frames. The boot core allocates zeroed backing at the first permitted
+touch; exhaustion ends the sandbox, not the console.
 
 The default native arenas are demand backed: 16 MiB for compiler memory
 and 4 MiB for the VM. Native worker executable and data pages, user stack,

@@ -309,7 +309,8 @@ static int shell_publish(gu_sandbox *sandbox,const gu_health *health,int *answer
     return published;
 }
 #endif
-enum { WORKER_EXIT, WORKER_HEALTHY, WORKER_RESUME, WORKER_THREAD_EXIT, WORKER_PENDING, WORKER_SUBMITTED };
+enum { WORKER_EXIT, WORKER_HEALTHY, WORKER_RESUME, WORKER_THREAD_EXIT,
+       WORKER_PENDING, WORKER_SUBMITTED, WORKER_BACKED };
 #ifdef EIDOLON_GUEST_LUAU
 enum { WORKER_TICKS=90000000, WORKER_CALLS=16384 };
 #else

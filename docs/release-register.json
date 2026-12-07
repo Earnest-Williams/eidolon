@@ -169,6 +169,12 @@
         "4096": "Q35 1 vCPU stored launch guest-native-launch 4096:.*directory and write grants.*full frame return PASS",
         "default-512": "Q35 1 vCPU stored launch guest-native-source 512:.*directory and write grants.*full frame return PASS",
         "default-4096": "Q35 1 vCPU stored launch guest-native-source 4096:.*directory and write grants.*full frame return PASS",
+        "sparse-512": "Q35 sparse memory guest-native-launch 512:.*500 MiB reserved/1 MiB touched.*address protections PASS",
+        "sparse-default-512": "Q35 sparse memory guest-native-source 512:.*500 MiB reserved/1 MiB touched.*address protections PASS",
+        "sparse-4096": "Q35 sparse memory guest-native-launch 4096:.*500 MiB reserved/1 MiB touched.*address protections PASS",
+        "sparse-default-4096": "Q35 sparse memory guest-native-source 4096:.*500 MiB reserved/1 MiB touched.*address protections PASS",
+        "demand-oom-512": "Q35 first-touch OOM 512:.*pool limit.*full reclamation PASS",
+        "demand-oom-4096": "Q35 first-touch OOM 4096:.*pool limit.*full reclamation PASS",
         "write-at-512": "Q35 native write-at 512: discard, receipt replay, cold receipt and exact bytes PASS",
         "write-at-4096": "Q35 native write-at 4096: discard, receipt replay, cold receipt and exact bytes PASS",
         "write-at-identity-512": "Q35 native write-at identity 512: exact replay accepted, changed offset refused PASS",
@@ -183,7 +189,9 @@
       "target": "check-guest-resident-launch",
       "expect": {
         "512": "Q35 resident launch 512:.* PASS",
-        "4096": "Q35 resident launch 4096:.* PASS"
+        "4096": "Q35 resident launch 4096:.* PASS",
+        "first-touch-512": "Q35 resident first-touch 512: 32768 backing entries met rate limit, console responsive and frames returned PASS",
+        "first-touch-4096": "Q35 resident first-touch 4096: 32768 backing entries met rate limit, console responsive and frames returned PASS"
       }
     },
     "native-smp-bringup": {
@@ -278,6 +286,7 @@
         "batch-scrub": "Frame pool host: batch reclaim.* PASS",
         "scale": "Frame pool host: 5120 fragmented frames.* PASS",
         "child-admission": "Frame pool host: atomic child admission, untouched recovery, 100 paired cycles and scrubbed reuse PASS",
+        "elastic-child-admission": "Frame pool host: elastic incarnations charge only live frames, respect ancestry and leave service and recovery guarantees PASS",
         "child-capacity": "Frame pool host: worker-sized admission, two peers, NVMe and recovery coexist at capacity PASS",
         "codec-capacity": "Frame pool host: codec sibling fits twice beside fully backed native worker, broker, NVMe and recovery PASS",
         "broker-slot-capacity": "Frame pool host: two full native broker slots coexist without borrowing recovery; candidate reuse scrubbed PASS",
@@ -622,8 +631,12 @@
       "checks": ["native-loader", "native-stored-elf"]
     },
     "native-stored-launch": {
-      "claim": "M107: on Q35 the default native image's controller runs one committed EidolonFS file under /work with bounded arguments, a time and memory budget and capability handles instead of namespace authority. The default grant is console output, launches have private leased memory and an immutable executable view without writable filesystem authority, changed pins are refused, the memory budget limits live memory without ending the program, input waits end at the deadline, and exit, fault and timeout return every leased frame on both NVMe sector sizes and after a cold reboot.",
+      "claim": "M107: on Q35 the default native image's controller runs one committed EidolonFS file under /work with bounded arguments, a time and memory budget and capability handles instead of namespace authority. The default grant is console output, launches have private leased memory and an immutable executable view without writable filesystem authority, changed pins are refused, maps over the virtual memory budget are refused without ending the program, input waits end at the deadline, and exit, fault and timeout return every leased frame on both NVMe sector sizes and after a cold reboot.",
       "checks": ["native-loader", "native-stored-elf", "native-launch"]
+    },
+    "native-first-touch": {
+      "claim": "On both Q35 NVMe sector profiles, a stored launch reserves 500 MiB but backs only the 1 MiB it touches. A 300 MiB zero-filled image starts within the default launch deadline. First-touch pool exhaustion ends only the requesting sandbox and returns its frames; invalid touches remain faults.",
+      "checks": ["native-launch", "native-smp-bringup", "frame-host"]
     },
     "native-ap-bootstrap": {
       "claim": "On Q35 at 1, 2, 4 and 16 vCPUs, the isolated AP probe enumerates and starts distinct APs on private stacks after ExitBootServices; with an AP present it checks interrupt, flush and remap before reusing a test page.",

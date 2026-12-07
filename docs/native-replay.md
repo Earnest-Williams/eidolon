@@ -111,7 +111,7 @@ the default class is the safe one:
 | Class | Calls | In replay |
 | --- | --- | --- |
 | **Served** (default, including unknown numbers) | Input, clock, random, budget, capability reads, directory calls, output, writes, handoff, publish, service, child calls | The handler does not run. Offered bytes are compared; the logged result and mailbox change are applied. |
-| **Performed and forced** | `GU_VM_MAP`, `GU_VM_MAP_REQUIRED`, `GU_VM_UNMAP`, `GU_THREAD_START`, `GU_THREAD_EXIT` | If the log says refused, replay refuses without trying. If the log says done, replay does it and returns the logged value. If replay cannot do it (the machine is short of frames), that is a replay-environment failure, not a divergence. |
+| **Performed and forced** | `GU_VM_MAP`, `GU_VM_MAP_REQUIRED`, `GU_VM_UNMAP`, `GU_THREAD_START`, `GU_THREAD_EXIT` | If the log says refused, replay refuses without trying. If it says done, replay does it and returns the logged value. After memory M2 a map reserves virtual pages; physical backing arrives at first touch. If a successful action or earlier touch cannot be backed on the replay machine, that is a replay-environment failure, not a divergence. |
 | **Performed and checked** | `GU_VM_QUERY`, `GU_EXIT` | Run for real and compared. |
 
 ### Instructions that read the machine
@@ -137,10 +137,15 @@ TCG is not promised to replay on hardware.
 ### Ends that come from outside
 
 A timeout, a console `end`, a parent ending a child, or `core-offline` can
-land between any two instructions. The end record always holds the full
-register file of every thread, so "where was it?" is answered from the log
-alone. Replay runs to the last call and reports the cause. R9 makes the
-stop exact.
+land between any two instructions. Memory M2 also makes first-touch
+`out-of-memory` a forced end: the faulting instruction has not retired,
+and no page was installed, even if replay has space available. This is
+not a `GU_VM_MAP` result and is distinct from a refused
+`GU_VM_MAP_REQUIRED`. Record its fault address and access along with the
+full register file of every thread. Replay uses the recorded end, not its
+current memory pressure, and stops before retrying the instruction.
+Unrecorded earlier exhaustion is a replay-environment failure. R9 makes
+the stop exact.
 
 ## The machine contract (R0)
 
@@ -361,8 +366,10 @@ at each hit compares registers, then the memory digest. The first full
 match is the stop. If the same state occurs earlier, the program was in a
 cycle and the two points cannot be told apart by any later behaviour.
 Replay's own budget bounds the search; if it runs out, replay says so.
-The digest costs one pass over at most 40 MiB, paid only by a recorded
-run that is ended from outside. The search uses one debug register, so
+The digest costs one pass over writable backing and fixed writable
+state, paid only by a recorded run that ends from outside. Untouched
+anonymous reservations have a canonical zero state and do not need to
+be materialized to hash them. The search uses one debug register, so
 until the guard's second version R9 covers images whose guard needs at
 most three.
 
@@ -433,9 +440,11 @@ is marked.
 compiler work is Lub's).** *Done when* a Lub fixture with a spinning
 thread records and replays exactly under TCG.
 
-**R9. Exact outside ends (S–M, 40–100 h).** *Done when* a single-threaded
-run ended by timeout and one ended from the console replay to the recorded
-instruction, and a run whose search exceeds replay's budget says so.
+**R9. Exact outside ends (S–M, 40–100 h).** *Done when* single-threaded
+runs ended by timeout, the console, and first-touch out-of-memory replay
+to the recorded instruction. The OOM fixture must replay with more
+available memory than in the original. A run whose search exceeds the
+replay budget says so.
 
 **R10. Performance-counter preemption (L, 200–400 h).** *Done when* a
 foreign spinning fixture replays exactly on hardware or KVM, and TCG

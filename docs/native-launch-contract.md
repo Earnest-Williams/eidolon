@@ -20,7 +20,7 @@ work.
 | `version` | `1`; any other value is a refusal in the program, not a fallback |
 | `argc`, `argv` | bounded argument count and the address of `argc` pointers, `argv[argc]` zero |
 | `time_ms` | wall time this launch may run, enforced by the resident; always positive |
-| `memory_bytes` | anonymous memory this launch may have mapped at once; a map past it fails and the program continues |
+| `memory_bytes` | anonymous memory this launch may reserve at once; a map past it fails and the program continues |
 | `caps`, `ncaps` | address of a `gu_cap` table; each entry is `{kind, handle}` |
 
 There is no environment block, no auxiliary vector, no interpreter and no
@@ -214,15 +214,16 @@ to come from the machine and the sandbox's budget. At most 8 arguments including
 bytes each and 256 bytes in total. Time defaults to 2000 ms and is capped at
 60000 ms. The memory budget defaults to 1 MiB and may be set as high as
 504 MiB, the size of the anonymous range `[0x60800000, 0x80000000)`; a
-map anywhere in that range that is not already mapped succeeds within the
-budget (`gu_rt_pages` in `guest/runtime.c`). The budget covers mapped
-pages, secondary thread stacks and mailboxes, and zero-filled statics. A
-launch is admitted only if the frame pool can reserve its whole budget,
-so on a 512 MiB machine (about 447 MiB of frames) a 504 MiB launch ends
-with `out-of-memory`. An image may hold at most 1024 pages of file bytes,
-the established worker image allowance; pages that hold only
-zero-filled statics are not image pages (memory stage M1,
-[plan](native-memory-plan.md)). At most two file grants fit in one
+map anywhere in that range that is not already reserved succeeds within
+the virtual budget (`gu_rt_pages` in `guest/runtime.c`). The budget covers
+reservations, secondary thread stacks and mailboxes, and zero-filled
+statics. A launch must be able to take its fixed frames, but does not
+reserve physical frames for the whole budget. A permitted first touch
+takes a zeroed page and any needed leaf table. It ends the program as
+`out-of-memory` if they cannot be acquired. An image may hold at most
+1024 pages of file bytes; pages containing only zero-filled statics do
+not count toward the image limit and also wait for first touch
+([memory stage M2](native-memory-plan.md#m2-as-built)). At most two file grants fit in one
 launch, and its capability table holds at most 11 entries
 (`GU_LAUNCH_CAPS_MAX`).
 
@@ -285,14 +286,14 @@ generation and a receipt serial. The end causes are `exit` (the program's own
 bounded status), `fault`, `timeout`, `out-of-memory`, `storage-error` and
 `runtime-image`.
 
-**The memory budget limits live memory, and is not a kill switch.** A map
-that would take the program's mapped anonymous memory past `memory_bytes`
-fails and the program decides what to do; unmapping gives the pages back, so
-a long-running program that allocates and frees is not worn down. Reading
-input does not reset it. The end line and receipt record how many maps the
-budget refused as `maps-denied=N`. `out-of-memory` is the resident's own
-failure to back the launch, such as frames running out while loading.
-`storage-error` is a payload read failing part-way.
+**The memory budget limits virtual reservations.** A map that would
+exceed `memory_bytes` fails and the program decides what to do. Unmapping
+releases the reservation and any backing. Input does not reset the
+budget. The end line and receipt count budget refusals as
+`maps-denied=N`. A permitted first touch that cannot get backing ends
+the sandbox as `out-of-memory`, the same end cause used when fixed
+frames cannot be acquired at launch. Unreserved and forbidden accesses
+remain faults. `storage-error` is a payload read failing part-way.
 
 **`--time` must be positive.** Every launch runs with a finite deadline,
 including while it waits for a line or a key: a wait ends when the deadline

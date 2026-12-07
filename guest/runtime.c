@@ -39,7 +39,8 @@ enum { THREAD_FRAMES=GU_THREAD_MAIL_PAGES+GU_THREAD_STACK_PAGES, BACKING_PAGES=(
        CTRL_FRAMES=FP_NATIVE_TABLE_FRAMES+FP_NATIVE_MAIL_FRAMES,
        FIRST_PDE=(unsigned)((ELF_BASE>>21)&511), LEAVES=GU_RT_LEAVES,
        ANON_LEAVES=(unsigned)((ANON_END-ANON_LOW)>>21),
-       ANON_PAGES=(unsigned)((ANON_END-ANON_LOW)/PAGE) };
+       ANON_PAGES=(unsigned)((ANON_END-ANON_LOW)/PAGE),
+       VIRTUAL_NONE=0, VIRTUAL_RO, VIRTUAL_RW, VIRTUAL_RX };
 _Static_assert(BACKING_PAGES==GU_RT_BACKING_PAGES && HIGH+1==FP_NATIVE_TABLE_FRAMES &&
                FIRST_PDE+LEAVES==512 && LEAVES==FP_NATIVE_LEAF_FRAMES,"worker paging allowance");
 _Static_assert(FP_NATIVE_MAIL_FRAMES==2 && sizeof(gu_mail)<=FP_NATIVE_MAIL_FRAMES*PAGE &&
@@ -68,10 +69,27 @@ static fp_lease entry_lease(gu_address_space *space,fp_pool *p,uint64_t e) {
        (uintptr_t)fp_physical(p,index)!=(e&PAGE_ADDR)) eidolon_park();
     return l;
 }
+static unsigned virtual_page(const gu_address_space *space,uint64_t v) {
+    if(v<ELF_BASE || v>=GU_RT_WINDOW_END) return VIRTUAL_NONE;
+    const unsigned page=(unsigned)((v-ELF_BASE)/PAGE);
+    return (unsigned)(space->virtual_pages[page/32]>>(2*(page%32)))&3;
+}
+static void virtual_set(gu_address_space *space,uint64_t v,unsigned kind) {
+    const unsigned page=(unsigned)((v-ELF_BASE)/PAGE), shift=2*(page%32);
+    uint64_t *word=&space->virtual_pages[page/32];
+    *word=(*word&~(UINT64_C(3)<<shift))|((uint64_t)kind<<shift);
+}
 static uint64_t *leaf(gu_address_space *space,uint64_t v) {
     if(!space->window_pd || v<ELF_BASE || v>=GU_RT_WINDOW_END) return 0;
     const uint64_t e=space->window_pd[(v>>21)&511];
     return e&P?(uint64_t *)(uintptr_t)(e&PAGE_ADDR):0;
+}
+static uint64_t *leaf_install(gu_address_space *space,uint64_t v,fp_pool *p,fp_lease l) {
+    uint64_t *t=(uint64_t *)(void *)fp_map(p,l);
+    if(!t) eidolon_park();
+    space->window_pd[(v>>21)&511]=(uintptr_t)t|P|RW|US;
+    ++space->leaf_tables;
+    return t;
 }
 /* Take the leaf table that maps v from the sandbox's own account. */
 static uint64_t *leaf_take(gu_address_space *space,uint64_t v) {
@@ -79,12 +97,7 @@ static uint64_t *leaf_take(gu_address_space *space,uint64_t v) {
     if(t || !space->window_pd || v<ELF_BASE || v>=GU_RT_WINDOW_END) return t;
     fp_pool *p=frame_seed_pool();
     fp_lease l;
-    if(!fp_take(p,space->active_owner,&l)) return 0;
-    t=(uint64_t *)(void *)fp_map(p,l);
-    if(!t) eidolon_park(); /* issued, owned, previously unmapped */
-    space->window_pd[(v>>21)&511]=(uintptr_t)t|P|RW|US;
-    ++space->leaf_tables;
-    return t;
+    return fp_take(p,space->active_owner,&l)?leaf_install(space,v,p,l):0;
 }
 /* Give back the leaf table that maps v once nothing is mapped through
    it. Every leaf then holds a live page, so a launch never needs more
@@ -110,27 +123,23 @@ static unsigned leaf_allowance(unsigned image_leaves,unsigned pages) {
     return image_leaves+anon<LEAVES?image_leaves+anon:LEAVES;
 }
 static int backing_begin(gu_address_space *space,fp_pool *p,unsigned fixed,unsigned leaves,
-                         uint64_t parent,unsigned pages,unsigned total_budget,int stored) {
-    if(!p || space->active_owner || space->live_pages || space->image_pages || space->stack_pages || space->stack_pt || space->control_frames || space->root_pt || space->window_pd || space->leaf_tables)
-        return 0;
+                         uint64_t parent,unsigned pages,unsigned total_budget,int stored,unsigned eager_leaves) {
+    if(!p || space->active_owner || space->live_pages || space->reserved_pages ||
+       space->image_pages || space->stack_pages || space->stack_pt || space->control_frames ||
+       space->root_pt || space->window_pd || space->leaf_tables) return 0;
     if(total_budget && (fixed>total_budget || pages>total_budget-fixed)) return 0;
-    const unsigned budget=(total_budget?total_budget:fixed+pages)+leaves;
+    unsigned budget=(total_budget?total_budget:fixed+pages)+leaves;
     unsigned reservation=budget;
-#ifdef EIDOLON_AP_EXEC
-    /* The controller owns the only embedded worker. Give it the remaining
-       reservation without taking promises held by existing launch trees.
-       On return to the controller its frame reservation is released, even
-       if it left a sealed workspace snapshot. */
-    if(!stored) {
-        fp_usage available;
-        if(!fp_usage_read(p,parent,&available)) return 0;
-        if(available.reserve<reservation) reservation=available.reserve;
-    }
-#else
-    (void)stored;
+#ifdef EIDOLON_LAUNCH
+    fp_usage available;
+    if(!fp_usage_read(p,parent,&available)) return 0;
+    if(budget>available.limit) budget=available.limit;
+    reservation=0;
 #endif
-    if(!fp_open_incarnation(p,parent,budget,reservation,fixed,&space->active_owner,space->image_leases))
+    if(!fp_open_incarnation(p,parent,budget,reservation,fixed+eager_leaves,
+                            &space->active_owner,space->image_leases))
         return 0;
+    space->demand=(unsigned)stored;
     space->peak_pages=0;
     space->spans_touched=0;
     return 1;
@@ -442,6 +451,8 @@ void gu_rt_backing_reclaim(gu_address_space *space) {
     /* With the image entries cleared, every page left in the range is
        anonymous memory the program mapped. */
     if(space->window_pd) backing_unmap(space,ELF_BASE,GU_RT_WINDOW_END);
+    gu_zero_bytes(space->virtual_pages,sizeof(space->virtual_pages));
+    space->reserved_pages=space->demand=0;
     unsigned fixed=space->image_pages+space->stack_pages;
     if(space->control_frames) {
         /* No entry path still names this CR3. Invalidate the root and drop
@@ -500,7 +511,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
     const gu_elf_check checked=plan_image(reader,ctx,size,&plan,stored,statics_end);
     if(checked!=GU_ELF_OK) return checked==GU_ELF_IO?GU_PREPARE_IO:GU_PREPARE_PLAN;
 #ifdef EIDOLON_RT_DEMAND
-    unsigned required=0, statics=0, image_leaves=0;
+    unsigned required=0, statics=0, image_leaves=0, eager=0;
     uint64_t spanned[LEAVES/64]={0};
     for(unsigned i=0;i<plan.nload;i++){
         const gu_load *l=&plan.loads[i];
@@ -508,6 +519,8 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
         const uint64_t zero=statics_end?statics_start(l):end;
         required+=(unsigned)((zero-first)/PAGE);
         statics+=(unsigned)((end-zero)/PAGE);
+        for(uint64_t q=first;q<zero;q=(q|(UINT64_C(2097152)-1))+1)
+            eager|=1u<<(unsigned)((q-ELF_BASE)>>21);
         for(uint64_t q=first;q<end;q=(q|(UINT64_C(2097152)-1))+1) {
             const unsigned k=(unsigned)((q-ELF_BASE)>>21);
             if(!(spanned[k/64]>>(k%64)&1)) ++image_leaves;
@@ -519,10 +532,16 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
     if(pages>most) pages=most;
     if(statics>pages) return GU_PREPARE_MEMORY;
     fp_pool *pool=frame_seed_pool();
-    if(!backing_begin(space,pool,required+FP_NATIVE_STACK_FRAMES+CTRL_FRAMES,
-                      leaf_allowance(image_leaves,pages),parent,pages,total_budget,stored))
+    _Static_assert(GU_RT_EAGER_LEAVES==2,"eager image leaf bitmap");
+    const unsigned eager_count=(eager&1)+((eager>>1)&1);
+    const unsigned controls_at=required+FP_NATIVE_STACK_FRAMES, eager_at=controls_at+CTRL_FRAMES;
+    if(!backing_begin(space,pool,eager_at,leaf_allowance(image_leaves,pages),
+                      parent,pages,total_budget,stored,eager_count))
         return GU_PREPARE_MEMORY;
-    control_map(space,pool,space->image_leases+required+FP_NATIVE_STACK_FRAMES);
+    control_map(space,pool,space->image_leases+controls_at);
+    for(unsigned i=0,n=0;i<GU_RT_EAGER_LEAVES;i++)
+        if(eager&(1u<<i))
+            leaf_install(space,ELF_BASE+((uint64_t)i<<21),pool,space->image_leases[eager_at+n++]);
     int read_failed=0;
 #else
 #ifdef EIDOLON_RT_REF
@@ -535,8 +554,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
 #ifdef EIDOLON_RT_DEMAND
         if(statics_end) end=statics_start(l);
         for(uint64_t q=first;q<end;q+=PAGE) {
-            /* The allowance covers every leaf the image spans. */
-            if(!leaf_take(space,q)) eidolon_park();
+            if(!leaf(space,q)) eidolon_park();
             uint8_t *phys=fp_map(pool,space->image_leases[space->image_pages]);
             if(!phys) eidolon_park();
             gu_zero_bytes(phys,PAGE);
@@ -583,23 +601,11 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
     }
     for(unsigned i=0;statics && i<plan.nload;i++) {
         const gu_load *l=&plan.loads[i];
-        const uint64_t flags=(l->flags&2?RW:0)|(l->flags&1?0:NX), end=align(l->address+l->memory);
-        for(uint64_t q=statics_start(l);q<end;) {
-            /* The budget covers the statics and the allowance their leaves. */
-            const uint64_t stop=end-q<GU_NATIVE_MAP_BATCH?end:q+GU_NATIVE_MAP_BATCH;
-            const unsigned n=(unsigned)((stop-q)/PAGE);
-            if(!fp_take_many(pool,space->active_owner,n,space->batch)) eidolon_park();
-            for(unsigned k=0;k<n;k++,q+=PAGE) {
-                if(!leaf_take(space,q)) eidolon_park();
-                uint8_t *phys=fp_map(pool,space->batch[k]);
-                if(!phys) eidolon_park();
-                space->spans_touched|=UINT32_C(1)<<frame_seed_span(space->batch[k].index);
-                map(RT_SPACE q,phys,flags);
-                ++space->live_pages;
-            }
-        }
+        const unsigned kind=l->flags&2?VIRTUAL_RW:l->flags&1?VIRTUAL_RX:VIRTUAL_RO;
+        const uint64_t end=align(l->address+l->memory);
+        for(uint64_t q=statics_start(l);q<end;q+=PAGE) virtual_set(space,q,kind);
     }
-    if(space->peak_pages<space->live_pages) space->peak_pages=space->live_pages;
+    space->reserved_pages=statics;
 #endif
     *start=plan.start;
     return GU_PREPARE_OK;
@@ -697,13 +703,51 @@ uint64_t gu_rt_startup(GU_RT_PARAMS const gu_startup_spec *spec,gu_image_start *
 int gu_rt_span(GU_RT_PARAMS uint64_t addr,uint64_t len,unsigned perm) {
     if(perm&~(GU_PERM_WRITE|GU_PERM_EXEC) || !len || addr>UINT64_MAX-len) return 0;
     for(uint64_t at=addr,left=len;left;) {
-        if(!user(RT_SPACE at,perm&GU_PERM_WRITE,perm&GU_PERM_EXEC)) return 0;
+        if(!user(RT_SPACE at,perm&GU_PERM_WRITE,perm&GU_PERM_EXEC)) {
+#ifdef EIDOLON_RT_DEMAND
+            if(!space->demand) return 0;
+            const unsigned kind=virtual_page(space,at);
+            if(!kind || ((perm&GU_PERM_WRITE) && kind!=VIRTUAL_RW) ||
+               ((perm&GU_PERM_EXEC) && kind!=VIRTUAL_RX)) return 0;
+#else
+            return 0;
+#endif
+        }
         uint64_t take=PAGE-(at&(PAGE-1));
         if(take>=left) return 1;
         at+=take; left-=take;
     }
     return 0;
 }
+#ifdef EIDOLON_RT_DEMAND
+unsigned gu_rt_fault(gu_address_space *space,uint64_t addr,uint64_t error) {
+    enum { FAULT_WRITE=2, FAULT_USER=4, FAULT_EXEC=16 };
+    if(!space->demand || !space->active_owner || !space->window_pd ||
+       !(error&FAULT_USER) || (error&~(uint64_t)(FAULT_USER|FAULT_WRITE|FAULT_EXEC)))
+        return GU_RT_FAULT_UNHANDLED;
+    const unsigned kind=virtual_page(space,addr);
+    if(!kind || ((error&FAULT_WRITE) && kind!=VIRTUAL_RW) ||
+       ((error&FAULT_EXEC) && kind!=VIRTUAL_RX)) return GU_RT_FAULT_UNHANDLED;
+    uint64_t *entry=slot(RT_SPACE addr);
+    if(entry && (*entry&P))
+        return user(RT_SPACE addr,error&FAULT_WRITE,error&FAULT_EXEC)?
+            GU_RT_FAULT_RETRY:GU_RT_FAULT_UNHANDLED;
+    if(entry && *entry) return GU_RT_FAULT_UNHANDLED;
+    fp_pool *p=frame_seed_pool();
+    fp_lease leases[2];
+    const unsigned need=entry?1:2;
+    if(!fp_take_many(p,space->active_owner,need,leases)) return GU_RT_FAULT_OOM;
+    if(!entry) leaf_install(space,addr,p,leases[0]);
+    const fp_lease page=leases[need-1];
+    uint8_t *phys=fp_map(p,page);
+    if(!phys) eidolon_park();
+    space->spans_touched|=UINT32_C(1)<<frame_seed_span(page.index);
+    map(RT_SPACE addr,phys,kind==VIRTUAL_RW?RW|NX:kind==VIRTUAL_RX?0:NX);
+    ++space->live_pages;
+    if(space->peak_pages<space->live_pages) space->peak_pages=space->live_pages;
+    return GU_RT_FAULT_RETRY;
+}
+#endif
 int gu_rt_pages(GU_RT_PARAMS unsigned op,uint64_t addr,uint64_t n) {
     if(!n || n%PAGE || addr%PAGE || addr>UINT64_MAX-n) return 0;
     uint64_t end=addr+n;
@@ -720,7 +764,21 @@ int gu_rt_pages(GU_RT_PARAMS unsigned op,uint64_t addr,uint64_t n) {
     if(op!=GU_VM_MAP && op!=GU_VM_UNMAP) return 0;
 #ifdef EIDOLON_RT_DEMAND
     if(!space->active_owner || !space->window_pd || addr<ANON_LOW || end>ANON_END) return 0;
-    if(op==GU_VM_UNMAP) { backing_unmap(space,addr,end); return 1; }
+    if(op==GU_VM_UNMAP) {
+        backing_unmap(space,addr,end);
+        if(space->demand)
+            for(uint64_t q=addr;q<end;q+=PAGE) if(virtual_page(space,q)) {
+                virtual_set(space,q,VIRTUAL_NONE);
+                --space->reserved_pages;
+            }
+        return 1;
+    }
+    if(space->demand) {
+        for(uint64_t q=addr;q<end;q+=PAGE) if(virtual_page(space,q)) return 0;
+        for(uint64_t q=addr;q<end;q+=PAGE) virtual_set(space,q,VIRTUAL_RW);
+        space->reserved_pages+=(unsigned)(n/PAGE);
+        return 1;
+    }
     if(n>GU_NATIVE_MAP_BATCH) return 0;
     for(uint64_t q=addr;q<end;q+=PAGE) {
         const uint64_t *entry=slot(RT_SPACE q);

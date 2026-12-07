@@ -78,7 +78,7 @@ typedef struct {
     uint8_t out_line[512];
     uint64_t virtual_time, tree_virtual_time, ap_ticks;
     uint64_t quota_epoch, quota_start;
-    uint64_t resident_epoch, resident_periods, resident_calls, resident_since_ns;
+    uint64_t resident_epoch, resident_periods, resident_calls, resident_faults, resident_since_ns;
     unsigned resident_ticks, resident_peak;
     unsigned quota_share, quota_used;
 #endif

@@ -328,6 +328,19 @@ static void statics_probe(void) {
     number(LAUNCH_STATICS_BYTES>>20);
     say(" MIB ZERO WRITTEN READ OK\n");
 }
+static void statics_sparse(void) {
+    const uint64_t aligned=(-(uintptr_t)statics)&(EN_PAGE-1);
+    const uint64_t offsets[]={aligned+EN_PAGE,aligned+LAUNCH_STATICS_BYTES/2,
+                              aligned+LAUNCH_STATICS_BYTES-2*EN_PAGE};
+    for(unsigned i=0;i<sizeof(offsets)/sizeof(*offsets);i++) {
+        const uint64_t at=offsets[i];
+        if(statics[at] || statics[at+EN_PAGE-1]) en_exit(72);
+        statics[at]=(uint8_t)(i+1);
+    }
+    for(unsigned i=0;i<sizeof(offsets)/sizeof(*offsets);i++)
+        if(statics[offsets[i]]!=i+1) en_exit(73);
+    say("LAUNCH SPARSE STATICS READY\n");
+}
 #endif
 /* Map the whole budget in 2 MiB batches, write and read back every page,
    check that one more page is refused, and give it all back. */
@@ -352,6 +365,54 @@ static void map_big(const gu_startup *startup) {
     say("LAUNCH BIG MAP ");
     number(bytes>>20);
     say(" MIB WRITTEN READ RETURNED OK\n");
+}
+static void map_reserve(const gu_startup *startup,unsigned mode) {
+    const uint64_t n=startup->memory_bytes;
+    const uint64_t one_mib=UINT64_C(1024)*1024;
+    if(n<=one_mib || !en_map(GU_ANON_LOW,n) ||
+       !en_call(GU_VM_QUERY,GU_ANON_LOW,n,GU_PERM_WRITE) ||
+       en_call(GU_VM_QUERY,GU_ANON_LOW,n,GU_PERM_EXEC) ||
+       en_map(GU_ANON_LOW+n-EN_PAGE,EN_PAGE) ||
+       en_map(GU_ANON_LOW+n,EN_PAGE)) en_exit(74);
+    say("LAUNCH RESERVATION READY\n");
+    const uint64_t touched=mode==2?n:one_mib;
+    const uint64_t at=mode==2?0:n-one_mib;
+    volatile uint8_t *p=(volatile uint8_t *)(uintptr_t)(GU_ANON_LOW+at);
+    for(uint64_t off=0;off<touched;off+=EN_PAGE) {
+        if(p[off] || p[off+EN_PAGE-1]) en_exit(75);
+        p[off]=(uint8_t)(off/EN_PAGE);
+    }
+    if(mode==2) en_exit(76);
+    for(uint64_t off=0;off<touched;off+=EN_PAGE)
+        if(p[off]!=(uint8_t)(off/EN_PAGE)) en_exit(77);
+    say("LAUNCH RESERVATION TOUCHED 1 MIB\n");
+    if(mode==1) for(;;) __asm__ volatile("pause");
+    if(!en_unmap((void *)(uintptr_t)GU_ANON_LOW,n) ||
+       en_call(GU_VM_QUERY,GU_ANON_LOW+n-EN_PAGE,1,0)) en_exit(78);
+    if(!en_map(GU_ANON_LOW+n-EN_PAGE,EN_PAGE)) en_exit(79);
+    if(p[one_mib-EN_PAGE]) en_exit(80);
+}
+static void resident_touch(const gu_startup *startup) {
+    const uint64_t n=startup->memory_bytes;
+    volatile uint8_t *p=en_map(GU_ANON_LOW,n);
+    if(!p || n<EN_PAGE) en_exit(85);
+    say("\nRESIDENT DEMAND BEGIN\n");
+    for(uint64_t at=0;at<n;at+=EN_PAGE) p[at]=0x5a;
+    say("RESIDENT DEMAND READY\n");
+    for(;;) __asm__ volatile("pause");
+}
+static void map_cold_unmapped(void) {
+    if(!en_map(GU_ANON_LOW,2*EN_PAGE) ||
+       !en_unmap((void *)(uintptr_t)GU_ANON_LOW,EN_PAGE)) en_exit(81);
+    volatile uint8_t *mem=(volatile uint8_t *)(uintptr_t)GU_ANON_LOW;
+    *mem=1;
+    en_exit(82);
+}
+static void map_cold_nx(void) {
+    if(!en_map(GU_ANON_LOW,EN_PAGE)) en_exit(83);
+    void (*target)(void)=(void (*)(void))(uintptr_t)GU_ANON_LOW;
+    target();
+    en_exit(84);
 }
 /* One page at a time, mapped and returned, across the whole range: page
    tables that no longer map anything must not use up the budget. Then
@@ -561,8 +622,15 @@ _Noreturn void en_entry(uint64_t record) {
         if(same(arg,"map-big")) map_big(&startup);
         if(same(arg,"map-anywhere")) map_anywhere();
         if(same(arg,"map-hop")) map_hop(&startup);
+        if(same(arg,"map-reserve")) map_reserve(&startup,0);
+        if(same(arg,"map-hold")) map_reserve(&startup,1);
+        if(same(arg,"map-fill-to-oom")) map_reserve(&startup,2);
+        if(same(arg,"resident-touch")) resident_touch(&startup);
+        if(same(arg,"map-cold-unmapped")) map_cold_unmapped();
+        if(same(arg,"map-cold-nx")) map_cold_nx();
 #ifdef LAUNCH_STATICS_BYTES
         if(same(arg,"statics")) statics_probe();
+        if(same(arg,"statics-sparse")) statics_sparse();
 #endif
         if(same(arg,"thread-unmap")) thread_unmap();
         if(same(arg,"thread-fault")) {

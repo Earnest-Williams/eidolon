@@ -100,7 +100,11 @@ int frame_seed_init(const eidolon_handoff *h) {
         {1,6,6,0},{2,6,6,0},{3,6,6,0},{4,6,6,0},
 #endif
 #ifdef EIDOLON_RT_DEMAND
+#ifdef EIDOLON_LAUNCH
+        {FRAME_SEED_NATIVE_PARENT,native,0,0},
+#else
         {FRAME_SEED_NATIVE_PARENT,native,native,0},
+#endif
 #ifdef EIDOLON_PKG_CODECS
         {FRAME_SEED_CODEC_PARENT,FP_NATIVE_CODEC_FRAMES,FP_NATIVE_CODEC_FRAMES,0},
 #endif
