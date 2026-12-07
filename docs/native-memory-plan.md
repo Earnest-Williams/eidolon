@@ -151,6 +151,10 @@ Where the build differs from the plan above:
   merged it stayed until the program ended, so a program that mapped and
   unmapped across many 2 MiB regions used up its budget on page tables
   and then could map nothing (found and fixed the same day).
+- **Runs stay where they are.** A run lives in the descriptor slot of
+  its first frame, with an index of run starts above it, so splitting
+  and joining move nothing (#68). Before, unmapping every other page of
+  400 MiB from the top down took about 15 seconds; now 0.04.
 - **Threads count against the memory budget in the kernel.** Before,
   the frame account limited them implicitly. It now also holds a
   launch's page tables, so it is no longer the limit.
