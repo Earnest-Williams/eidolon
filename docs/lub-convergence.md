@@ -42,16 +42,21 @@ the end.
    [who declares a trial healthy](lub-design.md#who-declares-a-trial-healthy).
 
 **ABI pin at the time of writing:** Eidolon
-`5224234241d2555bcae5e1abb89285dc8db107a5`. The files that define the
+`258628651d418edbbb91edad9b7619c7bf8f0e7e` (memory stage M1, moved
+7 December 2026 in Lub #26 from `5224234`; J4 and J6 keep their own,
+older pins). The files that define the
 ABI at that pin are `guest/launch.h` (start-up record, capability kinds,
 launch limits), `guest/guest_abi.h` (call numbers, mailbox and stack
 addresses), `shell/eid_ipc.h` (mailbox layout) and `plan_image` in
 `guest/runtime.c` (executable admission). A pin bump reviews the diff of
 those four files, and of `guest/frame_pool.h` and `guest/runtime.h`,
-which set the image limits in [Platform limits](#platform-limits). Since
-the pin, `guest/build_handoff.h` has added calls 24 and 25 and capability
-bit 512 for images built with the build handoff (J5); the next pin bump
-reviews that file too.
+which set the image limits in [Platform limits](#platform-limits). The
+M1 bump changed three of them: `GU_LAUNCH_MEMORY_MAX` (40 to 504 MiB),
+`plan_image` (zero-filled statics may run to `0x80000000` and are
+anonymous memory under the budget) and `gu_static_elf_info` (a new
+`static_pages`). `guest/build_handoff.h` (calls 24 and 25 and capability
+bit 512, for images built with the build handoff, J5) is now inside the
+pin, so the next bump reviews it with the others.
 
 ## The executable Eidolon admits
 
