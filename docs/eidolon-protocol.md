@@ -81,8 +81,15 @@ open decisions:
     algorithm (Swift-like, as Falcon uses) is an upgrade alongside RDMA.
 14. **Cryptography comes from Monocypher,** small and free of dependencies:
     X25519, ChaCha20-Poly1305 and BLAKE2b, so the handshake is
-    `Noise_IK_25519_ChaChaPoly_BLAKE2b`. Its audit status is confirmed
-    before EP7 adopts it.
+    `Noise_IK_25519_ChaChaPoly_BLAKE2b`. **Audit status (checked 7
+    December 2026):** Cure53 audited version 3.1.1 in June 2020, and 3.1.2
+    addressed its findings. The current 4.x line came after that audit and
+    has not been audited again as a whole. Eidolon therefore uses the
+    current 4.x release with three conditions: only the primitives named
+    here, which the audit covered; nonces only from Noise's per-message
+    counters, never chosen by callers, which removes the audit's
+    nonce-misuse finding; and the Wycheproof and Noise test vectors run in
+    CI against the exact copy vendored.
 15. **Capability release depends on the trust zone.** Inside the private
     network: explicit release with reference counts, and a dead
     connection's imports dropped after a short grace deadline. At the
@@ -704,9 +711,8 @@ then set the pace, at something like 10–20% of these hours.
 ## Decisions still open
 
 The nine decisions this plan first listed were settled on 7 December
-2026; they are [decisions 9 to 17](#decisions). One check remains before
-the milestone that depends on it:
-
-1. **Monocypher's audit status** is confirmed before EP7 (decision 14).
+2026; they are [decisions 9 to 17](#decisions). The two checks that
+followed are done: Monocypher's audit status is recorded under decision
+14, and the desktop's network chip under decision 17. Nothing is open.
 
 New open questions are added here as the work raises them.
