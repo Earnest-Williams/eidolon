@@ -14,6 +14,23 @@ uint64_t en_call(uint64_t op,uint64_t a,uint64_t b,uint64_t c) {
     __asm__ volatile("int $0x80":"+a"(op):"D"(a),"S"(b),"d"(c):"cc","memory");
     return op;
 }
+uint64_t en_model_submit(const void *request,size_t n) {
+    if(!request || !n || n>GU_MODEL_PROMPT_MAX) return 0;
+    volatile gu_mail *const mailbox=current_mail();
+    const unsigned char *bytes=request;
+    for(size_t i=0;i<n;i++) mailbox->q.bytes[i]=bytes[i];
+    mailbox->q.n=(unsigned)n;
+    return en_call(GU_MODEL_COMPLETE,0,0,0);
+}
+int en_model_read(size_t offset,void *result,size_t n) {
+    if((!result && n) || n>EI_DATA) return 0;
+    if(!en_call(GU_MODEL_READ,offset,n,0)) return 0;
+    const volatile gu_mail *const mailbox=current_mail();
+    if(mailbox->q.n!=n) return 0;
+    unsigned char *bytes=result;
+    for(size_t i=0;i<n;i++) bytes[i]=mailbox->q.bytes[i];
+    return 1;
+}
 int en_write(const void *data,size_t n) {
     volatile gu_mail *const mailbox=current_mail();
     if((!data && n) || n>GU_CONSOLE_BYTES) return 0;

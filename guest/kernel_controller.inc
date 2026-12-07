@@ -83,6 +83,14 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
             serial_write(console_echo?"console echo on\n":"console echo off\n");
         }
         else if(equals(cmd,"eid")) worker(0);
+#ifdef EIDOLON_MODEL_LINK
+        else if(equals(cmd,"eid --grant model")) {
+            model_shell_wait=setting_get(&gk_settings,SET_MODEL_WAIT_SECONDS,SETTINGS_SYSTEM,0);
+            model_shell_next=0;
+            worker(0);
+            model_shell_wait=0;
+        }
+#endif
 #ifdef EIDOLON_GUEST_NATIVE
         else if(prefix(cmd,"eid ")) sandbox_worker(cmd+4);
 #endif

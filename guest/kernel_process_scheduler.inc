@@ -230,6 +230,9 @@ static void process_request(gu_sandbox *sandbox,gu_thread *thread,uint64_t op,gu
 }
 static int process_ready(gu_sandbox *s,gu_thread *thread) {
     launch_state *l=&s->launch;
+#if defined(EIDOLON_MODEL_LINK) && defined(EIDOLON_AP_EXEC)
+    if(!model_thread_ready(s,thread)) return 0;
+#endif
     if(launch_expired(s)) return 1;
 #ifdef EIDOLON_AP_EXEC
     if(thread->input_op) {

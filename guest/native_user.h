@@ -2,6 +2,7 @@
 #define EIDOLON_NATIVE_USER_H
 #include "guest_abi.h"
 #include "runtime.h"
+#include "model_link.h"
 
 /* The prototype native x86-64 process ABI. No Linux flags or errno. */
 enum { EN_PAGE=4096 };
@@ -33,6 +34,8 @@ int en_child_end(uint64_t);
 int en_child_close(uint64_t);
 uint64_t en_call(uint64_t op,uint64_t a,uint64_t b,uint64_t c);
 int en_write(const void *,size_t);
+uint64_t en_model_submit(const void *,size_t);
+int en_model_read(size_t offset,void *,size_t);
 /* -1: overlong, with a bounded prefix; -2: unsupported, no prefix. */
 int en_line(char [GU_LINE_BYTES],unsigned prompt);
 int en_health(gu_health *);

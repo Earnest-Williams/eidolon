@@ -173,7 +173,7 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
        || op==GU_CAP_READ || (op>=GU_SPAWN && op<=GU_CHILD_CLOSE)
        || op==GU_DIR_ENTRY || op==GU_DIR_OPEN || op==GU_CAP_WRITE
 #ifdef EIDOLON_MODEL_LINK
-       || op==GU_MODEL_COMPLETE
+       || op==GU_MODEL_COMPLETE || op==GU_MODEL_READ
 #endif
 #ifdef EIDOLON_BUILD_HANDOFF
        || op==GU_HANDOFF_APPEND || op==GU_HANDOFF_SEAL
@@ -185,6 +185,14 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     }
 #endif
     regs->rax=0;
+#ifdef EIDOLON_GUEST_NATIVE
+    if(op==GU_MODEL_AVAILABLE) {
+#ifdef EIDOLON_MODEL_LINK
+        regs->rax=!health && model_permitted(sandbox);
+#endif
+        return WORKER_RESUME;
+    }
+#endif
 #ifdef EIDOLON_LAUNCH_RESIDENT
     if(op==GU_THREAD_START) {
         if(sandbox->launch.active && (sandbox->launch.granted&GU_CAP_THREADS))
@@ -414,12 +422,16 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     } else if(op==GU_CAP_WRITE) {
         regs->rax=launch_write(sandbox,regs->rdi,regs->rsi,regs->rdx,m);
 #ifdef EIDOLON_MODEL_LINK
-    } else if(op==GU_MODEL_COMPLETE) {
-        if(!health && sandbox->launch.active && !sandbox->launch.managed &&
-           (sandbox->launch.granted&GU_CAP_MODEL)) {
-            regs->rax=model_complete(&sandbox->launch,m);
-            if(launch_expired(sandbox)) { fault(sandbox,"timeout"); return 0; }
-        } else launch_denied(sandbox,"model","model");
+    } else if(op==GU_MODEL_COMPLETE || op==GU_MODEL_READ) {
+        if(!health && model_permitted(sandbox)) {
+            regs->rax=op==GU_MODEL_COMPLETE?model_complete(sandbox,thread,m):
+                      model_read(sandbox,thread,m,regs->rdi,regs->rsi);
+            if((model.owner!=sandbox || model.thread!=thread || model.state!=MODEL_WAITING) &&
+               launch_expired(sandbox)) { fault(sandbox,"timeout"); return 0; }
+        } else {
+            m->q.n=0;
+            launch_denied(sandbox,"model","model");
+        }
 #endif
 #ifdef EIDOLON_BUILD_HANDOFF
     } else if(op==GU_HANDOFF_APPEND || op==GU_HANDOFF_SEAL) {

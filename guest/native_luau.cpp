@@ -509,6 +509,60 @@ int key_layout(lua_State* L) {
     return 1;
 }
 
+static int model_refused(lua_State* L) {
+    lua_pushnil(L);
+    lua_pushliteral(L,"model request refused");
+    return 2;
+}
+
+static int model_complete(lua_State* L) {
+    luaL_checktype(L,1,LUA_TTABLE);
+    const int count=lua_objlen(L,1);
+    if(count<1 || count>8) return model_refused(L);
+    char packet[GU_MODEL_PROMPT_MAX];
+    packet[0]=static_cast<char>(count);
+    size_t at=1;
+    for(int i=1;i<=count;i++) {
+        lua_rawgeti(L,1,i);
+        if(lua_type(L,-1)!=LUA_TTABLE) return model_refused(L);
+        lua_pushliteral(L,"role");
+        lua_rawget(L,-2);
+        size_t role_size=0;
+        const char* role=lua_type(L,-1)==LUA_TSTRING?lua_tolstring(L,-1,&role_size):nullptr;
+        const unsigned tag=!role?0:
+            role_size==6 && !std::memcmp(role,"system",6)?1:
+            role_size==4 && !std::memcmp(role,"user",4)?2:
+            role_size==9 && !std::memcmp(role,"assistant",9)?3:0;
+        lua_pop(L,1);
+        lua_pushliteral(L,"content");
+        lua_rawget(L,-2);
+        size_t size=0;
+        const char* content=lua_type(L,-1)==LUA_TSTRING?lua_tolstring(L,-1,&size):nullptr;
+        if(!tag || !content || sizeof(packet)-at<3 || size>sizeof(packet)-at-3) return model_refused(L);
+        packet[at++]=static_cast<char>(tag);
+        packet[at++]=static_cast<char>(size);
+        packet[at++]=static_cast<char>(size>>8);
+        std::memcpy(packet+at,content,size);
+        at+=size;
+        lua_pop(L,2);
+    }
+    const uint64_t result=en_model_submit(packet,at);
+    if(!result || result>GU_MODEL_REPLY_MAX+1) return model_refused(L);
+    const size_t length=static_cast<size_t>(result-1);
+    if(!length) { lua_pushliteral(L,""); return 1; }
+    char* out=static_cast<char*>(lua_newuserdata(L,length));
+    for(size_t offset=0;offset<length;) {
+        const size_t chunk=length-offset>EI_DATA?size_t(EI_DATA):length-offset;
+        if(!en_model_read(offset,out+offset,chunk)) {
+            (void)en_model_read(0,nullptr,0);
+            return model_refused(L);
+        }
+        offset+=chunk;
+    }
+    lua_pushlstring(L,out,length);
+    return 1;
+}
+
 lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
     init_vm();
     owner=lua_newstate(allocate,nullptr);
@@ -538,6 +592,10 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
             {"capture",key_capture},{"next",key_next},{"layout",key_layout},{nullptr,nullptr}
         };
         luaL_register(owner,"keyboard",keyboard); lua_pop(owner,1);
+        if(en_call(GU_MODEL_AVAILABLE,0,0,0)) {
+            static const luaL_Reg model[]={{"complete",model_complete},{nullptr,nullptr}};
+            luaL_register(owner,"model",model); lua_pop(owner,1);
+        }
         ei_request q{};
         ei_reply r{};
         q.op=EI_JOURNAL_AVAILABLE;

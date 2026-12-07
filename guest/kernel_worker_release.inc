@@ -1,4 +1,7 @@
 static void worker_release(gu_sandbox *sandbox,const gu_health *health) {
+#ifdef EIDOLON_MODEL_LINK
+    model_cancel(sandbox);
+#endif
     (void)sandbox; (void)health;
 #ifdef EIDOLON_AP_EXEC
     if(sandbox->launch.retain_frames) {

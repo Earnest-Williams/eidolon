@@ -146,8 +146,14 @@ static void run_command(const char *cmd,int detach) {
     }
     if(!have_path) { launch_usage(); return; }
 #ifdef EIDOLON_MODEL_LINK
-    if((granted&GU_CAP_MODEL) && (detach || (granted&(GU_CAP_SPAWN|GU_CAP_THREADS)))) {
-        launch_refused("model-needs-foreground-launch"); return;
+    if((granted&GU_CAP_MODEL) && ((granted&(GU_CAP_SPAWN|GU_CAP_THREADS))
+#ifdef EIDOLON_AP_EXEC
+        || ap_slot || child_ap || pool
+#else
+        || detach
+#endif
+        )) {
+        launch_refused("model-needs-unshared-launch"); return;
     }
 #endif
 #ifdef EIDOLON_AP_EXEC

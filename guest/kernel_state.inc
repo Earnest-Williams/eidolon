@@ -49,6 +49,7 @@ typedef struct {
     unsigned active;
 #ifdef EIDOLON_MODEL_LINK
     unsigned model_requests, model_wait_seconds;
+    uint64_t model_next;
 #endif
 #ifdef EIDOLON_BUILD_HANDOFF
     unsigned handoff_mode;
