@@ -16,6 +16,7 @@ static void background_list(void) {
     }
     serial_write("EIDOLON_BG_JOBS live="); serial_dec(active_count,1);
     serial_write(" idle-halts="); serial_dec(background_halts,1); serial_write("\n");
+    job_list();
 }
 static void revoke_file_lease(gu_sandbox *s,uint64_t serial) {
     for(unsigned i=0;i<s->launch.nfiles;i++) {
@@ -39,6 +40,10 @@ static void background_revoke(const char *arg) {
     uint64_t id=0,handle=0;
     if(!pool_value(&arg,&id) || !pool_value(&arg,&handle) || *arg || !id || !handle) goto refuse;
     for(unsigned i=0;i<DETACHED_ROOTS;i++) if(background[i].id==id) {
+        if(background[i].kept_id) {
+            serial_write("EIDOLON_BG_REFUSED forget-before-revoke\n");
+            return;
+        }
         gu_sandbox *root=&background[i].sandbox;
         /* A file handle revokes that file; the directory handle revokes the
            directory and every file opened through it. Each file is revoked

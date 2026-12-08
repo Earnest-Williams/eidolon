@@ -14,6 +14,7 @@ ARITHMETIC = {
 }
 FILES = {
     "launch": "guest/launch.h",
+    "jobs": "guest/job_table.h",
     "runtime": "guest/runtime.h",
     "abi": "guest/guest_abi.h",
     "process": "guest/kernel_worker_start.inc",
@@ -120,6 +121,7 @@ def rows(limits):
         ("Maximum resident CPU allowance per period", "GU_RESIDENT_CPU_MAX_MS"),
     )]
     launch += numbers("launch", [("Resident kernel entries per period", "GU_RESIDENT_CALLS_PER_PERIOD")])
+    launch += numbers("jobs", [("Kept job records per volume", "GU_KEPT_JOBS")])
     launch += [
         ("Resident accounting period", milliseconds(get("pool", "CP_PERIOD_NS"))),
         ("Anonymous address range", f"`[0x{get('runtime', 'GU_ANON_LOW'):x}, 0x{get('runtime', 'GU_RT_WINDOW_END'):x})`"),

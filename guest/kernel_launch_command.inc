@@ -1,4 +1,8 @@
-static void run_command(const char *cmd,int detach) {
+static void run_launch(const char *cmd,int detach
+#ifdef EIDOLON_AP_EXEC
+                       ,kept_job *restart
+#endif
+                       ) {
     gu_sandbox *s=&worker_sandbox;
 #ifdef EIDOLON_AP_EXEC
     detached_root *root=0;
@@ -21,7 +25,7 @@ static void run_command(const char *cmd,int detach) {
     int have_path=0;
 #ifdef EIDOLON_AP_EXEC
     unsigned ap_slot=0,child_ap=0,pool=0;
-    unsigned resident=0,time_given=0,cpu_ms=0;
+    unsigned resident=0,time_given=0,cpu_ms=0,keep=0;
 #endif
     for(;;) {
         while(*p==' ') ++p;
@@ -31,6 +35,11 @@ static void run_command(const char *cmd,int detach) {
         const unsigned n=(unsigned)(at-p);
         if(!have_path && n>2 && p[0]=='-' && p[1]=='-') {
 #ifdef EIDOLON_AP_EXEC
+            if(launch_is(p,n,"--keep")) {
+                keep=1;
+                p=at;
+                continue;
+            }
             if(launch_is(p,n,"--resident")) {
                 resident=1;
                 p=at;
@@ -167,6 +176,48 @@ static void run_command(const char *cmd,int detach) {
     }
 #endif
 #ifdef EIDOLON_AP_EXEC
+    kept_job *keep_slot=0;
+    kept_job capture;
+    if((keep && !resident) || (restart && !keep)) {
+        launch_refused("keep-needs-resident"); return;
+    }
+    if(keep) {
+        if(!job_table_ready || maintenance_fenced() || fs.mount_serial!=job_table_mount) {
+            launch_refused("kept-storage-unavailable"); return;
+        }
+        if(restart) {
+            if(restart->restarts==GU_JOB_NOT_KEPT-1) {
+                launch_refused("restart-count-exhausted"); return;
+            }
+            memory=restart->memory;
+            cpu_ms=restart->cpu_ms<=GU_RESIDENT_CPU_MAX_MS?(unsigned)restart->cpu_ms:0;
+            if(!cpu_ms || memory>GU_LAUNCH_MEMORY_MAX) {
+                launch_refused("invalid-kept-budget"); return;
+            }
+#ifdef EIDOLON_MODEL_LINK
+            model_wait=restart->model_wait;
+            if(!model_wait || model_wait>GU_MODEL_WAIT_MAX_SECONDS) {
+                launch_refused("invalid-kept-budget"); return;
+            }
+#endif
+        } else {
+            for(unsigned i=0;i<GU_KEPT_JOBS;i++)
+                if(!job_table.jobs[i].id) { keep_slot=&job_table.jobs[i]; break; }
+            if(!keep_slot || job_table.last_id==UINT64_MAX) {
+                launch_refused("kept-job-limit"); return;
+            }
+        }
+        clear(&capture,sizeof(capture));
+        size_t len=0;
+        while(cmd[len] && len<sizeof(capture.command)-1) ++len;
+        if(cmd[len]) { launch_refused("invalid-kept-command"); return; }
+        bytes(capture.command,cmd,len);
+        capture.memory=memory;
+        capture.cpu_ms=cpu_ms?cpu_ms:GU_RESIDENT_CPU_DEFAULT_MS;
+#ifdef EIDOLON_MODEL_LINK
+        capture.model_wait=model_wait;
+#endif
+    }
     if((cpu_ms && !resident) ||
        (resident && (!detach || time_given || ap_slot || child_ap || pool ||
                      (granted&(GU_CAP_SPAWN|GU_CAP_THREADS))))) {
@@ -207,7 +258,11 @@ static void run_command(const char *cmd,int detach) {
     const efs_rc opened=efs_lease_open(&fs,path,&lease,&file);
 
     if(opened) {
-        launch_refused(opened==EFS_STATE?"storage-unavailable":"file-unavailable");
+        launch_refused(opened==EFS_STATE?"storage-unavailable":
+#ifdef EIDOLON_AP_EXEC
+                       restart && (opened==EFS_MISSING || opened==EFS_KIND)?"kept-executable-missing":
+#endif
+                       "file-unavailable");
         return;
     }
     launch_pin pin;
@@ -221,6 +276,22 @@ static void run_command(const char *cmd,int detach) {
         launch_refused(pinned==EFS_UNSUPPORTED?"identity-unavailable":"file-unavailable");
         return;
     }
+#ifdef EIDOLON_AP_EXEC
+    if(keep) {
+        const char *err=0;
+        if(file.size>GU_RT_STATIC_ELF_FILE_MAX)
+            err=restart?"kept-executable-changed":"file-too-large";
+        else if(!job_file_capture(&capture.executable,&pin.target,lease,file.size))
+            err="storage-error";
+        else if(restart && !job_same_file(&capture.executable,&restart->executable))
+            err="kept-executable-changed";
+        if(err) {
+            (void)efs_lease_close(&fs,lease);
+            launch_refused(err);
+            return;
+        }
+    }
+#endif
     gu_static_elf_info layout;
     const int oversize=file.size>GU_RT_STATIC_ELF_FILE_MAX;
     const gu_elf_check checked=oversize?GU_ELF_INVALID:
@@ -255,9 +326,29 @@ static void run_command(const char *cmd,int detach) {
         if(!prefix(file_path[i],"/work/") || efs_lease_open(&fs,file_path[i],&file_lease,&info)!=EFS_OK) {
             (void)launch_release_files(s);
             (void)efs_lease_close(&fs,lease);
-            launch_refused("capability-not-granted");
+            launch_refused(
+#ifdef EIDOLON_AP_EXEC
+                restart?"kept-file-unavailable":
+#endif
+                "capability-not-granted");
             return;
         }
+#ifdef EIDOLON_AP_EXEC
+        if(keep) {
+            efs_target target;
+            const char *err=0;
+            if(efs_target_file(&fs,file_path[i],&target)!=EFS_OK ||
+               !job_file_capture(&capture.files[i],&target,file_lease,info.size)) err="kept-file-unavailable";
+            else if(restart && !job_same_file(&capture.files[i],&restart->files[i])) err="kept-file-changed";
+            if(err) {
+                (void)efs_lease_close(&fs,file_lease);
+                (void)launch_release_files(s);
+                (void)efs_lease_close(&fs,lease);
+                launch_refused(err);
+                return;
+            }
+        }
+#endif
         s->launch.files[i].handle=i+1;
         s->launch.files[i].lease=file_lease;
         ++s->launch.nfiles;
@@ -274,6 +365,17 @@ static void run_command(const char *cmd,int detach) {
             launch_refused("capability-not-granted");
             return;
         }
+#ifdef EIDOLON_AP_EXEC
+        if(keep) {
+            capture.directory=s->launch.dir.target;
+            if(restart && !launch_same_target(&capture.directory,&restart->directory)) {
+                (void)launch_release_files(s);
+                (void)efs_lease_close(&fs,lease);
+                launch_refused("kept-directory-changed");
+                return;
+            }
+        }
+#endif
         bytes(s->launch.dir.anchor,dir_path,dn+1);
         s->launch.dir.handle=++s->launch.next_handle;
     }
@@ -317,6 +419,20 @@ static void run_command(const char *cmd,int detach) {
     s->launch.frame_parent=FRAME_SEED_NATIVE_PARENT;
     s->launch.managed=(granted&(GU_CAP_SPAWN|GU_CAP_THREADS))!=0;
 #ifdef EIDOLON_AP_EXEC
+    s->launch.job_start_count=GU_JOB_NOT_KEPT;
+    if(keep) {
+        capture.grants=s->launch.granted;
+        if(restart && (capture.grants!=restart->grants ||
+           !job_same_file(&capture.files[0],&restart->files[0]) ||
+           !job_same_file(&capture.files[1],&restart->files[1]) ||
+           !launch_same_target(&capture.directory,&restart->directory))) {
+            (void)launch_release_files(s);
+            (void)efs_lease_close(&fs,lease);
+            launch_refused("kept-grants-changed");
+            return;
+        }
+        s->launch.job_start_count=restart?restart->restarts+1:0;
+    }
     s->launch.ap_slot=ap_slot;
     s->launch.child_ap=child_ap?child_ap:ap_slot;
     if(ap_slot || pool) s->launch.managed=1;
@@ -375,6 +491,30 @@ static void run_command(const char *cmd,int detach) {
             return;
         }
         s->launch.args=0;
+        if(keep) {
+            if(restart) {
+                ++restart->restarts;
+            } else {
+                capture.id=++job_table.last_id;
+                bytes(keep_slot,&capture,sizeof(capture));
+            }
+            const char *err=job_table_store();
+            if(err) {
+                if(restart) --restart->restarts;
+                else {
+                    clear(keep_slot,sizeof(*keep_slot));
+                    --job_table.last_id;
+                }
+                s->launch.reason="storage-error";
+                worker_release(s,0);
+                background_finish(root);
+                launch_refused(err);
+                return;
+            }
+            root->kept_id=restart?restart->id:capture.id;
+            job_report(restart?"EIDOLON_KEPT_RESTART id=":"EIDOLON_KEPT_START id=",
+                       root->kept_id," restarts=",s->launch.job_start_count);
+        }
         serial_write("EIDOLON_BG_START id="); serial_dec(root->id,1); serial_write("\n");
         return;
     }
@@ -392,3 +532,27 @@ static void run_command(const char *cmd,int detach) {
     }
     clear(&s->launch,sizeof(s->launch));
 }
+
+static void run_command(const char *cmd,int detach) {
+    run_launch(cmd,detach
+#ifdef EIDOLON_AP_EXEC
+               ,0
+#endif
+               );
+}
+
+#ifdef EIDOLON_AP_EXEC
+static void job_restart_boot(void) {
+    const char *err=job_table_load();
+    if(err) {
+        serial_write("EIDOLON_KEPT_UNAVAILABLE reason="); serial_write(err); serial_write("\n");
+        return;
+    }
+    for(unsigned i=0;i<GU_KEPT_JOBS && job_table_ready;i++) {
+        kept_job *j=&job_table.jobs[i];
+        if(!j->id) continue;
+        job_report("EIDOLON_KEPT_ATTEMPT id=",j->id," previous-restarts=",j->restarts);
+        run_launch(j->command,1,j);
+    }
+}
+#endif

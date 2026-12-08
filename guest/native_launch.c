@@ -681,6 +681,15 @@ _Noreturn void en_entry(uint64_t record) {
             }
             status=7;
         }
+        if(same(arg,"restart-probe")) {
+            const uint64_t count=en_call(GU_JOB_START,0,0,0);
+            say("\nJOB START COUNT ");
+            if(count==GU_JOB_NOT_KEPT) say("not-kept");
+            else number(count);
+            say("\n");
+            if(!startup.time_ms)
+                for(;;) (void)en_call(GU_BUDGET,0,0,0);
+        }
         if(same(arg,"resident-loop")) {
             unsigned char *p=en_map(GU_ANON_LOW,EN_PAGE);
             if(!p || en_map(GU_ANON_LOW+EN_PAGE,EN_PAGE)) en_exit(11);

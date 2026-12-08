@@ -36,8 +36,8 @@ Run one instance of the colleague for the named conversation. It
 answers outstanding operator entries in order. It sends the newest
 complete turns that fit in the model link's eight-message and 4 KiB
 limits; a reply is kept to 2,048 bytes without splitting a UTF-8
-character. A restart rebuilds the backlog from the durable log. Start
-it again manually after a cold boot; automatic restart is L2. If
+character. A restart rebuilds the backlog from the durable log. Add `--keep` to
+the start command to [bring it back at boot](native-launch-contract.md#kept-jobs). If
 interrupted between model completion and durable append, the unanswered
 entry is sent again. This is not an exactly-once model invocation.
 
