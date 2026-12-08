@@ -240,6 +240,12 @@ static int process_ready(gu_sandbox *s,gu_thread *thread) {
         thread->conversation_poll_until=0;
     }
 #endif
+#ifdef EIDOLON_HOST_TOOLS
+    if(thread->tool_poll_until) {
+        if(clk_monotonic_ns(&boot_clock)<thread->tool_poll_until) return 0;
+        thread->tool_poll_until=0;
+    }
+#endif
 #ifdef EIDOLON_AP_EXEC
     if(thread->input_op) {
         if(thread->input_op!=GU_KEY || clk_monotonic_ns(&boot_clock)<thread->input_until) return 0;

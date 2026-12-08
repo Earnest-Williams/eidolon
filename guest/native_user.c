@@ -31,6 +31,54 @@ int en_model_read(size_t offset,void *result,size_t n) {
     for(size_t i=0;i<n;i++) bytes[i]=mailbox->q.bytes[i];
     return 1;
 }
+uint64_t en_tool_submit(unsigned kind,const char pin[GU_TOOL_PIN_BYTES],const char *profile,
+                        unsigned seconds,const void *patch,size_t size) {
+    if(!pin || !profile || !seconds || seconds>GU_TOOL_MAX_SECONDS ||
+       kind<GU_TOOL_LUB_TEST || kind>GU_TOOL_BOOT || (!patch && size) || size>GU_TOOL_PATCH_MAX)
+        return 0;
+    unsigned name=0;
+    while(name<=GU_TOOL_NAME_MAX && profile[name]) ++name;
+    if(!name || name>GU_TOOL_NAME_MAX) return 0;
+    volatile gu_mail *const m=current_mail();
+    m->q.bytes[0]=(unsigned char)kind;
+    m->q.bytes[1]=(unsigned char)name;
+    for(unsigned i=0;i<4;i++) m->q.bytes[2+i]=(unsigned char)(seconds>>(i*8));
+    for(unsigned i=0;i<GU_TOOL_PIN_BYTES;i++) m->q.bytes[6+i]=(unsigned char)pin[i];
+    for(unsigned i=0;i<name;i++) m->q.bytes[GU_TOOL_HEADER+i]=(unsigned char)profile[i];
+    m->q.n=GU_TOOL_HEADER+name;
+    const uint64_t id=en_call(GU_TOOL_SUBMIT,GU_TOOL_BEGIN,0,0);
+    if(!id) return 0;
+    const unsigned char *p=patch;
+    while(size) {
+        const unsigned n=size>EI_DATA?EI_DATA:(unsigned)size;
+        for(unsigned i=0;i<n;i++) m->q.bytes[i]=p[i];
+        m->q.n=n;
+        if(en_call(GU_TOOL_SUBMIT,GU_TOOL_APPEND,0,0)!=id) {
+            en_tool_close(id);
+            return 0;
+        }
+        p+=n;
+        size-=n;
+    }
+    m->q.n=0;
+    if(en_call(GU_TOOL_SUBMIT,GU_TOOL_SEND,0,0)==id) return id;
+    en_tool_close(id);
+    return 0;
+}
+unsigned en_tool_read(uint64_t id,uint64_t offset,void *out,size_t size,size_t *got) {
+    if(!got || (!out && size) || size>EI_DATA || offset==UINT64_MAX) return GU_TOOL_BAD_REQUEST;
+    *got=0;
+    volatile gu_mail *const m=current_mail();
+    const unsigned status=(unsigned)en_call(GU_TOOL_READ,id,offset,size);
+    if(status<GU_TOOL_OK || status>GU_TOOL_UNAVAILABLE || m->q.n>size) return status;
+    unsigned char *dest=out;
+    for(unsigned i=0;i<m->q.n;i++) dest[i]=m->q.bytes[i];
+    *got=m->q.n;
+    return status;
+}
+void en_tool_close(uint64_t id) {
+    (void)en_call(GU_TOOL_READ,id,UINT64_MAX,0);
+}
 int en_write(const void *data,size_t n) {
     volatile gu_mail *const mailbox=current_mail();
     if((!data && n) || n>GU_CONSOLE_BYTES) return 0;

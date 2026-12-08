@@ -16,6 +16,9 @@ from threading import BoundedSemaphore, Event, Lock, Thread, Timer
 import time
 import zlib
 
+from tool_host import (CANCEL, LIMITS as TOOL_LIMITS, NOT_OFFERED, REQUEST as TOOL_REQUEST,
+                       RESULT as TOOL_RESULT, ToolHost)
+
 WIRE_HTTP_MAX = 512 * 1024
 WIRE_TOKEN_LIMIT = 8192
 WIRE_CONCURRENT = 2
@@ -49,6 +52,7 @@ WIRE_ROLES = (None, "system", "user", "assistant")
 def encode_frame(kind, request_id, payload):
     limits = {WIRE_REQUEST: WIRE_REQUEST_MAX, WIRE_SUCCESS: WIRE_REPLY_MAX, WIRE_REFUSED: 0}
     limits.update(INBOX_LIMITS)
+    limits.update(TOOL_LIMITS)
     if kind not in limits or not 0 < request_id < 1 << 64 or len(payload) > limits[kind]:
         raise ValueError("invalid model frame")
     packet = WIRE_HEADER.pack(WIRE_VERSION, kind, request_id, len(payload)) + payload
@@ -197,10 +201,11 @@ def complete_messages(port, model, messages, timeout, token_limit, http_limit, r
         conn.close()
 
 
-def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT, inbox=None):
+def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT, inbox=None, tools=None):
     limits = {WIRE_REQUEST: WIRE_REQUEST_MAX}
     if inbox is not None:
         limits.update(inbox.reply_limits)
+    limits.update({TOOL_REQUEST: TOOL_LIMITS[TOOL_REQUEST], CANCEL: 0})
     frames = ModelFrames(limits)
     slots = BoundedSemaphore(WIRE_CONCURRENT)
     write_lock = Lock()
@@ -233,7 +238,13 @@ def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT, inbox=None):
         else:
             send(WIRE_REFUSED, request_id)
 
-    dispatch = {WIRE_REQUEST: dispatch_model}
+    def dispatch_tool(kind, request_id, payload):
+        if tools is not None:
+            tools.dispatch(kind, request_id, payload, send)
+        elif kind == TOOL_REQUEST:
+            send(TOOL_RESULT, request_id, bytes((NOT_OFFERED,)) + b"not-offered\n")
+
+    dispatch = {WIRE_REQUEST: dispatch_model, TOOL_REQUEST: dispatch_tool, CANCEL: dispatch_tool}
     with ThreadPoolExecutor(max_workers=WIRE_CONCURRENT) as workers:
         if inbox is not None:
             dispatch.update({kind: inbox.deliver for kind in inbox.reply_limits})
@@ -245,6 +256,8 @@ def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT, inbox=None):
         finally:
             if inbox is not None:
                 inbox.close()
+            if tools is not None:
+                tools.close()
 
 
 def receive_exact(sock, count, deadline):
@@ -391,19 +404,21 @@ def main():
                         help=f"seconds to wait for each model reply (default {DEFAULT_TIMEOUT}); "
                              "keep it below Eidolon's model.wait_seconds")
     parser.add_argument("--inbox-socket", help="opt in to operator inbox on this private Unix socket")
+    parser.add_argument("--tools", help="opt in to a pinned host tool configuration")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535 or not args.model:
         parser.error("port must be 1..65535 and model must not be empty")
     if not 1 <= args.timeout <= MAX_TIMEOUT:
         parser.error(f"timeout must be 1..{MAX_TIMEOUT} seconds")
     try:
+        tools = ToolHost(args.tools) if args.tools else None
         with (open_fifo(args.pipe + ".out", os.O_RDONLY, "rb") as source,
               open_fifo(args.pipe + ".in", os.O_WRONLY, "wb") as sink):
             inbox = Inbox(args.inbox_socket) if args.inbox_socket else None
-            bridge_v2(source, sink, args.port, args.model, args.timeout, inbox)
+            bridge_v2(source, sink, args.port, args.model, args.timeout, inbox, tools)
     except KeyboardInterrupt:
         return 130
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         print(f"model host: {exc}", file=sys.stderr)
         return 1
     return 0

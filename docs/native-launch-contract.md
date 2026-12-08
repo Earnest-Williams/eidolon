@@ -220,7 +220,7 @@ generated from the current implementation.
 | Arguments, including `argv[0]` | 8 |
 | Bytes per argument | 64 |
 | Total argument bytes | 256 |
-| Startup capability table slots | 12 |
+| Startup capability table slots | 13 |
 | Direct file grants per launch | 2 |
 | Directory grants per launch | 1 |
 | Simultaneously open files from a directory grant | 4 |

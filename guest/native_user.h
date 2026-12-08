@@ -36,6 +36,10 @@ uint64_t en_call(uint64_t op,uint64_t a,uint64_t b,uint64_t c);
 int en_write(const void *,size_t);
 uint64_t en_model_submit(const void *,size_t);
 int en_model_read(size_t offset,void *,size_t);
+uint64_t en_tool_submit(unsigned kind,const char pin[GU_TOOL_PIN_BYTES],const char *profile,
+                        unsigned seconds,const void *patch,size_t size);
+unsigned en_tool_read(uint64_t id,uint64_t offset,void *out,size_t size,size_t *got);
+void en_tool_close(uint64_t id);
 /* -1: overlong, with a bounded prefix; -2: unsupported, no prefix. */
 int en_line(char [GU_LINE_BYTES],unsigned prompt);
 int en_health(gu_health *);

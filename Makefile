@@ -483,7 +483,7 @@ check-eid-qemu: eid $(OUT)/efs-shell-read/BOOTX64.EFI
 	$(PYTHON) tools/check_eid.py --eid "$(OUT)/host/eid" --qemu-machine "$(MACHINE)" --build-dir "$(OUT)"
 
 # M39: isolated serial guest worker, native NVMe controller, no guest VM yet.
-GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h guest/launch.h guest/job_table.h guest/model_link.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h src/lifecycle.h
+GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h guest/launch.h guest/job_table.h guest/model_link.h guest/tool_link.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h src/lifecycle.h
 GUEST_ELF_LINK ?= ld.lld
 $(OUT)/guest/worker.bin: guest/user_entry.c guest/worker.ld $(GUEST_HEADERS) Makefile
 	mkdir -p $(@D)
@@ -1068,7 +1068,7 @@ $(OUT)/ap-exec/ap_trampoline.obj: src/ap_trampoline.S Makefile
 	mkdir -p $(@D)
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DEIDOLON_AP_EXEC=1 -c $< -o $@
 $(eval $(call build_native_broker,guest-native-smp-probe,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
-$(eval $(call build_native_broker,guest-model-resident,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_MODEL_LINK=1 -DEIDOLON_CONVERSATION=1,guest/conversation.inc guest/conversation.h guest/model_link.inc guest/model_link.h guest/model_wire.h guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
+$(eval $(call build_native_broker,guest-model-resident,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_MODEL_LINK=1 -DEIDOLON_CONVERSATION=1 -DEIDOLON_HOST_TOOLS=1,guest/tool_link.inc guest/conversation.inc guest/conversation.h guest/model_link.inc guest/model_link.h guest/model_wire.h guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 $(eval $(call build_native_broker,guest-native-smp-stall,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_AP_EXEC_TEST=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 .PHONY: check-native-smp-bringup
 check-native-smp-bringup: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest-native-smp-stall/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/guest/launch-statics.elf
@@ -1120,3 +1120,20 @@ check-inbox-host:
 .PHONY: check-guest-inbox
 check-guest-inbox: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/native-script.elf
 	$(PYTHON) tests/check_guest_inbox.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+$(OUT)/guest/tool-probe.elf: tests/guest_tool_probe.c guest/native_user.c guest/native_user.h guest/native_user.ld $(GUEST_HEADERS) Makefile
+	mkdir -p $(@D)
+	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c tests/guest_tool_probe.c -o $(@D)/tool-probe.o
+	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c guest/native_user.c -o $(@D)/tool-user.o
+	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/tool-probe.o $(@D)/tool-user.o -o "$@"
+
+.PHONY: check-tool-host check-guest-host-tools check-guest-host-tool-wire
+check-tool-host:
+	PYTHONPATH=tools $(PYTHON) tests/check_tool_host.py
+
+check-guest-host-tools: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/tool-probe.elf
+	PYTHONPATH=tools $(PYTHON) tests/check_guest_host_tools.py --machine "$(MACHINE)" --build-dir "$(OUT)" $(if $(strip $(LUB_TOOL_REPO)),--lub-repo "$(LUB_TOOL_REPO)") $(if $(strip $(EIDOLON_TOOL_PIN)),--eidolon-pin "$(EIDOLON_TOOL_PIN)")
+
+check-guest-host-tool-wire: check-tool-host $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/tool-probe.elf
+	PYTHONPATH=tools $(PYTHON) tests/check_guest_host_tools.py --fixture --machine "$(MACHINE)" --build-dir "$(OUT)"
+	PYTHONPATH=tools $(PYTHON) tests/check_guest_tool_reboot.py --machine "$(MACHINE)" --build-dir "$(OUT)"

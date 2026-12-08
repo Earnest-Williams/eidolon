@@ -1,0 +1,68 @@
+name: L4 Host tools
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: l4-host-tools-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  q35:
+    name: Q35 pinned host tools in Linux namespaces
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: Earnest-Williams/lub
+          ref: 7e7b376f68527b22e85da66da6e87ab5dcc8ed39
+          path: .l4-lub
+          persist-credentials: false
+      - name: Install the host toolchain and verify Bubblewrap
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apparmor bubblewrap binutils clang lld make qemu-system-x86 ovmf
+          probe() {
+            bwrap --unshare-all --unshare-user --disable-userns --ro-bind /usr /usr \
+              --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/true
+          }
+          if ! probe; then
+            printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+              'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}' |
+              sudo apparmor_parser -r
+            probe
+          fi
+      - name: Build the outer image with the pinned native runtime toolchain
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:trixie sh -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates
+            make -j4 OUT=out-l4 out-l4/guest-model-resident/BOOTX64.EFI out-l4/guest/tool-probe.elf
+          '
+          sudo chown -R "$(id -u):$(id -g)" out-l4
+      - name: Verify host tool limits and full COM2 jobs
+        run: |
+          make check-tool-host
+          PYTHONPATH=tools python3 tests/check_guest_host_tools.py --build-dir out-l4 \
+            --lub-repo "$PWD/.l4-lub" --eidolon-pin "$(git rev-parse HEAD)"
+      - name: Upload serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: l4-host-tools-transcripts
+          path: out-l4/serial
+          if-no-files-found: ignore
+          retention-days: 14

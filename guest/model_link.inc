@@ -71,12 +71,20 @@ static int model_prepare_send(model_send *send,uint8_t *raw,unsigned kind,uint64
     return 1;
 }
 
+#ifdef EIDOLON_HOST_TOOLS
+#include "tool_link.inc"
+#endif
+
 static void model_transmit(void) {
     if(!(x86_in8(MODEL_COM+MODEL_LSR)&0x20)) return;
     for(unsigned i=0;i<MODEL_FIFO;i++) {
         if(!model_out) {
 #ifdef EIDOLON_CONVERSATION
             if(inbox_send.total) model_out=&inbox_send;
+            else
+#endif
+#ifdef EIDOLON_HOST_TOOLS
+            if(tool.sending.total) model_out=&tool.sending;
             else
 #endif
             if(model.sending.total) model_out=&model.sending;
@@ -90,6 +98,9 @@ static void model_transmit(void) {
             const uint8_t *raw=model.tx;
 #ifdef EIDOLON_CONVERSATION
             if(s==&inbox_send) raw=inbox_tx;
+#endif
+#ifdef EIDOLON_HOST_TOOLS
+            if(s==&tool.sending) raw=tool.tx;
 #endif
             byte=raw[s->at++];
             if(byte==MW_ESCAPE || byte==MW_DELIMITER) {
@@ -113,6 +124,9 @@ static void model_pump(void) {
         model.sending=(model_send){0};
         if(model_out==&model.sending) model_out=0;
     }
+#ifdef EIDOLON_HOST_TOOLS
+    tool_tick(now);
+#endif
     model_transmit();
     for(unsigned i=0;i<MODEL_RX_STEP;i++) {
         const unsigned status=x86_in8(MODEL_COM+MODEL_LSR);
@@ -129,6 +143,9 @@ static void model_pump(void) {
             }
             continue;
         }
+#endif
+#ifdef EIDOLON_HOST_TOOLS
+        if(frame.kind==MW_TOOL_RESULT) { tool_receive(&frame); continue; }
 #endif
         if(model.state!=MODEL_WAITING || frame.request!=model.sequence ||
            (frame.kind!=MW_SUCCESS && frame.kind!=MW_REFUSED)) continue;

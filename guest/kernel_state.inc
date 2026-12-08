@@ -51,6 +51,9 @@ typedef struct {
     unsigned model_requests, model_wait_seconds;
     uint64_t model_next;
 #endif
+#ifdef EIDOLON_HOST_TOOLS
+    unsigned tool_kind;
+#endif
 #ifdef EIDOLON_BUILD_HANDOFF
     unsigned handoff_mode;
 #endif
@@ -327,6 +330,9 @@ typedef struct {
     uint64_t input_until;
 #ifdef EIDOLON_CONVERSATION
     uint64_t conversation_poll_until;
+#endif
+#ifdef EIDOLON_HOST_TOOLS
+    uint64_t tool_poll_until;
 #endif
 #endif
 #endif

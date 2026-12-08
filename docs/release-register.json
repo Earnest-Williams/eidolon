@@ -1,6 +1,14 @@
 {
   "schema": 1,
   "checks": {
+    "host-tools": {
+      "target": "check-guest-host-tool-wire",
+      "expect": {
+        "host": "Host tool codec and supervisor: bounds and deadline PASS",
+        "512": "Q35 host tools 512: wire fixture PASS",
+        "4096": "Q35 host tools 4096: wire fixture PASS"
+      }
+    },
     "guest-kernel-parts": {
       "target": "check-guest-kernel-parts",
       "expect": {
@@ -525,6 +533,10 @@
     }
   },
   "claims": {
+    "host-tools": {
+      "claim": "A resident with a named tool grant can run a pinned Lub gate or boot a pinned Eidolon seed in an isolated Linux namespace. The release archive checks grants, framing, transcript reads and timeouts with a deterministic wire fixture; L4 Host tools CI separately executes real isolated jobs.",
+      "checks": ["host-tools"]
+    },
     "native-resident-lifetime": {
       "claim": "A background resident outlives the legacy launch limits with periodic CPU and call budgets, keeps its fixed memory cap, and releases its frames on explicit end.",
       "checks": ["native-resident-launch"]

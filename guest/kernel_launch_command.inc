@@ -17,6 +17,9 @@ static void run_launch(const char *cmd,int detach
     unsigned argc=0, nfiles=0, ndirs=0, nwrites=0;
     uint64_t time_ms=GU_LAUNCH_TIME_DEFAULT_MS, memory=GU_LAUNCH_MEMORY_DEFAULT;
     uint64_t granted=GU_CAP_CONSOLE;
+#ifdef EIDOLON_HOST_TOOLS
+    unsigned tool_kind=0;
+#endif
 #ifdef EIDOLON_MODEL_LINK
     /* The system setting, unless this launch names its own. */
     uint64_t model_wait=setting_get(&gk_settings,SET_MODEL_WAIT_SECONDS,SETTINGS_SYSTEM,0);
@@ -70,6 +73,13 @@ static void run_launch(const char *cmd,int detach
 #endif
 #ifdef EIDOLON_CONVERSATION
                     else if(launch_is(item,len,"conversation")) granted|=GU_CAP_CONVERSATION;
+#endif
+#ifdef EIDOLON_HOST_TOOLS
+                    else if(!tool_kind && launch_is(item,len,"tool:lub-test")) {
+                        granted|=GU_CAP_TOOL; tool_kind=GU_TOOL_LUB_TEST;
+                    } else if(!tool_kind && launch_is(item,len,"tool:boot")) {
+                        granted|=GU_CAP_TOOL; tool_kind=GU_TOOL_BOOT;
+                    }
 #endif
                     else if(len>5 && launch_is(item,5,"file:")) {
                         const unsigned fn=len-5;
@@ -157,6 +167,12 @@ static void run_launch(const char *cmd,int detach
         p=at;
     }
     if(!have_path) { launch_usage(); return; }
+#ifdef EIDOLON_HOST_TOOLS
+    if(tool_kind && (!detach || !resident || ap_slot || child_ap || pool ||
+                    (granted&(GU_CAP_SPAWN|GU_CAP_THREADS)))) {
+        launch_refused("tool-needs-unshared-resident"); return;
+    }
+#endif
 #ifdef EIDOLON_CONVERSATION
     if((granted&GU_CAP_CONVERSATION) && ((granted&(GU_CAP_SPAWN|GU_CAP_THREADS)) || nwrites
 #ifdef EIDOLON_AP_EXEC
@@ -441,6 +457,9 @@ static void run_launch(const char *cmd,int detach
     s->launch.weight=1;
     s->launch.detached=(unsigned)(root!=0);
     if(root) s->launch.managed=1;
+#endif
+#ifdef EIDOLON_HOST_TOOLS
+    s->launch.tool_kind=tool_kind;
 #endif
     launch_caps(&s->launch);
     s->launch.status=0;
