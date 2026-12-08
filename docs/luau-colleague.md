@@ -49,6 +49,8 @@ one-hour test uses short replies; it does not test store retention.
 
 Run `make check-guest-colleague` to check a held model response,
 queued operator input, history on a cold restart, and 12 further
-exchanges with no frame growth on 512-byte and 4 KiB NVMe sectors. The dispatch-only soak job sends one entry per
+exchanges with no frame growth on 512-byte and 4 KiB NVMe sectors. The opt-in soak job sends one entry per
 minute for an hour and checks console responsiveness and frame counts.
+Dispatch it manually on the default branch, or add `<!-- run-l1-soak -->`
+to the body of a same-repository draft PR before pushing its next commit.
 Both use a local deterministic HTTP fixture, not a live model.
