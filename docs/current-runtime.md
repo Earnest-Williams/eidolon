@@ -80,6 +80,7 @@ The prototype's limits are shown below. The storage pool has separate
 | Child entries machine-wide | 16 |
 | Background roots | 8 |
 | Extra threads per sandbox | 6 |
+| Logical processor slots, including the boot processor | 16 |
 | Reserved recovery frames | 16 |
 | Embedded Luau VM arena | 4 MiB |
 | Embedded Luau compiler arena | 16 MiB |

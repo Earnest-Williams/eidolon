@@ -20,6 +20,7 @@ FILES = {
     "pool": "src/core_pool.h",
     "ap": "guest/kernel_ap_execution.inc",
     "frames": "guest/frame_seed.h",
+    "handoff": "src/handoff.h",
     "storage": "src/efs.h",
     "packages": "shell/eid_package_limits.h",
     "model": "guest/model_link.h",
@@ -130,6 +131,7 @@ def rows(limits):
         ("Child entries machine-wide", "PROCESS_CHILDREN"),
         ("Background roots", "DETACHED_ROOTS"),
     ]) + numbers("abi", [("Extra threads per sandbox", "GU_EXTRA_THREADS")])
+    runtime += numbers("handoff", [("Logical processor slots, including the boot processor", "EIDOLON_APIC_LIMIT")])
     runtime += numbers("frames", [("Reserved recovery frames", "FRAME_SEED_RECOVERY_FRAMES")])
     runtime += sizes("runtime", [
         ("Embedded Luau VM arena", "GU_NATIVE_VM_BYTES"),

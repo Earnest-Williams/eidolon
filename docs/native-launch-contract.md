@@ -315,7 +315,7 @@ the sandbox as `out-of-memory`, the same end cause used when fixed
 frames cannot be acquired at launch. Unreserved and forbidden accesses
 remain faults. `storage-error` is a payload read failing part-way.
 
-**`--time` must be positive.** Every launch runs with a finite deadline,
+**`--time` must be positive.** A nonresident launch runs with a finite deadline,
 including while it waits for a line or a key: a wait ends when the deadline
 passes and the launch ends as `timeout`. `--time 0` is refused as
 `invalid-option`, and a launch is refused as
