@@ -16,7 +16,7 @@ from threading import BoundedSemaphore, Event, Lock, Thread, Timer
 import time
 import zlib
 
-from tool_host import (CANCEL, LIMITS as TOOL_LIMITS, NOT_OFFERED, REQUEST as TOOL_REQUEST,
+from tool_host import (CANCEL, new_session, LIMITS as TOOL_LIMITS, NOT_OFFERED, REQUEST as TOOL_REQUEST,
                        RESULT as TOOL_RESULT, ToolHost)
 
 WIRE_HTTP_MAX = 512 * 1024
@@ -141,7 +141,8 @@ def complete(port, model, prompt, timeout=DEFAULT_TIMEOUT):
                              WIRE_TOKEN_LIMIT, WIRE_HTTP_MAX, WIRE_REPLY_MAX)
 
 
-def complete_messages(port, model, messages, timeout, token_limit, http_limit, reply_limit):
+def complete_messages(port, model, messages, timeout, token_limit, http_limit, reply_limit, watch=None):
+    """watch, if given, receives the interrupt function once connected."""
     deadline = time.monotonic() + timeout
 
     def remaining():
@@ -173,6 +174,8 @@ def complete_messages(port, model, messages, timeout, token_limit, http_limit, r
         timer = Timer(remaining(), interrupt)
         timer.daemon = True
         timer.start()
+        if watch is not None:
+            watch(interrupt)
         conn.request("POST", "/v1/chat/completions", data,
                      {"Content-Type": "application/json", "Accept": "application/json"})
         with conn.getresponse() as response:
@@ -201,6 +204,50 @@ def complete_messages(port, model, messages, timeout, token_limit, http_limit, r
         conn.close()
 
 
+class GuestSession:
+    """Tracks which guest boot the adapter is serving.
+
+    The adapter and its pipes outlive a guest `reboot` inside one VM. Model
+    and tool requests are numbered separately; either counter falling back
+    or leaping (see tool_host.new_session) starts a new session. Work for
+    an earlier session is interrupted and its replies are never sent.
+    """
+
+    def __init__(self):
+        self.lock = Lock()
+        self.current = 0
+        self.last = {}
+        self.stops = {}
+
+    def observe(self, counter, request_id):
+        """Return (session, whether this request started a new one)."""
+        with self.lock:
+            last = self.last.get(counter)
+            renewed = last is not None and new_session(last, request_id)
+            if renewed:
+                self.current += 1
+                self.last = {}
+                stops, self.stops = self.stops, {}
+                for stop in stops.values():
+                    stop()
+            self.last[counter] = request_id
+            return self.current, renewed
+
+    def watch(self, session, key, stop):
+        with self.lock:
+            if session != self.current:
+                stop()
+            else:
+                self.stops[key] = stop
+
+    def finish(self, session, key, send, *frame):
+        """Send frame only if its session is still current."""
+        with self.lock:
+            if session == self.current:
+                self.stops.pop(key, None)
+                send(*frame)
+
+
 def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT, inbox=None, tools=None):
     limits = {WIRE_REQUEST: WIRE_REQUEST_MAX}
     if inbox is not None:
@@ -215,30 +262,44 @@ def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT, inbox=None, to
             sink.write(encode_frame(kind, request_id, payload))
             sink.flush()
 
-    def handle(request_id, messages):
+    guest = GuestSession()
+
+    def handle(session, request_id, messages):
+        key = object()
         try:
             try:
                 reply = complete_messages(port, model, messages, timeout, WIRE_TOKEN_LIMIT,
-                                          WIRE_HTTP_MAX, WIRE_REPLY_MAX)
+                                          WIRE_HTTP_MAX, WIRE_REPLY_MAX,
+                                          watch=lambda stop: guest.watch(session, key, stop))
             except (OSError, ValueError, http.client.HTTPException, KeyError, TypeError, IndexError, RecursionError):
-                send(WIRE_REFUSED, request_id)
+                guest.finish(session, key, send, WIRE_REFUSED, request_id)
             else:
-                send(WIRE_SUCCESS, request_id, reply)
+                guest.finish(session, key, send, WIRE_SUCCESS, request_id, reply)
         finally:
             slots.release()
 
+    def observe(counter, request_id):
+        session, renewed = guest.observe(counter, request_id)
+        if renewed and tools is not None:
+            tools.end_session()
+        return session, renewed
+
     def dispatch_model(_kind, request_id, payload):
+        session, renewed = observe("model", request_id)
         try:
             messages = decode_messages(payload)
         except ValueError:
             send(WIRE_REFUSED, request_id)
             return
-        if slots.acquire(blocking=False):
-            workers.submit(handle, request_id, messages)
+        # An interrupted call from the previous session frees its slot promptly.
+        if slots.acquire(timeout=1.0) if renewed else slots.acquire(blocking=False):
+            workers.submit(handle, session, request_id, messages)
         else:
             send(WIRE_REFUSED, request_id)
 
     def dispatch_tool(kind, request_id, payload):
+        if kind == TOOL_REQUEST:
+            observe("tool", request_id)
         if tools is not None:
             tools.dispatch(kind, request_id, payload, send)
         elif kind == TOOL_REQUEST:

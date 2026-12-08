@@ -21,6 +21,14 @@ OK, FAILED, TIMEOUT, NOT_OFFERED, BAD_REQUEST, BUSY, UNAVAILABLE = range(2, 9)
 PATCH_MAX = 65536
 LOG_MAX = 32768
 SECONDS_MAX = 300
+# The guest numbers each link's requests from a random per-boot base in bits
+# 32-61 and adds one per request, so an ID that falls back or leaps marks a
+# guest rebooted in place behind an adapter that kept running.
+SESSION_JUMP = 1 << 31
+
+
+def new_session(last: int, request_id: int) -> bool:
+    return request_id <= last or request_id - last > SESSION_JUMP
 HEADER = struct.Struct("<BBI40s")
 LIMITS = {REQUEST: HEADER.size + 63 + PATCH_MAX, RESULT: 1 + LOG_MAX, CANCEL: 0}
 NAMES = {1: "lub-test", 2: "boot"}
@@ -195,13 +203,8 @@ class ToolHost:
                 return
             if self.closing:
                 return
-            if request_id <= self.last_id:
-                # The adapter outlives a guest reboot, whose ids restart at 1.
-                # Treat a non-advancing id as a new guest session: cancel the old
-                # session's job so its result cannot answer the new request.
-                if self.active is not None:
-                    self.active[1].set()
-                    self.active = None
+            if self.last_id and new_session(self.last_id, request_id):
+                self._end_session()
             self.last_id = request_id
             try:
                 job = Job.decode(payload)
@@ -221,6 +224,16 @@ class ToolHost:
                     worker.start()
                     return
         send(RESULT, request_id, result)
+
+    def end_session(self):
+        """Cancel the previous guest session's job; it sends no result."""
+        with self.guard:
+            self._end_session()
+
+    def _end_session(self):
+        if self.active is not None:
+            self.active[1].set()
+            self.active = None
 
     def finish(self, request_id, job, offer, deadline, cancel, send):
         log = Transcript()
