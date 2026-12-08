@@ -84,9 +84,13 @@ to override a launch. The host adapter has its own whole-exchange deadline:
 Foreground callers wait synchronously, without charging the time spent
 waiting against a finite launch's budget. A resident yields to the
 scheduler while it waits. The COM2 wire uses escaped delimiters, a CRC,
-and a monotonically assigned request ID. A timed-out or corrupted reply
-cannot become another request's reply. The link accepts a later request
-without restarting the VM. CRC detects accidental corruption; it does
+and a request ID that counts up from a random per-boot base (bits 32–61).
+A timed-out or corrupted reply cannot become another request's reply, and
+neither can a reply from before an in-place guest `reboot`: the adapter
+outlives the reboot, and an ID that falls back or leaps marks a new guest
+session, so the adapter interrupts the previous session's model calls and
+never sends their replies. The link accepts a later request without
+restarting the VM. CRC detects accidental corruption; it does
 not authenticate the host or model.
 
 ## Verification

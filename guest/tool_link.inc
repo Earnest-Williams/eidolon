@@ -70,6 +70,7 @@ static uint64_t tool_submit(gu_sandbox *s,gu_thread *t,gu_mail *m,uint64_t op) {
         if(!name || name>GU_TOOL_NAME_MAX || n!=GU_TOOL_HEADER+name ||
            !seconds || seconds>GU_TOOL_MAX_SECONDS) return 0;
         model_init();
+        if(!tool.sequence) tool.sequence=model_sequence_base();
         tool.owner=s;
         tool.thread=t;
         tool.state=TOOL_BUILDING;

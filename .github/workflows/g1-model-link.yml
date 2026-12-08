@@ -38,6 +38,7 @@ jobs:
         run: |
           python3 tests/check_guest_model_link.py --machine pc-q35-7.2 --build-dir out-g1
           python3 tests/check_guest_model_link.py --machine pc-q35-7.2 --build-dir out-g1 --resident
+          python3 tests/check_guest_model_reboot.py --machine pc-q35-7.2 --build-dir out-g1
       - name: Upload serial transcripts
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4

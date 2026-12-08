@@ -148,5 +148,85 @@ class Frames(unittest.TestCase):
             self.assertFalse(bridge.is_alive())
 
 
+class GuestReboot(unittest.TestCase):
+    """The adapter outlives an in-place guest reboot; IDs restart or jump."""
+
+    def run_case(self, old_id, new_id):
+        held, release, abandoned = Event(), Event(), Event()
+
+        class Endpoint(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                prompt = body["messages"][-1]["content"]
+                if prompt == "old":
+                    held.set()
+                    release.wait(10)
+                text = json.dumps({"choices": [{"message": {"content": prompt + "-reply"}}]}).encode()
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(text)))
+                    self.end_headers()
+                    self.wfile.write(text)
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    abandoned.set()
+
+        def request(ident, prompt):
+            return encode_frame(WIRE_REQUEST, ident, bytes((1, 2)) + struct.pack("<H", len(prompt)) + prompt)
+
+        dec = ModelFrames({WIRE_SUCCESS: WIRE_REPLY_MAX, WIRE_REFUSED: 0})
+
+        def frames(source, seconds):
+            found, end = [], time.monotonic() + seconds
+            while time.monotonic() < end:
+                ready, _, _ = select.select([source], [], [], max(0, end - time.monotonic()))
+                if not ready:
+                    break
+                data = source.read1(4096)
+                if not data:
+                    break
+                found.extend(dec.feed(data))
+            return found
+
+        tx_r, tx_w = os.pipe()
+        rx_r, rx_w = os.pipe()
+        with (ThreadingHTTPServer(("127.0.0.1", 0), Endpoint) as http,
+              os.fdopen(tx_r, "rb") as guest_in, os.fdopen(tx_w, "wb") as guest_out,
+              os.fdopen(rx_r, "rb") as host_in, os.fdopen(rx_w, "wb") as host_out):
+            server = Thread(target=http.serve_forever, daemon=True)
+            bridge = Thread(target=bridge_v2, args=(guest_in, host_out, http.server_port, "fixture", 8),
+                            daemon=True)
+            server.start()
+            bridge.start()
+            try:
+                guest_out.write(request(old_id, b"old"))
+                guest_out.flush()
+                self.assertTrue(held.wait(3))
+                guest_out.write(request(new_id, b"fresh"))  # first request of the next boot
+                guest_out.flush()
+                self.assertEqual(frames(host_in, 2), [(WIRE_SUCCESS, new_id, b"fresh-reply")])
+                release.set()
+                self.assertEqual(frames(host_in, 1), [])  # the old boot's reply is never sent
+            finally:
+                release.set()
+                guest_out.close()
+                bridge.join(6)
+                http.shutdown()
+                server.join()
+            self.assertFalse(bridge.is_alive())
+
+    def test_restarted_ids(self):
+        self.run_case(3, 1)
+
+    def test_same_id(self):
+        self.run_case(1, 1)
+
+    def test_jumped_ids(self):
+        self.run_case(5 << 32, 9 << 32)
+
+
 if __name__ == "__main__":
     unittest.main()

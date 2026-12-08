@@ -33,8 +33,17 @@ _Static_assert((unsigned)GU_MODEL_PROMPT_MAX<=EI_DATA && (unsigned)GU_MODEL_REPL
                "model bounds");
 _Static_assert((unsigned)GU_MODEL_READ>(unsigned)GU_EVENT_LAUNCH,"model operation range");
 
+/* Request IDs start from a random per-boot base in bits 32-61, so a reply
+   that the host adapter delivers after an in-place reboot can never match a
+   request from this boot. Each link (model, host tools) counts up from it. */
+static uint64_t model_sequence_base(void) {
+    const uint64_t base=klog_boot&UINT64_C(0x3fffffff00000000);
+    return base?base:UINT64_C(1)<<32;
+}
+
 static void model_init(void) {
     if(model_initialized) return;
+    model.sequence=model_sequence_base();
     x86_out8(MODEL_COM+3,0x03);
     x86_out8(MODEL_COM+1,0x00);
     x86_out8(MODEL_COM+3,0x83);

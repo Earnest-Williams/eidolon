@@ -57,9 +57,10 @@ the adapter enforces its own config regardless of what the disk says.
 Start [the COM2 adapter](host-model-capability.md) with the additional
 `--tools host.json` option. Start a new adapter with each VM boot and
 new private pipes. No tools are offered if the option is omitted. The
-adapter outlives a guest `reboot` inside the same VM: a request ID that
-does not advance marks a new guest session, so the adapter answers it and
-cancels any job left from the previous session without sending its result.
+adapter outlives a guest `reboot` inside the same VM. Request IDs count
+up from a random per-boot base, and an ID that falls back or leaps marks a
+new guest session: the adapter answers it and cancels any job left from
+the previous session without sending its result.
 
 Each job runs against a fresh Git archive in private, size-bounded
 temporary filesystems, with a read-only host toolchain but no repository,
