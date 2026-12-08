@@ -14,7 +14,7 @@
 #define NATIVE_CONVERSATION_HELP ""
 #endif
 #ifdef EIDOLON_AP_EXEC
-#define NATIVE_JOB_HELP " | start --resident [--keep] ... | jobs | forget KEPT_ID | end LIVE_ID"
+#define NATIVE_JOB_HELP " | start --resident [--keep] ... | jobs | forget KEPT_ID / all | end LIVE_ID"
 #else
 #define NATIVE_JOB_HELP ""
 #endif

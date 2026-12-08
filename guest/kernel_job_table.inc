@@ -80,6 +80,39 @@ static const char *job_table_store(void) {
     return err?"job-table-not-published":0;
 }
 
+/* The broker remounts the volume after an NVMe recovery, which gives it
+   a new mount serial. Reload then, as the conversation store does, so a
+   recovery does not leave kept jobs unavailable until the next boot. */
+static const char *job_table_current(void) {
+    if(job_table_ready && job_table_mount==fs.mount_serial) return 0;
+    return job_table_load();
+}
+
+/* Publish an empty table. This is the way out of an unreadable or
+   invalid table, which otherwise refuses every keep and forget. */
+static void job_forget_all(void) {
+    const uint64_t last=job_table_ready && job_table_mount==fs.mount_serial?job_table.last_id:0;
+    unsigned count=0;
+    for(unsigned i=0;i<GU_KEPT_JOBS;i++) count+=job_table_ready && job_table.jobs[i].id!=0;
+    if(maintenance_fenced() || !efs_generation(&fs) || fs.quarantine || fs.newer_lost) {
+        launch_refused("kept-storage-unavailable");
+        return;
+    }
+    clear(&job_table,sizeof(job_table));
+    bytes(job_table.magic,job_magic,sizeof(job_magic));
+    job_table.last_id=last;
+    job_table_mount=fs.mount_serial;
+    job_table_ready=1;
+    const char *err=job_table_store();
+    if(err) {
+        job_table_ready=0;
+        launch_refused(err);
+        return;
+    }
+    for(unsigned k=0;k<DETACHED_ROOTS;k++) background[k].kept_id=0;
+    serial_write("EIDOLON_KEPT_FORGOTTEN all count="); serial_dec(count,1); serial_write("\n");
+}
+
 static int job_file_capture(job_file *out,const efs_target *target,uint64_t lease,uint64_t size) {
     out->target=*target;
     out->size=size;
@@ -105,7 +138,11 @@ static void job_report(const char *prefix,uint64_t id,const char *label,uint64_t
 }
 
 static void job_list(void) {
-    if(!job_table_ready || job_table_mount!=fs.mount_serial) { serial_write("EIDOLON_KEPT_UNAVAILABLE\n"); return; }
+    const char *why=job_table_current();
+    if(why) {
+        serial_write("EIDOLON_KEPT_UNAVAILABLE reason="); serial_write(why); serial_write("\n");
+        return;
+    }
     unsigned count=0;
     for(unsigned i=0;i<GU_KEPT_JOBS;i++) {
         const kept_job *j=&job_table.jobs[i];
@@ -123,11 +160,13 @@ static void job_list(void) {
 }
 
 static void job_forget(const char *arg) {
+    if(equals(arg,"all")) { job_forget_all(); return; }
     uint64_t id=0;
     unsigned n=0;
     while(arg[n]) ++n;
     const char *err="unknown-kept-job";
-    if(!job_table_ready) err="kept-storage-unavailable";
+    const char *why=job_table_current();
+    if(why) err=why;
     else if(launch_decimal(arg,n,&id) && id)
         for(unsigned i=0;i<GU_KEPT_JOBS;i++) if(job_table.jobs[i].id==id) {
             kept_job old;

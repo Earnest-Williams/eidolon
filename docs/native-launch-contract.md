@@ -340,7 +340,8 @@ placement, `--pool`, and the spawn and threads grants are refused as
 the mounted volume. It takes the same options as a resident launch.
 Plain `start --resident` remains boot-local. `jobs` lists their durable IDs, restart counts and current
 live IDs, if any. Those two kinds of IDs are separate: `end LIVE_ID`
-ends only the current launch; `forget KEPT_ID` removes only the recipe.
+ends only the current launch; `forget KEPT_ID` removes only the recipe
+(`forget all` removes every recipe).
 To revoke a live grant from a kept job, forget the recipe before using
 `revoke LIVE_ID HANDLE`, so the revoked authority cannot return at boot.
 
@@ -364,7 +365,12 @@ instruction. It is a fresh launch, not a resumed process or an
 exactly-once execution guarantee. The job file is controller-owned data
 on the trusted volume, not an authenticated instruction from another
 system. An unreadable or invalid table leaves the console available
-without starting any of its jobs.
+without starting any of its jobs; `jobs`, `forget` and `start --keep`
+report why, and `forget all` publishes an empty table in its place.
+`forget all` also clears every recipe from a valid table without ending
+the live launches. The table is read again whenever the volume has been
+remounted, as after an NVMe recovery, so kept jobs stay manageable
+without a reboot.
 
 Run `make check-guest-kept-jobs` to verify three cold restarts and refusal
 paths under Q35 with both supported sector sizes.

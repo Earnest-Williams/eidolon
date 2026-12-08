@@ -126,12 +126,25 @@ def profile(args, code, variables, root, sector):
                                  {PROBE: image, "/system/jobs": b"not a table"}, stable_ids=True))
     with vm("corrupt", disk) as s:
         require(b"EIDOLON_KEPT_UNAVAILABLE reason=invalid-job-table" in s.log, s.log)
-        s.command(f"start --resident --keep {PROBE} restart-probe", TOP, b"reason=kept-storage-unavailable")
+        s.command(f"start --resident --keep {PROBE} restart-probe", TOP, b"reason=invalid-job-table")
+        s.command(f"forget 1", TOP, b"reason=invalid-job-table")
+        s.command("jobs", TOP, b"EIDOLON_KEPT_UNAVAILABLE reason=invalid-job-table")
         s.command(f"run {PROBE} restart-probe", TOP)
         observed(s, "not-kept")
+        # forget all is the way out: it publishes an empty table.
+        s.command("forget all", TOP, b"EIDOLON_KEPT_FORGOTTEN all count=0")
+        s.command("jobs", TOP, b"EIDOLON_KEPT_JOBS count=0")
+        s.command(f"start --resident --keep {PROBE} restart-probe", TOP, b"EIDOLON_KEPT_START id=1 restarts=0")
+        observed(s, 0)
+        out = s.command("forget all", TOP, b"EIDOLON_KEPT_FORGOTTEN all count=1")
+        require(b"EIDOLON_KEPT_JOBS" not in out, out)
+        s.command("jobs", TOP, b"EIDOLON_KEPT_JOBS count=0")
+    with vm("corrupt-cleared", disk) as s:
+        require(b"EIDOLON_KEPT_UNAVAILABLE" not in s.log and b"EIDOLON_KEPT_ATTEMPT" not in s.log, s.log)
 
     print(f"Q35 kept jobs {sector}: three cold restarts, call 30, saved budget/grants, "
-          "forget, changed/missing executable, changed file grant, corrupt table and frame recovery PASS", flush=True)
+          "forget, changed/missing executable, changed file grant, corrupt table cleared by forget all "
+          "and frame recovery PASS", flush=True)
 
 
 def main():

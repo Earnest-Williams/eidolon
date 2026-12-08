@@ -182,8 +182,9 @@ static void run_launch(const char *cmd,int detach
         launch_refused("keep-needs-resident"); return;
     }
     if(keep) {
-        if(!job_table_ready || maintenance_fenced() || fs.mount_serial!=job_table_mount) {
-            launch_refused("kept-storage-unavailable"); return;
+        const char *why=restart?0:job_table_current();
+        if(why || !job_table_ready || maintenance_fenced() || fs.mount_serial!=job_table_mount) {
+            launch_refused(why?why:"kept-storage-unavailable"); return;
         }
         if(restart) {
             if(restart->restarts==GU_JOB_NOT_KEPT-1) {
