@@ -17,9 +17,9 @@
 
 There is also a host-side `eid` embedding and a host-compiled native-VM
 fixture. These test components are not substitutes for compiling source
-inside the native guest. See [source execution](native-luau-source-m56.md),
-[REPL](native-luau-repl-m57.md), [native ABI](native-executable-abi-m54.md), and
-[ring-3 compatibility personality](ring3-luau-personality-m50.md).
+inside the native guest. See [source execution](history/native-luau-source-m56.md),
+[REPL](history/native-luau-repl-m57.md), [native ABI](history/native-executable-abi-m54.md), and
+[ring-3 compatibility personality](history/ring3-luau-personality-m50.md).
 
 ## REPL and authority
 
@@ -35,23 +35,23 @@ session. An answered prompt renews the shell's per-input budgets, as a line
 of input does; a refusal renews nothing. For an operation ID, exit to the
 controller and run `commit 73` (choose a fresh ID). After a lost reply use
 `receipt 73`. `fs.commit` is intentionally
-unavailable. For options and limits see [M91](native-broker-fs-m91.md).
+unavailable. For options and limits see [M91](history/native-broker-fs-m91.md).
 
 The native runtime maps a bounded included ELF, checks segment ranges and
 permissions, uses a guarded stack, and exposes a small native trap ABI.
 Luau starts without unrestricted host OS access. Its `os` library has only
 the clock functions (`time`, `date`, `clock`, `difftime`) over the kernel
 clocks, in UTC, and is absent in package health checks; see
-[M98](native-time-entropy-m98.md). The resident side grants
+[M98](history/native-time-entropy-m98.md). The resident side grants
 scope and validates paths rather than trusting the language environment.
 The REPL renews input budgets and is backed by hardware timer enforcement;
 an uncaught failure makes the session non-publishable. Native means executing
 in Eidolon's userspace, not that Luau JIT-compiles source.
 
-Package loading uses the [shared lookup rules](shared-luau-package-loader-m60.md),
-[local module rules](package-local-modules-m51.md), and the
-[profile-aware health gate](profile-aware-package-health-m66.md).
-In M92, Luau package resolution and verified source reads go through the broker, including the read-only health worker. Package ingress staged by Luau uses ordinary brokered `fs`. The controller still owns checked install, activation and other maintenance; their mutations are not covered by the native draft receipt ledger. See [M92](native-broker-parity-m92.md).
+Package loading uses the [shared lookup rules](history/shared-luau-package-loader-m60.md),
+[local module rules](history/package-local-modules-m51.md), and the
+[profile-aware health gate](history/profile-aware-package-health-m66.md).
+In M92, Luau package resolution and verified source reads go through the broker, including the read-only health worker. Package ingress staged by Luau uses ordinary brokered `fs`. The controller still owns checked install, activation and other maintenance; their mutations are not covered by the native draft receipt ledger. See [M92](history/native-broker-parity-m92.md).
 
 ## Processes, threads and core pools
 
@@ -69,10 +69,25 @@ the live launches. For an interactive launch use
 processor, it sleeps until AP completion, routed input, or a scheduler
 timer wake.
 
-The prototype has slots for up to 16 logical processors in total, eight
-children per launch tree (16 child entries system-wide), six extra threads
-per sandbox, and eight background roots. Up to 64 open file pins share a
-bounded extent table with 4,096 entries. The separate workspace snapshot
+The prototype's limits are shown below. The storage pool has separate
+[lease bounds](current-storage.md#eidolonfs-and-its-limits).
+
+<!-- BEGIN GENERATED LIMITS: runtime -->
+
+| Limit | Value |
+| --- | --- |
+| Child entries per launch tree | 8 |
+| Child entries machine-wide | 16 |
+| Background roots | 8 |
+| Extra threads per sandbox | 6 |
+| Reserved recovery frames | 16 |
+| Embedded Luau VM arena | 4 MiB |
+| Embedded Luau compiler arena | 16 MiB |
+| Unacknowledged AP slice timeout | 250 ms |
+
+<!-- END GENERATED LIMITS: runtime -->
+
+The separate workspace snapshot
 and pinned launches can coexist; both retain their own storage views.
 The controller's Luau runtime draws frames from the same native pool
 without holding capacity for future maps. Its frames are given back
@@ -87,7 +102,7 @@ QEMU's timer rate. Unsupported or unstable timers are refused. This is
 verified on Q35, not on physical hardware. Losing a core can reduce pool
 capacity below what was available when its quotas were admitted.
 
-An AP that has not returned its slice within 250 ms is permanently excluded
+An AP that has not returned its slice within the timeout above is permanently excluded
 from dispatch for the current boot. The affected sandbox is ended and the
 console keeps running. The kernel cannot assume an unacknowledged AP
 flushed its old mappings, so it retains the affected sandbox backing and
@@ -101,14 +116,13 @@ The frame model keeps separate owner, budget, access and lifecycle state.
 Physical spans come from the validated firmware handoff. Contiguous runs
 can split per frame without reissuing the lease identity. Batch admission
 checks capacity and ancestors' limits/reservations before mutating ownership.
-Normal allocation may not consume the 16 recovery frames.
+Normal allocation may not consume the reserved recovery frames.
 [Stored launches](native-memory-plan.md#m2-as-built) reserve virtual
 data pages, including zero-filled ELF tails, without holding physical
 frames. The boot core allocates zeroed backing at the first permitted
 touch; exhaustion ends the sandbox, not the console.
 
-The default native arenas are demand backed: 16 MiB for compiler memory
-and 4 MiB for the VM. Native worker executable and data pages, user stack,
+The default native compiler and VM arenas are demand backed. Native worker executable and data pages, user stack,
 mailbox and the private CR3 hierarchy are leased to a fresh child account
 at admission. In the single-vCPU profiles, restoring host CR3 and clearing
 guest mappings precedes scrubbing and returning a lease. Teardown drops the
@@ -130,10 +144,10 @@ reservation, within the resident paging hierarchy. This is a
 single-vCPU mapping boundary for those helpers, not an alias-wide W^X or
 general multicore revocation claim.
 
-See [seed allocator](seed-allocator-m81.md),
-[native arena cutover](luau-seed-ownership-m82.md),
-[batch reclaim](batch-frame-reclaim-m86.md) and
-[reclamation review](storage-lease-review-m88.md).
+See [seed allocator](history/seed-allocator-m81.md),
+[native arena cutover](history/luau-seed-ownership-m82.md),
+[batch reclaim](history/batch-frame-reclaim-m86.md) and
+[reclamation review](history/storage-lease-review-m88.md).
 
 ## Restart and receipts
 
@@ -148,9 +162,9 @@ M91 controller `commit` attaches a record to the draft before publishing:
 ID, published generation and a digest of the ordered mutation requests.
 Same-ID retries return the recorded outcome without publishing twice.
 Changed mutation bytes under an existing ID are refused. Receipt lookup
-fails closed while the volume cannot be fenced. The latest 64 receipts are retained; a new commit rotates out the oldest atomically. Controller IDs are positive and capped at 9,007,199,254,740,991; fresh IDs must increase. A pruned or skipped ID below the latest committed ID returns RETIRED, never a fresh operation. This is not evidence that the ID was applied. See [M93](native-receipt-retention-m93.md). This is not yet a scalable operation stream
+fails closed while the volume cannot be fenced. The latest 64 receipts are retained; a new commit rotates out the oldest atomically. Controller IDs are positive and capped at 9,007,199,254,740,991; fresh IDs must increase. A pruned or skipped ID below the latest committed ID returns RETIRED, never a fresh operation. This is not evidence that the ID was applied. See [M93](history/native-receipt-retention-m93.md). This is not yet a scalable operation stream
 or a general durable transaction-outcome API.
 
-See [M89 resident attach](broker-endpoint-m89.md),
-[M90 journal](native-journal-m90.md), [M91 ordinary drafts](native-broker-fs-m91.md),
-and [fenced standalone recovery](broker-recovery-m63.md).
+See [M89 resident attach](history/broker-endpoint-m89.md),
+[M90 journal](history/native-journal-m90.md), [M91 ordinary drafts](history/native-broker-fs-m91.md),
+and [fenced standalone recovery](history/broker-recovery-m63.md).

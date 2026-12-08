@@ -25,7 +25,7 @@ published format and names unchanged.
   counter, weak PRNG or cached fallback. Activation and allocating a new object
   in random-ID mode refuse if entropy is missing or fails; zero or a
   collision with an object in a retained view is retried at most eight times.
-  Since [M98](native-time-entropy-m98.md) the native kernel binds its
+  Since [M98](history/native-time-entropy-m98.md) the native kernel binds its
   health-tested RDSEED or RDRAND source after every mount, and the trusted
   `namespace enable` console command activates the mode inside Eidolon.
   Since M107, `tools/mkefs.py` formats new volumes with random 128-bit
@@ -93,7 +93,7 @@ extent capacity, and guest/broker wire protocols are unchanged. Readers
 without support for bit `0x8` refuse switched media, not fall back silently
 to the older bank.
 
-The timestamps feature ([M99](eidolonfs-timestamps-m99.md)) is orthogonal
+The timestamps feature ([M99](history/eidolonfs-timestamps-m99.md)) is orthogonal
 to the namespace modes. It adds incompatible bit `0x10`, root word bit
 `0x100` with the publication time at offset 376, and created and modified
 times at row offsets 124 and 132, which alias rows must leave zero.
@@ -218,5 +218,5 @@ leaves and rejects a duplicate metadata row for a shared object. Existing
 mount an independently built random-ID image to check its exact identity and
 contents. The host test uses the Linux CSPRNG. Native allocation, the
 kernel entropy adapter and the guest activation command arrived later, in
-[M98](native-time-entropy-m98.md), which tests them on Q35. Broker grants
+[M98](history/native-time-entropy-m98.md), which tests them on Q35. Broker grants
 remain unwired.

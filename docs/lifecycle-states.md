@@ -13,7 +13,7 @@ This note fixes one vocabulary for all of them, so that later systems (the
 agent interface, devices, networking, queries, snapshots) report the same
 states the same way. It is milestone 1 of F3, plus the first conformance
 tests and the first user-visible report, delivered with
-[M100](time-logs-console-m100.md).
+[M100](history/time-logs-console-m100.md).
 
 It is a vocabulary, not a framework. Subsystems keep their own mechanisms
 and map their outcomes onto these states where they report to a person or
@@ -88,7 +88,7 @@ These are carried over from the plan:
 - **Unknown is resolved by receipt, never by guessing.**
 - **Nothing restored assumes continuity.** After a restore or recovery,
   names are re-resolved, capabilities revalidated and devices reconnected.
-- **Lost history starts a new lineage** ([M103](eidolonfs-lineage-m103.md)).
+- **Lost history starts a new lineage** ([M103](history/eidolonfs-lineage-m103.md)).
   When a surviving generation is accepted, positions in the old history
   must resynchronise.
 
