@@ -445,9 +445,25 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
 #endif
 #ifdef EIDOLON_CONVERSATION
     } else if(op==GU_CONVERSATION_OPEN || op==GU_CONVERSATION_APPEND || op==GU_CONVERSATION_READ) {
-        if(!health && sandbox->launch.active && (sandbox->launch.granted&GU_CAP_CONVERSATION))
-            regs->rax=conversation_call(sandbox,op,regs->rdi,regs->rsi,m);
-        else {
+        if(!health && sandbox->launch.active && (sandbox->launch.granted&GU_CAP_CONVERSATION)) {
+            const uint64_t poll=op==GU_CONVERSATION_READ?regs->rdx:0;
+            if(poll && (
+#ifdef EIDOLON_AP_EXEC
+                !resident || poll>GU_CONVERSATION_POLL_MS
+#else
+                1
+#endif
+            )) {
+                m->q.n=0;
+                regs->rax=GU_CONVERSATION_ERROR;
+            } else {
+                regs->rax=conversation_call(sandbox,op,regs->rdi,regs->rsi,m);
+#ifdef EIDOLON_AP_EXEC
+                if(!regs->rax && poll)
+                    thread->conversation_poll_until=clk_monotonic_ns(&boot_clock)+poll*UINT64_C(1000000);
+#endif
+            }
+        } else {
             m->q.n=0;
             regs->rax=GU_CONVERSATION_ERROR;
             launch_denied(sandbox,"conversation","conversation");

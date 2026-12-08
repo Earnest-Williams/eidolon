@@ -234,6 +234,12 @@ static int process_ready(gu_sandbox *s,gu_thread *thread) {
     if(!model_thread_ready(s,thread)) return 0;
 #endif
     if(launch_expired(s)) return 1;
+#if defined(EIDOLON_CONVERSATION) && defined(EIDOLON_AP_EXEC)
+    if(thread->conversation_poll_until) {
+        if(clk_monotonic_ns(&boot_clock)<thread->conversation_poll_until) return 0;
+        thread->conversation_poll_until=0;
+    }
+#endif
 #ifdef EIDOLON_AP_EXEC
     if(thread->input_op) {
         if(thread->input_op!=GU_KEY || clk_monotonic_ns(&boot_clock)<thread->input_until) return 0;
