@@ -27,6 +27,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Check the host inbox tools (stale socket, follow through outages)
+        run: make check-inbox-host
       - name: Check inbox and conversation recovery on both sector profiles
         run: make -j4 OUT=out-l3 check-guest-inbox
       - name: Upload serial transcripts

@@ -269,6 +269,7 @@ class Inbox:
         parent = self.path.parent.stat()
         if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o077:
             raise ValueError("inbox socket needs a private directory owned by this user (chmod 700)")
+        self.reclaim_stale()
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.stop = Event()
         self.ready = Event()
@@ -290,6 +291,25 @@ class Inbox:
             self.listener.close()
             self.path.unlink(missing_ok=True)
             raise
+
+    def reclaim_stale(self):
+        """Remove a socket left by a host that was killed; keep anything else."""
+        try:
+            mode = self.path.lstat().st_mode
+        except FileNotFoundError:
+            return
+        if not stat.S_ISSOCK(mode):
+            return  # bind fails with "address in use"; never delete a regular file
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            probe.settimeout(.5)
+            probe.connect(str(self.path))
+        except ConnectionRefusedError:
+            self.path.unlink()
+        except OSError:
+            pass
+        finally:
+            probe.close()
 
     def start(self, send):
         self.thread = Thread(target=self.serve, args=(send,), daemon=True)

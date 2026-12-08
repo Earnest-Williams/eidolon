@@ -78,9 +78,52 @@ def read_entry(path, ident, after):
     return result
 
 
+def name_of(path, ident):
+    for found, name in conversations(path):
+        if found == ident:
+            return name
+    raise ValueError("conversation not found")
+
+
+def notify_entry(notify, line):
+    """Run the notifier; its failure is reported, not fatal to follow."""
+    try:
+        subprocess.run(notify, input=line+"\n", text=True, timeout=5, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"eidolon inbox: notification failed: {exc}", file=sys.stderr, flush=True)
+
+
 def show(path, ident, after, follow=False, notify=None):
+    quiet = 0.0
+    expected = None
+    check = follow
     while True:
-        entry = read_entry(path, ident, after)
+        try:
+            if check:
+                # After an outage the guest may have restarted on another
+                # volume; continue only if the ID still names the same
+                # conversation.
+                current = name_of(path, ident)
+                if expected is None:
+                    expected = current
+                elif current != expected:
+                    raise ValueError(f"conversation {ident} is now {current!r}, not {expected!r}; "
+                                     "stopped instead of following a different conversation")
+                check = False
+            entry = read_entry(path, ident, after)
+        except (EOFError, OSError) as exc:
+            # The socket is missing or Eidolon did not answer in time: the
+            # guest is booting or busy, or the adapter is restarting. follow
+            # waits it out; a guest refusal (ValueError) still ends it.
+            if not follow:
+                raise
+            if not quiet:
+                print(f"eidolon inbox: waiting for Eidolon ({exc})", file=sys.stderr, flush=True)
+            quiet = min(max(quiet*2, .5), 5.0)
+            check = True
+            time.sleep(quiet)
+            continue
+        quiet = 0.0
         if entry is None:
             if not follow:
                 return
@@ -90,7 +133,7 @@ def show(path, ident, after, follow=False, notify=None):
         line = json.dumps(entry, ensure_ascii=True)
         print(line, flush=True)
         if notify and entry["author"] == "agent":
-            subprocess.run(notify, input=line+"\n", text=True, timeout=1, check=True)
+            notify_entry(notify, line)
 
 
 def positive_id(arg):

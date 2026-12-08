@@ -27,11 +27,19 @@ python3 tools/eidolon_inbox.py --socket "$HOME/.eidolon/inbox.sock" follow 1 --a
 resumes after the last sequence you saw. `follow ... --notify COMMAND
 ARGS...` can run a fixed local command for each agent record; the JSON
 goes to its standard input, never into shell syntax or arguments.
-Choose a command that treats its input as data. By default `follow`
-processes the existing history too; pass the last seen sequence to
-avoid old notifications. It exits on an I/O error instead of silently
-following a different conversation. Remove a stale socket only after
-verifying the previous adapter is no longer running.
+Choose a command that treats its input as data; if it fails or takes
+more than five seconds, `follow` reports that and carries on. By default
+`follow` processes the existing history too; pass the last seen sequence
+to avoid old notifications. When Eidolon or the adapter stops answering
+(booting, busy, restarting), `follow` says it is waiting and retries,
+backing off to every five seconds. Before resuming it checks that the
+conversation ID still has the name it had when `follow` started, and
+exits if not, instead of silently following a different conversation.
+A guest refusal still ends it. `show` and `reply` do not retry.
+
+The adapter removes a socket file left by an adapter that was killed:
+one that exists but that nothing answers on. It never removes a socket
+another adapter is serving, or a file that is not a socket.
 
 This is operator access. Anyone with the private socket, or with raw
 access to the VM's COM2 pipes, can read the conversations and append
@@ -58,4 +66,7 @@ are not interleaved. Malformed frames do not extend the conversation.
 
 `make check-guest-inbox` tests both Q35 NVMe sector sizes with a
 deterministic model fixture, including live following, invalid frames,
-cold-boot history and full-store refusal.
+cold-boot history and full-store refusal. `make check-inbox-host` checks
+the host tools without a VM: stale and live sockets, `follow` through
+unanswered requests and a failing notifier, and `follow` stopping when
+the ID names another conversation.
