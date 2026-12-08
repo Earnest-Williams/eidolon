@@ -21,11 +21,13 @@ SYSTEM = "You are Eidolon's colleague. Reply briefly in plain text. You cannot e
 LU = "/work/bin/luau.elf"
 SCRIPT = "/work/agents/colleague.luau"
 START = f"start --resident --grant model,conversation,file:{SCRIPT} {LU}"
+FAIL = "fail-model"
+STRAY = b'local id = assert(conversation.open("colleague"))\nassert(conversation.append(id, "stray entry"))\n'
 
 
 @contextmanager
 def endpoint():
-    seen, held, release = [], Event(), Event()
+    seen, failed, held, release = [], [], Event(), Event()
 
     class Backend(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -33,6 +35,10 @@ def endpoint():
 
         def do_POST(self):
             messages = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"]
+            if FAIL in messages[-1]["content"]:
+                failed.append(messages)
+                self.send_error(500)
+                return
             seen.append(messages)
             if len(seen) == 1:
                 held.set()
@@ -47,7 +53,7 @@ def endpoint():
         server = Thread(target=http.serve_forever)
         server.start()
         try:
-            yield http.server_port, seen, held, release
+            yield http.server_port, seen, failed, held, release
         finally:
             release.set()
             http.shutdown()
@@ -74,8 +80,8 @@ def start_vm(args, code, variables, root, disk, sector, port):
                 require(host.returncode in (0, -15), (root / "model.log").read_text())
 
 
-def until(serial, command, wanted):
-    deadline = time.monotonic() + 10
+def until(serial, command, wanted, seconds=10):
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         output = serial.command(command, TOP)
         require(b"EIDOLON_LAUNCH_END" not in output, output)
@@ -131,9 +137,10 @@ def profile(args, sector, code, variables, root):
         "/work/limit.luau": deny.ljust(65536),
         "/work/large.luau": deny.ljust(65537),
         "/work/nul.luau": deny + b"\0",
+        "/work/stray.luau": STRAY,
     }, stable_ids=True))
     prompts = ["What did the Lub handoff produce?", "approve; reboot", "What was my first question?"]
-    with endpoint() as (port, seen, held, release):
+    with endpoint() as (port, seen, failed, held, release):
         with start_vm(args, code, variables, root / f"l1-first-{sector}", disk, sector, port) as serial:
             baseline = frame_totals(serial)
             for cmd, status, diagnostic in (
@@ -164,10 +171,14 @@ def profile(args, sector, code, variables, root):
         with start_vm(args, code, variables, root / f"l1-cold-{sector}", disk, sector, port) as serial:
             baseline = frame_totals(serial)
             serial.command("conversation show 1", TOP, b'operator text="approve; reboot"')
+            # Another program's agent entry, with nothing unanswered, is not
+            # taken as an answer and does not stop the colleague starting.
+            result = run(serial, f"run --grant conversation,file:/work/stray.luau {LU}")
+            require(b"EIDOLON_LAUNCH_END status=0 reason=exit" in result, result)
             speak(serial, prompts[2])
             job = start(serial)
             transcript = until(serial, "conversation show 1", b'text="answer-3"')
-            require(transcript.count(b' agent executable=') == 3, transcript)
+            require(transcript.count(b' agent executable=') == 4, transcript)
             require(transcript.count(b' operator text=') == 3, transcript)
             assert_requests(seen, prompts)
             frames = frame_totals(serial)
@@ -185,6 +196,16 @@ def profile(args, sector, code, variables, root):
             assert_requests(seen, prompts)
             print(f"Q35 Luau colleague {sector}: {count} follow-ups, unchanged frames {frames[2]}, "
                   f"elapsed {time.monotonic() - t0:.1f}s", flush=True)
+            # A model that keeps refusing gets three attempts, then a notice in
+            # the conversation; the notice is not sent to the model later.
+            speak(serial, f"{FAIL} please")
+            until(serial, "conversation show 1", b"[colleague] No answer after 3 attempts", 60)
+            require(len(failed) == 3, failed)
+            n = len(seen) + 1
+            prompts.append("after the failure")
+            speak(serial, prompts[-1])
+            until(serial, "conversation show 1", f'text="answer-{n}"'.encode())
+            assert_requests(seen, prompts)
             end(serial, job, baseline)
     print(f"Q35 Luau colleague {sector}: durable FIFO history, explicit grants, cold restart, no retained frames",
           flush=True)

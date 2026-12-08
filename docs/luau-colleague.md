@@ -41,6 +41,17 @@ it again manually after a cold boot; automatic restart is L2. If
 interrupted between model completion and durable append, the unanswered
 entry is sent again. This is not an exactly-once model invocation.
 
+If the model refuses or returns an empty reply three times in a row for
+the same entry, the colleague appends a notice beginning `[colleague] `
+that says so and why, and moves on. Notices close their entry but are
+not sent to the model as history. Entries carry no reply-to link: an
+agent entry answers the oldest unanswered operator entry, and one that
+arrives when nothing is unanswered (another program with the
+conversation grant writing to `colleague`, say) is ignored. Another
+program writing there while a question is unanswered would be taken as
+its answer, so give the conversation grant for this name to the
+colleague alone.
+
 The volume's conversation store is shared and limited to 64 KiB and
 256 records. One otherwise empty store can hold at most 30 complete
 turns with 2,048-byte replies. A full store refuses the next append
@@ -48,7 +59,8 @@ and the colleague stops rather than dropping recorded history. The
 one-hour test uses short replies; it does not test store retention.
 
 Run `make check-guest-colleague` to check a held model response,
-queued operator input, history on a cold restart, and 12 further
+queued operator input, history on a cold restart, a foreign agent entry,
+the notice after three refused attempts, and 12 further
 exchanges with no frame growth on 512-byte and 4 KiB NVMe sectors. The opt-in soak job sends one entry per
 minute for an hour and checks console responsiveness and frame counts.
 Dispatch it manually on the default branch, or add `<!-- run-l1-soak -->`

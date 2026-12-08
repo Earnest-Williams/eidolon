@@ -5,6 +5,8 @@ local cursor = 0
 local pending = {}
 local history = {}
 local system = "You are Eidolon's colleague. Reply briefly in plain text. You cannot execute commands."
+local notice = "[colleague] "
+local attempts = 3
 
 local function remember(role, text)
     table.insert(history, { role = role, content = text })
@@ -23,11 +25,17 @@ local function read(poll)
     cursor = row.sequence
     if row.author == "operator" then
         table.insert(pending, row.text)
-    else
-        local question = assert(table.remove(pending, 1), "agent entry without an operator entry")
-        remember("user", question)
-        remember("assistant", row.text)
+    elseif #pending > 0 then
+        -- An agent entry answers the oldest unanswered operator entry.
+        -- A notice closes it without becoming model history.
+        local question = table.remove(pending, 1)
+        if string.sub(row.text, 1, #notice) ~= notice then
+            remember("user", question)
+            remember("assistant", row.text)
+        end
     end
+    -- An agent entry with nothing pending was written by another
+    -- program; it is not ours to answer or remember.
     return true
 end
 
@@ -65,17 +73,28 @@ local function fit(reply)
     return string.sub(reply, 1, n)
 end
 
+local failures = 0
 while true do
     while read(0) do
     end
     if #pending == 0 then
+        failures = 0
         read(250)
     else
-        local answer = request(pending[1])
+        local answer, err = request(pending[1])
         if answer and #answer > 0 then
+            failures = 0
             assert(conversation.append(id, fit(answer)))
         else
-            read(1000)
+            failures += 1
+            if failures >= attempts then
+                -- Say so in the conversation instead of retrying forever in silence.
+                failures = 0
+                local why = err or "the model returned an empty reply"
+                assert(conversation.append(id, fit(notice .. "No answer after " .. attempts .. " attempts: " .. why .. ".")))
+            else
+                read(1000)
+            end
         end
     end
 end
