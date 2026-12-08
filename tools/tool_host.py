@@ -193,8 +193,15 @@ class ToolHost:
                 if self.active is not None and request_id == self.active[0]:
                     self.active[1].set()
                 return
-            if self.closing or request_id <= self.last_id:
+            if self.closing:
                 return
+            if request_id <= self.last_id:
+                # The adapter outlives a guest reboot, whose ids restart at 1.
+                # Treat a non-advancing id as a new guest session: cancel the old
+                # session's job so its result cannot answer the new request.
+                if self.active is not None:
+                    self.active[1].set()
+                    self.active = None
             self.last_id = request_id
             try:
                 job = Job.decode(payload)
@@ -217,6 +224,7 @@ class ToolHost:
 
     def finish(self, request_id, job, offer, deadline, cancel, send):
         log = Transcript()
+        result = log.result(UNAVAILABLE, "sandbox-unavailable")
         try:
             with tempfile.TemporaryDirectory(prefix="eidolon-tool-") as directory:
                 root = Path(directory)
@@ -242,11 +250,16 @@ class ToolHost:
         except (OSError, ValueError):
             result = log.result(UNAVAILABLE, "sandbox-unavailable")
         finally:
-            with self.guard:
-                self.active = None
+            self._finished(cancel, request_id, result, send)
+
+    def _finished(self, cancel, request_id, result, send):
         if result[0] == TIMEOUT:
             print(f"host tool request {request_id}: timeout", file=sys.stderr, flush=True)
-        if not cancel.is_set():
+        with self.guard:
+            if self.active is not None and self.active[1] is cancel:
+                self.active = None
+            if cancel.is_set():
+                return
             try:
                 send(RESULT, request_id, result)
             except OSError:

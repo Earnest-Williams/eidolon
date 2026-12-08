@@ -1136,3 +1136,4 @@ check-guest-host-tools: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/too
 
 check-guest-host-tool-wire: check-tool-host $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/tool-probe.elf
 	PYTHONPATH=tools $(PYTHON) tests/check_guest_host_tools.py --fixture --machine "$(MACHINE)" --build-dir "$(OUT)"
+	PYTHONPATH=tools $(PYTHON) tests/check_guest_tool_reboot.py --machine "$(MACHINE)" --build-dir "$(OUT)"

@@ -1,12 +1,16 @@
+import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 from threading import Event
 import unittest
 
 from model_host import ModelFrames, encode_frame
-from tool_host import HEADER, LIMITS, LOG_MAX, PATCH_MAX, REQUEST, Job, Transcript, Interrupted, supervise
+from tool_host import (HEADER, LIMITS, LOG_MAX, NOT_OFFERED, OK, PATCH_MAX, REQUEST, RESULT, Job,
+                       ToolHost, Transcript, Interrupted, supervise)
 
 
 class HostTests(unittest.TestCase):
@@ -47,6 +51,62 @@ class HostTests(unittest.TestCase):
         finally:
             del os.environ["EIDOLON_TOOL_SECRET_TEST"]
         self.assertEqual(bytes(log.data), b"None\n")
+
+
+PIN = "1"*40
+
+
+def request(profile):
+    name = profile.encode()
+    return HEADER.pack(1, len(name), 30, PIN.encode()) + name
+
+
+class SessionTests(unittest.TestCase):
+    """The adapter outlives a guest reboot; request ids restart at 1."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        config = Path(directory.name)/"host.json"
+        config.write_text(json.dumps({"host": "unit", "tools": {"lub-test": {
+            "repo": directory.name, "pin": PIN, "profiles": ["fixed-point"], "max_seconds": 30}}}))
+        self.host = ToolHost(config)
+        self.sent = []
+        self.addCleanup(self.host.close)
+
+    def send(self, kind, request_id, payload=b""):
+        self.sent.append((kind, request_id, payload[:1]))
+
+    def test_request_after_reboot_is_answered(self):
+        for request_id in (1, 2, 3):
+            self.host.dispatch(REQUEST, request_id, request("unknown"), self.send)
+        self.host.dispatch(REQUEST, 1, request("unknown"), self.send)
+        self.assertEqual(self.sent[-1], (RESULT, 1, bytes((NOT_OFFERED,))))
+        self.assertEqual(len(self.sent), 4)
+
+    def test_job_from_old_session_cannot_answer_new_one(self):
+        started, release = [], Event()
+
+        def finish(request_id, job, offer, deadline, cancel, send):
+            started.append(request_id)
+            release.wait(5)
+            self.host._finished(cancel, request_id, bytes((OK,)), send)
+
+        self.host.finish = finish
+        self.host.dispatch(REQUEST, 1, request("fixed-point"), self.send)
+        self.host.dispatch(REQUEST, 2, request("fixed-point"), self.send)  # busy
+        old = self.host.active
+        self.host.dispatch(REQUEST, 1, request("fixed-point"), self.send)  # rebooted
+        new = self.host.active
+        self.assertTrue(old[1].is_set())
+        self.assertIsNot(new, old)
+        release.set()
+        old[2].join(5)
+        self.assertIs(self.host.active, new)  # old cleanup kept the new job
+        new[2].join(5)
+        self.assertEqual(started, [1, 1])
+        self.assertEqual([s[1] for s in self.sent], [2, 1])
+        self.assertIsNone(self.host.active)
 
 
 if __name__ == "__main__":
