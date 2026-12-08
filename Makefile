@@ -471,7 +471,7 @@ endef
 $(foreach f,$(EID_C),$(eval $(call build_eid_c,$(f))))
 $(OUT)/host/eid-luau.o: shell/eid_luau.cpp $(EID_H) Makefile
 	mkdir -p $(@D)
-	@test -f "$(LUAU_DIR)/VM/include/lua.h" || { echo "Luau source missing; see docs/eidolon-shell-m38.md" >&2; exit 1; }
+	@test -f "$(LUAU_DIR)/VM/include/lua.h" || { echo "Luau source missing; see docs/history/eidolon-shell-m38.md" >&2; exit 1; }
 	+$(MAKE) -C "$(LUAU_DIR)" config=release $(foreach part,$(LUAU_PARTS),build/release/libluau$(part).a)
 	$(HOST_CXX) -std=c++17 -O2 -Wall -Wextra -Werror -I"$(LUAU_DIR)/VM/include" -I"$(LUAU_DIR)/Compiler/include" -c "$<" -o "$@"
 check-eid: eid
@@ -743,7 +743,7 @@ $(M55_LUAU)/.pinned: vendor/luau-0.748.tar.gz vendor/SHA256SUMS
 # having done so, so each check builds the same way alone or in any order.
 # When LUAU_DIR is this build's own pinned tree, reuse that single extraction.
 # Otherwise fill a missing LUAU_DIR from the same verified archive, as
-# docs/eidolon-shell-m38.md describes. An existing tree is never touched.
+# docs/history/eidolon-shell-m38.md describes. An existing tree is never touched.
 LUAU_SOURCE = $(LUAU_DIR)/VM/include/lua.h
 ifeq ($(abspath $(LUAU_DIR)),$(abspath $(M55_LUAU)))
 $(LUAU_SOURCE): | $(M55_LUAU)/.pinned

@@ -74,7 +74,7 @@ There is no disk-format change or durable capability grant.
 Plain `eid` remains the legacy path-based compatibility workflow.
 This single-file interface has no creation or directory operations. For
 scoped creation, renaming and multi-file publication, see
-[M104 directory grants](native-directory-drafts-m104.md). Neither grant
+[M104 directory grants](history/native-directory-drafts-m104.md). Neither grant
 is delegable or durable.
 
 Run `make check-efs-host check-guest-file-capabilities`. Host tests cover

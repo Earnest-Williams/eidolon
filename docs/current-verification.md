@@ -1,6 +1,6 @@
 # Build, test, and read the evidence
 
-For current receipt and scope rules, see [M103 storage lineage](eidolonfs-lineage-m103.md).
+For current receipt and scope rules, see [M103 storage lineage](history/eidolonfs-lineage-m103.md).
 
 [Project status](../PROJECT-STATUS.md) · [Roadmap](current-roadmap.md)
 
@@ -15,7 +15,7 @@ Set `OVMF_CODE` and `OVMF_VARS` if firmware discovery fails. A runner uses
 its own writable copy of the variable template; do not edit the template.
 
 The native Luau guest links [bundled Luau and musl](../vendor/SHA256SUMS)
-and the three [bundled GCC 14 runtime archives](native-cxx-bundle-m96.md).
+and the three [bundled GCC 14 runtime archives](history/native-cxx-bundle-m96.md).
 The build checks the archive bytes before using them and does not look for
 matching runtime archives on the host. You still need a compatible host
 compiler, headers and linker; this is not a bundled compiler or sysroot.
@@ -151,7 +151,7 @@ requests, not a release verdict: a release still needs one full
 archive is not byte-identical to a hand-made release ZIP.
 
 - [Invariant register](release-register.json)
-- [Gate design and result rules](release-gate-m84.md)
+- [Gate design and result rules](history/release-gate-m84.md)
 - [M91 targeted evidence](../evidence/m91-native-broker-fs/verification.txt)
 
 In a failure report include the exact image, machine, sector size, last

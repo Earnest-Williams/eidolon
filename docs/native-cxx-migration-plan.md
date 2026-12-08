@@ -32,6 +32,6 @@ Build an explicit comparison profile first:
 4. From the same immutable source snapshot, compare the ELF and EFI byte
    hashes on two independently provisioned hosts with the recorded build
    inputs. Two directories or two builds on this host do not satisfy the
-   cross-host requirement. Reuse the [native build receipt tooling](native-build-reproduction-m67.md)
+   cross-host requirement. Reuse the [native build receipt tooling](history/native-build-reproduction-m67.md)
    once it can record the alternate inputs rather than requiring the GCC
    archive pins.

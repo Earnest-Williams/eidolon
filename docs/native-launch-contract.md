@@ -210,22 +210,42 @@ create an M105-style copy-on-write filesystem workspace.
 
 **Bounded budgets.** These bounds are prototype manners, kept small for
 borrowed virtual machines; [the purpose](purpose.md#size) is for limits
-to come from the machine and the sandbox's budget. At most 8 arguments including `argv[0]`, at most 64
-bytes each and 256 bytes in total. Time defaults to 2000 ms and is capped at
-60000 ms. The memory budget defaults to 1 MiB and may be set as high as
-504 MiB, the size of the anonymous range `[0x60800000, 0x80000000)`; a
-map anywhere in that range that is not already reserved succeeds within
-the virtual budget (`gu_rt_pages` in `guest/runtime.c`). The budget covers
-reservations, secondary thread stacks and mailboxes, and zero-filled
-statics. A launch must be able to take its fixed frames, but does not
-reserve physical frames for the whole budget. A permitted first touch
-takes a zeroed page and any needed leaf table. It ends the program as
-`out-of-memory` if they cannot be acquired. An image may hold at most
-1024 pages of file bytes; pages containing only zero-filled statics do
-not count toward the image limit and also wait for first touch
-([memory stage M2](native-memory-plan.md#m2-as-built)). At most two file grants fit in one
-launch, and its capability table holds at most 11 entries
-(`GU_LAUNCH_CAPS_MAX`).
+to come from the machine and the sandbox's budget. The limits below are
+generated from the current implementation.
+
+<!-- BEGIN GENERATED LIMITS: launch -->
+
+| Limit | Value |
+| --- | --- |
+| Arguments, including `argv[0]` | 8 |
+| Bytes per argument | 64 |
+| Total argument bytes | 256 |
+| Startup capability table slots | 12 |
+| Direct file grants per launch | 2 |
+| Directory grants per launch | 1 |
+| Simultaneously open files from a directory grant | 4 |
+| Proposed file edits per launch | 1 |
+| Default anonymous budget | 1 MiB |
+| Maximum anonymous budget | 504 MiB |
+| Resident console output per period | 1 KiB |
+| Default finite deadline | 2,000 ms |
+| Maximum finite deadline | 60,000 ms |
+| Default resident CPU allowance per period | 10 ms |
+| Maximum resident CPU allowance per period | 50 ms |
+| Resident kernel entries per period | 1,024 |
+| Resident accounting period | 100 ms |
+| Anonymous address range | `[0x60800000, 0x80000000)` |
+| Maximum admitted ELF file size | 4 MiB |
+| Maximum file-backed image pages | 1,024 |
+
+<!-- END GENERATED LIMITS: launch -->
+
+The anonymous budget covers reservations, secondary thread stacks and
+mailboxes, and zero-filled statics. A launch must take its fixed frames,
+but does not reserve physical frames for that entire budget. A permitted
+first touch takes a zeroed page and any needed leaf table; exhaustion
+ends the program as `out-of-memory`. Zero-filled statics do not count
+toward the file-backed image limit; see [memory stage M2](native-memory-plan.md#m2-as-built).
 
 ## Pin, check, load
 
@@ -240,7 +260,7 @@ launch, and its capability table holds at most 11 entries
    launched bytes are never a file the controller did not check.
 5. The same lease feeds the loader. `gu_rt_prepare_read` reads program-header
    payload straight into the worker's private image frames page by page, so
-   there is no 4 MiB resident copy, and the frames hold the checked bytes.
+   there is no full-size resident copy, and the frames hold the checked bytes.
 6. The start-up record is built in the program's stack from the contract
    above. Nothing is shared with the resident afterwards.
 
@@ -263,7 +283,7 @@ run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]
 | `file-unavailable` | no such file, or not a regular file |
 | `identity-unavailable` | the volume is still on positional IDs (new volumes start with stable identities; run `namespace enable` on an older one), or its lineage is not yet published |
 | `unsupported-layout` | the bounded planner refused the layout |
-| `file-too-large` | the declared size exceeds the 4 MiB admission bound |
+| `file-too-large` | the declared size exceeds the admitted ELF file-size limit |
 | `changed-since-check` | generation, identity or lineage moved after the check |
 | `over-budget` | an argument, the image, the time or the memory bound |
 | `invalid-option` | an option value that does not parse, or `--time 0` |
@@ -295,7 +315,7 @@ the sandbox as `out-of-memory`, the same end cause used when fixed
 frames cannot be acquired at launch. Unreserved and forbidden accesses
 remain faults. `storage-error` is a payload read failing part-way.
 
-**`--time` must be positive.** Every launch runs with a finite deadline,
+**`--time` must be positive.** A nonresident launch runs with a finite deadline,
 including while it waits for a line or a key: a wait ends when the deadline
 passes and the launch ends as `timeout`. `--time 0` is refused as
 `invalid-option`, and a launch is refused as
@@ -304,9 +324,9 @@ passes and the launch ends as `timeout`. `--time 0` is refused as
 **A resident launch has no deadline.** On the multiprocessor image,
 `start --resident [--cpu-ms MS] [--grant LIST] [--memory BYTES] PATH` runs a
 background program with `time_ms=0`. Instead of a deadline and a lifetime
-call count it gets, per 100 ms period, 1 to 50 ms of guest CPU (default 10),
-1,024 kernel entries (first-touch memory faults included, reported as
-`backing-faults`) and 1 KiB of console output; an exhausted budget pauses it
+call count it gets, per [accounting period](#the-contract), the CPU, kernel-entry and
+output allowances listed above. First-touch memory faults count toward
+kernel entries and are reported as `backing-faults`; an exhausted budget pauses it
 until the next period, and output past the budget is dropped. Memory is the
 usual fixed budget. It ends when it exits or the console runs `end ID`.
 `--time`, `--cpu-ms` without `--resident`, a foreground `run`, core

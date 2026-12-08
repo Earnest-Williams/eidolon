@@ -329,7 +329,7 @@ admission (J0's rules, in the resident), runs the exact bytes for trial
 against reference vectors it holds, and moves the component's binding
 only on success. The first candidate is a C-built XOR program reading
 the vectors below. A deliberate wrong candidate (OR in place of XOR, as
-in [M24](native-xor-m24.md)) is rejected, and a missing result counts as
+in [M24](history/native-xor-m24.md)) is rejected, and a missing result counts as
 a failure. *Done when* both the right and wrong candidates behave as
 stated and the confirmed version still runs after a rejection.
 

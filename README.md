@@ -14,35 +14,35 @@ paths; it is not a description of the current native Luau or broker defaults.
 ## Historical bring-up guide
 
 
-**Durable filesystem pins and OS/storage boot pairing:** [Milestone 36](docs/eidolonfs-m36.md).
+**Durable filesystem pins and OS/storage boot pairing:** [Milestone 36](docs/history/eidolonfs-m36.md).
 
-**Shared extents, scoped streaming and version handles:** [Milestone 35](docs/eidolonfs-m35.md).
+**Shared extents, scoped streaming and version handles:** [Milestone 35](docs/history/eidolonfs-m35.md).
 
-**Native copy-on-write filesystem on NVMe:** [Milestone 34](docs/eidolonfs-m34.md).
+**Native copy-on-write filesystem on NVMe:** [Milestone 34](docs/history/eidolonfs-m34.md).
 
-**Removable x64 discovery and framebuffer handoff:** [Milestone 25](docs/removable-m25.md).
+**Removable x64 discovery and framebuffer handoff:** [Milestone 25](docs/history/removable-m25.md).
 
-**Guest-generated native x86 code:** [Milestone 24](docs/native-xor-m24.md).
+**Guest-generated native x86 code:** [Milestone 24](docs/history/native-xor-m24.md).
 
-**Recipe-driven boot and FE310 planner:** [Milestone 23](docs/recipes-m23.md).
+**Recipe-driven boot and FE310 planner:** [Milestone 23](docs/history/recipes-m23.md).
 
-**Guest-driven generation loop:** [Milestone 22](docs/generations-m22.md).
+**Guest-driven generation loop:** [Milestone 22](docs/history/generations-m22.md).
 
-**Portable program and hardware catalog:** [Milestone 21](docs/portable-m21.md).
+**Portable program and hardware catalog:** [Milestone 21](docs/history/portable-m21.md).
 
-**8-bit seeds:** [Intel 8008 and Zilog Z80](docs/eightbit-m20.md).
+**8-bit seeds:** [Intel 8008 and Zilog Z80](docs/history/eightbit-m20.md).
 
-**Ternary seed:** [Setun-1958 from a two-zone tape](docs/setun.md).
+**Ternary seed:** [Setun-1958 from a two-zone tape](docs/history/setun.md).
 
-**Burroughs seed:** [B5500 from a two-card deck](docs/b5500.md).
+**Burroughs seed:** [B5500 from a two-card deck](docs/history/b5500.md).
 
-**VAX seed:** [VAX-11/780 from RP06 disk](docs/vax780.md).
+**VAX seed:** [VAX-11/780 from RP06 disk](docs/history/vax780.md).
 
-**RISC-V seeds:** [SERV and VisionFive 2 / JH7110](docs/riscv-m16.md), plus
-[ESP32-C3 and SiFive FE310](docs/rv32.md).
+**RISC-V seeds:** [SERV and VisionFive 2 / JH7110](docs/history/riscv-m16.md), plus
+[ESP32-C3 and SiFive FE310](docs/history/rv32.md).
 
-**ARM bring-up:** [Nintendo AGB](docs/agb.md),
-[BeagleBone Black / AM3358](docs/am3358.md), and [original Pico / RP2040](docs/rp2040.md).
+**ARM bring-up:** [Nintendo AGB](docs/history/agb.md),
+[BeagleBone Black / AM3358](docs/history/am3358.md), and [original Pico / RP2040](docs/history/rp2040.md).
 The x86-64 Q35 build below remains the main reference target.
 
 A deliberately small x86-64 UEFI seed and native kernel entry point. The boot
@@ -68,7 +68,7 @@ or host disk tooling is needed for the base firmware tests. On Fedora, the corre
 `clang lld gcc make binutils python3 qemu-system-x86 ovmf`.
 
 For the guest Luau target on Fedora add `gcc-c++ glibc-static
-libstdc++-static`; the [guest shell guide](docs/guest-luau-m41.md)
+libstdc++-static`; the [guest shell guide](docs/history/guest-luau-m41.md)
 covers the additional build and runtime assumptions.
 
 ```sh
@@ -261,7 +261,7 @@ boot selector and watchdog.
 
 ## Durable storage
 
-The [M33 fixture](docs/durable-storage-m33.md) cold-boots a saved OS update,
+The [M33 fixture](docs/history/durable-storage-m33.md) cold-boots a saved OS update,
 loads and runs a separate named program, and recovers the previous pair
 after interruptions on both VirtIO and native NVMe in QEMU.
 
@@ -360,84 +360,84 @@ Eidolon after firmware handoff for two different layouts. See
 
 EidolonFS uses copy-on-write snapshots over native NVMe, with scoped
 object access, unpublished streaming writes, and versioned storage bound
-to boot trials. [M36](docs/eidolonfs-m36.md) demonstrates paired boot and
-rollback. [M37](docs/eidolonfs-m37.md) adds explicit recycling of orphan
+to boot trials. [M36](docs/history/eidolonfs-m36.md) demonstrates paired boot and
+rollback. [M37](docs/history/eidolonfs-m37.md) adds explicit recycling of orphan
 archive slots while protecting both boot journal records.
 
 ## Luau shell (host prototype)
 
-[M38](docs/eidolon-shell-m38.md) adds a Linux `eid` CLI and REPL: run typed
+[M38](docs/history/eidolon-shell-m38.md) adds a Linux `eid` CLI and REPL: run typed
 Luau, store and run scripts from EidolonFS, and preview changes by default.
 Publication requires explicit controller approval. The interpreter still
 runs on Linux; a QEMU guest verifies the resulting image over native NVMe.
 
 ## Guest worker and storage publication
 
-[M39](docs/guest-worker-m39.md) adds the isolated serial C worker in
+[M39](docs/history/guest-worker-m39.md) adds the isolated serial C worker in
 Eidolon itself. QEMU verifies that a worker killed after sealing cannot
 publish and that controller-approved changes survive reboot. Guest
 Luau remains the next step.
 
 ## Native guest Luau
 
-[M40](docs/guest-luau-m40.md) compiles and runs Luau in isolated
+[M40](docs/history/guest-luau-m40.md) compiles and runs Luau in isolated
 Eidolon userspace and reloads stored source after reboot.
 [Project overview and status](PROJECT-STATUS.md).
 
 ## Guest REPL and larger writes
 
-[M41](docs/guest-luau-m41.md) adds per-command budgets, bounded multiline
+[M41](docs/history/guest-luau-m41.md) adds per-command budgets, bounded multiline
 input, more useful fault diagnostics and offset writes.
 
 ## Versioned packages
 
-[M42](docs/eidolon-packages-m42.md) adds a controller-verified package
+[M42](docs/history/eidolon-packages-m42.md) adds a controller-verified package
 inbox, atomic catalog publication, retained versions and catalog-only
 guest imports.
 
 ## Checked package activation
 
-[M43](docs/eidolon-package-health-m43.md) tests the exact proposed
+[M43](docs/history/eidolon-package-health-m43.md) tests the exact proposed
 catalog with a bounded read-only worker before publishing an upgrade
 or rollback. `install-checked` and `activate-checked` can run an
 existing consumer against the candidate without switching the live catalog.
 
 ## Restartable storage broker
 
-[M44](docs/restartable-storage-broker-m44.md) is a separate Q35 profile
+[M44](docs/history/restartable-storage-broker-m44.md) is a separate Q35 profile
 that keeps a client running while replacing its ring-3 storage broker,
 and distinguishes an abandoned draft from a committed operation with
 a lost reply.
 
 ## Scoped files across broker restarts
 
-[M45](docs/restartable-file-broker-m45.md) puts scoped EidolonFS file
+[M45](docs/history/restartable-file-broker-m45.md) puts scoped EidolonFS file
 operations through the restartable broker. Appending and recording the
 original receipt are one durable publication, so exact replay does not
 append twice.
 
 ## Multi-client file broker
 
-[M46](docs/multi-client-file-broker-m46.md) interleaves two isolated
+[M46](docs/history/multi-client-file-broker-m46.md) interleaves two isolated
 clients of the same broker. Broker epochs, client task lifetimes, and
 durable operation identities are tracked separately.
 
 ## Raw package object index
 
-[M47](docs/raw-package-objects-m47.md) shares installed package
+[M47](docs/history/raw-package-objects-m47.md) shares installed package
 payloads by their decoded SHA-256 and atomically publishes references
 through the existing EidolonFS engine.
 
 ## Bounded object codecs
 
-[M48](docs/bounded-object-codecs-m48.md) verifies raw, zero and LZ4
+[M48](docs/history/bounded-object-codecs-m48.md) verifies raw, zero and LZ4
 objects by their decoded identity, with a separate time-bounded
 decoder task for zero and LZ4.
 
 
 ## Transactional object re-encoding
 
-[M49](docs/transactional-object-recode-m49.md) atomically replaces a
+[M49](docs/history/transactional-object-recode-m49.md) atomically replaces a
 package object's verified encoding while an already-open reader can
 finish from the old allocation. The package ID and manifest are
 unchanged. The pilot is operator-driven, with no automatic codec policy.
@@ -445,7 +445,7 @@ unchanged. The pilot is operator-driven, with no automatic codec policy.
 
 ## Luau compatibility personality
 
-[M50](docs/ring3-luau-personality-m50.md) moves Linux startup and syscall
+[M50](docs/history/ring3-luau-personality-m50.md) moves Linux startup and syscall
 interpretation out of the supervisor and into the Luau ring-3 sandbox.
 The supervisor still enforces memory protection and storage authority.
 The current Luau executable remains statically linked against glibc.
@@ -453,7 +453,7 @@ The current Luau executable remains statically linked against glibc.
 
 ## Package-local Luau modules
 
-[M51](docs/package-local-modules-m51.md) adds package-relative
+[M51](docs/history/package-local-modules-m51.md) adds package-relative
 `require("./helper.luau")` for manifest-listed sibling modules.
 Checked installs and activation validate the same catalog view that
 the controller will publish.
@@ -461,155 +461,155 @@ the controller will publish.
 
 ## Exact package dependency versions
 
-[M52](docs/exact-package-dependencies-m52.md) binds declared Luau
+[M52](docs/history/exact-package-dependencies-m52.md) binds declared Luau
 dependencies to exact versions and manifest SHA-256 digests. Legacy
 packages continue to resolve dependencies through the active catalog.
 
 
 ## Package inspection
 
-[M53](docs/package-inspection-m53.md) adds read-only `pkg list`,
+[M53](docs/history/package-inspection-m53.md) adds read-only `pkg list`,
 `pkg show NAME VERSION` and `pkg why NAME VERSION` to the serial
 controller. Refused removals can identify the installed blocker.
 
 
 ## Native executable ABI
 
-[M54](docs/native-executable-abi-m54.md) brings up a freestanding
+[M54](docs/history/native-executable-abi-m54.md) brings up a freestanding
 ring-3 executable with no Linux personality. It provides a tested
 foundation for the native Luau port; the existing Luau build is
 unchanged.
 
 
-[M54.2](docs/native-abi-performance-m54.2.md) reduces startup and
+[M54.2](docs/history/native-abi-performance-m54.2.md) reduces startup and
 anonymous mapping work while verifying all newly exposed bytes.
 
 
 ## Native Luau VM
 
-[M55](docs/native-luau-vm-m55.md) runs real Luau bytecode in ring 3
+[M55](docs/history/native-luau-vm-m55.md) runs real Luau bytecode in ring 3
 without glibc or the Linux compatibility layer. It is a trusted-fixture
 profile, not yet the native source compiler or full Luau shell.
 
 
 ## Native Luau source compiler
 
-[M56](docs/native-luau-source-m56.md) compiles typed and scoped stored
+[M56](docs/history/native-luau-source-m56.md) compiles typed and scoped stored
 source in the native guest, with interpreter-only execution.
 
 
-[M56.1](docs/native-luau-compiler-fuzz-m56.1.md) adds deterministic,
+[M56.1](docs/history/native-luau-compiler-fuzz-m56.1.md) adds deterministic,
 bounded differential compiler testing and fixes native C23 binary
 number-conversion parity.
 
-[M56.2](docs/native-luau-compiler-stress-m56.2.md) expands the compiler
+[M56.2](docs/history/native-luau-compiler-stress-m56.2.md) expands the compiler
 campaign to generated programs and source and compiler limits on both
 Q35 NVMe sector sizes.
 
-[M57](docs/native-luau-repl-m57.md) adds a stateful native REPL, multiline
+[M57](docs/history/native-luau-repl-m57.md) adds a stateful native REPL, multiline
 input, and scoped filesystem editing and cold runs of published scripts.
 
-[M58](docs/native-luau-packages-m58.md) moves package imports and checked
+[M58](docs/history/native-luau-packages-m58.md) moves package imports and checked
 activation to the native Luau guest, reusing exact manifest pins and the
 existing object pool.
 
-[M59](docs/native-package-gate-m59.md) verifies package-disk interoperability
+[M59](docs/history/native-package-gate-m59.md) verifies package-disk interoperability
 and adds the resumable `check-native-package-gate` release check.
 
-[M60](docs/shared-luau-package-loader-m60.md) shares the Luau package
+[M60](docs/history/shared-luau-package-loader-m60.md) shares the Luau package
 loader between the native and compatibility guests.
 
-[M61](docs/recovery-and-repl-m61.md) fences filesystem recovery before exposing
+[M61](docs/history/recovery-and-repl-m61.md) fences filesystem recovery before exposing
 a mount and aligns hosted and compatibility Luau REPL bindings. See
 [the project overview and progress](PROJECT-STATUS.md) for the full status.
 
-[M62](docs/broker-budgets-m62.md) keeps broker CPU and trap budgets across
+[M62](docs/history/broker-budgets-m62.md) keeps broker CPU and trap budgets across
 worker entries and isolates client stops in the multi-client supervisor.
 
-[M63](docs/broker-recovery-m63.md) resolves uncertain broker writes through
+[M63](docs/history/broker-recovery-m63.md) resolves uncertain broker writes through
 fenced receipt lookup, without automatically replaying the mutation.
 
-[M64](docs/empty-luau-helpers-m64.md) lets both Luau package profiles load
+[M64](docs/history/empty-luau-helpers-m64.md) lets both Luau package profiles load
 verified empty helpers without allowing empty package entries.
 
-[M65](docs/verified-package-reads-m65.md) verifies a Luau package payload once
+[M65](docs/history/verified-package-reads-m65.md) verifies a Luau package payload once
 per import transfer rather than once per 4 KiB reply.
 
-[M66](docs/profile-aware-package-health-m66.md) identifies the runtime in
+[M66](docs/history/profile-aware-package-health-m66.md) identifies the runtime in
 package health results and lets a checked command require a specific profile.
 
-[M67](docs/native-build-reproduction-m67.md) adds a fresh native Luau build
+[M67](docs/history/native-build-reproduction-m67.md) adds a fresh native Luau build
 receipt and artifact comparison, verified on one build host.
 
-[M68](docs/explicit-luau-package-access-m68.md) removes ambient filesystem
+[M68](docs/history/explicit-luau-package-access-m68.md) removes ambient filesystem
 access from imported Luau packages in both runtime profiles.
 
-[M69](docs/efs-chunking-study-m69.md) compares fixed and content-defined
+[M69](docs/history/efs-chunking-study-m69.md) compares fixed and content-defined
 chunking for the future general EidolonFS object pool.
 
-[M70](docs/file-manifest-pool-m70.md) adds an opt-in host prototype for
+[M70](docs/history/file-manifest-pool-m70.md) adds an opt-in host prototype for
 immutable file manifests and shared chunks.
 
-[M71](docs/file-manifest-stress-m71.md) stress-tests the host manifest pool
+[M71](docs/history/file-manifest-stress-m71.md) stress-tests the host manifest pool
 and fixes incomplete destination writes.
 
-[M72](docs/nvme-reset-m72.md) recovers the Q35 NVMe controller after
+[M72](docs/history/nvme-reset-m72.md) recovers the Q35 NVMe controller after
 quarantine and remounts through the broker's durability fence.
 
-[M73](docs/nvme-reset-hardening-m73.md) verifies PCI configuration before
+[M73](docs/history/nvme-reset-hardening-m73.md) verifies PCI configuration before
 reset and tests failures after controller reset but before broker restart.
 
-[M74](docs/frame-pool-m74.md) demonstrates seed-owned frame leases,
+[M74](docs/history/frame-pool-m74.md) demonstrates seed-owned frame leases,
 bounded reclamation and modeled DMA quarantine in a dedicated Q35 profile.
 
-[M75](docs/frame-budgets-m75.md) adds backed per-owner frame reservations,
+[M75](docs/history/frame-budgets-m75.md) adds backed per-owner frame reservations,
 atomic batch allocation and accounting through reclamation.
 
-[M76](docs/frame-delegation-m76.md) adds bounded budget trees with
+[M76](docs/history/frame-delegation-m76.md) adds bounded budget trees with
 ancestor limits and returns a retired child's delegation after scrubbing.
 
-[M77](docs/frame-loans-m77.md) adds read-only page loans with a separate
+[M77](docs/history/frame-loans-m77.md) adds read-only page loans with a separate
 borrower-owned output in the dedicated Q35 frame-pool profile.
 
-[M78](docs/luau-memory-m78.md) measures the existing native Luau arenas in
+[M78](docs/history/luau-memory-m78.md) measures the existing native Luau arenas in
 an opt-in Q35 profile before changing allocator or backing policy.
 
-[M79](docs/luau-demand-backing-m79.md) adds an opt-in Q35 profile that
+[M79](docs/history/luau-demand-backing-m79.md) adds an opt-in Q35 profile that
 backs the same native Luau arenas with memory as needed and returns it
 to the seed's bounded page pool.
 
-[M80](docs/luau-backing-spans-m80.md) removes the contiguous physical
+[M80](docs/history/luau-backing-spans-m80.md) removes the contiguous physical
 memory requirement from that pool. A Q35 test profile forces the
 native Luau workloads to use separate physical spans.
 
-[M81](docs/seed-allocator-m81.md) replaces the eight-frame implementation
+[M81](docs/history/seed-allocator-m81.md) replaces the eight-frame implementation
 with a shared-run frame allocator and exercises 5,120 actual firmware
 frames, hierarchical budgets, and a protected recovery reserve in Q35.
 
-[M82](docs/luau-seed-ownership-m82.md) switches default native Luau to
+[M82](docs/history/luau-seed-ownership-m82.md) switches default native Luau to
 the seed allocator, with on-demand arena backing and an explicit,
 renewable per-worker frame budget.
 
-[M83](docs/efs-write-protection-m83.md) adds a dedicated filesystem
+[M83](docs/history/efs-write-protection-m83.md) adds a dedicated filesystem
 acceptance test for durable read-only mounts and failed writable fences.
 
-[M84](docs/release-gate-m84.md) adds an archive-based release check that
+[M84](docs/history/release-gate-m84.md) adds an archive-based release check that
 requires a terminal result for each mapped test profile and refuses
 full certification while the register has uncovered claims.
 
-[M85](docs/exact-frame-reclaim-m85.md) makes arena teardown reclaim
+[M85](docs/history/exact-frame-reclaim-m85.md) makes arena teardown reclaim
 specific retired leases rather than sweeping the whole allocator.
 
-[M86](docs/batch-frame-reclaim-m86.md) adds an all-or-nothing scrub
+[M86](docs/history/batch-frame-reclaim-m86.md) adds an all-or-nothing scrub
 for a named owner's group of retired frame leases.
 
-[M87](docs/seed-backed-storage-m87.md) brings default native Luau's NVMe
+[M87](docs/history/seed-backed-storage-m87.md) brings default native Luau's NVMe
 buffers and the multi-client broker's stacks and mailboxes under the
 seed allocator. The Q35 reset matrix checks lease quarantine and return.
 
-[M88](docs/storage-lease-review-m88.md) fixes broker service retirement
+[M88](docs/history/storage-lease-review-m88.md) fixes broker service retirement
 and validates backing when a closed root reservation is renewed.
 
-[M89](docs/broker-endpoint-m89.md) separates the restartable broker's
+[M89](docs/history/broker-endpoint-m89.md) separates the restartable broker's
 resident request endpoint from its standalone console as the first
 step toward a native Luau caller.

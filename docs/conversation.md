@@ -23,8 +23,8 @@ pointer is accepted, and the kernel supplies the author and timestamp.
 
 | Call | Inputs | Success |
 | --- | --- | --- |
-| 27 open | Mailbox name: 1–32 bytes; lower-case ASCII or digits, with hyphen and underscore allowed after the first character | Existing or newly committed numeric conversation ID |
-| 28 append | RDI: conversation ID; mailbox: 1–2,048 opaque bytes | Newly committed entry sequence |
+| 27 open | Mailbox name: nonempty, within the limit below; lower-case ASCII or digits, with hyphen and underscore allowed after the first character | Existing or newly committed numeric conversation ID |
+| 28 append | RDI: conversation ID; mailbox: nonempty opaque bytes within the payload bound | Newly committed entry sequence |
 | 29 read | RDI: conversation ID; RSI: last sequence seen, or zero | Next entry sequence with a 40-byte metadata header then payload in the mailbox; zero and empty mailbox if caught up |
 
 All three return `UINT64_MAX` on refusal. Failed reads return an empty
@@ -39,9 +39,20 @@ of output.
 
 ## Storage and recovery
 
+<!-- BEGIN GENERATED LIMITS: conversation -->
+
+| Limit | Value |
+| --- | --- |
+| Conversation name | 32 bytes |
+| Record payload | 2 KiB |
+| Shared store including metadata | 64 KiB |
+| Conversations | 16 |
+| Records including conversation creation | 256 |
+
+<!-- END GENERATED LIMITS: conversation -->
+
 `/system/conversations-v1` is outside the normal `/work` file authority.
-It holds up to 16 conversations, 256 total records including creation
-records, and 64 KiB including metadata. A full store refuses new records;
+Its bounds are listed below. A full store refuses new records;
 it neither truncates nor overwrites existing entries. Each creation or
 append publishes the replacement in one EidolonFS transaction. A busy
 draft or fenced filesystem refuses the change. A lost reply is not proof

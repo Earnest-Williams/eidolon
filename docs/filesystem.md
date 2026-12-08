@@ -4,7 +4,7 @@
 > see the [current storage guide](current-storage.md). The original proposal follows.
 
 
-**Status:** full filesystem and Ring 3 namespace service are not implemented. The [M33 fixture](durable-storage-m33.md) proves bounded named-object storage and boot-pair commits on native VirtIO and NVMe. Namespace rights,
+**Status:** full filesystem and Ring 3 namespace service are not implemented. The [M33 fixture](history/durable-storage-m33.md) proves bounded named-object storage and boot-pair commits on native VirtIO and NVMe. Namespace rights,
 versioning and durable commits are contracts. The on-disk layout below is a
 proposal, not a frozen format or a prerequisite for first block I/O.
 

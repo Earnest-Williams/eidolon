@@ -87,7 +87,7 @@ granting changes who may act. None of these changes the object's identity.
 - A capability is not a persistent identity. The broker keeps durable grant
   records and issues capabilities scoped to a session or sandbox. A
   serialised handle never becomes permanent authority by itself (the same
-  pattern as [M93 receipt rotation](native-receipt-retention-m93.md)).
+  pattern as [M93 receipt rotation](history/native-receipt-retention-m93.md)).
 
 ### Rights
 
@@ -155,7 +155,7 @@ generation.
 A version refers to *content*. Today that means extent runs. A version may
 later refer to chunk manifests, but this design does not commit ordinary
 files to content-addressed or deduplicated storage; that remains subject to
-the measurements described in the [chunking study](efs-chunking-study-m69.md).
+the measurements described in the [chunking study](history/efs-chunking-study-m69.md).
 
 ### Names
 
@@ -303,7 +303,7 @@ which objects can be discovered and capabilities obtained.
 ### How the current prototype bears on revocation
 
 Ordinary writes are already drafts that only the controller can publish
-([M91](native-broker-fs-m91.md)), and committed-file reader leases can
+([M91](history/native-broker-fs-m91.md)), and committed-file reader leases can
 already become stale (`EFS_STALE`). Revocation completion for storage
 operations therefore reduces to refusing publication of drafts against a
 logically destroyed object and invalidating its reader leases. The hard
@@ -351,7 +351,7 @@ prototype bounds, `efs_item` is split into:
 This gives rename without changing identity, and multiple file bindings,
 before any index work or broker changes. The random 128-bit on-disk format
 and trusted entropy hook are implemented, and since
-[M98](native-time-entropy-m98.md) a health-tested native hardware source is
+[M98](history/native-time-entropy-m98.md) a health-tested native hardware source is
 bound after every mount, so objects can be created in the new mode inside
 Eidolon. Broker `fs` dispatch has begun moving from paths to capabilities
 with [single-file grants](native-file-capabilities.md).
