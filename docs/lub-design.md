@@ -36,9 +36,9 @@ passes the release gate alongside the Clang image.
 
 The near-term goal comes first because it is what Eidolon is for: discover
 the machine, build a better version of itself, try it, and recover when
-wrong. [M22](generations-m22.md) composed successors from hardware
+wrong. [M22](history/generations-m22.md) composed successors from hardware
 observations and rolled back after a failed health check;
-[M24](native-xor-m24.md) emitted a scalar or AVX2 routine into the next
+[M24](history/native-xor-m24.md) emitted a scalar or AVX2 routine into the next
 image's file bytes and rejected a wrong candidate. Lub extends those
 experiments to compiling real components from source inside Eidolon.
 
@@ -78,7 +78,7 @@ disposable or independently protected copy of storage until promoted.
 
 A candidate never certifies itself. Self-reported health only catches a
 candidate that hangs or fails its own checks; one that wrongly reports
-success would be promoted. In [M22](generations-m22.md) the trial kernel
+success would be promoted. In [M22](history/generations-m22.md) the trial kernel
 records its own health, which is enough to demonstrate recovery from a
 hang or a failed check, and no more.
 
@@ -88,7 +88,7 @@ hang or a failed check, and no more.
   independent.
 - **Trial kernels, on Q35:** an independent test harness observes a
   checked operation and binds its verdict to the exact candidate image,
-  storage revision and trial attempt, as [M36](eidolonfs-m36.md) binds
+  storage revision and trial attempt, as [M36](history/eidolonfs-m36.md) binds
   exact OS and filesystem pairs. The confirmed pair stays outside the
   trial's write authority. Both a wrong result and a missing result are
   exercised.
@@ -151,7 +151,7 @@ Each is useful on its own. x86-64 on Q35 is the first target.
    declared inputs, reproduces it byte for byte, and passes an independent
    functional check. A deliberately wrong candidate is rejected, and a
    missing result is treated as a failure.
-   - **3a, stored program (next):** the component is [M24](native-xor-m24.md)'s
+   - **3a, stored program (next):** the component is [M24](history/native-xor-m24.md)'s
      checked XOR workload, written as a Lub systems-tier program with
      scalar and AVX2 variants (default accepted 4 December 2026; a more
      meaningful component, such as a hash the filesystem uses, follows). The job seals the variant for its observed

@@ -58,11 +58,11 @@ without them.
 ### F1. ACPI and interrupt routing (M)
 
 The guest kernel programs the local APIC timer at the architectural
-default address (`0xfee00000`). Since [M101](interrupts-settings-crash-m101.md)
+default address (`0xfee00000`). Since [M101](history/interrupts-settings-crash-m101.md)
 the native images parse and validate the MADT (refusing malformed tables,
 with host tests) and route ISA IRQ1 and IRQ4 through the I/O APIC, so the
 keyboard and COM1 wake an idle `HLT`; they check that the MADT's local APIC
-address matches the one in use. [M102](nvme-irq-hpet-crash-m102.md) adds the
+address matches the one in use. [M102](history/nvme-irq-hpet-crash-m102.md) adds the
 HPET counter as a TSC cross-check. Its timer 0 can wake timed waits only
 through a non-conflicting I/O APIC input. On the tested QEMU Q35 profiles
 timer 0 is unrouted, so the local APIC timer wakes timed waits. M102 also
@@ -87,7 +87,7 @@ properly.
 [Process, thread and core-pool specification](native-processes-and-core-pools.md).
 
 **Where it stands:** Compiled programs already run. Since M54
-([note](native-executable-abi-m54.md)) the kernel has a native loader: it
+([note](history/native-executable-abi-m54.md)) the kernel has a native loader: it
 validates an ELF program's whole layout before mapping anything, keeps code
 and writable data apart, gives it a non-executable stack, and enters it in
 ring 3. `guest/native_user.h` supplies its native calls: page mapping,
@@ -114,7 +114,7 @@ generality:
 3. **A compatibility layer is part of the sandbox, not the kernel.** A
    program written for Linux or Windows gets a *personality*: unprivileged
    code in its own sandbox that provides the system interface it expects.
-   M50 ([note](ring3-luau-personality-m50.md)) already works this way for
+   M50 ([note](history/ring3-luau-personality-m50.md)) already works this way for
    Linux. Fast system calls are disabled, so a Linux system call raises an
    exception; the kernel hands that event to the personality in ring 3,
    which decodes the call, applies its policy and makes native requests
@@ -352,7 +352,7 @@ availability, would become lifecycle classes here once written down.
 2. **Conformance (M):** existing subsystems report through the common
    states, with tests that drive every transition, including a restart in
    each state.
-3. **Lineage (S), implemented in [M103](eidolonfs-lineage-m103.md):**
+3. **Lineage (S), implemented in [M103](history/eidolonfs-lineage-m103.md):**
    detected loss rotates lineage on the next publication. Future indexed
    metadata, sandbox images and agent interfaces must carry lineage with
    generation and use scope tokens for retries.
@@ -367,7 +367,7 @@ wave 0.
 | Wave | Items | Why this order |
 | --- | --- | --- |
 | 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations ([single-file grants](native-file-capabilities.md) landed); writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
-| 1 | F1 interrupts (MADT, I/O APIC and legacy routing in [M101](interrupts-settings-crash-m101.md); HPET and NVMe MSI-X in [M102](nvme-irq-hpet-crash-m102.md); MCFG and [ECAM](x64-pcie-ecam.md) on Q35); ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
+| 1 | F1 interrupts (MADT, I/O APIC and legacy routing in [M101](history/interrupts-settings-crash-m101.md); HPET and NVMe MSI-X in [M102](history/nvme-irq-hpet-crash-m102.md); MCFG and [ECAM](x64-pcie-ecam.md) on Q35); ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](history/time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
 | 2 | **Settings that inherit** (model and system store in M101; [named sandbox profiles](native-sandbox-settings.md)); **agent interface** v1 (local); ~~**crash dumps**~~ (M101); F2 execution model (~~loading from storage~~ in [M107](native-launch-contract.md); spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
 | 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
 | 4 | **Self-hosting**; graphics service; real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff; per-sandbox images and branching. | The long programmes, built on everything above. |
@@ -634,7 +634,7 @@ keystroke, are switches that default to off, settable system-wide, per
 sandbox and per document. Each level inherits from the one above and can
 be overridden below.
 
-**Where it stands:** [M101](interrupts-settings-crash-m101.md) delivers the
+**Where it stands:** [M101](history/interrupts-settings-crash-m101.md) delivers the
 model of milestone 1 (typed keys with defaults and ranges, three levels,
 nearest-explicit resolution, host tests) with a store for the system level
 only, `/system/settings`, and milestone 3's audit: every change is a
@@ -779,14 +779,14 @@ too coarse to stop a misbehaving agent.
 **Goal:** Type into Eidolon without a serial line.
 
 **Where it stands:** Milestones 1 and 2 are delivered by
-[M100](time-logs-console-m100.md) on Q35: the native images poll a PS/2
+[M100](history/time-logs-console-m100.md) on Q35: the native images poll a PS/2
 keyboard (full Set 1, Shift, Ctrl, Alt, extended keys) alongside the serial
 line and feed the same line editor, with US and UK layouts. Since
-[M101](interrupts-settings-crash-m101.md) the layout is a system setting,
+[M101](history/interrupts-settings-crash-m101.md) the layout is a system setting,
 IRQ1 is routed through the I/O APIC (polling remains the fallback), and
 Luau programs can capture the keyboard and receive key events (milestone
 3). Before M100 the native Luau images took input from
-serial only (COM1). The separate M26 removable probe image ([note](native-shell-m26.md))
+serial only (COM1). The separate M26 removable probe image ([note](history/native-shell-m26.md))
 already has a minimal polled PS/2 driver. It checks the ACPI FADT for an
 8042 controller, accepts only a controller firmware left enabled in
 translated Set 1 mode, never reconfigures it, and reads an unshifted
@@ -840,15 +840,15 @@ composite devices are not covered by the existing USB work.
 **Goal:** Real dates and times for files, receipts, logs and settings.
 
 **Where it stands:** Milestone 1 is delivered by
-[M98](native-time-entropy-m98.md). The kernel has two clocks:
+[M98](history/native-time-entropy-m98.md). The kernel has two clocks:
 - a monotonic clock from a PIT-calibrated TSC;
 - a UTC wall clock read from the CMOS real-time clock with 64-bit dates.
 
 Luau has `os.time`, `os.date` and `os.clock`. Package health checks get no
-clock. Milestone 2 is delivered by [M99](eidolonfs-timestamps-m99.md):
+clock. Milestone 2 is delivered by [M99](history/eidolonfs-timestamps-m99.md):
 EidolonFS records per-object created and modified times and per-generation
 publication times behind feature bit `0x10`, including in the trial
-kernels. Milestone 3 is delivered by [M100](time-logs-console-m100.md):
+kernels. Milestone 3 is delivered by [M100](history/time-logs-console-m100.md):
 commit receipts record their staging time, and kernel log entries carry
 monotonic and wall time. The wall clock cannot be corrected yet, and UEFI
 time and CPUID frequency leaves are unused. The HPET counter cross-checks
@@ -1003,7 +1003,7 @@ Realtek RTL8125; protocol decision 17), and what the first real use is
 **Goal:** A usable display, beyond the static test pattern.
 
 **Where it stands:** Milestone 1 is delivered by
-[M100](time-logs-console-m100.md) in Q35: the native images draw the serial
+[M100](history/time-logs-console-m100.md) in Q35: the native images draw the serial
 console on the GOP framebuffer in an 8×13 public-domain font covering ASCII
 and Latin-1, with a placeholder box for anything else, and a screenshot test
 reads the screen back cell by cell. The mapping code is shared with the
@@ -1143,8 +1143,8 @@ often as backup.
 
 **Goal:** Know what happened, including after a crash.
 
-**Where it stands:** [M100](time-logs-console-m100.md) and
-[M101](interrupts-settings-crash-m101.md) deliver milestones 1 to 3. The
+**Where it stands:** [M100](history/time-logs-console-m100.md) and
+[M101](history/interrupts-settings-crash-m101.md) deliver milestones 1 to 3. The
 native kernel keeps a 256-entry ring of status lines, each with subsystem,
 level, sequence number, monotonic and wall time; the ring is the source, and
 the serial line and screen are sinks filtered by the `log.console` setting.
@@ -1152,7 +1152,7 @@ the serial line and screen are sinks filtered by the `log.console` setting.
 A kernel fault writes a crash dump (registers, saved stack pointer, recent log entries)
 to a reserved raw EidolonFS area through the storage device directly, and
 the next boot imports it to `/system/crash`. Since
-[M102](nvme-irq-hpet-crash-m102.md) the dump is written through a dedicated
+[M102](history/nvme-irq-hpet-crash-m102.md) the dump is written through a dedicated
 NVMe queue pair (resetting the controller onto private queues if needed),
 so a fault inside the disk driver still leaves one, and it includes a
 frame-ownership summary. The console commands `log`, `memory`,

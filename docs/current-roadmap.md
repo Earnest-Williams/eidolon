@@ -12,19 +12,19 @@
 
 ## Storage lineage
 
-[M103](eidolonfs-lineage-m103.md) implements the [storage lineage plan](f3-lineage-plan.md).
+[M103](history/eidolonfs-lineage-m103.md) implements the [storage lineage plan](f3-lineage-plan.md).
 Receipts and drafts identify their originating history; returning broker
 clients must bind their scope before appending or querying.
 
 ## Directory capabilities
 
-[M104](native-directory-drafts-m104.md) adds directory-scoped Luau drafts
+[M104](history/native-directory-drafts-m104.md) adds directory-scoped Luau drafts
 that stage file creation, replacement and rename. The resident publishes
 all edits with their receipt in a single root update.
 
 ## Copy-on-write workspaces
 
-[M105](native-workspaces-m105.md) adds a boot-local scoped workspace with
+[M105](history/native-workspaces-m105.md) adds a boot-local scoped workspace with
 an immutable launch view, private edits and explicit controller publication.
 A [saved checkpoint](native-workspace-checkpoints.md) can retain one sealed
 batch across reboot without publishing it. Independently writable durable
@@ -95,9 +95,9 @@ Agents use the same facility as their memory.
    revocation and ownership designs. Namespaces follow the agreed
    [namespace design](eidolonfs-namespace-design.md). The native entropy
    source that random-ID volumes need arrived in
-   [M98](native-time-entropy-m98.md). Capability-based broker file
+   [M98](history/native-time-entropy-m98.md). Capability-based broker file
    operations now include [single-file grants](native-file-capabilities.md)
-   and [directory drafts](native-directory-drafts-m104.md). Delegation and
+   and [directory drafts](history/native-directory-drafts-m104.md). Delegation and
    durable grants are separate work.
 3. **Keep discovery claims bounded as coverage widens.** Add untuned
    emulated targets and validate independent real I/O on supported
@@ -111,14 +111,14 @@ resident launches and [durable conversations](conversation.md)), general USB key
 graphics service, per-object encryption and backup) are
 planned, in dependency order, in the [future systems plan](future-systems-plan.md).
 Its first small items have landed: kernel clocks in
-[M98](native-time-entropy-m98.md), on-disk timestamps in
-[M99](eidolonfs-timestamps-m99.md), and receipt times, the
+[M98](history/native-time-entropy-m98.md), on-disk timestamps in
+[M99](history/eidolonfs-timestamps-m99.md), and receipt times, the
 [lifecycle vocabulary](lifecycle-states.md), the kernel log, a PS/2 keyboard
-and a framebuffer text console in [M100](time-logs-console-m100.md), and
+and a framebuffer text console in [M100](history/time-logs-console-m100.md), and
 interrupt-driven input, key events for Luau, system settings, log-first
-output and crash dumps in [M101](interrupts-settings-crash-m101.md), and NVMe
+output and crash dumps in [M101](history/interrupts-settings-crash-m101.md), and NVMe
 MSI-X, the HPET and driver-proof crash dumps in
-[M102](nvme-irq-hpet-crash-m102.md). On the tested Q35 profiles the HPET
+[M102](history/nvme-irq-hpet-crash-m102.md). On the tested Q35 profiles the HPET
 cross-checks the TSC; the local APIC timer wakes timed sleeps. The tested
 Q35 configuration also supports [one directly attached USB boot keyboard](x64-usb-boot-keyboard.md)
 without an 8042, and [named sandbox settings](native-sandbox-settings.md)

@@ -1,7 +1,7 @@
 # Saving a sealed workspace across a reboot
 
 One controller-owned checkpoint can hold a sealed
-[copy-on-write workspace](native-workspaces-m105.md) on EidolonFS. Save it
+[copy-on-write workspace](history/native-workspaces-m105.md) on EidolonFS. Save it
 after sealing and leaving the worker. Saving is explicit and does not apply
 any of the staged edits to the live directory.
 

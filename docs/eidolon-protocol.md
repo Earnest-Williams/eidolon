@@ -142,7 +142,7 @@ promised more.
 **R4. At most once, provably.** Every operation with an effect has a
 request ID chosen by the caller. Retrying with the same ID never repeats
 the effect, and the receipt proves the outcome. This carries the existing
-receipt rules ([M103 lineage](eidolonfs-lineage-m103.md)) onto the
+receipt rules ([M103 lineage](history/eidolonfs-lineage-m103.md)) onto the
 network.
 
 **R5. Authority only through capabilities.** A path, a name, an address,
@@ -175,9 +175,9 @@ because any exist now.
   by lineage and request ID, so a client whose reply was lost can fetch
   the receipt without a second mutation.
 - **Memory groundwork:** the frame pool, the budget tree with delegated
-  reservations ([M76](frame-delegation-m76.md)), read-only page loans that
+  reservations ([M76](history/frame-delegation-m76.md)), read-only page loans that
   forbid writable maps and DMA pins while a frame is loaned
-  ([M77](frame-loans-m77.md)), lease-backed NVMe and quarantine before
+  ([M77](history/frame-loans-m77.md)), lease-backed NVMe and quarantine before
   reuse. Pin lifetime is an open item on the current roadmap.
 - **Already decided elsewhere:** the TCP/IP stack runs in ring 3 as an F2
   program, network access is a capability (section 9), entropy exists
@@ -405,7 +405,7 @@ Programs see the same API either way.
 2. **Share only what is immutable.** Sealed drafts and content-addressed
    chunks never change, so they can be shared, sent and deduplicated
    freely. A loaned frame cannot be written or pinned for DMA while
-   loaned, as [M77](frame-loans-m77.md) already enforces.
+   loaned, as [M77](history/frame-loans-m77.md) already enforces.
 3. **One buffer capability.** A buffer capability names frames, rights,
    an owner, and its loan and pin state. The same object covers a CPU
    mapping, a device's DMA and a remote peer's RDMA registration, with
@@ -641,7 +641,7 @@ anything outside the grant is refused. This replaces section 5's 9P
 endpoint. *Done when* those three cases pass from Linux on the host.
 
 **EP10. Chunked transfer (M).** Content-addressed chunks (SHA-256, as in
-the [M69 chunking study](efs-chunking-study-m69.md)) with a missing-chunk
+the [M69 chunking study](history/efs-chunking-study-m69.md)) with a missing-chunk
 negotiation. *Done when* syncing a large file after a small edit sends
 only the changed chunks, on both transports.
 

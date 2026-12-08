@@ -23,9 +23,8 @@ python3 tools/model_host.py --pipe "$link/model" --port 8080 --model NAME
 
 The adapter sends nonstreaming requests to `/v1/chat/completions` with a
 fixed token cap. Only the operator chooses the model and loopback port.
-The caller sends an ordered list of up to eight UTF-8 messages with
-system, user or assistant roles. The whole request is limited to 4 KiB;
-the reply can contain up to 64 KiB of text. Use fresh FIFOs when restarting
+The caller sends an ordered list of UTF-8 messages with
+system, user or assistant roles. See the guest request and reply bounds below. Use fresh FIFOs when restarting
 the guest and adapter.
 
 ## Grant and use it
@@ -45,7 +44,7 @@ the guest and adapter.
   ```
 
 The model grant does not combine with child processes, extra threads, or
-custom core placement. Finite launches can make four requests; residents
+custom core placement. Finite launches have a fixed request count; residents
 and the explicitly granted shell can continue to submit requests, one
 at a time and at most every 100 ms. Model conversations remain in the
 caller unless it stores them separately.
@@ -63,10 +62,23 @@ on the resident image. Do not assume a trailing NUL.
 
 ## Deadlines and recovery
 
-| Limit | Default | Set with |
-| --- | --- | --- |
-| Eidolon's wait for one reply | 300 s | `set model.wait_seconds N`; `--model-wait N` per launch (1 to 3600) |
-| The adapter's whole HTTP exchange | 240 s | `tools/model_host.py --timeout N` (1 to 3600) |
+<!-- BEGIN GENERATED LIMITS: model -->
+
+| Limit | Value |
+| --- | --- |
+| Packed request | 4 KiB |
+| Text reply | 64 KiB |
+| Messages per request | 8 |
+| Requests per finite launch | 4 |
+| Default guest wait for one reply | 300 s |
+| Guest setting range | 1–3,600 s |
+| Maximum per-launch wait override | 3,600 s |
+
+<!-- END GENERATED LIMITS: model -->
+
+Use `set model.wait_seconds N` for the guest default and `--model-wait N`
+to override a launch. The host adapter has its own whole-exchange deadline:
+`tools/model_host.py --timeout N` (default 240 s, range 1–3,600 s).
 
 Foreground callers wait synchronously, without charging the time spent
 waiting against a finite launch's budget. A resident yields to the

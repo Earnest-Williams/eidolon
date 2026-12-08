@@ -11,6 +11,11 @@ selects supported bindings from discovered hardware, runs a native Luau shell
 in ring 3, and persists explicitly approved changes on EidolonFS over NVMe.
 This is not yet a general-purpose OS or a real-hardware compatibility claim.
 
+[Development history](docs/history/README.md) ·
+[Launch limits](docs/native-launch-contract.md#the-contract) ·
+[Runtime limits](docs/current-runtime.md#processes-threads-and-core-pools) ·
+[Storage and package limits](docs/current-storage.md#eidolonfs-and-its-limits)
+
 **No version is stable yet.** Milestones are development checkpoints, not
 released builds. There are no milestone builds anyone depends on. Until
 Earnest explicitly declares a stable point, nothing in any version
@@ -56,11 +61,11 @@ worker backing leased per incarnation
 ([frame ownership](docs/native-worker-frame-ownership.md)), and
 [defensive bounds](docs/defensive-bounds.md) from code review.
 
-**M105:** [Boot-local copy-on-write workspaces](docs/native-workspaces-m105.md)
+**M105:** [Boot-local copy-on-write workspaces](docs/history/native-workspaces-m105.md)
 give a directory-granted Luau worker a retained pre-action view and private
 read-your-writes edits. Only the controller can publish them to the live view.
 
-**M104:** [Directory capabilities and multi-file drafts](docs/native-directory-drafts-m104.md)
+**M104:** [Directory capabilities and multi-file drafts](docs/history/native-directory-drafts-m104.md)
 give native Luau one explicit writable directory. The controller publishes
 the ordered edits and receipt together; the Q35 gate checks both sides of
 publication across broker loss.
@@ -102,7 +107,7 @@ publication across broker loss.
 - [Hardware discovery, adaptation, and ports](docs/current-hardware.md)
 - [Building, testing, and reading the evidence](docs/current-verification.md)
 - [Decisions and next steps, in dependency order](docs/current-roadmap.md)
-- [Historical milestone overview through M89](docs/milestone-history-through-m89.md)
+- [Historical milestone overview through M89](docs/history/milestone-history-through-m89.md)
 
 **Labels used here:** *Default* means active in the named reference image,
 not necessarily built by bare `make`. *Opt-in* means a separate selectable
@@ -122,21 +127,21 @@ machine, image, and failure cases named.
 | Software and content | Versioned packages, explicit access, exact module dependencies, whole-payload sharing, bounded decoders, and transactional re-encoding. | General filesystem chunking is a host experiment; do not confuse paths, content IDs, and disk locations. |
 | Verification | A single exact-archive gate ties registered claims to fresh tests. The M92 package-ingress and native parity tests run on both NVMe sector sizes. M96 bundles the exact C++ runtime archives. [Continuous integration](docs/current-verification.md#continuous-integration) runs every registered check on each pull request and push to `main` that changes more than Markdown. | Second-host reproduction is met on the reference Debian toolchain ([receipt](evidence/native-build-cross-host.md)); other compilers and operating systems are unverified. CI is a regression signal, not a release verdict. |
 
-The [M92 review](docs/native-broker-parity-m92.md) adds package and REPL parity to the brokered image. The M91 change is documented in [its milestone note](docs/native-broker-fs-m91.md);
+The [M92 review](docs/history/native-broker-parity-m92.md) adds package and REPL parity to the brokered image. The M91 change is documented in [its milestone note](docs/history/native-broker-fs-m91.md);
 its focused results are [bundled here](evidence/m91-native-broker-fs/verification.txt).
 The full gate report travels separately and is valid for the exact archive
-hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire format. See [receipt retention and replay](docs/native-receipt-retention-m93.md).
+hash it names. M93 changes receipt retention, not the EidolonFS or receipt wire format. See [receipt retention and replay](docs/history/native-receipt-retention-m93.md).
 
-**M103:** [Storage lineage](docs/eidolonfs-lineage-m103.md) ties native
+**M103:** [Storage lineage](docs/history/eidolonfs-lineage-m103.md) ties native
 receipts, broker scopes and drafts to their original history. Detected
 loss starts a new lineage on the next publication. Restoring a complete
 old image remains outside this guarantee.
 
-**M95:** [Write-protected EFI and NVMe boots](docs/native-write-protection-m95.md) are now in the release gate.
+**M95:** [Write-protected EFI and NVMe boots](docs/history/native-write-protection-m95.md) are now in the release gate.
 
-**M96:** The [native C++ archives are bundled](docs/native-cxx-bundle-m96.md); the compiler and host headers are still separate inputs.
+**M96:** The [native C++ archives are bundled](docs/history/native-cxx-bundle-m96.md); the compiler and host headers are still separate inputs.
 
-**M97:** [Native host-default isolation](docs/native-host-defaults-m97.md) compares normal and forced compiler builds in the release gate.
+**M97:** [Native host-default isolation](docs/history/native-host-defaults-m97.md) compares normal and forced compiler builds in the release gate.
 
 **Native file capabilities:** [Object-bound broker file grants](docs/native-file-capabilities.md):
 - `eid-cap PATH` starts a restricted Luau session that can read one file by
@@ -148,7 +153,7 @@ old image remains outside this guarantee.
 Grants are boot-local and resolve the name once; renames and aliases do not
 retarget them.
 
-**M102:** [NVMe and HPET interrupts, crash dumps that survive the disk driver, frame owners](docs/nvme-irq-hpet-crash-m102.md):
+**M102:** [NVMe and HPET interrupts, crash dumps that survive the disk driver, frame owners](docs/history/nvme-irq-hpet-crash-m102.md):
 - NVMe completions by MSI-X, with the filesystem waiting in `HLT`; the
   `storage.interrupts` setting returns to polling, and the same workload
   writes identical bytes both ways on both sector sizes;
@@ -161,7 +166,7 @@ retarget them.
 - dumps, and the `memory` command, summarize frame ownership by owner and
   state.
 
-**M101:** [Interrupt-driven input, key events, settings, log-first output and crash dumps](docs/interrupts-settings-crash-m101.md):
+**M101:** [Interrupt-driven input, key events, settings, log-first output and crash dumps](docs/history/interrupts-settings-crash-m101.md):
 - the MADT is parsed and validated, and the keyboard and COM1 are routed
   through the I/O APIC; an idle prompt sleeps in `HLT`, and polling remains
   the fallback;
@@ -177,7 +182,7 @@ retarget them.
 
 Settings exist at the system level only.
 
-**M100:** [Receipt times, the kernel log and the local console](docs/time-logs-console-m100.md):
+**M100:** [Receipt times, the kernel log and the local console](docs/history/time-logs-console-m100.md):
 - commit receipts record when they were staged and report a lifecycle
   `state`; ledgers move to version 2 and version 1 is still read;
 - one [lifecycle vocabulary](docs/lifecycle-states.md) for bindings,
@@ -190,7 +195,7 @@ Settings exist at the system level only.
   keyboard (US or UK layout) that drives the same line editor, so a Q35
   machine with a display is usable without the serial line.
 
-**M99:** [Timestamps in EidolonFS](docs/eidolonfs-timestamps-m99.md):
+**M99:** [Timestamps in EidolonFS](docs/history/eidolonfs-timestamps-m99.md):
 - per-object created and modified times and per-generation publication
   times, behind an incompatible feature bit that older builds refuse;
 - `timestamps enable` and `stat PATH` on the console, and `created` and
@@ -199,7 +204,7 @@ Settings exist at the system level only.
 
 Times are a record, never an ordering source; 0 means unknown.
 
-**M98:** [Kernel time and entropy](docs/native-time-entropy-m98.md):
+**M98:** [Kernel time and entropy](docs/history/native-time-entropy-m98.md):
 - a PIT-calibrated monotonic clock;
 - a validated UTC wall clock from the real-time clock, with dates past 2038;
 - a health-tested RDSEED or RDRAND entropy source, bound to EidolonFS on
@@ -223,5 +228,5 @@ again by accepting its surviving generation, with `efs-recover` on an image or
 `efs_namespace_accept_surviving` in trusted code; see
 [Recovery quarantine](docs/eidolonfs-namespace-prototype.md#recovery-quarantine).
 
-**Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/native-broker-default-m94.md). The build-evidence gate is met on the reference Debian toolchain, so the open gate is expanding storage and execution authority, in this order: capability-based broker file operations as the [namespace design](docs/eidolonfs-namespace-design.md) specifies, then writable copy-on-write workspaces. The native entropy source that came first in this list arrived in M98. The first capability operations have landed, as [single-file grants](docs/native-file-capabilities.md); creation, directories, multi-operation drafts, delegation and durable grants remain. See the [roadmap](docs/current-roadmap.md). Systems beyond it are planned in the [future systems plan](docs/future-systems-plan.md). Do not start the deferred mapping and storage
+**Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/history/native-broker-default-m94.md). The build-evidence gate is met on the reference Debian toolchain, so the open gate is expanding storage and execution authority, in this order: capability-based broker file operations as the [namespace design](docs/eidolonfs-namespace-design.md) specifies, then writable copy-on-write workspaces. The native entropy source that came first in this list arrived in M98. The first capability operations have landed, as [single-file grants](docs/native-file-capabilities.md); creation, directories, multi-operation drafts, delegation and durable grants remain. See the [roadmap](docs/current-roadmap.md). Systems beyond it are planned in the [future systems plan](docs/future-systems-plan.md). Do not start the deferred mapping and storage
 features simply because a particular Q35 test is green.
