@@ -187,8 +187,11 @@ def complete_messages(port, model, messages, timeout, token_limit, http_limit, r
         conn.close()
 
 
-def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT):
-    frames = ModelFrames({WIRE_REQUEST: WIRE_REQUEST_MAX})
+def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT, inbox=None):
+    limits = {WIRE_REQUEST: WIRE_REQUEST_MAX}
+    if inbox is not None:
+        limits.update(inbox.reply_limits)
+    frames = ModelFrames(limits)
     slots = BoundedSemaphore(WIRE_CONCURRENT)
     write_lock = Lock()
 
@@ -209,18 +212,29 @@ def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT):
         finally:
             slots.release()
 
+    def dispatch_model(_kind, request_id, payload):
+        try:
+            messages = decode_messages(payload)
+        except ValueError:
+            send(WIRE_REFUSED, request_id)
+            return
+        if slots.acquire(blocking=False):
+            workers.submit(handle, request_id, messages)
+        else:
+            send(WIRE_REFUSED, request_id)
+
+    dispatch = {WIRE_REQUEST: dispatch_model}
     with ThreadPoolExecutor(max_workers=WIRE_CONCURRENT) as workers:
-        while part := source.read1(4096):
-            for _, request_id, payload in frames.feed(part):
-                try:
-                    messages = decode_messages(payload)
-                except ValueError:
-                    send(WIRE_REFUSED, request_id)
-                    continue
-                if slots.acquire(blocking=False):
-                    workers.submit(handle, request_id, messages)
-                else:
-                    send(WIRE_REFUSED, request_id)
+        if inbox is not None:
+            dispatch.update({kind: inbox.deliver for kind in inbox.reply_limits})
+            inbox.start(send)
+        try:
+            while part := source.read1(4096):
+                for kind, request_id, payload in frames.feed(part):
+                    dispatch[kind](kind, request_id, payload)
+        finally:
+            if inbox is not None:
+                inbox.close()
 
 
 def open_fifo(path, flags, mode):
