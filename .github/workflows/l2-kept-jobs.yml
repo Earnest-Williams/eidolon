@@ -1,0 +1,39 @@
+name: L2 Kept jobs
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: l2-kept-jobs-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  q35:
+    name: Q35 kept jobs across three cold boots
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 25
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Run kept job checks on both sector profiles
+        run: make -j4 OUT=out-l2 check-guest-kept-jobs
+      - name: Upload serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: l2-kept-job-transcripts
+          path: out-l2/serial
+          if-no-files-found: ignore
+          retention-days: 14

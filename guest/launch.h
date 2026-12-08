@@ -1,6 +1,7 @@
 #ifndef EIDOLON_LAUNCH_H
 #define EIDOLON_LAUNCH_H
 #include <stdint.h>
+#include "job_table.h"
 
 enum {
     GU_RESIDENT_CPU_DEFAULT_MS=10,

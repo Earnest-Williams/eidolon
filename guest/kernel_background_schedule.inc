@@ -1,7 +1,7 @@
 typedef struct {
     gu_sandbox sandbox;
     gu_thread thread;
-    uint64_t id,generation;
+    uint64_t id,generation,kept_id;
     unsigned cursor;
 } detached_root;
 static detached_root background[DETACHED_ROOTS];
@@ -16,7 +16,7 @@ static void background_finish(detached_root *root) {
     serial_write("EIDOLON_BG_END id="); serial_dec(root->id,1); serial_write("\n");
     launch_report(s,root->generation);
     if(!s->launch.retain_frames) clear(&s->launch,sizeof(s->launch));
-    root->id=0;
+    root->id=root->kept_id=0;
 }
 static unsigned pool_runnable_mask(void) {
     unsigned mask=0;

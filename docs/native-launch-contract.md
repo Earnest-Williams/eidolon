@@ -104,7 +104,7 @@ change while the program runs.
   brokered filesystem refuse it as `capability-not-granted`.
 
 The SDK call is `en_cap_write`. Several edits per launch, writable
-directory grants, drafts from background jobs and durable grants remain
+directory grants, drafts from background jobs and durable write grants remain
 separate work.
 
 ### One-core child sandboxes
@@ -233,6 +233,7 @@ generated from the current implementation.
 | Default resident CPU allowance per period | 10 ms |
 | Maximum resident CPU allowance per period | 50 ms |
 | Resident kernel entries per period | 1,024 |
+| Kept job records per volume | 8 |
 | Resident accounting period | 100 ms |
 | Anonymous address range | `[0x60800000, 0x80000000)` |
 | Maximum admitted ELF file size | 4 MiB |
@@ -322,7 +323,7 @@ passes and the launch ends as `timeout`. `--time 0` is refused as
 `time-source-unavailable` when the monotonic clock is not calibrated.
 
 **A resident launch has no deadline.** On the multiprocessor image,
-`start --resident [--cpu-ms MS] [--grant LIST] [--memory BYTES] PATH` runs a
+`start --resident [--keep] [--cpu-ms MS] [--grant LIST] [--memory BYTES] PATH` runs a
 background program with `time_ms=0`. Instead of a deadline and a lifetime
 call count it gets, per [accounting period](#the-contract), the CPU, kernel-entry and
 output allowances listed above. First-touch memory faults count toward
@@ -333,6 +334,47 @@ usual fixed budget. It ends when it exits or the console runs `end ID`.
 placement, `--pool`, and the spawn and threads grants are refused as
 `invalid-resident-options`. Constants are in `guest/launch.h`.
 
+### Kept jobs
+
+`start --resident --keep …` saves a launch recipe in `/system/jobs` on
+the mounted volume. It takes the same options as a resident launch.
+Plain `start --resident` remains boot-local. `jobs` lists their durable IDs, restart counts and current
+live IDs, if any. Those two kinds of IDs are separate: `end LIVE_ID`
+ends only the current launch; `forget KEPT_ID` removes only the recipe
+(`forget all` removes every recipe).
+To revoke a live grant from a kept job, forget the recipe before using
+`revoke LIVE_ID HANDLE`, so the revoked authority cannot return at boot.
+
+Each boot tries the recipes after mounting storage and before presenting
+the prompt. The saved executable must still be at the recorded path,
+with the same stable object identity and the same bytes. Rewriting the
+same object does not bypass that check. Explicit file grants are checked
+the same way; a directory grant must still resolve to the same directory
+binding, but its contents may change. No live handles are saved.
+Arguments, capability selection, memory and CPU budgets, and the resolved
+model wait (where available) are retained. A refusal is logged alongside
+the kept job's boot attempt and leaves the recipe intact for inspection
+or removal. A missing or changed executable is not substituted.
+
+Guest call 30 (`GU_JOB_START`) returns 0 for the first kept launch and
+the durable restart count thereafter, or `GU_JOB_NOT_KEPT` (all bits set)
+when the current program is not kept. The controller publishes the
+record or count before making the prepared job runnable. A loss of power
+after publication can therefore consume a count before the first guest
+instruction. It is a fresh launch, not a resumed process or an
+exactly-once execution guarantee. The job file is controller-owned data
+on the trusted volume, not an authenticated instruction from another
+system. An unreadable or invalid table leaves the console available
+without starting any of its jobs; `jobs`, `forget` and `start --keep`
+report why, and `forget all` publishes an empty table in its place.
+`forget all` also clears every recipe from a valid table without ending
+the live launches. The table is read again whenever the volume has been
+remounted, as after an NVMe recovery, so kept jobs stay manageable
+without a reboot.
+
+Run `make check-guest-kept-jobs` to verify three cold restarts and refusal
+paths under Q35 with both supported sector sizes.
+
 **Resident lines start on their own row.** When a program's output does not
 end in a newline, the resident ends that line before writing a denial,
 revocation or exit line, so no `EIDOLON_*` line shares a row with program text.
@@ -342,7 +384,8 @@ decoded processor fault — returns the image, stack, mailbox and page-table
 frames to the resident baseline before the end line is printed, as #32's
 lease rules require. `launch receipts` prints the bounded boot-local ring of
 the last four receipts. A receipt is not durable: the boot-local ring is
-empty after a cold restart, and a launch writes no filesystem record.
+empty after a cold restart. A normal launch writes no filesystem record;
+a kept launch publishes its recipe or restart count independently of the receipt ring.
 
 ## Verify
 

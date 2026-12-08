@@ -210,6 +210,13 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     }
 #endif
 #ifdef EIDOLON_LAUNCH_RESIDENT
+#ifdef EIDOLON_AP_EXEC
+    if(op==GU_JOB_START) {
+        regs->rax=(!health && sandbox->launch.active && sandbox->launch.resident_ticks)?
+            sandbox->launch.job_start_count:GU_JOB_NOT_KEPT;
+        return WORKER_RESUME;
+    }
+#endif
     if(op==GU_THREAD_START) {
         if(sandbox->launch.active && (sandbox->launch.granted&GU_CAP_THREADS))
             regs->rax=process_thread_start(sandbox,regs);

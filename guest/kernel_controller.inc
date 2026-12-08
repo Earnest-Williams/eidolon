@@ -44,6 +44,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #elif defined(EIDOLON_GUEST_NATIVE) && !defined(EIDOLON_NATIVE_BROKER)
     serial_write("EIDOLON_NATIVE_STORAGE direct no-broker-receipts\n");
 #endif
+#ifdef EIDOLON_AP_EXEC
+    job_restart_boot();
+#endif
     serial_write("EIDOLON_GUEST_READY x64 serial controller\n");
     while(1) {
 #ifdef EIDOLON_AP_EXEC
@@ -247,6 +250,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #ifdef EIDOLON_AP_EXEC
         else if(prefix(cmd,"start ")) run_command(cmd+6,1);
         else if(equals(cmd,"jobs")) background_list();
+        else if(prefix(cmd,"forget ")) job_forget(cmd+7);
         else if(prefix(cmd,"pool ")) pool_command(cmd+5);
 #ifdef EIDOLON_AP_EXEC_TEST
         else if(prefix(cmd,"test-ap-stall ")) {

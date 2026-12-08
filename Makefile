@@ -483,7 +483,7 @@ check-eid-qemu: eid $(OUT)/efs-shell-read/BOOTX64.EFI
 	$(PYTHON) tools/check_eid.py --eid "$(OUT)/host/eid" --qemu-machine "$(MACHINE)" --build-dir "$(OUT)"
 
 # M39: isolated serial guest worker, native NVMe controller, no guest VM yet.
-GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h guest/launch.h guest/model_link.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h src/lifecycle.h
+GUEST_HEADERS = guest/console_invisible.h guest/byte_ops.h guest/guest_abi.h guest/runtime.h guest/launch.h guest/job_table.h guest/model_link.h shell/eid_dispatch.h shell/eid_ipc.h src/efs_service.h src/efs_service_internal.h src/lifecycle.h
 GUEST_ELF_LINK ?= ld.lld
 $(OUT)/guest/worker.bin: guest/user_entry.c guest/worker.ld $(GUEST_HEADERS) Makefile
 	mkdir -p $(@D)
@@ -1107,3 +1107,8 @@ check-guest-resident-launch: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/gu
 .PHONY: check-guest-colleague
 check-guest-colleague: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/native-script.elf
 	$(PYTHON) tests/check_guest_colleague.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+
+.PHONY: check-guest-kept-jobs
+check-guest-kept-jobs: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/launch-user.elf
+	$(PYTHON) tools/check_guest_kept_jobs.py --machine "$(MACHINE)" --build-dir "$(OUT)"

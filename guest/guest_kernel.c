@@ -102,6 +102,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 
 #ifdef EIDOLON_AP_EXEC
 #include "kernel_background_schedule.inc"
+#include "kernel_job_table.inc"
 #include "kernel_pool_commands.inc"
 #include "kernel_background_commands.inc"
 #endif
