@@ -1,6 +1,9 @@
 static void worker_release(gu_sandbox *sandbox,const gu_health *health) {
 #ifdef EIDOLON_MODEL_LINK
     model_cancel(sandbox);
+#ifdef EIDOLON_HOST_TOOLS
+    tool_cancel(sandbox);
+#endif
 #endif
     (void)sandbox; (void)health;
 #ifdef EIDOLON_AP_EXEC

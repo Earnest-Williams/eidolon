@@ -186,6 +186,9 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
        || op==GU_CAP_READ || (op>=GU_SPAWN && op<=GU_CHILD_CLOSE)
        || op==GU_DIR_ENTRY || op==GU_DIR_OPEN || op==GU_CAP_WRITE
 #ifdef EIDOLON_MODEL_LINK
+#ifdef EIDOLON_HOST_TOOLS
+       || op==GU_TOOL_SUBMIT || op==GU_TOOL_READ
+#endif
        || op==GU_MODEL_COMPLETE || op==GU_MODEL_READ
 #endif
 #ifdef EIDOLON_CONVERSATION
@@ -439,6 +442,16 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     } else if(op==GU_CAP_WRITE) {
         regs->rax=launch_write(sandbox,regs->rdi,regs->rsi,regs->rdx,m);
 #ifdef EIDOLON_MODEL_LINK
+#ifdef EIDOLON_HOST_TOOLS
+    } else if(op==GU_TOOL_SUBMIT || op==GU_TOOL_READ) {
+        if(!health && sandbox->launch.active && (sandbox->launch.granted&GU_CAP_TOOL)) {
+            regs->rax=op==GU_TOOL_SUBMIT?tool_submit(sandbox,thread,m,regs->rdi):
+                tool_read(sandbox,thread,m,regs->rdi,regs->rsi,regs->rdx);
+        } else {
+            m->q.n=0;
+            launch_denied(sandbox,"host-tool","tool");
+        }
+#endif
     } else if(op==GU_MODEL_COMPLETE || op==GU_MODEL_READ) {
         if(!health && model_permitted(sandbox)) {
             regs->rax=op==GU_MODEL_COMPLETE?model_complete(sandbox,thread,m):

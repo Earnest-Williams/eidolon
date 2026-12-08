@@ -2,6 +2,7 @@
 #define EIDOLON_LAUNCH_H
 #include <stdint.h>
 #include "job_table.h"
+#include "tool_link.h"
 
 enum {
     GU_RESIDENT_CPU_DEFAULT_MS=10,
@@ -16,7 +17,7 @@ enum { GU_LAUNCH_VERSION=1,
        GU_LAUNCH_MEMORY_DEFAULT=1024*1024,
        /* What a program can map: [0x60800000, 0x80000000). */
        GU_LAUNCH_MEMORY_MAX=504*1024*1024,
-       GU_LAUNCH_CAPS_MAX=12, GU_LAUNCH_FILES_MAX=2, GU_LAUNCH_RECEIPTS=4,
+       GU_LAUNCH_CAPS_MAX=13, GU_LAUNCH_FILES_MAX=2, GU_LAUNCH_RECEIPTS=4,
        /* One read-only directory grant, and at most this many files opened
           through it and held at once. */
        GU_LAUNCH_DIRS_MAX=1, GU_LAUNCH_OPEN_MAX=4, GU_LAUNCH_WRITES_MAX=1 };

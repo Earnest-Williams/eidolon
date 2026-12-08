@@ -101,3 +101,5 @@ The tests use a deterministic loopback HTTP server rather than a live
 model. On both NVMe sector profiles they check grants, exact replies,
 corruption and timeout recovery, a console command during a held reply,
 a three-message request, and a 40 KiB reply.
+
+For pinned Lub and QEMU jobs over the same COM2 link, see [Linux host tools](host-tools.md).

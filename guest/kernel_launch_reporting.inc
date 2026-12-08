@@ -135,6 +135,9 @@ static void launch_caps(launch_state *l) {
     l->ncaps=0;
     for(unsigned i=0;i<sizeof(order)/sizeof(order[0]);i++)
         if(l->granted&order[i]) l->caps[l->ncaps++]=(gu_cap){order[i],0};
+#ifdef EIDOLON_HOST_TOOLS
+    if(l->tool_kind) l->caps[l->ncaps++]=(gu_cap){GU_CAP_TOOL,l->tool_kind};
+#endif
     for(unsigned i=0;i<l->nfiles;i++)
         l->caps[l->ncaps++]=(gu_cap){GU_CAP_FILE_READ,l->files[i].handle};
     if(l->dir.handle) l->caps[l->ncaps++]=(gu_cap){GU_CAP_DIR_READ,l->dir.handle};

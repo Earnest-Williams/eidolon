@@ -1,6 +1,9 @@
 static void sandbox_discard(gu_sandbox *sandbox) {
 #ifdef EIDOLON_MODEL_LINK
     model_cancel(sandbox);
+#ifdef EIDOLON_HOST_TOOLS
+    tool_cancel(sandbox);
+#endif
 #endif
 #ifdef EIDOLON_GUEST_LUAU
     sandbox->package_source.view=0;
