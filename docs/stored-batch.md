@@ -47,7 +47,7 @@ directory's `serial` subdirectory.
 The report records what appears on the console during the run, as one
 ordered stream, without the launch framing and final teardown lines.
 It converts serial CRLF to newline. At the pinned ABI, `GU_OUTPUT` in
-`guest/guest_kernel.c` renders bytes other than printable ASCII, tab and
+`worker_step` (`guest/kernel_worker_dispatch.inc`) renders bytes other than printable ASCII, tab and
 newline as `?`. The resident's `worker_line_end` also adds a newline
 before its records if the program left a partial row. This is not a
 raw stdout/stderr capture; an oracle comparison must account for those

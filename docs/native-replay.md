@@ -78,12 +78,12 @@ exactly as it did. Two guarantees, kept apart:
 
 | Fact | Where |
 | --- | --- |
-| `int $0x80` is the only way in: `EFER.SCE` cleared, `SYSENTER_CS` zeroed | `guest/guest_kernel.c:491` |
-| No page is writable and executable: the loader refuses such a segment; anonymous memory is `RW\|NX` | `guest/runtime.c:236`, `:594` |
-| `xgetbv`, AVX and `rdfsbase` fault in ring 3: `CR4.OSXSAVE` and `FSGSBASE` are cleared | `guest/guest_kernel.c:487` |
-| Each thread starts with a fixed FPU state, and its 15 general registers, FXSAVE image and FS base are saved per thread | `guest/guest_kernel.c:1989`, `:4961`; `guest/guest_enter.S` |
-| The mailbox is a resident snapshot, copied in whole at a call and out whole when the thread resumes | `guest/runtime.c:137` |
-| `GU_SERVICE` and `GU_HEALTH_INIT` are reachable from a launch and already deterministic (denied; zero) | `guest/guest_kernel.c:2919`, `:2750` |
+| `int $0x80` is the only way in: `EFER.SCE` cleared, `SYSENTER_CS` zeroed | `platform` in `guest/kernel_platform.inc` |
+| No page is writable and executable: the loader refuses such a segment; anonymous memory is `RW\|NX` | `plan_image` and `gu_rt_pages` in `guest/runtime.c` |
+| `xgetbv`, AVX and `rdfsbase` fault in ring 3: `CR4.OSXSAVE` and `FSGSBASE` are cleared | `platform` in `guest/kernel_platform.inc` |
+| Each thread starts with a fixed FPU state, and its 15 general registers, FXSAVE image and FS base are saved per thread | `worker_begin` (`guest/kernel_worker_start.inc`), `process_thread_start` (`guest/kernel_process_threads.inc`); `guest/guest_enter.S` |
+| The mailbox is a resident snapshot, copied in whole at a call and out whole when the thread resumes | `gu_rt_mail_copy` in `guest/runtime.c` |
+| `GU_SERVICE` and `GU_HEALTH_INIT` are reachable from a launch and already deterministic (denied; zero) | `worker_step` in `guest/kernel_worker_dispatch.inc` |
 
 **Does not hold yet:**
 
@@ -92,14 +92,14 @@ exactly as it did. Two guarantees, kept apart:
 | F1 | `rdtsc` and `rdtscp` run in ring 3, so a launch without the `clock` grant can still time itself. On AMD Zen 2 and later `rdpru` does the same. | `CR4.TSD` is never set |
 | F2 | **Data-segment selectors are never saved or reset.** `DS`, `ES`, `FS` and `GS` are loaded once at install; neither trap entry nor `gu_resume` touches them. A selector one thread loads (`0x1b` or null) is what the next thread on that core reads back. This passes bits between sandboxes and is an input no native call delivers. | `guest/guest_enter.S:11–14`, and nowhere else |
 | F3 | **`sgdt` reveals the core.** Each application processor has its own GDT, and `CR4.UMIP` is not set, so `sgdt`, `sidt`, `sldt`, `str` and `smsw` run in ring 3. | `src/ap_probe.c:281–286` |
-| F4 | **Cores do not share one control-register state.** The boot core keeps the firmware's CR0 and CR4 with three bits cleared; the others build CR4 as `0x620` from reset. Nothing checks that the ring-3-visible bits agree. | `guest/guest_kernel.c:487`, `src/ap_trampoline.S:28–31` |
-| F5 | **Calls complete in five places.** The dispatcher; the application-processor fast path for `GU_CLOCK` and `GU_VM_QUERY`, which never reaches the dispatcher; child-wait completion; virtual line and key delivery; and key-wait expiry. All but the fast path meet at the copy-out on resume. | `guest/guest_kernel.c:2225`, `:5286`, `:5690`, `:2443` |
-| F6 | `GU_THREAD_START` returns a system-wide serial, so its result depends on other sandboxes. | `guest/guest_kernel.c:4968` |
-| F7 | Request and output budgets are reset by input and enforced inside handlers. A replay that skips handlers must not enforce them, or a long interactive run ends early with `request-limit`. | `guest/guest_kernel.c:2742`, `:2439`, `:2878` |
+| F4 | **Cores do not share one control-register state.** The boot core keeps the firmware's CR0 and CR4 with three bits cleared; the others build CR4 as `0x620` from reset. Nothing checks that the ring-3-visible bits agree. | `platform` in `guest/kernel_platform.inc`, `src/ap_trampoline.S:28–31` |
+| F5 | **Calls complete in five places.** The dispatcher; the application-processor fast path for `GU_CLOCK` and `GU_VM_QUERY`, which never reaches the dispatcher; child-wait completion; virtual line and key delivery; and key-wait expiry. All but the fast path meet at the copy-out on resume. | `worker_ap_local` (`guest/kernel_ap_execution.inc`), `process_ready` (`guest/kernel_process_scheduler.inc`), `background_input` (`guest/kernel_background_commands.inc`), `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
+| F6 | `GU_THREAD_START` returns a system-wide serial, so its result depends on other sandboxes. | `process_thread_start` in `guest/kernel_process_threads.inc` |
+| F7 | Request and output budgets are reset by input and enforced inside handlers. A replay that skips handlers must not enforce them, or a long interactive run ends early with `request-limit`. | `worker_step` (`guest/kernel_worker_dispatch.inc`) and `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
 | F8 | The vendored C++ runtime contains real `rdrand` (1), `rdseed` (4) and `cpuid` (15) in `std::random_device`; `libgcc.a` has 13 `cpuid` and one `xgetbv`. | `vendor/native-cxx-gcc14/` |
 
 `GU_VM_READONLY` and `GU_VM_TLS` are handled only on the Linux personality
-path (`guest/guest_kernel.c:2633`); a stored launch gets zero from both.
+path (`worker_step` in `guest/kernel_worker_dispatch.inc`); a stored launch gets zero from both.
 
 ## Sources of nondeterminism
 
@@ -175,7 +175,7 @@ cores agree: `CR4.TSD` set, `PCE` clear, `UMIP` set where present,
 ## Recording (R1)
 
 - **Where it hooks.** At the copy-out on resume
-  (`guest/guest_kernel.c:2443`), which every completed call passes, and in
+  (`worker_hardware_step` in `guest/kernel_worker_slice.inc`), which every completed call passes, and in
   `worker_ap_local`, which does its own copy. Each thread keeps one "open
   call" record from trap entry: the operation, the registers, and, for
   a call that copies the mailbox in, the mailbox as the program presented

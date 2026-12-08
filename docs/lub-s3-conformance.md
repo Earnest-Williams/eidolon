@@ -27,7 +27,7 @@ and 2 in call order. Reads from descriptor 0 use the input bytes and have
 the native 4,096-byte per-call bound. Checked traps add the `lub1:` report
 to the same ordered stream and exit with status 134; a normal status 134
 is distinguished by its console text. At the ABI pin, `GU_OUTPUT` in
-`guest/guest_kernel.c` renders bytes outside printable ASCII, tab and LF
+`worker_step` (`guest/kernel_worker_dispatch.inc`) renders bytes outside printable ASCII, tab and LF
 as `?`. The console adds a newline to a partial final row before the
 resident prints the termination record, and J3 converts serial CRLF to
 LF. Two focused probes check interleaving, display normalization and the

@@ -19,7 +19,7 @@ work.
 | --- | --- |
 | `version` | `1`; any other value is a refusal in the program, not a fallback |
 | `argc`, `argv` | bounded argument count and the address of `argc` pointers, `argv[argc]` zero |
-| `time_ms` | wall time this launch may run, enforced by the resident; always positive |
+| `time_ms` | wall time this launch may run, enforced by the resident; positive, or 0 for a resident launch (below) |
 | `memory_bytes` | anonymous memory this launch may reserve at once; a map past it fails and the program continues |
 | `caps`, `ncaps` | address of a `gu_cap` table; each entry is `{kind, handle}` |
 
@@ -300,6 +300,18 @@ including while it waits for a line or a key: a wait ends when the deadline
 passes and the launch ends as `timeout`. `--time 0` is refused as
 `invalid-option`, and a launch is refused as
 `time-source-unavailable` when the monotonic clock is not calibrated.
+
+**A resident launch has no deadline.** On the multiprocessor image,
+`start --resident [--cpu-ms MS] [--grant LIST] [--memory BYTES] PATH` runs a
+background program with `time_ms=0`. Instead of a deadline and a lifetime
+call count it gets, per 100 ms period, 1 to 50 ms of guest CPU (default 10),
+1,024 kernel entries (first-touch memory faults included, reported as
+`backing-faults`) and 1 KiB of console output; an exhausted budget pauses it
+until the next period, and output past the budget is dropped. Memory is the
+usual fixed budget. It ends when it exits or the console runs `end ID`.
+`--time`, `--cpu-ms` without `--resident`, a foreground `run`, core
+placement, `--pool`, and the spawn and threads grants are refused as
+`invalid-resident-options`. Constants are in `guest/launch.h`.
 
 **Resident lines start on their own row.** When a program's output does not
 end in a newline, the resident ends that line before writing a denial,

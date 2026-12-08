@@ -106,7 +106,8 @@ Agents use the same facility as their memory.
 
 Systems not yet on this roadmap (self-hosting, kernel update without a
 reboot, the detachable boot seed, broader sandbox and document settings, an
-agent interface, general USB keyboard support, multiprocessor and IOMMU, networking, a
+agent interface beyond its first pieces (the [host model link](host-model-capability.md),
+resident launches and [durable conversations](conversation.md)), general USB keyboard support, multiprocessor and IOMMU, networking, a
 graphics service, per-object encryption and backup) are
 planned, in dependency order, in the [future systems plan](future-systems-plan.md).
 Its first small items have landed: kernel clocks in

@@ -79,7 +79,19 @@ publication across broker loss.
 - plans, none implemented: the [discovery design](docs/discovery-design.md)
   (approved baseline), the [Eidolon protocol](docs/eidolon-protocol.md)
   and [deterministic replay](docs/native-replay.md);
-- a [review of the plans and documents](docs/review-2026-12-07.md).
+- a [review of the plans and documents](docs/review-2026-12-07.md);
+- [memory](docs/native-memory-plan.md) stages M1 and M2: a stored program
+  may use up to 504 MiB, the frame pool takes every eligible frame on
+  machines of any tested size (256 MiB to 6 GiB), and anonymous memory is
+  backed at first touch;
+- the [host model link](docs/host-model-capability.md) over COM2: framed,
+  checked requests with message lists and 64 KiB replies, a configurable
+  wait, and a Luau `model.complete` call;
+- resident launches (`start --resident`, per-period CPU, call and output
+  budgets; [launch contract](docs/native-launch-contract.md)),
+  [durable conversations](docs/conversation.md), and the Lub compiler
+  run under the sealed [build handoff](docs/lub-convergence.md);
+- `guest/guest_kernel.c` split by subject into `guest/kernel_*.inc`.
 
 ## Read this first
 
