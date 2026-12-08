@@ -47,6 +47,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #ifdef EIDOLON_AP_EXEC
     job_restart_boot();
 #endif
+#if defined(EIDOLON_MODEL_LINK) && defined(EIDOLON_CONVERSATION)
+    model_init();
+#endif
     serial_write("EIDOLON_GUEST_READY x64 serial controller\n");
     while(1) {
 #ifdef EIDOLON_AP_EXEC

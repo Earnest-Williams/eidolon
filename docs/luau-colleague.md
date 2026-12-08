@@ -5,6 +5,7 @@ Build `build/guest/native-script.elf` and
 `/work/bin/luau.elf` and [the colleague script](../agents/colleague.luau)
 at `/work/agents/colleague.luau` on the EidolonFS volume. Connect COM2 to
 the model adapter described in [Model link](host-model-capability.md).
+To talk from another machine, use the [host inbox](host-inbox.md).
 
 ```text
 start --resident --grant model,conversation,file:/work/agents/colleague.luau /work/bin/luau.elf

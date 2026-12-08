@@ -1,6 +1,7 @@
 # Host model capability (G1/K2)
 
 The opt-in Q35 images use COM2 to reach a model server on the Linux host.
+The resident image also supports the [host inbox](host-inbox.md).
 `guest-model-link` supports foreground callers. `guest-model-resident`
 also supports an explicitly granted resident on the multiprocessor image.
 The default image has no model grant. Model text is data, not permission

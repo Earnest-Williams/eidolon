@@ -4,10 +4,15 @@ enum { MODEL_COM=0x2f8, MODEL_REQUESTS=4, MODEL_LSR=5, MODEL_FIFO=16, MODEL_RX_S
 enum { MODEL_WAITING=1, MODEL_FAILED, MODEL_REPLIED, MODEL_READING };
 
 typedef struct {
+    unsigned at,total,prefix,escape;
+} model_send;
+
+typedef struct {
     gu_sandbox *owner;
     gu_thread *thread;
     uint64_t sequence, deadline, started;
-    unsigned state, tx_at, tx_bytes, tx_prefix, tx_suffix, tx_escape, reply_size, reply_at;
+    unsigned state, reply_size, reply_at;
+    model_send sending;
     mw_reader reader;
     uint8_t tx[MW_HEADER+MW_MAX_REQUEST+MW_CHECK];
     uint8_t rx[MW_HEADER+MW_MAX_REPLY+MW_CHECK];
@@ -15,6 +20,12 @@ typedef struct {
 } model_bus;
 
 static model_bus model;
+static model_send *model_out;
+#ifdef EIDOLON_CONVERSATION
+static model_send inbox_send;
+static uint8_t inbox_tx[MW_HEADER+MW_INBOX_MAX+MW_CHECK];
+static unsigned inbox_service(const mw_frame *,uint8_t *);
+#endif
 static unsigned model_initialized, model_shell_wait;
 static uint64_t model_shell_next;
 
@@ -41,7 +52,8 @@ static void model_clear(void) {
     model.owner=0;
     model.thread=0;
     model.state=0;
-    model.tx_bytes=model.tx_at=model.tx_prefix=model.tx_suffix=model.tx_escape=0;
+    model.sending=(model_send){0};
+    if(model_out==&model.sending) model_out=0;
     model.reply_size=model.reply_at=0;
 }
 
@@ -49,38 +61,77 @@ static void model_cancel(const gu_sandbox *s) {
     if(model.owner==s) model_clear();
 }
 
+static int model_prepare_send(model_send *send,uint8_t *raw,unsigned kind,uint64_t id,unsigned n) {
+    if(!mw_header(raw,kind,id,n)) return 0;
+    unsigned count=MW_HEADER+n;
+    uint32_t crc=UINT32_MAX;
+    for(unsigned i=0;i<count;i++) crc=mw_crc_byte(crc,raw[i]);
+    mw_put(raw+count,MW_CHECK,(uint32_t)~crc);
+    *send=(model_send){.total=count+MW_CHECK,.prefix=1};
+    return 1;
+}
+
+static void model_transmit(void) {
+    if(!(x86_in8(MODEL_COM+MODEL_LSR)&0x20)) return;
+    for(unsigned i=0;i<MODEL_FIFO;i++) {
+        if(!model_out) {
+#ifdef EIDOLON_CONVERSATION
+            if(inbox_send.total) model_out=&inbox_send;
+            else
+#endif
+            if(model.sending.total) model_out=&model.sending;
+            else break;
+        }
+        model_send *s=model_out;
+        unsigned byte;
+        if(s->prefix) { byte=MW_DELIMITER; s->prefix=0; }
+        else if(s->escape) { byte=s->escape; s->escape=0; }
+        else if(s->at<s->total) {
+            const uint8_t *raw=model.tx;
+#ifdef EIDOLON_CONVERSATION
+            if(s==&inbox_send) raw=inbox_tx;
+#endif
+            byte=raw[s->at++];
+            if(byte==MW_ESCAPE || byte==MW_DELIMITER) {
+                s->escape=byte^MW_ESC_XOR;
+                byte=MW_ESCAPE;
+            }
+        } else {
+            byte=MW_DELIMITER;
+            s->total=0;
+            model_out=0;
+        }
+        x86_out8(MODEL_COM,byte);
+    }
+}
 static void model_pump(void) {
     if(!model_initialized) return;
     const uint64_t now=clk_monotonic_ns(&boot_clock);
     if(model.state==MODEL_READING && now>=model.deadline) model_clear();
     if(model.state==MODEL_WAITING && now>=model.deadline) {
         model.state=MODEL_FAILED;
-        model.tx_bytes=model.tx_at=model.tx_prefix=model.tx_suffix=model.tx_escape=0;
+        model.sending=(model_send){0};
+        if(model_out==&model.sending) model_out=0;
     }
-    if(model.state==MODEL_WAITING && (x86_in8(MODEL_COM+MODEL_LSR)&0x20)) {
-        for(unsigned i=0;i<MODEL_FIFO;i++) {
-            unsigned byte;
-            if(model.tx_prefix) { byte=MW_DELIMITER; model.tx_prefix=0; }
-            else if(model.tx_escape) { byte=model.tx_escape; model.tx_escape=0; }
-            else if(model.tx_at<model.tx_bytes) {
-                byte=model.tx[model.tx_at++];
-                if(byte==MW_ESCAPE || byte==MW_DELIMITER) {
-                    model.tx_escape=byte^MW_ESC_XOR;
-                    byte=MW_ESCAPE;
-                }
-            } else if(model.tx_suffix) { byte=MW_DELIMITER; model.tx_suffix=0; }
-            else break;
-            x86_out8(MODEL_COM,byte);
-        }
-    }
+    model_transmit();
     for(unsigned i=0;i<MODEL_RX_STEP;i++) {
         const unsigned status=x86_in8(MODEL_COM+MODEL_LSR);
         if(status==0xff || !(status&1)) break;
         const uint8_t byte=x86_in8(MODEL_COM);
         if(status&0x1e) { model.reader.invalid=1; continue; }
         mw_frame frame;
-        if(!mw_read(&model.reader,byte,&frame) || model.state!=MODEL_WAITING ||
-           frame.request!=model.sequence || frame.kind==MW_REQUEST) continue;
+        if(!mw_read(&model.reader,byte,&frame)) continue;
+#ifdef EIDOLON_CONVERSATION
+        if(frame.kind>=MW_INBOX_LIST && frame.kind<=MW_INBOX_APPEND) {
+            if(!inbox_send.total) {
+                const unsigned n=inbox_service(&frame,inbox_tx+MW_HEADER);
+                (void)model_prepare_send(&inbox_send,inbox_tx,frame.kind,frame.request,n);
+            }
+            continue;
+        }
+#endif
+        if(model.state!=MODEL_WAITING || frame.request!=model.sequence ||
+           (frame.kind!=MW_SUCCESS && frame.kind!=MW_REFUSED)) continue;
         if(frame.kind==MW_REFUSED || clk_monotonic_ns(&boot_clock)>=model.deadline) {
             model.state=MODEL_FAILED;
         } else {
@@ -152,13 +203,8 @@ static uint64_t model_complete(gu_sandbox *s,gu_thread *t,gu_mail *m) {
     model.started=now;
     model.deadline=now+span;
     model.state=MODEL_WAITING;
-    (void)mw_header(model.tx,MW_REQUEST,++model.sequence,n);
     bytes(model.tx+MW_HEADER,m->q.bytes,n);
-    model.tx_bytes=MW_HEADER+n+MW_CHECK;
-    uint32_t crc=UINT32_MAX;
-    for(unsigned i=0;i<model.tx_bytes-MW_CHECK;i++) crc=mw_crc_byte(crc,model.tx[i]);
-    mw_put(model.tx+model.tx_bytes-MW_CHECK,MW_CHECK,(uint32_t)~crc);
-    model.tx_prefix=model.tx_suffix=1;
+    (void)model_prepare_send(&model.sending,model.tx,MW_REQUEST,++model.sequence,n);
 #ifdef EIDOLON_AP_EXEC
     if(l->detached) { model_pump(); return 0; }
 #endif
