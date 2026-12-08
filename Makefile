@@ -1112,3 +1112,11 @@ check-guest-colleague: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/nati
 .PHONY: check-guest-kept-jobs
 check-guest-kept-jobs: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_kept_jobs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+.PHONY: check-inbox-host
+check-inbox-host:
+	$(PYTHON) tests/check_inbox_follow.py
+
+.PHONY: check-guest-inbox
+check-guest-inbox: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/native-script.elf
+	$(PYTHON) tests/check_guest_inbox.py --machine "$(MACHINE)" --build-dir "$(OUT)"

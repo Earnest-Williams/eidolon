@@ -6,11 +6,13 @@ from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import os
+from pathlib import Path
+import secrets
 import socket
 import stat
 import struct
 import sys
-from threading import BoundedSemaphore, Event, Lock, Timer
+from threading import BoundedSemaphore, Event, Lock, Thread, Timer
 import time
 import zlib
 
@@ -25,6 +27,13 @@ WIRE_VERSION = 2
 WIRE_REQUEST = 1
 WIRE_SUCCESS = 2
 WIRE_REFUSED = 3
+INBOX_LIST, INBOX_READ, INBOX_APPEND = 4, 5, 6
+INBOX_MAX = 2089
+INBOX_LIMITS = {kind: INBOX_MAX for kind in (INBOX_LIST, INBOX_READ, INBOX_APPEND)}
+INBOX_REQUEST = struct.Struct("<BI")
+INBOX_LENGTH = struct.Struct("<I")
+INBOX_WAIT = 4.0
+INBOX_TEXT_MAX = 2048
 WIRE_DELIMITER = 0x7E
 WIRE_ESCAPE = 0x7D
 WIRE_ESCAPED = frozenset((WIRE_DELIMITER ^ 0x20, WIRE_ESCAPE ^ 0x20))
@@ -39,6 +48,7 @@ WIRE_ROLES = (None, "system", "user", "assistant")
 
 def encode_frame(kind, request_id, payload):
     limits = {WIRE_REQUEST: WIRE_REQUEST_MAX, WIRE_SUCCESS: WIRE_REPLY_MAX, WIRE_REFUSED: 0}
+    limits.update(INBOX_LIMITS)
     if kind not in limits or not 0 < request_id < 1 << 64 or len(payload) > limits[kind]:
         raise ValueError("invalid model frame")
     packet = WIRE_HEADER.pack(WIRE_VERSION, kind, request_id, len(payload)) + payload
@@ -187,8 +197,11 @@ def complete_messages(port, model, messages, timeout, token_limit, http_limit, r
         conn.close()
 
 
-def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT):
-    frames = ModelFrames({WIRE_REQUEST: WIRE_REQUEST_MAX})
+def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT, inbox=None):
+    limits = {WIRE_REQUEST: WIRE_REQUEST_MAX}
+    if inbox is not None:
+        limits.update(inbox.reply_limits)
+    frames = ModelFrames(limits)
     slots = BoundedSemaphore(WIRE_CONCURRENT)
     write_lock = Lock()
 
@@ -209,18 +222,151 @@ def bridge_v2(source, sink, port, model, timeout=DEFAULT_TIMEOUT):
         finally:
             slots.release()
 
+    def dispatch_model(_kind, request_id, payload):
+        try:
+            messages = decode_messages(payload)
+        except ValueError:
+            send(WIRE_REFUSED, request_id)
+            return
+        if slots.acquire(blocking=False):
+            workers.submit(handle, request_id, messages)
+        else:
+            send(WIRE_REFUSED, request_id)
+
+    dispatch = {WIRE_REQUEST: dispatch_model}
     with ThreadPoolExecutor(max_workers=WIRE_CONCURRENT) as workers:
-        while part := source.read1(4096):
-            for _, request_id, payload in frames.feed(part):
+        if inbox is not None:
+            dispatch.update({kind: inbox.deliver for kind in inbox.reply_limits})
+            inbox.start(send)
+        try:
+            while part := source.read1(4096):
+                for kind, request_id, payload in frames.feed(part):
+                    dispatch[kind](kind, request_id, payload)
+        finally:
+            if inbox is not None:
+                inbox.close()
+
+
+def receive_exact(sock, count, deadline):
+    data = bytearray()
+    while len(data) < count:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("inbox timed out")
+        sock.settimeout(left)
+        part = sock.recv(count-len(data))
+        if not part:
+            raise EOFError("inbox closed before reply")
+        data.extend(part)
+    return bytes(data)
+
+
+class Inbox:
+    reply_limits = INBOX_LIMITS
+
+    def __init__(self, path):
+        self.path = Path(path)
+        parent = self.path.parent.stat()
+        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o077:
+            raise ValueError("inbox socket needs a private directory owned by this user (chmod 700)")
+        self.reclaim_stale()
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.stop = Event()
+        self.ready = Event()
+        self.lock = Lock()
+        self.ident = secrets.randbits(63)
+        self.expected = None
+        self.reply = None
+        self.thread = None
+        try:
+            self.listener.bind(str(self.path))
+        except OSError:
+            self.listener.close()
+            raise
+        try:
+            os.chmod(self.path, 0o600)
+            self.listener.listen(4)
+            self.listener.settimeout(.2)
+        except OSError:
+            self.listener.close()
+            self.path.unlink(missing_ok=True)
+            raise
+
+    def reclaim_stale(self):
+        """Remove a socket left by a host that was killed; keep anything else."""
+        try:
+            mode = self.path.lstat().st_mode
+        except FileNotFoundError:
+            return
+        if not stat.S_ISSOCK(mode):
+            return  # bind fails with "address in use"; never delete a regular file
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            probe.settimeout(.5)
+            probe.connect(str(self.path))
+        except ConnectionRefusedError:
+            self.path.unlink()
+        except OSError:
+            pass
+        finally:
+            probe.close()
+
+    def start(self, send):
+        self.thread = Thread(target=self.serve, args=(send,), daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.stop.set()
+        self.ready.set()
+        self.listener.close()
+        self.path.unlink(missing_ok=True)
+        if self.thread is not None:
+            self.thread.join(timeout=.5)
+
+    def deliver(self, kind, request_id, payload):
+        with self.lock:
+            if self.expected == (kind, request_id) and self.reply is None:
+                self.reply = payload
+                self.ready.set()
+
+    def serve(self, send):
+        while not self.stop.is_set():
+            try:
+                client, _ = self.listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            with client:
                 try:
-                    messages = decode_messages(payload)
-                except ValueError:
-                    send(WIRE_REFUSED, request_id)
-                    continue
-                if slots.acquire(blocking=False):
-                    workers.submit(handle, request_id, messages)
-                else:
-                    send(WIRE_REFUSED, request_id)
+                    self.serve_one(client, send)
+                except (OSError, EOFError, ValueError):
+                    pass
+
+    def serve_one(self, client, send):
+        deadline = time.monotonic() + 1
+        kind, n = INBOX_REQUEST.unpack(receive_exact(client, INBOX_REQUEST.size, deadline))
+        if not ((kind == INBOX_LIST and n == 0) or (kind == INBOX_READ and n == 16) or
+                (kind == INBOX_APPEND and 8 < n <= 8 + INBOX_TEXT_MAX)):
+            raise ValueError("invalid inbox request")
+        payload = receive_exact(client, n, deadline)
+        self.ident += 1
+        with self.lock:
+            self.ready.clear()
+            self.expected = (kind, self.ident)
+            self.reply = None
+        try:
+            send(kind, self.ident, payload)
+            if not self.ready.wait(INBOX_WAIT):
+                return
+            with self.lock:
+                reply = self.reply
+            if reply is not None:
+                client.settimeout(.5)
+                client.sendall(INBOX_LENGTH.pack(len(reply)) + reply)
+        finally:
+            with self.lock:
+                self.expected = self.reply = None
 
 
 def open_fifo(path, flags, mode):
@@ -244,6 +390,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
                         help=f"seconds to wait for each model reply (default {DEFAULT_TIMEOUT}); "
                              "keep it below Eidolon's model.wait_seconds")
+    parser.add_argument("--inbox-socket", help="opt in to operator inbox on this private Unix socket")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535 or not args.model:
         parser.error("port must be 1..65535 and model must not be empty")
@@ -252,7 +399,10 @@ def main():
     try:
         with (open_fifo(args.pipe + ".out", os.O_RDONLY, "rb") as source,
               open_fifo(args.pipe + ".in", os.O_WRONLY, "wb") as sink):
-            bridge_v2(source, sink, args.port, args.model, args.timeout)
+            inbox = Inbox(args.inbox_socket) if args.inbox_socket else None
+            bridge_v2(source, sink, args.port, args.model, args.timeout, inbox)
+    except KeyboardInterrupt:
+        return 130
     except (OSError, ValueError) as exc:
         print(f"model host: {exc}", file=sys.stderr)
         return 1

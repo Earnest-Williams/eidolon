@@ -74,6 +74,9 @@ static int background_tick(void) {
         if(outcome<0) background_finish(root);
         else if(outcome==PROCESS_IMMEDIATE) next=BACKGROUND_READY;
     }
+#if defined(EIDOLON_MODEL_LINK) && defined(EIDOLON_CONVERSATION)
+    if(next==BACKGROUND_NONE && model_initialized && irq_ready) next=BACKGROUND_WAIT;
+#endif
     background_cursor=(background_cursor+1)%DETACHED_ROOTS;
     return next;
 }

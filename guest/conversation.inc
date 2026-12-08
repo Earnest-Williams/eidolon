@@ -1,5 +1,6 @@
 enum { CONVERSATION_BYTES=65536, CONVERSATION_COUNT=16, CONVERSATION_RECORDS=256,
-       CONVERSATION_DIGEST=32, CONVERSATION_HEADER=8+CONVERSATION_DIGEST };
+       CONVERSATION_DIGEST=32, CONVERSATION_HEADER=8+CONVERSATION_DIGEST,
+       CONVERSATION_HOST_OPERATOR=3 };
 #define CONVERSATION_PATH "/system/conversations-v1"
 static const uint8_t conversation_magic[8]={'E','I','D','C','O','N','V',1};
 static uint8_t conversation_data[CONVERSATION_BYTES];
@@ -90,8 +91,9 @@ static efs_rc conversation_load(conversation_log *l) {
                l->count==CONVERSATION_COUNT || !conversation_valid_name(conversation_data+at,r.length) ||
                conversation_find(l,conversation_data+at,r.length)) return EFS_FORMAT;
             l->names[l->count++]=(conversation_name){sequence,at,r.length};
-        } else if((r.author!=GU_CONVERSATION_AGENT && r.author!=GU_CONVERSATION_OPERATOR) ||
-                  (r.author==GU_CONVERSATION_OPERATOR)!=conversation_equal(r.executable,zero,16) ||
+        } else if((r.author!=GU_CONVERSATION_AGENT && r.author!=GU_CONVERSATION_OPERATOR &&
+                   r.author!=CONVERSATION_HOST_OPERATOR) ||
+                  (r.author!=GU_CONVERSATION_AGENT)!=conversation_equal(r.executable,zero,16) ||
                   r.length>GU_CONVERSATION_TEXT_MAX || !conversation_exists(l,r.conversation)) {
             return EFS_FORMAT;
         }
@@ -138,7 +140,7 @@ static uint64_t conversation_read(const conversation_log *l,uint64_t id,uint64_t
         bytes(&r,conversation_data+at,sizeof(r)); at+=sizeof(r);
         ++sequence;
         if(r.author && r.conversation==id && sequence>after) {
-            gu_conversation_entry e={.sequence=sequence,.utc_ns=r.utc_ns,.author=r.author,.length=r.length};
+            gu_conversation_entry e={.sequence=sequence,.utc_ns=r.utc_ns,.author=r.author==CONVERSATION_HOST_OPERATOR?GU_CONVERSATION_OPERATOR:r.author,.length=r.length};
             bytes(e.executable,r.executable,sizeof(e.executable));
             bytes(m->q.bytes,&e,sizeof(e));
             bytes(m->q.bytes+sizeof(e),conversation_data+at,r.length);

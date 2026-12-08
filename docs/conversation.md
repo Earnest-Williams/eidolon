@@ -13,7 +13,8 @@ single conversation), and is never ambient, inherited by a child, or
 available to package checks. Combining it with spawn, extra threads,
 CPU placement or a write draft is refused. The console uses
 `conversation list`, `conversation show ID`, and
-`conversation reply ID TEXT`.
+`conversation reply ID TEXT`. The [host inbox](host-inbox.md) can also read
+the log and append operator messages.
 
 ## Native interface
 
@@ -65,7 +66,9 @@ version byte (1), and the SHA-256 of all remaining bytes. Each record is
 40 little-endian header bytes (conversation ID, UTC nanoseconds, 16-byte
 executable ID, 32-bit author, 32-bit payload length), then its exact
 payload. Writer 0 is a creation record with name payload, no timestamp
-or executable ID; writers 1 and 2 are agent and operator. ID, reference,
+or executable ID; writers 1, 2 and 3 are agent, console operator and
+host operator. Guest call 29 reports both operator sources as author 2;
+the console and host inbox preserve the distinction. ID, reference,
 length and author validation or digest failure causes refusal, never a
 replacement of a damaged store. The digest detects corruption; it is
 not a signature against a trusted offline disk editor.
