@@ -85,9 +85,10 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(len(self.sent), 4)
 
     def test_job_from_old_session_cannot_answer_new_one(self):
-        started, release = [], Event()
+        started, releases = [], [Event(), Event()]
 
         def finish(request_id, job, offer, deadline, cancel, send):
+            release = releases[len(started)]
             started.append(request_id)
             release.wait(5)
             self.host._finished(cancel, request_id, bytes((OK,)), send)
@@ -100,9 +101,10 @@ class SessionTests(unittest.TestCase):
         new = self.host.active
         self.assertTrue(old[1].is_set())
         self.assertIsNot(new, old)
-        release.set()
+        releases[0].set()
         old[2].join(5)
         self.assertIs(self.host.active, new)  # old cleanup kept the new job
+        releases[1].set()
         new[2].join(5)
         self.assertEqual(started, [1, 1])
         self.assertEqual([s[1] for s in self.sent], [2, 1])
