@@ -445,3 +445,5 @@ boot-local launch receipt ring. Retry and reboot behaviour for a partially
 written executable file is not a launch durability claim. Durable launch
 receipts, a native C library and the Linux personality remain separate
 work; self-hosting goes through [Lub](lub-design.md).
+
+The resident image also supports [restore points and scoped standing approval](restore-points.md) on a volume with recyclable pins.

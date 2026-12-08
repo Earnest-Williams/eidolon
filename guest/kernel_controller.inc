@@ -27,6 +27,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         serial_write("EIDOLON_GUEST_SETUP_FAIL\n"); eidolon_park();
     }
 #ifdef EIDOLON_GUEST_NATIVE
+#ifdef EIDOLON_RESTORE_POINTS
+    efs_track_history(&fs,1);
+#endif
     /* Settings first, so the log.console level applies to the routing report. */
     settings_boot();
     crash_boot();
@@ -301,6 +304,10 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
             settings_command(cmd);
         else if(equals(cmd,"keyboard layout")) keyboard_command("");
         else if(prefix(cmd,"keyboard layout ")) keyboard_command(cmd+16);
+#endif
+#ifdef EIDOLON_RESTORE_POINTS
+        else if(equals(cmd,"history")) restore_history();
+        else if(prefix(cmd,"undo ")) restore_undo(cmd+5);
 #endif
         else if(equals(cmd,"discard")) { sandbox_discard(&worker_sandbox); serial_write("draft discarded\n"); }
         else if(equals(cmd,"generation")) {

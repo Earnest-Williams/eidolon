@@ -610,13 +610,15 @@ int conversation_read(lua_State* L) {
     for(size_t i=0;i<sizeof(entry);++i) header[i]=box->q.bytes[i];
     if(entry.sequence!=result || !entry.length || entry.length>GU_CONVERSATION_TEXT_MAX ||
        box->q.n!=sizeof(entry)+entry.length ||
-       (entry.author!=GU_CONVERSATION_AGENT && entry.author!=GU_CONVERSATION_OPERATOR))
+       (entry.author!=GU_CONVERSATION_AGENT && entry.author!=GU_CONVERSATION_OPERATOR &&
+        entry.author!=GU_CONVERSATION_PUBLICATION))
         return conversation_refused(L);
     char content[GU_CONVERSATION_TEXT_MAX];
     for(size_t i=0;i<entry.length;++i) content[i]=static_cast<char>(box->q.bytes[sizeof(entry)+i]);
     lua_createtable(L,0,3);
     lua_pushnumber(L,static_cast<double>(result)); lua_setfield(L,-2,"sequence");
-    lua_pushstring(L,entry.author==GU_CONVERSATION_OPERATOR?"operator":"agent"); lua_setfield(L,-2,"author");
+    lua_pushstring(L,entry.author==GU_CONVERSATION_OPERATOR?"operator":
+                     entry.author==GU_CONVERSATION_PUBLICATION?"publication":"agent"); lua_setfield(L,-2,"author");
     lua_pushlstring(L,content,entry.length); lua_setfield(L,-2,"text");
     return 1;
 }

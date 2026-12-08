@@ -91,9 +91,9 @@ static efs_rc conversation_load(conversation_log *l) {
                l->count==CONVERSATION_COUNT || !conversation_valid_name(conversation_data+at,r.length) ||
                conversation_find(l,conversation_data+at,r.length)) return EFS_FORMAT;
             l->names[l->count++]=(conversation_name){sequence,at,r.length};
-        } else if((r.author!=GU_CONVERSATION_AGENT && r.author!=GU_CONVERSATION_OPERATOR &&
+        } else if((r.author!=GU_CONVERSATION_AGENT && r.author!=GU_CONVERSATION_OPERATOR && r.author!=GU_CONVERSATION_PUBLICATION &&
                    r.author!=CONVERSATION_HOST_OPERATOR) ||
-                  (r.author!=GU_CONVERSATION_AGENT)!=conversation_equal(r.executable,zero,16) ||
+                  (r.author!=GU_CONVERSATION_AGENT && r.author!=GU_CONVERSATION_PUBLICATION)!=conversation_equal(r.executable,zero,16) ||
                   r.length>GU_CONVERSATION_TEXT_MAX || !conversation_exists(l,r.conversation)) {
             return EFS_FORMAT;
         }
@@ -106,8 +106,7 @@ cache:
     bytes(&conversation_cache,l,sizeof(*l));
     return EFS_OK;
 }
-static efs_rc conversation_save(const conversation_log *l,const conversation_record *r,const void *payload) {
-    if(fs.editing || worker_draft_pending(&worker_sandbox)) return EFS_STATE;
+static efs_rc conversation_stage(const conversation_log *l,const conversation_record *r,const void *payload) {
     if(l->records==CONVERSATION_RECORDS || sizeof(*r)+r->length>sizeof(conversation_data)-l->size)
         return EFS_LIMIT;
     conversation_generation=0;
@@ -116,11 +115,15 @@ static efs_rc conversation_save(const conversation_log *l,const conversation_rec
     bytes(conversation_data+n,payload,r->length); n+=r->length;
     tw_hash(conversation_data+CONVERSATION_HEADER,n-CONVERSATION_HEADER,
             conversation_data+sizeof(conversation_magic));
-    efs_rc rc=efs_begin(&fs,"/");
-    if(rc) return rc;
-    rc=efs_create(&fs,"/system",EFS_DIR);
+    efs_rc rc=efs_create(&fs,"/system",EFS_DIR);
     if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,CONVERSATION_PATH,EFS_FILE);
     if(!rc || rc==EFS_EXISTS) rc=efs_replace(&fs,CONVERSATION_PATH,conversation_data,n);
+    return rc;
+}
+static efs_rc conversation_save(const conversation_log *l,const conversation_record *r,const void *payload) {
+    if(fs.editing || worker_draft_pending(&worker_sandbox)) return EFS_STATE;
+    efs_rc rc=efs_begin(&fs,"/");
+    if(!rc) rc=conversation_stage(l,r,payload);
     if(!rc) rc=efs_commit(&fs,0,0);
     if(fs.editing) efs_discard(&fs);
     return rc;

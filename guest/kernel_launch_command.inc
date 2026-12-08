@@ -17,6 +17,9 @@ static void run_launch(const char *cmd,int detach
     unsigned argc=0, nfiles=0, ndirs=0, nwrites=0;
     uint64_t time_ms=GU_LAUNCH_TIME_DEFAULT_MS, memory=GU_LAUNCH_MEMORY_DEFAULT;
     uint64_t granted=GU_CAP_CONSOLE;
+#ifdef EIDOLON_RESTORE_POINTS
+    char profile[SETTINGS_SANDBOX_NAME+1]={0};
+#endif
 #ifdef EIDOLON_HOST_TOOLS
     unsigned tool_kind=0;
 #endif
@@ -133,6 +136,14 @@ static void run_launch(const char *cmd,int detach
                 if(!launch_decimal(value,vn,&model_wait) || !model_wait) { launch_refused("invalid-option"); return; }
                 if(model_wait>GU_MODEL_WAIT_MAX_SECONDS) { launch_refused("over-budget"); return; }
 #endif
+#ifdef EIDOLON_RESTORE_POINTS
+            } else if(launch_is(p,n,"--profile")) {
+                if(profile[0] || !vn || vn>SETTINGS_SANDBOX_NAME) {
+                    launch_refused("invalid-profile"); return;
+                }
+                bytes(profile,value,vn); profile[vn]=0;
+                if(!settings_sandbox_name_valid(profile)) { launch_refused("invalid-profile"); return; }
+#endif
             } else if(launch_is(p,n,"--time") || launch_is(p,n,"--memory")) {
                 uint64_t parsed=0;
                 const uint64_t limit=launch_is(p,n,"--time")?GU_LAUNCH_TIME_MAX_MS:
@@ -174,7 +185,12 @@ static void run_launch(const char *cmd,int detach
     }
 #endif
 #ifdef EIDOLON_CONVERSATION
-    if((granted&GU_CAP_CONVERSATION) && ((granted&(GU_CAP_SPAWN|GU_CAP_THREADS)) || nwrites
+    if((granted&GU_CAP_CONVERSATION) && ((granted&(GU_CAP_SPAWN|GU_CAP_THREADS))
+#ifdef EIDOLON_RESTORE_POINTS
+       || (nwrites && !resident)
+#else
+       || nwrites
+#endif
 #ifdef EIDOLON_AP_EXEC
        || ap_slot || child_ap || pool
 #endif
@@ -261,7 +277,15 @@ static void run_launch(const char *cmd,int detach
     /* The draft belongs to the controller's foreground sandbox, and the
        process scheduler does not seal one, so a write grant needs a plain
        foreground launch. */
-    if(nwrites && (s!=&worker_sandbox || (granted&(GU_CAP_SPAWN|GU_CAP_THREADS))
+#ifdef EIDOLON_RESTORE_POINTS
+    if((profile[0] && !resident) || (nwrites && keep)) {
+        launch_refused("invalid-resident-publication-options"); return;
+    }
+    if(nwrites && !resident && (s!=&worker_sandbox
+#else
+    if(nwrites && (s!=&worker_sandbox
+#endif
+                    || (granted&(GU_CAP_SPAWN|GU_CAP_THREADS))
 #ifdef EIDOLON_AP_EXEC
                    || root || ap_slot || child_ap || pool
 #endif
@@ -408,10 +432,16 @@ static void run_launch(const char *cmd,int detach
             return;
         }
         s->launch.write.handle=++s->launch.next_handle;
+#ifdef EIDOLON_RESTORE_POINTS
+        if(resident) bytes(s->launch.publish_path,write_path,dir_name_length(write_path)+1);
+#endif
     }
 #endif
 #if EIDOLON_LAUNCH_TEST
     launch_payload_reads=0;
+#endif
+#ifdef EIDOLON_RESTORE_POINTS
+    bytes(s->launch.publish_profile,profile,sizeof(profile));
 #endif
     s->launch.read=launch_payload_reader;
     s->launch.exec_lease=lease;

@@ -9,7 +9,7 @@ enum { EFS_BLOCK=4096, EFS_PATH=72, EFS_EXTENTS=2048, EFS_LEAVES=4,
        EFS_BANK=1+EFS_LEAVES+EFS_EXTENT_PAGES, EFS_FIRST_DATA=1+2*EFS_BANK };
 enum { EFS_PIN_COUNT=4, EFS_PIN_STRIDE=EFS_BANK+2,
        EFS_PIN_SPAN=EFS_PIN_COUNT*EFS_PIN_STRIDE, EFS_FEATURE_PINS=1, EFS_FEATURE_RECYCLE=2, EFS_FEATURE_NAMESPACE=4,
-       EFS_FEATURE_RANDOM_IDS=8, EFS_FEATURE_TIMES=16, EFS_FEATURE_CRASH=32, EFS_FEATURE_LINEAGE=64,
+       EFS_FEATURE_RANDOM_IDS=8, EFS_FEATURE_TIMES=16, EFS_FEATURE_CRASH=32, EFS_FEATURE_LINEAGE=64, EFS_FEATURE_HISTORY=128,
        EFS_CRASH_BLOCKS=16 };
 enum { EFS_NS_NONE, EFS_NS_SEQUENTIAL, EFS_NS_RANDOM128 };
 typedef struct { uint8_t bytes[16]; } efs_oid;
@@ -20,7 +20,10 @@ typedef int (*efs_entropy)(void *, uint8_t [16]);
  * record, never an ordering source: generations remain the order. Do not
  * call back into the filesystem. */
 typedef uint64_t (*efs_clock)(void *);
-typedef struct { uint8_t uuid[16]; uint64_t gen; uint8_t digest[32]; } efs_pin;
+typedef struct { uint8_t uuid[16]; uint64_t gen; uint8_t digest[32]; unsigned managed; } efs_pin;
+enum { EFS_HISTORY_CONTROLLER=1, EFS_HISTORY_RESIDENT=2, EFS_HISTORY_UNDO=3,
+       EFS_HISTORY_NAME=24 };
+typedef struct { uint64_t predecessor; unsigned actor; char name[EFS_HISTORY_NAME+1]; } efs_history;
 enum { EFS_FILE_LEASES=64, EFS_LEASE_EXTENTS=2*EFS_EXTENTS };
 enum { EFS_FILE=1, EFS_DIR=2, EFS_STREAM_MAX=16*1024*1024 };
 enum efs_reason { EFS_DIAG_NONE, EFS_DIAG_ENTRIES, EFS_DIAG_DRAFT, EFS_DIAG_SPACE,
@@ -67,6 +70,7 @@ typedef struct { uint64_t gen; unsigned n, nobj, nrun, readonly; uint8_t id[16];
                  efs_oid root_oid;
                  uint8_t lineage[16];
                  uint64_t lineage_since;
+                 efs_history history;
                  efs_binding bindings[EFS_ENTRIES]; efs_object objects[EFS_ENTRIES];
                  efs_run runs[EFS_EXTENTS]; } efs_root;
 typedef struct {
@@ -101,7 +105,8 @@ typedef struct {
     uint64_t mount_serial; /* lifetime of this zero-initialized efs object */
     uint64_t data_end;
     efs_pin pins[EFS_PIN_COUNT], retired[EFS_PIN_COUNT];
-    unsigned pin_damaged;
+    unsigned pin_damaged, track_history;
+    uint64_t restore_source;
     /* Set by mount when writes were withheld only because the other bank or
        superblock is damaged and might have held a newer namespace
        publication. held is the device as mounted, before write and flush
@@ -164,6 +169,11 @@ efs_rc efs_resize(efs *,const char *,uint64_t);
 efs_rc efs_replace(efs *,const char *,const void *,size_t);
 int efs_has_pin(const efs *,uint64_t);
 unsigned efs_pin_available(const efs *);
+void efs_track_history(efs *,int);
+int efs_history_enabled(const efs *);
+int efs_history_read(const efs *,uint64_t,efs_history *);
+efs_rc efs_history_actor(efs *,unsigned,const char *);
+efs_rc efs_restore_work(efs *,uint64_t);
 /* Ordinary, currently allocatable blocks; excludes both roots, pins,
  * leases and reserved areas. A read-only or editing mount refuses.
  * Advisory only: caller needs exclusive access until its writes complete. */

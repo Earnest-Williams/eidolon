@@ -100,3 +100,5 @@ reference-count algorithm. [Btrfs CoW transaction precedent](https://btrfs.readt
    across publication, snapshot deletion, and GC. Boot-trial state rollback is
    a separate integration test; ordinary filesystem snapshots do not by
    themselves prove it.
+
+For resident publication history and scoped restore, see [restore points](restore-points.md).

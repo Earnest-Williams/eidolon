@@ -25,7 +25,7 @@ local function read(poll)
     cursor = row.sequence
     if row.author == "operator" then
         table.insert(pending, row.text)
-    elseif #pending > 0 then
+    elseif row.author == "agent" and #pending > 0 then
         -- An agent entry answers the oldest unanswered operator entry.
         -- A notice closes it without becoming model history.
         local question = table.remove(pending, 1)

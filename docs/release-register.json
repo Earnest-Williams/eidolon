@@ -1,6 +1,13 @@
 {
   "schema": 1,
   "checks": {
+    "restore-points": {
+      "target": "check-guest-restore",
+      "expect": {
+        "512": "Q35 restore 512: .* PASS",
+        "4096": "Q35 restore 4096: .* PASS"
+      }
+    },
     "host-tools": {
       "target": "check-guest-host-tool-wire",
       "expect": {
@@ -533,6 +540,10 @@
     }
   },
   "claims": {
+    "restore-points": {
+      "claim": "A resident with explicit write and conversation grants can publish an approved /work replacement and its audit notice together. Undo and its inverse restore /work without reverting system records; Q35 checks the policy and cold persistence, and host faults check atomic recovery.",
+      "checks": ["restore-points", "efs"]
+    },
     "host-tools": {
       "claim": "A resident with a named tool grant can run a pinned Lub gate or boot a pinned Eidolon seed in an isolated Linux namespace. The release archive checks grants, framing, transcript reads and timeouts with a deterministic wire fixture; L4 Host tools CI separately executes real isolated jobs.",
       "checks": ["host-tools"]

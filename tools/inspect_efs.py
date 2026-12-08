@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import stat
 import struct
 import uuid
@@ -46,13 +47,13 @@ def reader(f, blocks):
     return read, record
 
 
-ROOT_TIMES, ROOT_LINEAGE = 0x100, 0x200
+ROOT_TIMES, ROOT_LINEAGE, ROOT_HISTORY = 0x100, 0x200, 0x400
 LINEAGE_AT, LINEAGE_SINCE_AT = 384, 400
 PUBLISHED_AT, CREATED_AT, MODIFIED_AT, TIMED_ROW = 376, 124, 132, 140
 
 
 def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None,
-                 namespace_mode=None, timestamps=None, has_lineage=None):
+                 namespace_mode=None, timestamps=None, has_lineage=None, has_history=None):
     def page(i, kind):
         raw = record(i, kind)
         if hashes is not None:
@@ -79,14 +80,26 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
     if lineage:
         zero_tail = zero_tail and not any(b[tail:LINEAGE_AT])
         tail = LINEAGE_SINCE_AT + 8
+    history = bool(word & ROOT_HISTORY) and v == 2
+    if history:
+        predecessor, actor = unpack("QI", b, 408)
+        raw_name = b[420:445]
+        profile = raw_name.split(b"\0", 1)[0]
+        need(random_ids and not any(b[tail:408]) and generation >= 2 and predecessor == generation - 1 and
+             actor in (1, 2, 3) and
+             (re.fullmatch(rb"[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?", profile) is not None
+              and not any(raw_name[len(profile):]) and len(profile) < len(raw_name) if actor == 2
+              else not any(raw_name)), f"invalid publication record at block {base}")
+        tail = 445
     zero_tail = zero_tail and not any(b[tail:4092])
     need(g == generation and 0 <= names <= 84 and leaves == (names + 20) // 21 and
-         not word & ~(ROOT_TIMES | ROOT_LINEAGE | 0xff) and
+         not word & ~(ROOT_TIMES | ROOT_LINEAGE | ROOT_HISTORY | 0xff) and
          marker in ((0, 1, 2) if v == 2 else (0,)) and
-         (v == 2 or not word & (ROOT_TIMES | ROOT_LINEAGE)) and
+         (v == 2 or not word & (ROOT_TIMES | ROOT_LINEAGE | ROOT_HISTORY)) and
          (namespace_mode is None or namespace_mode == marker) and
          (timestamps is None or timestamps == timed) and
          (has_lineage is None or has_lineage == lineage) and
+         (has_history is None or has_history == history) and
          (not lineage or (any(token) and 0 < since <= generation)) and
          (not identity or next_object >= 2) and (not random_ids or any(root_oid)) and
          run_count <= (0 if v == 1 else 2048) and zero_tail,
@@ -182,6 +195,8 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
         report["published_ns"] = published
     if lineage:
         report.update(lineage=token.hex(), lineage_since=since)
+    if history:
+        report["publication"] = dict(previous=predecessor, actor=actor, name=profile.decode("ascii"))
     if identity:
         report.update(namespace=True, namespace_mode=marker, next_object_locator=next_object)
         if random_ids:
@@ -218,7 +233,7 @@ def inspect_bank(f, blocks, slot):
             report["recycle_pins"] = bool(inc & 2)
             report["timestamps_feature"] = bool(inc & 16)
             report["crash_feature"] = bool(inc & 32)
-            if inc & ~112 not in (0, 1, 3, 4, 5, 7, 12, 13, 15):
+            if inc & ~240 not in (0, 1, 3, 4, 5, 7, 12, 13, 15) or (inc & 128 and inc & 15 != 15):
                 report["unsupported"] = True
                 raise Invalid(f"unsupported incompatible feature mask 0x{inc:x}")
         else:
@@ -229,7 +244,8 @@ def inspect_bank(f, blocks, slot):
         report.update(inspect_tree(read, record, v, generation, base, first, end_data,
                                    namespace_mode=(2 if inc & 8 else int(bool(inc & 4))) if v == 2 else 0,
                                    timestamps=bool(inc & 16) if v == 2 else False,
-                                   has_lineage=bool(inc & 64) if v == 2 else False))
+                                   has_lineage=bool(inc & 64) if v == 2 else False,
+                                   has_history=bool(inc & 128) if v == 2 else False))
     except (Invalid, UnicodeError, ValueError) as exc:
         report["reason"] = str(exc)
     return report
@@ -251,11 +267,11 @@ def inspect_pins(f, blocks, identity, recycle):
                     continue
                 retired = recycle and raw[:8] == b"EFSFREE2"
                 desc = record(at+j, b"EFSFREE2" if retired else b"EFSPIN01")
-                slot, reserved, generation, base, ident, digest = unpack("IIQQ16s32s", desc, 8)
-                need((slot, reserved, base, ident) == (i, 0, at+2, uuid.UUID(identity).bytes)
-                     and generation and any(digest) and not any(desc[80:4092]),
+                slot, managed, generation, base, ident, digest = unpack("IIQQ16s32s", desc, 8)
+                need((slot, base, ident) == (i, at+2, uuid.UUID(identity).bytes)
+                     and (managed == 0 or (managed == 1 and recycle)) and generation and any(digest) and not any(desc[80:4092]),
                      f"invalid pin descriptor at block {at+j}")
-                copies.append((j, retired, generation, digest))
+                copies.append((j, retired, generation, digest, managed))
             except (Invalid, OSError) as exc:
                 errors.append(str(exc))
         row.update(valid_descriptors=len(copies), descriptor_errors=errors)
@@ -272,7 +288,9 @@ def inspect_pins(f, blocks, identity, recycle):
                     else:
                         need(not a[1] and b[1] and a[2] > b[2],
                              "pin mirrors disagree")
-                _, retired, generation, digest = chosen
+                _, retired, generation, digest, managed = chosen
+                if managed:
+                    row["history_managed"] = True
                 if retired:
                     row.update(retired_generation=generation, retired_digest=digest.hex())
                     rows.append(row)
@@ -316,7 +334,7 @@ def namespace_agrees(a, b):
     if a["generation"] == b["generation"]:
         return all(a.get(key) == b.get(key) for key in
                    ("namespace_mode", "root_object_id", "next_object_locator", "files",
-                    "lineage", "lineage_since", "published_ns"))
+                    "lineage", "lineage_since", "published_ns", "publication"))
     if all(tree.get("namespace_mode") != 2 for tree in (a, b)):
         return True
     old, new = sorted((a, b), key=lambda tree: tree["generation"])
@@ -364,6 +382,7 @@ def evaluate(f, expected=None):
                                       newest.get("pins_feature") != success[0].get("pins_feature") or
                                       newest.get("recycle_pins") != success[0].get("recycle_pins") or
                                       (success[0].get("timestamps") and not newest.get("timestamps")) or
+                                      (success[0].get("publication") and not newest.get("publication")) or
                                       (success[0].get("crash_feature") and not newest.get("crash_feature")) or
                                       not lineage_sequence(success[0], newest) or
                                       not namespace_sequence(success[0], newest) or
