@@ -324,6 +324,9 @@ typedef struct {
     worker_slice ap_result;
     unsigned ap_ready, input_op;
     uint64_t input_until;
+#ifdef EIDOLON_CONVERSATION
+    uint64_t conversation_poll_until;
+#endif
 #endif
 #endif
 #if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)

@@ -789,8 +789,8 @@ verify-native-cxx-runtime:
 	$(PYTHON) tools/check_native_cxx_archives.py vendor/native-cxx-gcc14.sha256 $(M56_CXX_ARCHIVES)
 $(OUT)/guest/native-cc.a: tools/build_native_luau_compiler.py $(M55_LUAU)/.pinned
 	$(PYTHON) "$<" --source "$(M55_LUAU)" --output "$@" --cxx "$(HOST_CXX)"
-$(OUT)/guest/native-source.elf $(OUT)/guest/native-memory.elf $(OUT)/guest/native-demand.elf: guest/native_luau.cpp shell/eid_luau_packages.inl shell/eid_package_limits.h guest/native_luau_integer.c guest/native_luau_lib.c src/clock.c src/clock.h guest/native_cxx_platform.c guest/native_luau_jump.S guest/native_jump.S guest/native_user.c guest/native_user.h guest/native_luau_source.ld tools/normalize_native_elf.py tools/check_native_cxx_archives.py vendor/native-cxx-gcc14.sha256 $(M56_CXX_ARCHIVES) $(GUEST_HEADERS) $(OUT)/guest/native-vm.a $(OUT)/guest/native-cc.a $(M55_MUSL)/lib/libc.a Makefile | verify-native-cxx-runtime
-	$(HOST_CXX) -std=c++17 $(filter-out -fno-unwind-tables -fno-asynchronous-unwind-tables,$(M55_FLAGS)) -fasynchronous-unwind-tables -fno-gnu-unique -fno-threadsafe-statics -DEID_NATIVE_SOURCE=1 $(if $(filter native-memory.elf native-demand.elf,$(@F)),-DEID_NATIVE_MEMORY=1) $(if $(filter native-source.elf native-demand.elf,$(@F)),-DEID_NATIVE_DEMAND=1) -I"$(M55_LUAU)/VM/include" -I"$(M55_LUAU)/Compiler/include" -Wall -Wextra -Werror -c "$<" -o $(@:.elf=).o
+$(OUT)/guest/native-source.elf $(OUT)/guest/native-memory.elf $(OUT)/guest/native-demand.elf $(OUT)/guest/native-script.elf: guest/native_luau.cpp guest/conversation.h shell/eid_luau_packages.inl shell/eid_package_limits.h guest/native_luau_integer.c guest/native_luau_lib.c src/clock.c src/clock.h guest/native_cxx_platform.c guest/native_luau_jump.S guest/native_jump.S guest/native_user.c guest/native_user.h guest/native_luau_source.ld tools/normalize_native_elf.py tools/check_native_cxx_archives.py vendor/native-cxx-gcc14.sha256 $(M56_CXX_ARCHIVES) $(GUEST_HEADERS) $(OUT)/guest/native-vm.a $(OUT)/guest/native-cc.a $(M55_MUSL)/lib/libc.a Makefile | verify-native-cxx-runtime
+	$(HOST_CXX) -std=c++17 $(filter-out -fno-unwind-tables -fno-asynchronous-unwind-tables,$(M55_FLAGS)) -fasynchronous-unwind-tables -fno-gnu-unique -fno-threadsafe-statics -DEID_NATIVE_SOURCE=1 $(if $(filter native-script.elf,$(@F)),-DEID_NATIVE_STORED_SCRIPT=1) $(if $(filter native-memory.elf native-demand.elf,$(@F)),-DEID_NATIVE_MEMORY=1) $(if $(filter native-source.elf native-demand.elf native-script.elf,$(@F)),-DEID_NATIVE_DEMAND=1) -I"$(M55_LUAU)/VM/include" -I"$(M55_LUAU)/Compiler/include" -Wall -Wextra -Werror -c "$<" -o $(@:.elf=).o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -Wall -Wextra -Werror -I"$(M55_MUSL)/src/errno" -c guest/native_luau_lib.c -o $(@:.elf=)-lib.o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -Wall -Wextra -Werror -c guest/native_cxx_platform.c -o $(@:.elf=)-platform.o
 	$(HOST_CC) -std=c11 $(M55_FLAGS) -ffreestanding -c guest/native_user.c -o $(@:.elf=)-rt.o
@@ -1103,3 +1103,7 @@ check-guest-kernel-parts: $(OUT)/boot/BOOTX64.EFI $(OUT)/guest-worker/BOOTX64.EF
 .PHONY: check-guest-resident-launch
 check-guest-resident-launch: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_resident_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+.PHONY: check-guest-colleague
+check-guest-colleague: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/native-script.elf
+	$(PYTHON) tests/check_guest_colleague.py --machine "$(MACHINE)" --build-dir "$(OUT)"

@@ -1,0 +1,64 @@
+name: L1 Luau colleague
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: l1-luau-colleague-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  q35:
+    name: Q35 resident Luau across cold restart
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 25
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Check the colleague on both sector profiles
+        run: make -j4 OUT=out-l1 check-guest-colleague
+      - name: Upload serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: l1-colleague-transcripts
+          path: out-l1/serial
+          if-no-files-found: ignore
+          retention-days: 14
+
+  soak:
+    if: github.event_name == 'workflow_dispatch'
+    name: One hour resident Luau soak
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 85
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Build the resident image and stored interpreter
+        run: make -j4 OUT=out-l1 out-l1/guest-model-resident/BOOTX64.EFI out-l1/guest/native-script.elf
+      - name: Check sixty live exchanges without frame growth
+        run: python3 tests/check_guest_colleague.py --build-dir out-l1 --sector 512 --soak
+      - name: Upload serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: l1-colleague-soak-transcripts
+          path: out-l1/serial
+          if-no-files-found: ignore
+          retention-days: 14

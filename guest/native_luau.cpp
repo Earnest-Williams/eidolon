@@ -8,6 +8,7 @@
 #include <new>
 #ifdef EID_NATIVE_SOURCE
 #include "luacode.h"
+#include "conversation.h"
 #include "../shell/eid_package_limits.h"
 #include <cstdlib>
 #include <exception>
@@ -245,13 +246,16 @@ struct Input {
 #ifdef EID_NATIVE_SOURCE
     size_t output=0;
     unsigned module_depth=0;
-    bool timed_out=false, output_failed=false, disconnected=false;
+    bool timed_out=false, output_failed=false, disconnected=false, stored_script=false;
 #endif
 };
 Input& input(lua_State* L) { return *static_cast<Input*>(lua_callbacks(L)->userdata); }
 void interrupt(lua_State* L,int gc) {
     if(gc>=0) return;
     auto& state=input(L);
+#ifdef EID_NATIVE_SOURCE
+    if(state.stored_script) return;
+#endif
     if((++state.polls&4095u)==0 && en_call(GU_BUDGET,0,0,0)<=GU_SOFT_TICKS) {
 #ifdef EID_NATIVE_SOURCE
         state.timed_out=true;
@@ -563,7 +567,60 @@ static int model_complete(lua_State* L) {
     return 1;
 }
 
-lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
+int conversation_refused(lua_State* L) {
+    lua_pushnil(L);
+    lua_pushliteral(L,"conversation request refused");
+    return 2;
+}
+
+unsigned conversation_number(lua_State* L,int at,bool zero,unsigned max) {
+    const double n=luaL_checknumber(L,at);
+    if(!(n>=(zero?0:1) && n<=max) || n!=static_cast<unsigned>(n))
+        luaL_argerror(L,at,"expected a bounded integer");
+    return static_cast<unsigned>(n);
+}
+
+template<uint64_t op,unsigned maximum>
+int conversation_write(lua_State* L) {
+    constexpr bool open=op==GU_CONVERSATION_OPEN;
+    unsigned id=open?0:conversation_number(L,1,false,UINT32_MAX);
+    size_t n=0;
+    const char* src=luaL_checklstring(L,open?1:2,&n);
+    if(!n || n>maximum) return conversation_refused(L);
+    auto* box=reinterpret_cast<volatile gu_mail*>(GU_MAIL);
+    for(size_t i=0;i<n;++i) box->q.bytes[i]=static_cast<unsigned char>(src[i]);
+    box->q.n=static_cast<unsigned>(n);
+    const uint64_t result=en_call(op,id,0,0);
+    if(!result || result>UINT32_MAX) return conversation_refused(L);
+    lua_pushnumber(L,static_cast<double>(result));
+    return 1;
+}
+
+int conversation_read(lua_State* L) {
+    unsigned id=conversation_number(L,1,false,UINT32_MAX);
+    unsigned after=conversation_number(L,2,true,UINT32_MAX);
+    unsigned wait=lua_isnoneornil(L,3)?0:conversation_number(L,3,true,GU_CONVERSATION_POLL_MS);
+    const uint64_t result=en_call(GU_CONVERSATION_READ,id,after,wait);
+    if(!result) { lua_pushnil(L); return 1; }
+    if(result<=after || result>UINT32_MAX) return conversation_refused(L);
+    const auto* box=reinterpret_cast<const volatile gu_mail*>(GU_MAIL);
+    gu_conversation_entry entry;
+    auto* header=reinterpret_cast<unsigned char*>(&entry);
+    for(size_t i=0;i<sizeof(entry);++i) header[i]=box->q.bytes[i];
+    if(entry.sequence!=result || !entry.length || entry.length>GU_CONVERSATION_TEXT_MAX ||
+       box->q.n!=sizeof(entry)+entry.length ||
+       (entry.author!=GU_CONVERSATION_AGENT && entry.author!=GU_CONVERSATION_OPERATOR))
+        return conversation_refused(L);
+    char content[GU_CONVERSATION_TEXT_MAX];
+    for(size_t i=0;i<entry.length;++i) content[i]=static_cast<char>(box->q.bytes[sizeof(entry)+i]);
+    lua_createtable(L,0,3);
+    lua_pushnumber(L,static_cast<double>(result)); lua_setfield(L,-2,"sequence");
+    lua_pushstring(L,entry.author==GU_CONVERSATION_OPERATOR?"operator":"agent"); lua_setfield(L,-2,"author");
+    lua_pushlstring(L,content,entry.length); lua_setfield(L,-2,"text");
+    return 1;
+}
+
+lua_State* open_shell(lua_State*& owner,Input& state,bool health=false,const gu_startup* startup=nullptr) {
     init_vm();
     owner=lua_newstate(allocate,nullptr);
     if(!owner) en_exit(1);
@@ -572,7 +629,7 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
     for(const char* name:disabled) { lua_pushnil(owner); lua_setglobal(owner,name); }
     lua_pushcfunction(owner,print,"print");
     lua_setglobal(owner,"print");
-    install_package_loader(owner);
+    if(!startup) install_package_loader(owner);
     static const luaL_Reg ops[]={
         {"begin",fs_call<EI_BEGIN>},{"write",fs_call<EI_WRITE>},{"seal",fs_call<EI_SEAL>},
         {"discard",fs_call<EI_DISCARD>},{"generation",fs_call<EI_GENERATION>},{"read",fs_call<EI_READ>},
@@ -584,7 +641,7 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
         {"dir_create",fs_call<EI_DIR_CREATE>},{"dir_replace",fs_call<EI_DIR_REPLACE>},
         {"dir_rename",fs_call<EI_DIR_RENAME>},{"dir_seal",fs_call<EI_DIR_SEAL>},{nullptr,nullptr}
     };
-    if(!health) {
+    if(!health && !startup) {
         luaL_register(owner,"fs",ops); lua_pop(owner,1);
         // Package health checks get no clock: an install must not depend on when it ran.
         bind(owner,"os",luaopen_os);
@@ -592,10 +649,6 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
             {"capture",key_capture},{"next",key_next},{"layout",key_layout},{nullptr,nullptr}
         };
         luaL_register(owner,"keyboard",keyboard); lua_pop(owner,1);
-        if(en_call(GU_MODEL_AVAILABLE,0,0,0)) {
-            static const luaL_Reg model[]={{"complete",model_complete},{nullptr,nullptr}};
-            luaL_register(owner,"model",model); lua_pop(owner,1);
-        }
         ei_request q{};
         ei_reply r{};
         q.op=EI_JOURNAL_AVAILABLE;
@@ -608,6 +661,19 @@ lua_State* open_shell(lua_State*& owner,Input& state,bool health=false) {
             };
             luaL_register(owner,"journal",journal); lua_pop(owner,1);
         }
+    }
+    if(!health && en_call(GU_MODEL_AVAILABLE,0,0,0)) {
+        static const luaL_Reg model[]={{"complete",model_complete},{nullptr,nullptr}};
+        luaL_register(owner,"model",model); lua_pop(owner,1);
+    }
+    uint64_t unused;
+    if(startup && en_cap(startup,GU_CAP_CONVERSATION,&unused)) {
+        static const luaL_Reg conversation[]={
+            {"open",conversation_write<GU_CONVERSATION_OPEN,GU_CONVERSATION_NAME_MAX>},
+            {"append",conversation_write<GU_CONVERSATION_APPEND,GU_CONVERSATION_TEXT_MAX>},
+            {"read",conversation_read},{nullptr,nullptr}
+        };
+        luaL_register(owner,"conversation",conversation); lua_pop(owner,1);
     }
     luaL_sandbox(owner);
     lua_State* L=lua_newthread(owner);
@@ -824,6 +890,46 @@ bool stored(lua_State* L,const char* path) {
     }
     return !std::memchr(source,0,total) && eval(L,source,total)==Eval::ok;
 }
+
+#ifdef EID_NATIVE_STORED_SCRIPT
+int run_granted_script(const gu_startup& startup) {
+    uint64_t handle=0;
+    unsigned files=0;
+    const auto* caps=reinterpret_cast<const gu_cap*>(startup.caps);
+    for(uint64_t i=0;i<startup.ncaps;++i)
+        if(caps[i].kind==GU_CAP_FILE_READ) { handle=caps[i].handle; ++files; }
+    if(!handle || files!=1 || startup.argc!=1) {
+        say("luau: exactly one file grant and no arguments required\n");
+        return 1;
+    }
+    static char source[EI_SOURCE];
+    size_t total=0;
+    for(;;) {
+        char probe;
+        size_t got=0;
+        const size_t remaining=sizeof(source)-total;
+        if(!en_cap_read(handle,total,remaining?source+total:&probe,
+                        remaining>EI_DATA?size_t(EI_DATA):remaining?remaining:1,&got) ||
+           (!remaining && got)) {
+            say("luau: cannot read script or script exceeds 64 KiB\n");
+            return 1;
+        }
+        if(!got) break;
+        total+=got;
+    }
+    if(!en_cap_close(handle) || std::memchr(source,0,total)) {
+        say("luau: cannot use granted script\n");
+        return 1;
+    }
+    Input state;
+    state.stored_script=true;
+    lua_State* owner=nullptr;
+    lua_State* L=open_shell(owner,state,false,&startup);
+    const bool ok=eval(L,source,total)==Eval::ok;
+    lua_close(owner);
+    return !ok || allocation_failed;
+}
+#endif
 #endif
 }
 
@@ -865,7 +971,10 @@ double lua_clock() {
     return double(now-first_tsc)*1e-9;
 }
 
-extern "C" [[noreturn]] void en_entry() {
+extern "C" [[noreturn]] void en_entry(uint64_t startup_record) {
+#ifndef EID_NATIVE_STORED_SCRIPT
+    (void)startup_record;
+#endif
     uint16_t cs;
     __asm__ volatile("mov %%cs,%0":"=r"(cs));
     if((cs&3)!=3) en_exit(1);
@@ -885,6 +994,10 @@ extern "C" [[noreturn]] void en_entry() {
     ::new(static_cast<void*>(compiler_first)) Block{nullptr,nullptr,compiler_capacity-sizeof(Block),true};
 #endif
     for(auto it=__native_init_start;it!=__native_init_end;++it) (*it)();
+#ifdef EID_NATIVE_STORED_SCRIPT
+    gu_startup startup{};
+    en_exit(en_startup(startup_record,&startup)?run_granted_script(startup):1);
+#endif
 #ifdef EID_NATIVE_SOURCE
     Input state;
     lua_State* owner=nullptr;
