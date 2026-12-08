@@ -170,18 +170,21 @@ def profile(args, sector, code, variables, root):
             require(transcript.count(b' agent executable=') == 3, transcript)
             require(transcript.count(b' operator text=') == 3, transcript)
             assert_requests(seen, prompts)
-            if args.soak:
-                frames = frame_totals(serial)
-                t0 = time.monotonic()
-                for n in range(4, 64):
-                    time.sleep(max(0, t0+60*(n-3)-time.monotonic()))
-                    prompt = f"soak turn {n}"
-                    prompts.append(prompt)
-                    speak(serial, prompt)
-                    until(serial, "conversation show 1", f'text="answer-{n}"'.encode())
-                    serial.command("jobs", TOP, b"EIDOLON_BG_JOBS live=1")
-                    require(frame_totals(serial) == frames, f"frame count changed at turn {n}")
-                assert_requests(seen, prompts)
+            frames = frame_totals(serial)
+            t0 = time.monotonic()
+            count, interval = (60, 60) if args.soak else (12, 0.35)
+            for n in range(4, 4 + count):
+                time.sleep(max(0, t0 + interval * (n - 3) - time.monotonic()))
+                prompt = f"follow-up {n}"
+                prompts.append(prompt)
+                speak(serial, prompt)
+                until(serial, "conversation show 1", f'text="answer-{n}"'.encode())
+                serial.command("jobs", TOP, b"EIDOLON_BG_JOBS live=1")
+                observed = frame_totals(serial)
+                require(observed == frames, f"frame count at turn {n}: expected {frames}, found {observed}")
+            assert_requests(seen, prompts)
+            print(f"Q35 Luau colleague {sector}: {count} follow-ups, unchanged frames {frames[2]}, "
+                  f"elapsed {time.monotonic() - t0:.1f}s", flush=True)
             end(serial, job, baseline)
     print(f"Q35 Luau colleague {sector}: durable FIFO history, explicit grants, cold restart, no retained frames",
           flush=True)

@@ -17,7 +17,10 @@ The interpreter runs exactly one script, using the sole read-only file
 grant as the script operand. It does not resolve a pathname from the
 command line. It closes that grant after reading up to 64 KiB of NUL-free
 source and does not expose the shell's file or package bindings. The
-model and conversation bindings require their own grants. Conversation
+model and conversation bindings require their own grants. The stored
+interpreter backs its first 256 KiB of VM heap at startup, charged to
+the job, so short exchanges use a stable working set. Larger workloads
+can still fault in more memory under the same budget. Conversation
 text and model replies are data, never source.
 
 `conversation.open(name)` returns an ID; `conversation.append(id,text)`
@@ -38,8 +41,14 @@ it again manually after a cold boot; automatic restart is L2. If
 interrupted between model completion and durable append, the unanswered
 entry is sent again. This is not an exactly-once model invocation.
 
+The volume's conversation store is shared and limited to 64 KiB and
+256 records. One otherwise empty store can hold at most 30 complete
+turns with 2,048-byte replies. A full store refuses the next append
+and the colleague stops rather than dropping recorded history. The
+one-hour test uses short replies; it does not test store retention.
+
 Run `make check-guest-colleague` to check a held model response,
-queued operator input, and history on a cold restart with 512-byte and
-4 KiB NVMe sectors. The dispatch-only soak job sends one entry per
+queued operator input, history on a cold restart, and 12 further
+exchanges with no frame growth on 512-byte and 4 KiB NVMe sectors. The dispatch-only soak job sends one entry per
 minute for an hour and checks console responsiveness and frame counts.
 Both use a local deterministic HTTP fixture, not a live model.

@@ -592,6 +592,7 @@ int conversation_write(lua_State* L) {
     box->q.n=static_cast<unsigned>(n);
     const uint64_t result=en_call(op,id,0,0);
     if(!result || result>UINT32_MAX) return conversation_refused(L);
+    if constexpr(!open) lua_gc(L,LUA_GCCOLLECT,0);
     lua_pushnumber(L,static_cast<double>(result));
     return 1;
 }
@@ -921,6 +922,9 @@ int run_granted_script(const gu_startup& startup) {
         say("luau: cannot use granted script\n");
         return 1;
     }
+    constexpr size_t initial_vm_bytes=256*1024;
+    if(!ensure(vm_pages,vm_pages.base+initial_vm_bytes)) return 1;
+    std::memset(reinterpret_cast<void*>(vm_pages.base),0,initial_vm_bytes);
     Input state;
     state.stored_script=true;
     lua_State* owner=nullptr;
