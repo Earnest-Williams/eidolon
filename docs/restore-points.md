@@ -4,9 +4,9 @@ The resident Q35 image tracks publications on stable-ID volumes created
 with [`tools/mkefs.py --recycle-pins`](../tools/mkefs.py). Untracked
 volumes keep their existing behavior; they cannot authorize unattended
 publication. Tracking saves a pin of the current root before publishing
-a changed root and records the predecessor and actor in the new root.
-System maintenance, conversation saves and settings also get restore
-points. Four pin slots are shared with explicit pins, which the
+a change to `/work` and records the predecessor and actor in the new root.
+Conversation and settings saves carry the latest work record forward without
+consuming a slot. Four pin slots are shared with explicit pins, which the
 controller never retires automatically. If a free slot is needed,
 the oldest eligible history pin goes first. The source of an active
 undo and the two live banks are protected. If no history slot can be
@@ -79,7 +79,7 @@ At bytes 408–419 it stores the predecessor (little-endian u64) and
 actor (little-endian u32: controller 1, resident 2, undo 3).
 Bytes 420–444 hold the resident's NUL-padded profile and are zero
 for controller publications. The predecessor is exactly one less
-than the new generation. A recyclable pin descriptor uses a
+than the work publication generation, which may precede the containing root. A recyclable pin descriptor uses a
 little-endian u32 at bytes 12–15 to distinguish history-managed
 (1) from explicit (0) pins; both mirrors and tombstones carry it.
 The independent inspector checks the records and their consistency

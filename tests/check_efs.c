@@ -1442,10 +1442,15 @@ static void history_tests(void) {
     history_bytes("/system/receipt","later");
     efs_info info;
     assert(efs_stat(&f,0,0,"/work/alias-me",&info)==EFS_MISSING);
-    assert(efs_pin_available(&f)==0);
+
     for(unsigned i=0;i<7;i++) {
         assert(!efs_begin(&f,"/") && !efs_replace(&f,"/system/receipt","later",5) &&
                !efs_commit(&f,0,0));
+        restart();
+    }
+    assert(!efs_restore_work(&f,changed));
+    for(unsigned i=0;i<5;i++) {
+        assert(!efs_begin(&f,"/") && !efs_replace(&f,"/work/a","later",5) && !efs_commit(&f,0,0));
         restart();
     }
     assert(efs_restore_work(&f,changed)==EFS_STALE);
@@ -1464,7 +1469,7 @@ static void history_tests(void) {
     efs_pin manual;
     assert(!efs_pin_current(&f,&manual,0,0) && !manual.managed);
     for(unsigned i=0;i<8;i++) {
-        assert(!efs_begin(&f,"/") && !efs_replace(&f,"/system/receipt","later",5) &&
+        assert(!efs_begin(&f,"/") && !efs_replace(&f,"/work/a","before",6) &&
                !efs_commit(&f,0,0));
         restart();
     }

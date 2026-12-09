@@ -281,14 +281,14 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
     zero(&r->history,sizeof(r->history));
     r->incompat&=~(uint64_t)EFS_FEATURE_HISTORY;
     if(word&ROOT_HISTORY) {
-        if(r->namespace_mode!=EFS_NS_RANDOM128 || !allzero(b+tail,HISTORY_AT-tail) || gen<2 || get(b+HISTORY_AT,8)!=gen-1)
+        if(r->namespace_mode!=EFS_NS_RANDOM128 || !allzero(b+tail,HISTORY_AT-tail) || !get(b+HISTORY_AT,8) || get(b+HISTORY_AT,8)>=gen)
             return EFS_FORMAT;
         const unsigned actor=(unsigned)get(b+HISTORY_AT+8,4);
         const char *name=(const char *)(b+HISTORY_NAME_AT);
         if(actor<EFS_HISTORY_CONTROLLER || actor>EFS_HISTORY_UNDO ||
            (actor==EFS_HISTORY_RESIDENT?!history_name(name):!allzero(name,EFS_HISTORY_NAME+1)))
             return EFS_FORMAT;
-        r->history.predecessor=gen-1;
+        r->history.predecessor=get(b+HISTORY_AT,8);
         r->history.actor=actor;
         move(r->history.name,name,sizeof(r->history.name));
         r->incompat|=EFS_FEATURE_HISTORY;
@@ -1812,10 +1812,17 @@ int efs_history_enabled(const efs *f) {
         (f->track_history || (root->incompat&EFS_FEATURE_HISTORY));
 }
 int efs_history_read(const efs *f,uint64_t generation,efs_history *out) {
-    const efs_root *r=view(f,0,generation);
-    if(!out || !r || !r->history.actor) return 0;
-    *out=r->history;
-    return 1;
+    if(!f->ready || !out) return 0;
+    for(unsigned i=0;i<2+EFS_PIN_COUNT;i++) {
+        if(i>=2 && !f->pins[i-2].gen) continue;
+        const efs_root *r=i<2?&f->roots[f->active^i]:&f->archived[i-2];
+        if(r->gen && r->history.actor && (!generation || r->history.predecessor==generation-1)) {
+            *out=r->history;
+            return 1;
+        }
+        if(!generation) break;
+    }
+    return 0;
 }
 efs_rc efs_history_actor(efs *f,unsigned actor,const char *name) {
     if(!f->editing || !efs_history_enabled(f)) return EFS_STATE;
@@ -1935,6 +1942,19 @@ static int content_changed(const efs *f,const efs_object *a,const efs_root *old,
     }
     return 0;
 }
+static int work_changed(const efs *f) {
+    const efs_root *old=&f->roots[f->active], *draft=&f->overlay;
+    unsigned a=0,b=0;
+    for(;;) {
+        while(a<old->n && !within("/work",old->bindings[a].path)) ++a;
+        while(b<draft->n && !within("/work",draft->bindings[b].path)) ++b;
+        if(a==old->n || b==draft->n) return a!=old->n || b!=draft->n;
+        const efs_binding *x=&old->bindings[a++], *y=&draft->bindings[b++];
+        if(x->object!=y->object || order(x->path,y->path)) return 1;
+        const efs_object *before=lookup(old,x->path), *after=lookup(draft,y->path);
+        if(!before || !after || content_changed(f,after,old,before)) return 1;
+    }
+}
 /* One clock reading per publication. Must run before extents are remapped. */
 static void stamp(efs *f,efs_root *pending) {
     const efs_root *old=&f->roots[f->active];
@@ -1959,12 +1979,12 @@ static efs_rc commit(efs *f,efs_prepublished before,efs_prepublished hook,void *
     if(rc) return rc;
     move(&f->pending,&f->overlay,sizeof(f->pending));
     ++f->pending.gen;
-    const int history=efs_history_enabled(f);
+    const int history=efs_history_enabled(f) && (f->restore_source || work_changed(f));
     if(history) {
         if(!f->pending.history.actor) f->pending.history.actor=EFS_HISTORY_CONTROLLER;
         f->pending.history.predecessor=f->overlay.gen;
         f->pending.incompat|=EFS_FEATURE_HISTORY;
-    }
+    } else f->pending.history=f->roots[f->active].history;
     if(f->lineage_state) {
         move(f->pending.lineage,f->next_lineage,sizeof(f->pending.lineage));
         f->pending.lineage_since=f->pending.gen;

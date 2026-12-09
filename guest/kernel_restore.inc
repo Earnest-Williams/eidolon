@@ -179,7 +179,8 @@ static void restore_history(void) {
     if(!b_service_fs_ready() || !efs_history_enabled(&fs)) {
         serial_write("EIDOLON_HISTORY unavailable\n"); return;
     }
-    uint64_t before=efs_generation(&fs);
+    efs_history latest;
+    uint64_t before=efs_history_read(&fs,0,&latest)?latest.predecessor+1:0;
     unsigned count=0;
     for(unsigned row=0;row<=EFS_PIN_COUNT && before;row++) {
         efs_history item;
@@ -194,7 +195,7 @@ static void restore_history(void) {
         }
         uint64_t next=0;
         for(unsigned i=0;i<EFS_PIN_COUNT;i++)
-            if(fs.pins[i].gen<before && fs.pins[i].gen>next) next=fs.pins[i].gen;
+            if(fs.pins[i].gen && fs.pins[i].gen+1<before && fs.pins[i].gen+1>next) next=fs.pins[i].gen+1;
         before=next;
     }
     if(!count) serial_write("EIDOLON_HISTORY none\n");

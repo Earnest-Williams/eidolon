@@ -85,7 +85,7 @@ def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None
         predecessor, actor = unpack("QI", b, 408)
         raw_name = b[420:445]
         profile = raw_name.split(b"\0", 1)[0]
-        need(random_ids and not any(b[tail:408]) and generation >= 2 and predecessor == generation - 1 and
+        need(random_ids and not any(b[tail:408]) and generation >= 2 and 0 < predecessor < generation and
              actor in (1, 2, 3) and
              (re.fullmatch(rb"[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?", profile) is not None
               and not any(raw_name[len(profile):]) and len(profile) < len(raw_name) if actor == 2

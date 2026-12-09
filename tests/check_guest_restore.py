@@ -69,7 +69,8 @@ def profile(args, code, variables, root, sector):
         write(serial, SECOND_FILE, "second-new", state="published")
         read(serial, FIRST_FILE, "first-new")
         read(serial, SECOND_FILE, "second-new")
-        serial.command("conversation reply 1 marker-after-publication", TOP, b"conversation reply recorded")
+        for i in range(8):
+            serial.command(f"conversation reply 1 marker-after-publication-{i}", TOP, b"conversation reply recorded")
         history = serial.command("history", TOP, b"by=resident:helper")
         require(f"generation={g} previous={g-1} by=resident:helper restorable=yes".encode() in history, history)
         notice = serial.command("conversation show 1", TOP, b"publication executable=")
