@@ -18,7 +18,12 @@
 #else
 #define NATIVE_JOB_HELP ""
 #endif
-#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | ls [--ids] [PATH] | find NAME | elf check PATH" NATIVE_RUN_HELP " | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings [reset / sandbox NAME] | set / unset [sandbox NAME] KEY [VALUE] | eid [PROFILE] | crash [enable / test]" NATIVE_CAP_HELP NATIVE_CONVERSATION_HELP NATIVE_JOB_HELP
+#ifdef EIDOLON_RESTORE_POINTS
+#define NATIVE_RESTORE_HELP " | history | undo GEN"
+#else
+#define NATIVE_RESTORE_HELP ""
+#endif
+#define NATIVE_HELP " | time | entropy | namespace enable | timestamps enable | identity PATH | stat PATH | ls [--ids] [PATH] | find NAME | elf check PATH" NATIVE_RUN_HELP " | log [N] | log save | log saved [N] | log autosave on / off | keyboard layout [uk / us] | interrupts | storage | memory | settings [reset / sandbox NAME] | set / unset [sandbox NAME] KEY [VALUE] | eid [PROFILE] | crash [enable / test]" NATIVE_CAP_HELP NATIVE_CONVERSATION_HELP NATIVE_JOB_HELP NATIVE_RESTORE_HELP
 static void serial_dec(uint64_t v,unsigned width) {
     char b[21];
     unsigned n=0;

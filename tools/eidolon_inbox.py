@@ -24,7 +24,8 @@ ERRORS = {
     7: "conversation store full or request exceeds a limit",
     8: "storage unavailable or draft pending",
 }
-AUTHORS = {1: ("agent", "sandbox"), 2: ("operator", "console"), 3: ("operator", "host")}
+AUTHORS = {1: ("agent", "sandbox"), 2: ("operator", "console"), 3: ("operator", "host"),
+           4: ("publication", "controller")}
 
 
 def request(path, kind, payload=b""):
@@ -73,7 +74,7 @@ def read_entry(path, ident, after):
               "origin": origin, "text": raw.decode("utf-8", errors="replace")}
     if result["text"].encode("utf-8") != raw:
         result["text_hex"] = raw.hex()
-    if author == "agent":
+    if author in ("agent", "publication"):
         result["executable"] = executable.hex()
     return result
 

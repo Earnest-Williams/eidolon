@@ -26,6 +26,8 @@ enum { GU_CAP_CONSOLE=1, GU_CAP_INPUT=2, GU_CAP_CLOCK=4, GU_CAP_RANDOM=8,
        GU_CAP_FILE_WRITE=256 };
 /* GU_CAP_WRITE modes. */
 enum { GU_WRITE_REPLACE=0, GU_WRITE_AT=1 };
+enum { GU_PUBLISH_DRAFT=45, GU_PUBLISH_DENIED=0, GU_PUBLISH_DONE=1,
+       GU_PUBLISH_PENDING=2, GU_PUBLISH_REFUSED=3, GU_PUBLISH_UNKNOWN=4 };
 /* One entry of a granted directory, as GU_DIR_ENTRY writes it to the
    mailbox. generation is the storage generation the entry was read from:
    a listing that sees it change part-way should start again. The name is

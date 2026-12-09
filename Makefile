@@ -1068,7 +1068,7 @@ $(OUT)/ap-exec/ap_trampoline.obj: src/ap_trampoline.S Makefile
 	mkdir -p $(@D)
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DEIDOLON_AP_EXEC=1 -c $< -o $@
 $(eval $(call build_native_broker,guest-native-smp-probe,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
-$(eval $(call build_native_broker,guest-model-resident,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_MODEL_LINK=1 -DEIDOLON_CONVERSATION=1 -DEIDOLON_HOST_TOOLS=1,guest/tool_link.inc guest/conversation.inc guest/conversation.h guest/model_link.inc guest/model_link.h guest/model_wire.h guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
+$(eval $(call build_native_broker,guest-model-resident,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_MODEL_LINK=1 -DEIDOLON_CONVERSATION=1 -DEIDOLON_HOST_TOOLS=1 -DEIDOLON_RESTORE_POINTS=1,guest/tool_link.inc guest/conversation.inc guest/conversation.h guest/model_link.inc guest/model_link.h guest/model_wire.h guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 $(eval $(call build_native_broker,guest-native-smp-stall,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_AP_EXEC_TEST=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 .PHONY: check-native-smp-bringup
 check-native-smp-bringup: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest-native-smp-stall/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/guest/launch-statics.elf
@@ -1137,3 +1137,13 @@ check-guest-host-tools: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/too
 check-guest-host-tool-wire: check-tool-host $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/tool-probe.elf
 	PYTHONPATH=tools $(PYTHON) tests/check_guest_host_tools.py --fixture --machine "$(MACHINE)" --build-dir "$(OUT)"
 	PYTHONPATH=tools $(PYTHON) tests/check_guest_tool_reboot.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
+$(OUT)/guest/restore-probe.elf: tests/guest_restore_probe.c guest/native_user.c guest/native_user.h guest/native_user.ld guest/conversation.h $(GUEST_HEADERS) Makefile
+	mkdir -p $(@D)
+	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c tests/guest_restore_probe.c -o $(@D)/restore-probe.o
+	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c guest/native_user.c -o $(@D)/restore-user.o
+	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/restore-probe.o $(@D)/restore-user.o -o "$@"
+
+.PHONY: check-guest-restore
+check-guest-restore: $(OUT)/guest-model-resident/BOOTX64.EFI $(OUT)/guest/restore-probe.elf
+	PYTHONPATH=tools $(PYTHON) tests/check_guest_restore.py --machine "$(MACHINE)" --build-dir "$(OUT)"

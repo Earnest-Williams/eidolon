@@ -60,8 +60,9 @@ static void conversation_command(const char *cmd) {
                 serial_write("entry "); serial_dec(sequence,1);
                 stamp_write(" utc=",r.utc_ns);
                 serial_write(r.author==GU_CONVERSATION_AGENT?" agent":
-                             r.author==CONVERSATION_HOST_OPERATOR?" operator host":" operator");
-                if(r.author==GU_CONVERSATION_AGENT) {
+                             r.author==CONVERSATION_HOST_OPERATOR?" operator host":
+                             r.author==GU_CONVERSATION_PUBLICATION?" publication":" operator");
+                if(r.author==GU_CONVERSATION_AGENT || r.author==GU_CONVERSATION_PUBLICATION) {
                     efs_oid oid;
                     bytes(oid.bytes,r.executable,sizeof(oid.bytes));
                     serial_write(" executable="); oid_write(&oid);

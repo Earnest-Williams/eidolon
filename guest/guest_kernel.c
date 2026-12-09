@@ -58,6 +58,10 @@
 #include "../src/x86_io.h"
 
 #include "kernel_state.inc"
+#ifdef EIDOLON_RESTORE_POINTS
+static int publish_check_target(const char *,const efs_target *);
+static uint64_t publish_request(gu_sandbox *);
+#endif
 
 #include "kernel_platform.inc"
 #include "kernel_line_editor.inc"
@@ -110,6 +114,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #endif /* EIDOLON_LAUNCH_RESIDENT */
 #include "kernel_system_publication.inc"
 #include "kernel_settings.inc"
+#ifdef EIDOLON_RESTORE_POINTS
+#include "kernel_restore.inc"
+#endif
 #include "kernel_log_commands.inc"
 #include "kernel_native_console_commands.inc"
 #else

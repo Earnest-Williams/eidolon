@@ -125,6 +125,12 @@ static int native_fs_prepared_cut(void *unused) {
 }
 #endif
 static int native_cap_publish(const native_request *req,efs_prepublished hook) {
+#ifdef EIDOLON_RESTORE_POINTS
+    if(worker_sandbox.file_draft.publish_path[0] &&
+       (worker_sandbox.file_draft.target.minimum_generation!=efs_generation(&fs) ||
+        !publish_check_target(worker_sandbox.file_draft.publish_path,&worker_sandbox.file_draft.target)))
+        return 0;
+#endif
     if(!efs_lineage_current(&fs,worker_sandbox.file_draft.target.lineage) ||
        !nf_target_writable(&fs,&worker_sandbox.file_draft.target) || !fs.dev.write || !fs.dev.flush ||
        efs_begin(&fs,"/")) return 0;

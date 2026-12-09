@@ -1387,6 +1387,104 @@ static void lineage_recovery(void) {
     puts("EFS lineage: entropy refusal, distinct recovery draws, durable start, stale targets and retained legacy pin PASS");
 }
 
+static void history_bytes(const char *path,const char *expected) {
+    char data[8];
+    size_t n=0;
+    assert(!efs_read(&f,0,path,0,data,sizeof(data),&n));
+    assert(n==strlen(expected) && !memcmp(data,expected,n));
+}
+static void history_seed(void) {
+    efs_track_history(&f,0);
+    format();
+    put(persist[0]+56,8,EFS_FEATURE_PINS|EFS_FEATURE_RECYCLE); seal(persist[0]);
+    restart();
+    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
+           !efs_create(&f,"/work",EFS_DIR) && !efs_create(&f,"/system",EFS_DIR) &&
+           !efs_create(&f,"/work/a",EFS_FILE) && !efs_create(&f,"/work/alias-me",EFS_FILE) &&
+           !efs_link(&f,"/work/alias-me","/work/alias-too") &&
+           !efs_create(&f,"/system/receipt",EFS_FILE) &&
+           !efs_replace(&f,"/work/a","before",6) && !efs_replace(&f,"/work/alias-me","shared",6) &&
+           !efs_replace(&f,"/system/receipt","orig",4) && !efs_commit(&f,0,0));
+    efs_track_history(&f,1);
+}
+static void history_tests(void) {
+    history_seed();
+    efs_oid former;
+    assert(!efs_identity(&f,0,0,"/work/alias-me",&former));
+    assert(!efs_begin(&f,"/") && !efs_history_actor(&f,EFS_HISTORY_RESIDENT,"helper") &&
+           !efs_replace(&f,"/work/a","edited",6) && !efs_unlink(&f,"/work/alias-me") &&
+           !efs_unlink(&f,"/work/alias-too") && !efs_commit(&f,0,0));
+    const uint64_t changed=efs_generation(&f);
+    restart();
+    assert(efs_generation(&f)==changed);
+    assert(!efs_begin(&f,"/") && !efs_replace(&f,"/system/receipt","later",5) &&
+           !efs_commit(&f,0,0));
+    const uint64_t latest=efs_generation(&f);
+    memcpy(golden,persist,sizeof(golden));
+    restart();
+    efs_history event;
+    assert(efs_history_read(&f,changed,&event) && event.predecessor==changed-1 &&
+           event.actor==EFS_HISTORY_RESIDENT && !strcmp(event.name,"helper"));
+    assert(!efs_restore_work(&f,changed));
+    const unsigned points=operation;
+    restart();
+    assert(efs_history_read(&f,0,&event) && event.actor==EFS_HISTORY_UNDO);
+    assert(efs_generation(&f)==latest+1);
+    history_bytes("/work/a","before");
+    history_bytes("/system/receipt","later");
+    history_bytes("/work/alias-too","shared");
+    efs_oid a,b;
+    assert(!efs_identity(&f,0,0,"/work/alias-me",&a) && !efs_identity(&f,0,0,"/work/alias-too",&b));
+    assert(oid_eq(a,b) && !oid_eq(a,former));
+    assert(!efs_restore_work(&f,latest+1));
+    restart();
+    history_bytes("/work/a","edited");
+    history_bytes("/system/receipt","later");
+    efs_info info;
+    assert(efs_stat(&f,0,0,"/work/alias-me",&info)==EFS_MISSING);
+
+    for(unsigned i=0;i<7;i++) {
+        assert(!efs_begin(&f,"/") && !efs_replace(&f,"/system/receipt","later",5) &&
+               !efs_commit(&f,0,0));
+        restart();
+    }
+    assert(!efs_restore_work(&f,changed));
+    for(unsigned i=0;i<5;i++) {
+        assert(!efs_begin(&f,"/") && !efs_replace(&f,"/work/a","later",5) && !efs_commit(&f,0,0));
+        restart();
+    }
+    assert(efs_restore_work(&f,changed)==EFS_STALE);
+    for(unsigned mode=0;mode<3;mode++) for(unsigned cut=1;cut<=points;cut++) {
+        memcpy(persist,golden,sizeof(golden)); restart();
+        fail_at=cut; style=mode;
+        assert(efs_restore_work(&f,changed)==EFS_IO);
+        restart();
+        const uint64_t gen=efs_generation(&f);
+        assert(gen==latest || gen==latest+1);
+        history_bytes("/system/receipt","later");
+        history_bytes("/work/a",gen==latest?"edited":"before");
+        assert(efs_stat(&f,0,0,"/work/alias-me",&info)==(gen==latest?EFS_MISSING:EFS_OK));
+    }
+    history_seed();
+    efs_pin manual;
+    assert(!efs_pin_current(&f,&manual,0,0) && !manual.managed);
+    for(unsigned i=0;i<8;i++) {
+        assert(!efs_begin(&f,"/") && !efs_replace(&f,"/work/a","before",6) &&
+               !efs_commit(&f,0,0));
+        restart();
+    }
+    assert(efs_has_pin(&f,manual.gen));
+    size_t held;
+    assert(!efs_read_pin(&f,&manual,"/system/receipt",0,scratch,4,&held) &&
+           held==4 && !memcmp(scratch,"orig",4));
+    assert(!efs_begin(&f,"/") && !efs_rename(&f,"/work/a","/system/moved") && !efs_commit(&f,0,0));
+    assert(efs_restore_work(&f,efs_generation(&f))==EFS_DENIED);
+    history_bytes("/system/moved","before");
+    efs_track_history(&f,0);
+    printf("EFS restore history: %u restart cuts, fresh restored identities, pin retirement and scoped restore PASS\n",
+           3*points);
+}
+
 int main(int argc,char **argv) {
     assert(argc<=4);
     assert(efs_crc("123456789",9)==0xe3069283u);
@@ -1438,6 +1536,7 @@ int main(int argc,char **argv) {
     namespace_object_target();
     namespace_bindings(argc>=2?argv[1]:0);
     timestamps(); timestamps_namespace(argc>=4?argv[3]:0);
+    history_tests();
     printf("EFS resources: mount=%zu bytes; dirty descriptors=%zu, page arena=%zu bytes\n",
            sizeof(f),sizeof(f.dirty),sizeof(f.pages));
     printf("EFS host: %u power-fault cases, 500 reclaimed generations, 18000 corrupted metadata cases PASS\n",failures);

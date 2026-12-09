@@ -227,6 +227,17 @@ static uint64_t launch_write(gu_sandbox *sandbox,uint64_t handle,uint64_t offset
     }
     clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
     sandbox->file_draft.target=l->write.target;
+#ifdef EIDOLON_RESTORE_POINTS
+    if(l->resident_ticks) {
+        if(!publish_check_target(l->publish_path,&l->write.target)) {
+            clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
+            launch_denied(sandbox,"write","stale-binding");
+            return 0;
+        }
+        sandbox->file_draft.target.minimum_generation=efs_generation(&fs);
+        bytes(sandbox->file_draft.publish_path,l->publish_path,sizeof(l->publish_path));
+    }
+#endif
     if(efs_lineage(&fs,sandbox->file_draft.target.lineage,0)!=EFS_OK) {
         clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
         launch_denied(sandbox,"write","lineage");
@@ -248,6 +259,12 @@ static uint64_t launch_write(gu_sandbox *sandbox,uint64_t handle,uint64_t offset
 static void launch_seal_write(gu_sandbox *sandbox) {
 #ifdef EIDOLON_NATIVE_BROKER_FS
     if(!sandbox->launch.write.handle || !sandbox->file_draft.op || sandbox->file_draft.sealed) return;
+#ifdef EIDOLON_RESTORE_POINTS
+    if(sandbox->launch.resident_ticks) {
+        clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
+        return;
+    }
+#endif
     worker_line_end(sandbox);
     KLOG_BEGIN(LOG_STORAGE,LOG_INFO);
     if(!efs_lineage_current(&fs,sandbox->file_draft.target.lineage)) {

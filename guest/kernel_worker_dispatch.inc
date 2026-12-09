@@ -463,6 +463,10 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
             launch_denied(sandbox,"model","model");
         }
 #endif
+#ifdef EIDOLON_RESTORE_POINTS
+    } else if(op==GU_PUBLISH_DRAFT) {
+        if(!health) regs->rax=publish_request(sandbox);
+#endif
 #ifdef EIDOLON_CONVERSATION
     } else if(op==GU_CONVERSATION_OPEN || op==GU_CONVERSATION_APPEND || op==GU_CONVERSATION_READ) {
         if(!health && sandbox->launch.active && (sandbox->launch.granted&GU_CAP_CONVERSATION)) {
@@ -478,6 +482,10 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
                 regs->rax=GU_CONVERSATION_ERROR;
             } else {
                 regs->rax=conversation_call(sandbox,op,regs->rdi,regs->rsi,m);
+#ifdef EIDOLON_RESTORE_POINTS
+                if(op==GU_CONVERSATION_OPEN && regs->rax && regs->rax!=GU_CONVERSATION_ERROR)
+                    sandbox->launch.publish_conversation=regs->rax;
+#endif
 #ifdef EIDOLON_AP_EXEC
                 if(!regs->rax && poll)
                     thread->conversation_poll_until=clk_monotonic_ns(&boot_clock)+poll*UINT64_C(1000000);

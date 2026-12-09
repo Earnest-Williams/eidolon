@@ -188,6 +188,10 @@ static void sandbox_settings_print(const char *name,const settings *layer,int ch
     }
     serial_write("\n");
 }
+#ifdef EIDOLON_RESTORE_POINTS
+static void publish_setting_print(const char *);
+static void publish_setting_change(const char *,const char *);
+#endif
 static void sandbox_settings_command(const char *cmd) {
     const unsigned list=prefix(cmd,"settings "), set=prefix(cmd,"set ");
     char name[SETTINGS_SANDBOX_NAME+1], keyname[48];
@@ -204,6 +208,9 @@ static void sandbox_settings_command(const char *cmd) {
         if(rc) sandbox_settings_refused(name,"profile-unreadable",rc);
         if(settings_load_error) sandbox_settings_refused(name,"system-settings-unreadable",settings_load_error);
         sandbox_settings_print(name,rc?0:&layer,0);
+#ifdef EIDOLON_RESTORE_POINTS
+        publish_setting_print(name);
+#endif
         return;
     }
     if(*p) p=sandbox_settings_word(p+1,keyname,sizeof(keyname)); else p=0;
@@ -211,6 +218,11 @@ static void sandbox_settings_command(const char *cmd) {
         serial_write(set?"usage: set sandbox NAME KEY VALUE\n":"usage: unset sandbox NAME KEY\n");
         return;
     }
+#ifdef EIDOLON_RESTORE_POINTS
+    if(equals(keyname,"publish.unasked")) {
+        publish_setting_change(name,set?p+1:0); return;
+    }
+#endif
     const int key=setting_find(keyname);
     if(key<0 || !setting_sandbox_allowed((unsigned)key)) {
         sandbox_settings_refused(name,"key-not-sandbox-scoped",EFS_DENIED); return;

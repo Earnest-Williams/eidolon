@@ -60,6 +60,10 @@ typedef struct {
 #ifdef EIDOLON_CONVERSATION
     uint8_t conversation_author[16];
 #endif
+#ifdef EIDOLON_RESTORE_POINTS
+    char publish_profile[SETTINGS_SANDBOX_NAME+1], publish_path[EFS_PATH];
+    uint64_t publish_conversation;
+#endif
     void *root;
 #ifdef EIDOLON_AP_EXEC
     void *parent;
@@ -134,6 +138,9 @@ typedef struct {
         efs_target target;
         uint64_t offset;
         unsigned op, n, sealed;
+#ifdef EIDOLON_RESTORE_POINTS
+        char publish_path[EFS_PATH];
+#endif
         uint8_t data[EI_DATA], digest[32];
     } file_draft;
     struct {
