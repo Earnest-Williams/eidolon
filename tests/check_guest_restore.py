@@ -88,9 +88,12 @@ def profile(args, code, variables, root, sector):
         read(serial, FIRST_FILE, "first-new")
         read(serial, SECOND_FILE, "second-new")
         write(serial, OTHER, "after-consent", state="pending")
+        # One pending slot: a second out-of-policy draft must not replace it.
+        write(serial, SECOND_FILE, "second-sneaks", state="refused", actor=None)
         serial.command("history", TOP, b"by=controller:undo")
         serial.command("commit", TOP, b"EIDOLON_GUEST_PUBLISHED")
         read(serial, OTHER, "after-consent")
+        read(serial, SECOND_FILE, "second-new")
         started = serial.command("start --resident --profile helper --grant "
                                  f"conversation,write:{FIRST_FILE} /work/probe hold not-approved", TOP)
         if b"L5 ready for revocation" not in started:
