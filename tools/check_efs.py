@@ -73,7 +73,6 @@ def inspect_test(disk, root):
         require(v["files"]["/work/agents/task.bin"]["sparse_blocks"] == [[0, 3]], "inspector sparse map")
         export(f, v["files"]["/work/agents/task.bin"], o)
         require(o.read_bytes() == bytes(3*BLOCK+19)+b"LUAU\n\x00P", "inspector export")
-    print("inspector: native publication selected, previous-only blocks, sparse map and export PASS", flush=True)
 
 
 def scenario(args, code, variables, root, case, logical):
@@ -224,6 +223,8 @@ def main():
                  for logical in (512, 4096)]
         for job in jobs:
             job.result()
+    # Both commit scenarios ran inspect_test on their reopened image.
+    print("inspector: native publications selected, previous-only blocks, sparse map and export PASS", flush=True)
 
 
 if __name__ == "__main__":
