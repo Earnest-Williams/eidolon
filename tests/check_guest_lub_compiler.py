@@ -87,7 +87,7 @@ def exercise(args, directory):
         "/work/bad-reference.elf": bytes(near),
     }
     disk = directory / "state.raw"
-    original = build_image(512, files, stable_ids=True)
+    original = build_image(256, files, stable_ids=True)
     disk.write_bytes(original)
     code, variables = firmware()
     build = "handoff build --compiler /work/lub1.elf /work/smoke.lub /work/input"

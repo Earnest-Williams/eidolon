@@ -9,7 +9,7 @@ The matrix runs seeds `1` and `20261205`, each on both 512-byte and
 4 KiB NVMe sectors. Neither repository's `main` is fetched as a dependency.
 
 - Lub compiler, corpus and oracle: `6d8ae87b18a1e178edc11ae71db8eb1a442d8239`.
-- Eidolon ABI and image source: `aa3ffa9a15c7805de1152cfcfb6f9cdf2cdea99c`.
+- Eidolon ABI and image source: `5224234241d2555bcae5e1abb89285dc8db107a5`.
 - J0 admission wrapper: `227d966cb7588901c06d3f36de033b85f556cc8c`, compiled
   against the pinned ABI source.
 

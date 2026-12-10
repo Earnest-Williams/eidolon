@@ -91,7 +91,13 @@ the publication being prepared. The others are kept as headers, with a
 block map and a set of identity prefixes each, and are decoded from disk
 when read; a snapshot therefore keeps its metadata blocks as well as the
 payload of the files it can read. The whole mount object is about
-16.5 MiB. `make check-efs-trees` loads the Eidolon and
+16.5 MiB.
+
+Paths are 128 bytes in the filesystem and on the controller console, but
+the ring-3 mailbox and directory-listing entries keep their 72-byte
+fields: they are the ABI that Lub's Eidolon platform is built against
+([ABI pin](lub-convergence.md)). A program therefore names paths of up to
+71 bytes, and a listing leaves out names longer than an entry holds. `make check-efs-trees` loads the Eidolon and
 Lub source trees, about 1,240 files, into one volume with `mkefs` and
 reads every file back through the C reader and the inspector.
 `make check-efs-fuzz` mutates the metadata of a volume that uses every

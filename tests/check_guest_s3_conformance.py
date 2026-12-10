@@ -13,10 +13,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from check_guest_stored_batch import Case, IMAGE, run_batch
+from check_guest_stored_batch import Case, IMAGE, pinned_image, run_batch
 
 LUB_PIN = "6d8ae87b18a1e178edc11ae71db8eb1a442d8239"
-EIDOLON_ABI_PIN = "aa3ffa9a15c7805de1152cfcfb6f9cdf2cdea99c"
+EIDOLON_ABI_PIN = "5224234241d2555bcae5e1abb89285dc8db107a5"
 EIDOLON_ADMISSION_TOOL_PIN = "227d966cb7588901c06d3f36de033b85f556cc8c"
 IMAGE_BYTES = 4 * 1024 * 1024
 CONSOLE_BYTES = 73728
@@ -172,7 +172,7 @@ def conformance(args, model, fixtures, hand_cases, work):
     print(f"seed {args.seed}: {counts['hand']} hand cases + {counts['generated']} generated; "
           f"{corpus_runs} runnable, {counts['syntax'] + counts['limit']} language refusals, "
           f"{counts['platform']} platform refusals; Q35 {args.sector} starting", flush=True)
-    observed = run_batch(args, programs)
+    observed = run_batch(args, programs, pinned_image(args.eidolon_abi))
     if len(observed) != len(programs):
         raise ValueError(f"Q35 {args.sector}: expected {len(programs)} results, got {len(observed)}")
     for result, case in zip(observed, programs, strict=True):

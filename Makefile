@@ -386,7 +386,7 @@ $(eval $(call build_efi,efs-discard,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEI
 
 .PHONY: check-efs efs check-efs-host
 efs: $(foreach v,edit reopen cut discard,$(OUT)/efs-$(v)/BOOTX64.EFI)
-check-efs: efs check-efs-host
+check-efs: efs check-efs-host check-efs-scale
 	$(PYTHON) tools/model_efs_commit.py
 	$(PYTHON) tools/check_efs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-efs-host: $(OUT)/host/check_efs $(OUT)/host/efs-recover $(OUT)/host/check_efs_crash

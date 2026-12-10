@@ -5,7 +5,7 @@
  * wire ABI. The transport supplies owner outside the untrusted request. */
 enum { EW_BEGIN=1, EW_CREATE, EW_OPEN, EW_STREAM, EW_PUSH, EW_FINISH, EW_SEAL,
        EW_PUBLISH, EW_STAT };
-enum { EW_PAYLOAD=4096, EW_NAME=128 };
+enum { EW_PAYLOAD=4096, EW_NAME=72 };
 typedef struct {
     uint64_t txn, object, arg;
     unsigned op, n;
