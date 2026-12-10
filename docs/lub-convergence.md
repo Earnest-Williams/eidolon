@@ -43,8 +43,12 @@ the end.
 
 **ABI pin for J8:** Eidolon
 `6f7091575fa6dc106eedeacb093b2652bdb664d3` (from memory stage M1
-`258628651d418edbbb91edad9b7619c7bf8f0e7e`; J4 and J6 keep their own
-older pins). Review the ABI diff in `guest/launch.h` (startup record,
+`258628651d418edbbb91edad9b7619c7bf8f0e7e`). J4 and J6 pin Eidolon
+`aa3ffa9a15c7805de1152cfcfb6f9cdf2cdea99c` (L6): the image tools follow
+the checkout, and L6 changed the volume format, so an older kernel cannot
+read the images they build. L6 also raised the path bound that
+`GU_DIR_NAME_MAX` and the `shell/eid_ipc.h` path field follow from 72 to
+128 bytes. Review the ABI diff in `guest/launch.h` (startup record,
 capabilities and launch limits), `guest/guest_abi.h` (calls, mailbox and
 stack), `shell/eid_ipc.h` (mailbox layout), `guest/runtime.c` (admission),
 `guest/frame_pool.h` and `guest/runtime.h` (limits), and

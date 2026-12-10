@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from check_guest_stored_batch import IMAGE, Case, run_batch
 
-ABI_PIN = "5224234241d2555bcae5e1abb89285dc8db107a5"
+ABI_PIN = "aa3ffa9a15c7805de1152cfcfb6f9cdf2cdea99c"
 ADMISSION_PIN = "227d966cb7588901c06d3f36de033b85f556cc8c"
 HOST_SECONDS = 60
 

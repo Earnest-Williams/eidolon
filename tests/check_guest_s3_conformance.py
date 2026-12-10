@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from check_guest_stored_batch import Case, IMAGE, run_batch
 
 LUB_PIN = "6d8ae87b18a1e178edc11ae71db8eb1a442d8239"
-EIDOLON_ABI_PIN = "5224234241d2555bcae5e1abb89285dc8db107a5"
+EIDOLON_ABI_PIN = "aa3ffa9a15c7805de1152cfcfb6f9cdf2cdea99c"
 EIDOLON_ADMISSION_TOOL_PIN = "227d966cb7588901c06d3f36de033b85f556cc8c"
 IMAGE_BYTES = 4 * 1024 * 1024
 CONSOLE_BYTES = 73728
