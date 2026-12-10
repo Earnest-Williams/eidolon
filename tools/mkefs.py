@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a new EidolonFS v2 raw image without modifying any existing file."""
+"""Create a new EidolonFS v3 raw image without modifying any existing file."""
 import argparse
 import os
 from pathlib import Path
@@ -7,18 +7,23 @@ import struct
 import uuid
 
 BLOCK = 4096
-FIRST = 29
-BANK = 14
-EXT_PER = 253
-PER_LEAF = 21
+FIRST = 3  # superblock, then the two root header slots
+PATH = 128
 PIN_COUNT = 4
-PIN_STRIDE = BANK + 2
+PIN_STRIDE = 3
 PIN_SPAN = PIN_COUNT * PIN_STRIDE
 CRASH_BLOCKS = 16
-MAX_ENTRIES = 84
-WATERMARK = 32 + 4 * 80  # root header plus the four leaf index keys
+MAX_ENTRIES = 16384
+MAX_EXTENTS = 32768
 FEATURE_NAMESPACE, FEATURE_RANDOM_IDS = 4, 8
 NS_RANDOM128 = 2
+# Trees, their leaf markers, record sizes and records per leaf.
+LEAF_MAGIC = (b"EFSBIND3", b"EFSOBJS3", b"EFSRUNS3")
+RECORD = (PATH + 16, 64, 24)
+PER_LEAF = tuple((BLOCK - 36) // size for size in RECORD)
+PER_INDEX = (BLOCK - 36) // 16
+INDEX_MAX = 16
+R_NEXT, R_ROOT_OID, R_PUBLISHED, R_COUNTS, R_PTRS = 32, 40, 56, 128, 144
 
 
 def crc_table():
@@ -48,7 +53,7 @@ def block(payload):
 
 def key(name):
     raw = name.encode("ascii")
-    if (not raw.startswith(b"/") or len(raw) >= 72 or
+    if (not raw.startswith(b"/") or len(raw) >= PATH or
         any(not comp or comp in (b".", b"..") for comp in raw[1:].split(b"/")) or
         any(not 33 <= byte <= 126 or byte == 92 for byte in raw)):
         raise ValueError(f"invalid EidolonFS path: {name!r}")
@@ -83,12 +88,13 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
             dirs.add(parent)
             parent = parent.rsplit("/", 1)[0]
     names |= dirs
-    if set(files) & dirs or len(names) > MAX_ENTRIES or not FIRST + 1 < blocks < (1 << 50):
+    if set(files) & dirs or len(names) > MAX_ENTRIES or not FIRST + 1 < blocks <= (1 << 22):
         raise ValueError("file/directory collision, invalid volume size, or too many names")
     end = blocks - 1 - (PIN_SPAN if pins else 0) - (CRASH_BLOCKS if crash else 0)
     if end <= FIRST+1:
         raise ValueError("volume too small for pin or crash-area reservation")
-    cursor, entries, extents = FIRST, [], []
+    meta_blocks = metadata_blocks(len(names), sum(1 for name in names if files.get(name, 0)))
+    cursor, entries, extents = FIRST + meta_blocks, [], []
     for name in sorted(names, key=lambda name: (name in align, align.get(name, 0), name)):
         size = files.get(name, 0)
         count = (size + BLOCK - 1) // BLOCK
@@ -102,7 +108,7 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
             extents.append((name, cursor, count, size))
             cursor += count
     entries.sort()
-    # Positional IDs: an object's ID is 2 + its row; the root is 1.
+    # Locators follow path order; the root directory is 1.
     ids = {name: 2 + i for i, (name, *_rest) in enumerate(entries)}
     oids = set()
 
@@ -113,45 +119,74 @@ def plan(blocks, files, dirs, align=None, volume_id=None, pins=False, recycle_pi
                 oids.add(oid)
                 return oid
 
-    root_oid = fresh_oid() if stable_ids else None
-    runs, items = [], []
+    root_oid = fresh_oid() if stable_ids else bytes(16)
+    bindings, objects, runs = [], [], []
     for name, size, kind, count, cursor in entries:
-        row = struct.pack("<72sQIII", name, size, kind, bool(count), len(runs))
-        if stable_ids:
-            parent_name = name.rsplit(b"/", 1)[0]
-            parent = ids[parent_name] if parent_name else 1
-            row += struct.pack("<QQ", ids[name], parent) + fresh_oid()
-        row = row.ljust(124, b"\0")
-        if times is not None:
-            row += struct.pack("<QQ", times, times)
-        items.append(row.ljust(192, b"\0"))
+        parent_name = name.rsplit(b"/", 1)[0]
+        parent = ids[parent_name] if parent_name else 1
+        bindings.append(name.ljust(PATH, b"\0") + struct.pack("<QQ", ids[name], parent))
+        objects.append(struct.pack("<Q16sQIIQQQ", ids[name], fresh_oid() if stable_ids else bytes(16),
+                                   size, kind, int(bool(count)),
+                                   times or 0, times or 0, 0))
         if count:
-            runs.append(struct.pack("<IIQ", 0, count, cursor))
-    leaves = [items[i:i+PER_LEAF] for i in range(0, len(items), PER_LEAF)]
+            runs.append(struct.pack("<QIIQ", ids[name], 0, count, cursor))
+    if len(runs) > MAX_EXTENTS:
+        raise ValueError("too many extents")
     features = (int(pins) | (2 if recycle_pins else 0) | (16 if times is not None else 0)
                 | (32 if crash else 0)
                 | (FEATURE_NAMESPACE | FEATURE_RANDOM_IDS if stable_ids else 0))
-    chunks = {0: block(struct.pack("<8sIIQQQQQQ16s", b"EIDFS002", 2, BLOCK, blocks, 1, 1,
+    chunks = {0: block(struct.pack("<8sIIQQQQQQ16s", b"EIDFS003", 3, BLOCK, blocks, 1, 1,
                                    0, 0, features, volume_id))}
-    root = bytearray(struct.pack("<8sQIIII", b"EFSROOT2", 1, len(leaves), len(items), len(runs),
-                                 (0x100 if times is not None else 0)
-                                 | (NS_RANDOM128 if stable_ids else 0))
-                     + b"".join(row[0][:72] + struct.pack("<Q", i + 2)
-                                for i, row in enumerate(leaves)))
-    if stable_ids:
-        root = root.ljust(WATERMARK, b"\0")
-        root += struct.pack("<Q", 2 + len(items)) + root_oid
+    trees = []
+    meta = iter(range(FIRST, FIRST + meta_blocks))
+    for tree, records in enumerate((bindings, objects, runs)):
+        leaves = []
+        for group in split(records, PER_LEAF[tree]):
+            at = next(meta)
+            chunks[at] = block(struct.pack("<8sQII8x", LEAF_MAGIC[tree], 1, len(group), tree) + b"".join(group))
+            leaves.append((at, chunks[at], len(group)))
+        index = []
+        for group in split(leaves, PER_INDEX):
+            at = next(meta)
+            chunks[at] = block(struct.pack("<8sQII8x", b"EFSINDX3", 1, len(group), tree) +
+                               b"".join(pointer(*leaf) for leaf in group))
+            index.append(pointer(at, chunks[at], sum(leaf[2] for leaf in group)))
+        if len(index) > INDEX_MAX:
+            raise ValueError("too many names for one volume")
+        trees.append(index)
+    root = bytearray(struct.pack("<8sQIIII", b"EFSROOT3", 1, len(bindings), len(objects), len(runs),
+                                 (0x100 if times is not None else 0) | (NS_RANDOM128 if stable_ids else 0)))
+    root = root.ljust(R_PTRS, b"\0")
+    struct.pack_into("<Q16s", root, R_NEXT, 2 + len(entries), root_oid)
     if times is not None:
-        root = root.ljust(384, b"\0")
-        struct.pack_into("<Q", root, 376, times)
+        struct.pack_into("<Q", root, R_PUBLISHED, times)
+    struct.pack_into("<III", root, R_COUNTS, *(len(index) for index in trees))
+    root += b"".join(b"".join(index) for index in trees)
     chunks[1] = block(bytes(root))
-    for i, row in enumerate(leaves):
-        chunks[i+2] = block(struct.pack("<8sQIIQ", b"EFSLEAF2", 1, i, len(row), 0) + b"".join(row))
-    for i in range(0, len(runs), EXT_PER):
-        row = runs[i:i+EXT_PER]
-        chunks[6+i//EXT_PER] = block(struct.pack("<8sQIIQ", b"EFSEXT02", 1, i//EXT_PER, len(row), 0)
-                                    + b"".join(row))
     return chunks, extents
+
+
+def split(items, cap):
+    """The fewest groups of at most cap items, filled evenly."""
+    count = (len(items) + cap - 1) // cap
+    groups, at = [], 0
+    for i in range(count):
+        size = len(items) // count + (i < len(items) % count)
+        groups.append(items[at:at + size])
+        at += size
+    return groups
+
+
+def pointer(at, data, count):
+    return struct.pack("<QII", at, struct.unpack_from("<I", data, BLOCK - 4)[0], count)
+
+
+def metadata_blocks(entries, extents):
+    total = 0
+    for count, cap in zip((entries, entries, extents), PER_LEAF):
+        leaves = (count + cap - 1) // cap
+        total += leaves + (leaves + PER_INDEX - 1) // PER_INDEX
+    return total
 
 
 def build_image(blocks, files, dirs=(), *, pins=False, recycle_pins=False, times=None, crash=False,

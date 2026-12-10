@@ -5,7 +5,7 @@ enum { B_LINE=32, B_OUTPUT, B_REQUEST, B_REPLY, B_STAGE, B_COMMIT, B_EXIT };
 enum { B_OPEN=1, B_READ, B_ADD, B_QUERY, B_SWAP, B_PROBE, B_STAT, B_CLOSE, B_FS_DISPATCH, B_FRESH, B_RESUME, B_SCOPE };
 enum { B_OK, B_ABSENT, B_STALE, B_CONFLICT, B_RETRY, B_REFUSED, B_STORAGE, B_LIMIT, B_RESYNC };
 enum { B_BEFORE=1, B_AFTER=2 };
-enum { B_PATH=72, B_DATA=160, B_SCOPE_TEXT=49 };
+enum { B_PATH=128, B_DATA=160, B_SCOPE_TEXT=49 };
 typedef struct {
     uint64_t op, id, delta, handle, fault, rc, value, existing;
     char text[GU_LINE_BYTES];

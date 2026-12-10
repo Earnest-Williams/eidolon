@@ -42,10 +42,10 @@ static void restart(void) {
 static void format(unsigned features) {
     memset(durable,0,sizeof(durable));
     uint8_t *b=durable[0];
-    memcpy(b,"EIDFS002",8); put(b+8,4,2); put(b+12,4,4096);
+    memcpy(b,"EIDFS003",8); put(b+8,4,3); put(b+12,4,4096);
     put(b+16,8,BLOCKS); put(b+24,8,1); put(b+32,8,1); put(b+56,8,features);
     b[64]=0xc9; seal(b);
-    b=durable[1]; memcpy(b,"EFSROOT2",8); put(b+8,8,1); seal(b);
+    b=durable[1]; memcpy(b,"EFSROOT3",8); put(b+8,8,1); put(b+32,8,2); seal(b);
     restart();
 }
 static void publish(uint8_t mark,unsigned streaming) {
@@ -116,7 +116,7 @@ static void recycled(void) {
     restart();
     assert(!efs_pin_current(&fs,&replacement,0,0));
     unsigned steps=writes;
-    assert(steps==10);
+    assert(steps==8); /* tombstone repair, then the six steps of a pin */
     for(unsigned scheme=0;scheme<3;scheme++) for(unsigned step=1;step<=steps;step++) {
         memcpy(durable,tombstoned,sizeof(tombstoned)); restart();
         mode=scheme; fail_at=step;
@@ -168,7 +168,7 @@ int main(void) {
     memcpy(saved,durable,sizeof(saved));
     assert(!efs_pin_current(&fs,&choices[1],0,0));
     unsigned steps=writes;
-    assert(steps==8);
+    assert(steps==6); /* root header copy, fence, two descriptor mirrors each written and fenced */
     for(unsigned scheme=0;scheme<3;scheme++) for(unsigned at=1;at<=steps;at++) {
         memcpy(durable,saved,sizeof(saved)); restart();
         mode=scheme; fail_at=at;

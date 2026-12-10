@@ -32,7 +32,7 @@ enum { GU_PUBLISH_DRAFT=45, GU_PUBLISH_DENIED=0, GU_PUBLISH_DONE=1,
    mailbox. generation is the storage generation the entry was read from:
    a listing that sees it change part-way should start again. The name is
    one path component, not NUL-terminated beyond name_length. */
-enum { GU_DIR_NAME_MAX=72, GU_DIR_FILE=1, GU_DIR_DIRECTORY=2 };
+enum { GU_DIR_NAME_MAX=128, GU_DIR_FILE=1, GU_DIR_DIRECTORY=2 };
 typedef struct {
     uint64_t generation, size;
     uint32_t kind, name_length;

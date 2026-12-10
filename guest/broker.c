@@ -582,7 +582,7 @@ void b_service_request(unsigned lane,b_message *mailbox) {
 #if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST && !defined(EIDOLON_NATIVE_BROKER_FS)
     if(fixture_lineage_pending==1 && request.op==B_QUERY && efs_generation(fs)>1 &&
        !receipt_recheck) {
-        fixture_lost_root=1+fs->active*EFS_BANK;
+        fixture_lost_root=1+fs->active;
         fixture_lineage_pending=2;
         fs->ready=0;
         fence_broker();

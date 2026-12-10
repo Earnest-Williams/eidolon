@@ -1,0 +1,63 @@
+name: L6 EidolonFS trees
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: l6-efs-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  scale:
+    name: Capacity, depth-bounded publication, 256 MiB stream, both source trees
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential make python3 git ca-certificates
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: Earnest-Williams/lub
+          ref: 7e7b376f68527b22e85da66da6e87ab5dcc8ed39
+          path: .l6-lub
+          persist-credentials: false
+      - name: Host filesystem checks
+        run: |
+          git config --global --add safe.directory '*'
+          make OUT=out-l6 check-efs-host check-efs-scale
+          make OUT=out-l6 check-efs-trees LUB_REPO="$PWD/.l6-lub"
+
+  fuzz:
+    name: Metadata fuzzer shard ${{ matrix.seed }}
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # Eight shards of 20,000 checksum-valid mutations: 160,000 in all.
+        seed: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential make python3
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Fuzz under AddressSanitizer and UndefinedBehaviorSanitizer
+        run: make OUT=out-l6 check-efs-fuzz FUZZ_VALID=20000 FUZZ_SEED=${{ matrix.seed }}

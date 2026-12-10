@@ -76,7 +76,7 @@ class Limits:
 
 
 def size(n):
-    for factor, unit in ((1024**2, "MiB"), (1024, "KiB")):
+    for factor, unit in ((1024**3, "GiB"), (1024**2, "MiB"), (1024, "KiB")):
         if n and n % factor == 0:
             return f"{n // factor:,} {unit}"
     return f"{n:,} bytes"

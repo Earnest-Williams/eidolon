@@ -13,8 +13,8 @@ import time
 from check_boot import firmware
 from check_generations import identity, launch, sha, write_slot
 from check_trial import config, journal, require
-from inspect_efs import evaluate, export
-from mkefs import BLOCK, FIRST, PIN_SPAN, PIN_STRIDE, block, build_image
+from inspect_efs import evaluate, export, inspect_tree, need
+from mkefs import BLOCK, FIRST, PIN_SPAN, PIN_STRIDE, block, build_image, crc, metadata_blocks
 
 BOOT=512
 BLOCKS=160
@@ -43,18 +43,30 @@ def state(os_id, version, digest, package):
                        len(package)).ljust(BOOT,b"\0")
 
 
+def tree_digest(fs, base, gen):
+    """Walk a root and its trees as the reader does and chain the pages."""
+    pages=[]
+
+    def read(i):
+        return bytes(fs[i*BLOCK:(i+1)*BLOCK])
+
+    def record(i, magic):
+        data=read(i)
+        need(data[:8]==magic and struct.unpack_from("<I",data,4092)[0]==crc(data[:4092]),
+             f"bad block {i}")
+        return data
+    inspect_tree(read,record,gen,base,FIRST,BLOCKS-1-PIN_SPAN,pages)
+    return chain(pages)
+
+
 def tree_copy(fs, tree, gen):
+    """Copy the formatted root header elsewhere as generation gen. Its trees
+    are shared: their blocks were written by an earlier generation."""
     root=bytearray(fs[BLOCK:2*BLOCK])
-    leaf=bytearray(fs[2*BLOCK:3*BLOCK])
-    ext=bytearray(fs[6*BLOCK:7*BLOCK])
-    require(struct.unpack_from("<III",root,16)==(1,3,2),"unexpected boot-history fixture layout")
-    struct.pack_into("<Q",root,104,tree+1)
-    for page in (root,leaf,ext):
-        struct.pack_into("<Q",page,8,gen)
-    root,leaf,ext=[block(page[:4092]) for page in (root,leaf,ext)]
-    fs[tree*BLOCK:(tree+2)*BLOCK]=root+leaf
-    fs[(tree+5)*BLOCK:(tree+6)*BLOCK]=ext
-    return chain((root,ext,leaf))
+    require(struct.unpack_from("<III",root,16)==(3,3,2),"unexpected boot-history fixture layout")
+    struct.pack_into("<Q",root,8,gen)
+    fs[tree*BLOCK:(tree+1)*BLOCK]=block(root[:4092])
+    return tree_digest(fs,tree,gen)
 
 
 def provision(fs, slot=0, gen=1):
@@ -62,7 +74,7 @@ def provision(fs, slot=0, gen=1):
     a=BLOCKS-1-PIN_SPAN+slot*PIN_STRIDE
     tree=a+2
     digest=tree_copy(fs,tree,gen)
-    desc=block(struct.pack("<8sIIQQ16s32s",b"EFSPIN01",slot,0,gen,tree,UUID,digest))
+    desc=block(struct.pack("<8sIIQQ16s32s",b"EFSPIN03",slot,0,gen,tree,UUID,digest))
     fs[a*BLOCK:(a+2)*BLOCK]=desc+desc
     return digest
 
@@ -70,7 +82,7 @@ def provision(fs, slot=0, gen=1):
 def fill_catalog(fs):
     for slot in range(1,4):
         provision(fs,slot,slot+1)
-    for at,base,gen in [(0,1,3),(BLOCKS-1,15,4)]:
+    for at,base,gen in [(0,1,3),(BLOCKS-1,2,4)]:
         tree_copy(fs,base,gen)
         sb=bytearray(fs[:BLOCK])
         struct.pack_into("<QQ",sb,24,gen,base)
@@ -95,7 +107,11 @@ def scenario(args, code, variables, root, name, fault, logical):
     timed=name=="promote-timed"
     free=next((n for key,n in (("full-data-",0),("one-free-",1),("two-free-",2))
                if name.startswith(key)),None)
-    proof=b"stage-stability" if free is None else b"p"*((BLOCKS-1-PIN_SPAN-FIRST-1-free)*BLOCK)
+    # A full volume: data may not take the metadata reserve, so "free"
+    # counts the blocks beyond it.
+    data=BLOCKS-1-PIN_SPAN-FIRST
+    room=data-metadata_blocks(3,2)-1-min(32,data//8)
+    proof=b"stage-stability" if free is None else b"p"*((room-free)*BLOCK)
     generation_limit=name.startswith("generation-limit-")
     journal_limit=name=="journal-sequence-limit"
     attempt_limit=name=="journal-attempt-limit"
@@ -117,15 +133,15 @@ def scenario(args, code, variables, root, name, fault, logical):
     if recovered:
         # Valid published superblock, damaged newest tree; keep the pinned
         # generation and its bytes intact so the baseline still runs.
-        tree_copy(raw,15,2)
+        tree_copy(raw,2,2)
         sb=bytearray(raw[:BLOCK])
-        struct.pack_into("<QQ",sb,24,2,15)
+        struct.pack_into("<QQ",sb,24,2,2)
         if quarantined:
             # The lost publication advertised namespace activation; the
             # older readable root is fenced until explicitly accepted.
             struct.pack_into("<Q",sb,56,struct.unpack_from("<Q",sb,56)[0] | 12)
         raw[-BLOCK:]=block(sb[:4092])
-        raw[15*BLOCK+200]^=1
+        raw[2*BLOCK+200]^=1
     fs.write_bytes(raw)
     initial_state=state(1,1,pin,old_package)
     old_id=identity(old,1,initial_state)
@@ -271,21 +287,23 @@ def scenario(args, code, variables, root, name, fault, logical):
     require(after[p0*BLOCK:p1*BLOCK]==raw[p0*BLOCK:p1*BLOCK],"baseline pin was overwritten")
     pinblock=after[p1*BLOCK:(p1+1)*BLOCK]
     if fault==8:
-        require(not any(pinblock) and b"EFSROOT2"==after[(p1+2)*BLOCK:(p1+2)*BLOCK+8],
+        require(not any(pinblock) and b"EFSROOT3"==after[(p1+2)*BLOCK:(p1+2)*BLOCK+8],
                 "prepublication cut did not leave an invisible archive")
     else:
-        require(pinblock[:8]==b"EFSPIN01" and pinblock==after[(p1+1)*BLOCK:(p1+2)*BLOCK],
+        require(pinblock[:8]==b"EFSPIN03" and pinblock==after[(p1+1)*BLOCK:(p1+2)*BLOCK],
                 "candidate archive was not durably mirrored")
         tree=p1+2
-        digest=chain(after[i*BLOCK:(i+1)*BLOCK] for i in (tree,tree+5,tree+1))
-        require(digest==pinblock[48:80],"independent digest mismatch")
+        archived=struct.unpack_from("<Q",pinblock,16)[0]
+        require(tree_digest(after,tree,archived)==pinblock[48:80],"independent digest mismatch")
         if name.startswith("damaged-"):
             bad=bytearray(after)
             if name=="damaged-root":
-                bad[(tree+1)*BLOCK+90]^=1
+                bad[tree*BLOCK+90]^=1
             else:
-                ext=after[(tree+5)*BLOCK:(tree+6)*BLOCK]
-                at=struct.unpack_from("<Q",ext,40)[0]
+                with fs.open("rb") as stream:
+                    pins=evaluate(stream)["pins"]
+                held=next(row for row in pins if row["slot"]==1 and row["valid"])
+                at=held["files"][PATH]["extents"][0][2]
                 require(after[at*BLOCK:at*BLOCK+len(old_package)]==capsule(0x3662),"candidate extent mismatch")
                 bad[at*BLOCK+8]^=1
             fs.write_bytes(bad)

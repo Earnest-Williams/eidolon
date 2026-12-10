@@ -3,11 +3,25 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { EFS_BLOCK=4096, EFS_PATH=72, EFS_EXTENTS=2048, EFS_LEAVES=4,
-       EFS_LEAF_ENTRIES=21, EFS_ENTRIES=EFS_LEAVES*EFS_LEAF_ENTRIES,
-       EFS_RAM_PAGES=64, EFS_EXTENTS_PER_PAGE=253, EFS_EXTENT_PAGES=9,
-       EFS_BANK=1+EFS_LEAVES+EFS_EXTENT_PAGES, EFS_FIRST_DATA=1+2*EFS_BANK };
-enum { EFS_PIN_COUNT=4, EFS_PIN_STRIDE=EFS_BANK+2,
+/* EidolonFS v3. A root header points to three copy-on-write trees (name
+   bindings by path, objects by locator, extents by object and page), each a
+   list of index blocks over leaf blocks. A publication rewrites only the
+   leaves and index blocks it changes plus one root header. */
+enum { EFS_BLOCK=4096, EFS_PATH=128, EFS_ENTRIES=16384, EFS_EXTENTS=32768,
+       EFS_RAM_PAGES=64, EFS_FIRST_DATA=3, EFS_TREES=3,
+       EFS_BIND_PER_LEAF=28, EFS_OBJECT_PER_LEAF=63, EFS_RUN_PER_LEAF=169,
+       EFS_PTR_PER_INDEX=253, EFS_INDEX_MAX=16,
+       EFS_BIND_LEAVES=2*((EFS_ENTRIES+EFS_BIND_PER_LEAF-1)/EFS_BIND_PER_LEAF)+2,
+       EFS_OBJECT_LEAVES=2*((EFS_ENTRIES+EFS_OBJECT_PER_LEAF-1)/EFS_OBJECT_PER_LEAF)+2,
+       EFS_RUN_LEAVES=2*((EFS_EXTENTS+EFS_RUN_PER_LEAF-1)/EFS_RUN_PER_LEAF)+2,
+       EFS_LEAF_TOTAL=EFS_BIND_LEAVES+EFS_OBJECT_LEAVES+EFS_RUN_LEAVES };
+/* File data never takes the last EFS_META_RESERVE free blocks (an eighth
+   of a smaller data area), so a full volume can still publish the metadata
+   of a deletion or small edit. */
+enum { EFS_META_RESERVE=32 };
+/* Volumes larger than this many blocks are refused (16 GiB). */
+#define EFS_MAX_BLOCKS (UINT64_C(1)<<22)
+enum { EFS_PIN_COUNT=4, EFS_PIN_STRIDE=3,
        EFS_PIN_SPAN=EFS_PIN_COUNT*EFS_PIN_STRIDE, EFS_FEATURE_PINS=1, EFS_FEATURE_RECYCLE=2, EFS_FEATURE_NAMESPACE=4,
        EFS_FEATURE_RANDOM_IDS=8, EFS_FEATURE_TIMES=16, EFS_FEATURE_CRASH=32, EFS_FEATURE_LINEAGE=64, EFS_FEATURE_HISTORY=128,
        EFS_CRASH_BLOCKS=16 };
@@ -24,8 +38,10 @@ typedef struct { uint8_t uuid[16]; uint64_t gen; uint8_t digest[32]; unsigned ma
 enum { EFS_HISTORY_CONTROLLER=1, EFS_HISTORY_RESIDENT=2, EFS_HISTORY_UNDO=3,
        EFS_HISTORY_NAME=24 };
 typedef struct { uint64_t predecessor; unsigned actor; char name[EFS_HISTORY_NAME+1]; } efs_history;
-enum { EFS_FILE_LEASES=64, EFS_LEASE_EXTENTS=2*EFS_EXTENTS };
-enum { EFS_FILE=1, EFS_DIR=2, EFS_STREAM_MAX=16*1024*1024 };
+enum { EFS_FILE_LEASES=64, EFS_LEASE_EXTENTS=4096 };
+enum { EFS_FILE=1, EFS_DIR=2 };
+/* A streamed object is bounded by contiguous free space and the page count. */
+#define EFS_STREAM_MAX (EFS_MAX_BLOCKS*EFS_BLOCK)
 enum efs_reason { EFS_DIAG_NONE, EFS_DIAG_ENTRIES, EFS_DIAG_DRAFT, EFS_DIAG_SPACE,
                   EFS_DIAG_EXTENTS, EFS_DIAG_GENERATION, EFS_DIAG_SIZE,
                   EFS_DIAG_STAGE_IO, EFS_DIAG_PREPARE_IO, EFS_DIAG_PUBLICATION, EFS_DIAG_PINS, EFS_DIAG_RECOVERY_FENCE };
@@ -63,6 +79,14 @@ typedef struct {
     unsigned name_offset;
 } efs_binding;
 typedef struct { char path[EFS_PATH]; uint64_t size; unsigned kind, nr; } efs_entry_info;
+/* A child pointer: the block, its checksum and how many records it covers. */
+typedef struct { uint64_t block; uint32_t crc, count; } efs_ptr;
+typedef struct {
+    unsigned nleaf[EFS_TREES], nindex[EFS_TREES];
+    efs_ptr index[EFS_TREES][EFS_INDEX_MAX];
+    efs_ptr leaf[EFS_LEAF_TOTAL]; /* per tree, from efs_leaf_base() */
+} efs_layout;
+/* Objects are sorted by locator; each object's runs are contiguous from first. */
 typedef struct { uint64_t gen; unsigned n, nobj, nrun, readonly; uint8_t id[16];
                  uint64_t compat, rocompat, incompat, next_object;
                  unsigned namespace_mode, times;
@@ -71,6 +95,7 @@ typedef struct { uint64_t gen; unsigned n, nobj, nrun, readonly; uint8_t id[16];
                  uint8_t lineage[16];
                  uint64_t lineage_since;
                  efs_history history;
+                 efs_layout layout;
                  efs_binding bindings[EFS_ENTRIES]; efs_object objects[EFS_ENTRIES];
                  efs_run runs[EFS_EXTENTS]; } efs_root;
 typedef struct {
@@ -136,6 +161,15 @@ typedef struct {
     _Alignas(EFS_BLOCK) uint8_t pages[EFS_RAM_PAGES][EFS_BLOCK];
     _Alignas(EFS_BLOCK) uint8_t buf[EFS_BLOCK];
     _Alignas(EFS_BLOCK) uint8_t leaf[EFS_BLOCK];
+    _Alignas(EFS_BLOCK) uint8_t other[EFS_BLOCK];
+    /* Scratch: blocks owned by retained trees, blocks seen while loading one
+       tree, identities being checked or drawn, and per-object values. */
+    uint64_t occupied[EFS_MAX_BLOCKS/64], seen[EFS_MAX_BLOCKS/64];
+    efs_oid oids[EFS_ENTRIES+1];
+    uint64_t scratch[EFS_ENTRIES];
+    /* Blocks drawn for the metadata of the publication being prepared. */
+    uint64_t fresh[EFS_LEAF_TOTAL+EFS_TREES*EFS_INDEX_MAX];
+    unsigned nfresh;
 } efs;
 typedef int (*efs_prepublished)(void *);
 uint32_t efs_crc(const void *,size_t);
@@ -177,7 +211,7 @@ efs_rc efs_restore_work(efs *,uint64_t);
 /* Ordinary, currently allocatable blocks; excludes both roots, pins,
  * leases and reserved areas. A read-only or editing mount refuses.
  * Advisory only: caller needs exclusive access until its writes complete. */
-int efs_has_free_data_blocks(const efs *,unsigned);
+int efs_has_free_data_blocks(efs *,unsigned);
 efs_rc efs_pin_current(efs *,efs_pin *,efs_prepublished,void *);
 /* Exclusive maintenance only: no attached service/reader sessions and all
  * external durable roots supplied by the owner. Not a worker capability. */
