@@ -15,6 +15,9 @@ from check_generations import identity, launch, sha, write_slot
 from check_trial import config, journal, require
 from inspect_efs import evaluate, export, inspect_tree, need
 from mkefs import BLOCK, FIRST, PIN_SPAN, PIN_STRIDE, block, build_image, crc, metadata_blocks
+from doc_limits import Limits, ROOT
+
+COMMIT_METADATA = Limits(ROOT).constant("storage", "EFS_COMMIT_METADATA")
 
 BOOT=512
 BLOCKS=160
@@ -107,10 +110,11 @@ def scenario(args, code, variables, root, name, fault, logical):
     timed=name=="promote-timed"
     free=next((n for key,n in (("full-data-",0),("one-free-",1),("two-free-",2))
                if name.startswith(key)),None)
-    # A full volume: data may not take the metadata reserve, so "free"
-    # counts the blocks beyond it.
+    # A full volume: data may not take the metadata reserve, and staging
+    # keeps room for the metadata of its two commits, so "free" counts the
+    # blocks beyond both.
     data=BLOCKS-1-PIN_SPAN-FIRST
-    room=data-metadata_blocks(3,2)-1-min(32,data//8)
+    room=data-metadata_blocks(3,2)-1-min(32,data//8)-2*COMMIT_METADATA
     proof=b"stage-stability" if free is None else b"p"*((room-free)*BLOCK)
     generation_limit=name.startswith("generation-limit-")
     journal_limit=name=="journal-sequence-limit"

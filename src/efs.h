@@ -19,6 +19,9 @@ enum { EFS_BLOCK=4096, EFS_PATH=128, EFS_ENTRIES=16384, EFS_EXTENTS=32768,
    of a smaller data area), so a full volume can still publish the metadata
    of a deletion or small edit. */
 enum { EFS_META_RESERVE=32 };
+/* Metadata blocks a commit that changes one file of a small volume writes:
+   per tree at most a split leaf pair and its index block. */
+enum { EFS_COMMIT_METADATA=EFS_TREES*3 };
 /* Volumes larger than this many blocks are refused (16 GiB). */
 #define EFS_MAX_BLOCKS (UINT64_C(1)<<22)
 enum { EFS_PIN_COUNT=4, EFS_PIN_STRIDE=3,

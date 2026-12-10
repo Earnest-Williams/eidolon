@@ -160,8 +160,9 @@ static void stage(const txn_fixture *boot,const struct trial_options *loaded,uns
     }
     /* Staging is exclusive. The candidate consumes one currently free block;
        adding its pin introduces no other data blocks. The same-path full
-       replacement needs one more block and can't grow the extent count. */
-    if(!efs_has_free_data_blocks(&fs,2)) {
+       replacement needs one more block and can't grow the extent count.
+       Both commits write new metadata, and the pinned roots keep the old. */
+    if(!efs_has_free_data_blocks(&fs,2+2*EFS_COMMIT_METADATA)) {
         serial_write("EIDOLON_BOOTFS_REFUSE staging-data-space\n");
         return;
     }

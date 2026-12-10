@@ -19,7 +19,7 @@ from mkefs import BLOCK, FIRST, build_image, crc
 BLOCKS = 128
 BASE = {"/work/weights.bin": bytes((i * 17 + (i >> 8) + 9) & 255 for i in range(3 * BLOCK)),
         "/work/delete.me": b"remove me", "/system/keep.bin": b"\x87"}
-BASE.update({f"/system/file{i:02}": bytes([i]) for i in range(23)})
+BASE.update({f"/system/file{i:02}": bytes([i]) for i in range(27)})
 TERMINAL = re.compile(rb"EIDOLON_FS_(?:VERIFIED gen=[0-9a-f]{4}|CUT stage=pre-publication|FAIL [^\n]*)\r?\n")
 
 
