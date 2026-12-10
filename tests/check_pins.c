@@ -146,7 +146,7 @@ static void recycled(void) {
     assert(!memcmp(volatile_disk[at+1],durable[at+1],EFS_BLOCK));
     memcpy(durable,before,sizeof(before)); restart();
     durable[at][48]^=1; restart();
-    uint64_t reclaimed=fs.archived[1].runs[0].physical;
+    uint64_t reclaimed=efs_retained_root(&fs,fs.archived[1].gen)->runs[0].physical;
     assert(reclaimed && !efs_retire_pin(&fs,&retired,&keep,1)); /* preserve sole good mirror */
     restart(); assert(!efs_has_pin(&fs,retired.gen));
     assert(!efs_begin(&fs,"/") && !efs_stream_begin(&fs,"/file",sizeof(data)));

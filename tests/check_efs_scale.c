@@ -89,7 +89,7 @@ static void capacity(void) {
     assert(efs_create(&f,"/work/overflow",EFS_FILE)==EFS_LIMIT);
     assert(!efs_commit(&f,0,0));
     mount();
-    const efs_root *r=&f.roots[f.active];
+    const efs_root *r=&f.cur;
     assert(r->n==EFS_ENTRIES && r->nobj==2 && r->nrun==1);
     efs_oid id,each;
     assert(!efs_identity(&f,0,0,"/work/f00000",&id));
@@ -131,7 +131,7 @@ static void depth(void) {
     }
     assert(!efs_commit(&f,0,0));
     mount();
-    const unsigned size=tree_blocks(&f.roots[f.active]);
+    const unsigned size=tree_blocks(&f.cur);
     unsigned worst=0;
     /* Change one file's contents, add a file and remove one, each in its
        own publication, in the middle of the namespace. */

@@ -14,7 +14,7 @@ from check_boot import firmware
 from check_generations import identity, launch, sha, write_slot
 from check_trial import config, journal, require
 from inspect_efs import evaluate, export, inspect_tree, need
-from mkefs import BLOCK, FIRST, PIN_SPAN, PIN_STRIDE, block, build_image, crc, metadata_blocks
+from mkefs import BLOCK, FIRST, PIN_SPAN, PIN_STRIDE, block, build_image, crc, meta_reserve, metadata_blocks
 from doc_limits import Limits, ROOT
 
 COMMIT_METADATA = Limits(ROOT).constant("storage", "EFS_COMMIT_METADATA")
@@ -114,7 +114,7 @@ def scenario(args, code, variables, root, name, fault, logical):
     # keeps room for the metadata of its two commits, so "free" counts the
     # blocks beyond both.
     data=BLOCKS-1-PIN_SPAN-FIRST
-    room=data-metadata_blocks(3,2)-1-min(32,data//8)-2*COMMIT_METADATA
+    room=data-metadata_blocks(3,2)-1-meta_reserve(BLOCKS-1-PIN_SPAN)-2*COMMIT_METADATA
     proof=b"stage-stability" if free is None else b"p"*((room-free)*BLOCK)
     generation_limit=name.startswith("generation-limit-")
     journal_limit=name=="journal-sequence-limit"

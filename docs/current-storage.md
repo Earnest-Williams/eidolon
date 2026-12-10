@@ -84,7 +84,14 @@ blocks; they are kept so that a full volume can still publish deletions.
 The trees have no fixed size on disk. The resident filesystem holds at
 most 16,384 bindings and objects and 32,768 extent runs, and mounts
 volumes of up to 2<sup>22</sup> blocks (16 GiB); a stream is bounded by
-the free space of the volume. `make check-efs-trees` loads the Eidolon and
+the free space of the volume. It keeps three roots in full: the mounted
+one, the draft, and a slot for whichever other retained root was read
+last (the previous generation, a pin or the directory snapshot) or for
+the publication being prepared. The others are kept as headers, with a
+block map and a set of identity prefixes each, and are decoded from disk
+when read; a snapshot therefore keeps its metadata blocks as well as the
+payload of the files it can read. The whole mount object is about
+16.5 MiB. `make check-efs-trees` loads the Eidolon and
 Lub source trees, about 1,240 files, into one volume with `mkefs` and
 reads every file back through the C reader and the inspector.
 `make check-efs-fuzz` mutates the metadata of a volume that uses every

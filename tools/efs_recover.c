@@ -72,7 +72,7 @@ static const char *mode_name(unsigned mode) {
 
 /* Returns the exit status for the volume's current state. */
 static int report(const char *path) {
-    const efs_root *r = &f.roots[f.active];
+    const efs_root *r = &f.cur;
     printf("image:      %s (%llu blocks)\n", path, (unsigned long long)f.dev.blocks);
     printf("generation: %llu (%s)\n", (unsigned long long)efs_generation(&f), mode_name(r->namespace_mode));
     if (f.dev.write) {

@@ -137,7 +137,7 @@ static uint64_t binding_parent(const efs_root *r,const char *path,unsigned start
 }
 static void fill_binding(efs_binding *b,const char *path,unsigned len,uint64_t parent,uint64_t object) {
     zero(b,sizeof(*b)); move(b->path,path,len);
-    b->name_offset=leaf_offset(path,len); b->parent=parent; b->object=object;
+    b->parent=parent; b->object=object;
 }
 static void insert_binding(efs_root *r,unsigned at,const char *path,unsigned len,
                            uint64_t parent,uint64_t object) {
@@ -351,8 +351,9 @@ static int decode_run(efs_root *r,const uint8_t *row,unsigned *owner,unsigned *l
     --*left; ++r->nrun;
     return 1;
 }
+static efs_rc load_records(efs *,efs_root *,uint64_t,uint64_t,uint8_t *,const unsigned [EFS_TREES],int);
 static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t last,uint8_t *digest) {
-    uint8_t *b=f->buf,*leaf=f->leaf,*index=f->other;
+    uint8_t *b=f->buf;
     r->gen=0; r->n=r->nobj=r->nrun=0;
     zero(&r->layout,sizeof(r->layout.nleaf)+sizeof(r->layout.nindex));
     zero(r->lineage,sizeof(r->lineage)); r->lineage_since=0;
@@ -411,16 +412,27 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
         r->lineage_since=lineage_since;
     }
     chain(f,b,digest);
-    clear_map(f->seen,last);
+    for(unsigned t=0,at=0;t<EFS_TREES;t++)
+        for(unsigned i=0;i<r->layout.nindex[t];i++,at++) decode_ptr(&r->layout.index[t][i],b+R_PTRS+16*at);
     const unsigned expect[EFS_TREES]={entries,objects,nr};
+    return load_records(f,r,gen,last,digest,expect,1);
+}
+/* Read a root's trees from its index pointers. tails: check that each
+   file's last page is zero past its size (done once, when first loaded). */
+static efs_rc load_records(efs *f,efs_root *r,uint64_t gen,uint64_t last,uint8_t *digest,
+                           const unsigned expect[EFS_TREES],int tails) {
+    uint8_t *leaf=f->leaf,*index=f->other;
+    const unsigned random=r->namespace_mode==EFS_NS_RANDOM128;
+    r->gen=0; r->n=r->nobj=r->nrun=0;
+    zero(r->layout.nleaf,sizeof(r->layout.nleaf));
+    clear_map(f->seen,last);
     unsigned owner=0,left=0;
     uint64_t end=0;
-    for(unsigned t=0,at=0;t<EFS_TREES;t++) {
+    for(unsigned t=0;t<EFS_TREES;t++) {
         unsigned got=0;
-        if(!r->layout.nindex[t]!=!expect[t]) return EFS_FORMAT;
-        for(unsigned i=0;i<r->layout.nindex[t];i++,at++) {
+        if(!r->layout.nindex[t]!=!expect[t] || r->layout.nindex[t]>EFS_INDEX_MAX) return EFS_FORMAT;
+        for(unsigned i=0;i<r->layout.nindex[t];i++) {
             efs_ptr *ip=&r->layout.index[t][i];
-            decode_ptr(ip,b+R_PTRS+16*at);
             if(!ip->count) return EFS_FORMAT;
             efs_rc rc=child_block(f,ip,"EFSINDX3",t,gen,last,index,digest,0);
             if(rc) return rc;
@@ -475,7 +487,7 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
         f->scratch[slot]=x->parent;
     }
     for(unsigned i=0;i<r->nobj;i++) if(!f->scratch[i]) return EFS_FORMAT;
-    for(unsigned i=0;i<r->nobj;i++) {
+    for(unsigned i=0;i<r->nobj && tails;i++) {
         const efs_object *a=&r->objects[i];
         unsigned tail=(unsigned)(a->size%EFS_BLOCK);
         if(tail) {
@@ -489,8 +501,8 @@ static efs_rc load_tree(efs *f,efs_root *r,uint64_t gen,uint64_t base,uint64_t l
 /* A superblock can still prove publication order if its tree is damaged. */
 typedef struct { uint64_t gen; unsigned namespace_hint, crash_hint, lineage_marked; } efs_super;
 /* EFS_IO is deliberately distinct: an unreadable bank may own pages. */
-static efs_rc load(efs *f,unsigned slot,efs_super *super) {
-    efs_root *r=&f->roots[slot]; r->gen=0; r->n=r->nobj=r->nrun=0;
+static efs_rc load(efs *f,unsigned slot,efs_root *r,efs_super *super) {
+    r->gen=0; r->n=r->nobj=r->nrun=0;
     zero(r->lineage,sizeof(r->lineage)); r->lineage_since=0;
     uint8_t *b=f->buf;
     uint64_t base=root_block(slot),last=f->dev.blocks-1;
@@ -534,7 +546,7 @@ static efs_rc load(efs *f,unsigned slot,efs_super *super) {
 /* The allocation boundary of the committed state: below the pins of the
    mounted root and below a reserved crash area. */
 static uint64_t ordinary_boundary(const efs *f) {
-    return f->dev.blocks-1-((f->roots[f->active].incompat&EFS_FEATURE_PINS)?EFS_PIN_SPAN:0);
+    return f->dev.blocks-1-((f->cur.incompat&EFS_FEATURE_PINS)?EFS_PIN_SPAN:0);
 }
 static uint64_t boundary(const efs *f) {
     return ordinary_boundary(f)-(f->crash_reserved?EFS_CRASH_BLOCKS:0);
@@ -552,6 +564,134 @@ static int same_pin(const efs_pin *a,const efs_pin *b) {
 static int same_descriptor(const efs_pin *a,const efs_pin *b) {
     return same_pin(a,b) && a->managed==b->managed;
 }
+/* Roots other than the mounted one and the draft are kept as headers.
+   Their blocks and identities are kept as maps and sorted sets, and their
+   records are decoded into the slot when read. */
+static void mark_in(efs *,uint64_t *,const efs_root *,int);
+static unsigned map_words(const efs *f) {
+    const uint64_t blocks=f->dev.blocks<EFS_MAX_BLOCKS?f->dev.blocks:EFS_MAX_BLOCKS;
+    return (unsigned)((blocks+63)/64);
+}
+static int map_from(const efs *f,const uint64_t *map,uint64_t from) {
+    for(uint64_t b=from;b<f->dev.blocks;b++) {
+        if(!(b%64) && !map[b/64]) { b+=63; continue; }
+        if(marked(map,b)) return 1;
+    }
+    return 0;
+}
+static uint64_t oid_prefix(const efs_oid *id) { return get(id->bytes,8); }
+static unsigned add_oids(uint64_t *set,unsigned n,const efs_root *r) {
+    if(!r->gen || r->namespace_mode!=EFS_NS_RANDOM128) return n;
+    set[n++]=oid_prefix(&r->root_oid);
+    for(unsigned i=0;i<r->nobj;i++) set[n++]=oid_prefix(&r->objects[i].oid);
+    return n;
+}
+static void sift_u64(uint64_t *v,size_t at,size_t n) {
+    for(;;) {
+        size_t child=2*at+1;
+        if(child>=n) return;
+        if(child+1<n && v[child]<v[child+1]) ++child;
+        if(v[at]>=v[child]) return;
+        uint64_t t=v[at]; v[at]=v[child]; v[child]=t; at=child;
+    }
+}
+static unsigned sort_unique(uint64_t *set,unsigned n) {
+    for(size_t i=n/2;i--;) sift_u64(set,i,n);
+    for(size_t i=n;i-->1;) { uint64_t t=set[0]; set[0]=set[i]; set[i]=t; sift_u64(set,0,i); }
+    unsigned k=0;
+    for(unsigned i=0;i<n;i++) if(!k || set[k-1]!=set[i]) set[k++]=set[i];
+    return k;
+}
+static int oid_in(const uint64_t *set,unsigned n,const efs_oid *id) {
+    const uint64_t x=oid_prefix(id);
+    unsigned lo=0,hi=n;
+    while(lo<hi) {
+        const unsigned mid=lo+(hi-lo)/2;
+        if(set[mid]==x) return 1;
+        if(set[mid]<x) lo=mid+1; else hi=mid;
+    }
+    return 0;
+}
+/* r becomes the previous generation. */
+static void set_prev(efs *f,const efs_root *r) {
+    move(&f->prev,r,sizeof(f->prev));
+    zero(f->prev_map,map_words(f)*sizeof(uint64_t));
+    mark_in(f,f->prev_map,r,1);
+    f->nprev_oids=sort_unique(f->prev_oids,add_oids(f->prev_oids,0,r));
+}
+static void add_pin(efs *f,const efs_root *r) {
+    mark_in(f,f->pins_map,r,1);
+    f->npin_oids=sort_unique(f->pin_oids,add_oids(f->pin_oids,f->npin_oids,r));
+}
+static void clear_lease_view(efs *f) {
+    f->leased.gen=0; f->nlease_oids=0;
+    zero(f->lease_map,map_words(f)*sizeof(uint64_t));
+    if(f->slot_holds==EFS_SLOT_LEASED) f->slot_holds=EFS_SLOT_NONE;
+}
+/* Do the previous generation, a pin or the snapshot own a block at or
+   after from? Is an identity in any of them? */
+static int kept_own_from(const efs *f,uint64_t from) {
+    return (f->prev.gen && map_from(f,f->prev_map,from)) || map_from(f,f->pins_map,from) ||
+           (f->leased.gen && map_from(f,f->lease_map,from));
+}
+static int oid_kept(const efs *f,const efs_oid *id) {
+    return oid_in(f->prev_oids,f->nprev_oids,id) || oid_in(f->pin_oids,f->npin_oids,id) ||
+           (f->leased.gen && oid_in(f->lease_oids,f->nlease_oids,id));
+}
+/* A snapshot retains payload only for files it can read: those with a
+   single binding inside its scope. scratch: an object's only binding plus
+   one, or all ones if aliased. */
+static void filter_snapshot(efs *f,efs_root *r,const char *scope) {
+    for(unsigned i=0;i<r->nobj;i++) f->scratch[i]=0;
+    for(unsigned j=0;j<r->n;j++) {
+        const unsigned slot=object_slot(r,r->bindings[j].object);
+        if(slot!=EFS_ENTRIES) f->scratch[slot]=f->scratch[slot]?UINT64_MAX:(uint64_t)j+1;
+    }
+    unsigned nrun=0;
+    for(unsigned i=0;i<r->nobj;i++) {
+        efs_object *o=&r->objects[i];
+        const uint64_t only=f->scratch[i];
+        const unsigned readable=o->kind==EFS_FILE && only && only!=UINT64_MAX &&
+            within(scope,r->bindings[only-1].path);
+        const unsigned from=o->first, nr=readable?o->nr:0;
+        move(r->runs+nrun,r->runs+from,nr*sizeof(efs_run));
+        o->first=nrun; o->nr=nr; nrun+=nr;
+    }
+    r->nrun=nrun;
+}
+static uint64_t ordinary_boundary(const efs *f);
+static efs_rc load_head(efs *f,efs_root *r,const efs_head *h) {
+    move(r,h,sizeof(*h));
+    const unsigned expect[EFS_TREES]={h->n,h->nobj,h->nrun};
+    const efs_rc rc=load_records(f,r,h->gen,ordinary_boundary(f),0,expect,0);
+    if(rc) r->gen=0;
+    return rc;
+}
+/* A root kept as a header, decoded into the slot. 0 if it is not
+   retained or cannot be read. */
+static const efs_root *full(efs *f,unsigned which) {
+    const efs_head *h=which==EFS_SLOT_PREV?&f->prev:which==EFS_SLOT_LEASED?&f->leased:
+                      &f->archived[which-EFS_SLOT_PIN];
+    if(!h->gen) return 0;
+    if(f->slot_holds==which && f->slot.gen==h->gen) return &f->slot;
+    f->slot_holds=EFS_SLOT_NONE;
+    if(load_head(f,&f->slot,h)) return 0;
+    if(which==EFS_SLOT_LEASED) filter_snapshot(f,&f->slot,f->lease_scope);
+    f->slot_holds=which;
+    return &f->slot;
+}
+/* Rebuild the pins' blocks and identities after a retirement. */
+static efs_rc refresh_pins(efs *f) {
+    if(!f->pins_stale) return EFS_OK;
+    zero(f->pins_map,map_words(f)*sizeof(uint64_t)); f->npin_oids=0;
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(f->archived[i].gen) {
+        const efs_root *r=full(f,EFS_SLOT_PIN+i);
+        if(!r) return EFS_IO;
+        add_pin(f,r);
+    }
+    f->pins_stale=0;
+    return EFS_OK;
+}
 enum { PIN_IO=-2, PIN_BAD=-1, PIN_BLANK=0, PIN_SET=1, PIN_RETIRED=2 };
 /* Return blank, live, retired, or suspect. An unreadable/ambiguous record must never
  * license reuse of blocks a once-published pin might own. */
@@ -561,19 +701,23 @@ static int load_pin_record(efs *f,unsigned index,unsigned copy,efs_pin *pin) {
     if(!f->dev.read(f->dev.ctx,at+copy,b)) return PIN_IO;
     if(allzero(b,EFS_BLOCK)) return 0;
     int kind=checked(b,"EFSPIN03")?PIN_SET:
-        ((f->roots[f->active].incompat&EFS_FEATURE_RECYCLE) &&
+        ((f->cur.incompat&EFS_FEATURE_RECYCLE) &&
          checked(b,"EFSFREE3"))?PIN_RETIRED:PIN_BAD;
     const uint64_t managed=get(b+12,4);
     if(kind==PIN_BAD || get(b+8,4)!=index || managed>1 ||
-       (managed && !(f->roots[f->active].incompat&EFS_FEATURE_RECYCLE)) ||
+       (managed && !(f->cur.incompat&EFS_FEATURE_RECYCLE)) ||
        !get(b+16,8) || get(b+24,8)!=at+2 ||
-       !same(b+32,f->roots[f->active].id,16) || allzero(b+48,32) ||
+       !same(b+32,f->cur.id,16) || allzero(b+48,32) ||
        !allzero(b+80,CRC_AT-80)) return -1;
     pin->gen=get(b+16,8); move(pin->uuid,b+32,16); move(pin->digest,b+48,32);
     pin->managed=(unsigned)managed;
     return kind;
 }
+/* While mounting, the slot holds the previous generation; it is copied to
+   the draft, free until the first begin, so that the slot can take pins. */
 static void load_pins(efs *f) {
+    copy_root(&f->overlay,&f->slot);
+    const efs_root *prev=&f->overlay;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) {
         efs_pin a,b;
         int x=load_pin_record(f,i,0,&a), y=load_pin_record(f,i,1,&b);
@@ -591,44 +735,48 @@ static void load_pins(efs *f) {
             }
         }
         if(kind==PIN_RETIRED) {
-            if(p->gen>=f->roots[f->active].gen) f->pin_damaged=1;
+            if(p->gen>=f->cur.gen) f->pin_damaged=1;
             move(&f->retired[i],p,sizeof(*p));
             continue;
         }
         if(kind!=PIN_SET) { f->pin_damaged=1; continue; }
-        efs_root *r=&f->archived[i];
+        efs_root *r=&f->slot;
+        f->slot_holds=EFS_SLOT_NONE;
         uint8_t digest[32];
         if(load_tree(f,r,p->gen,pin_base(f,i)+2,f->data_end,digest) ||
            !same(digest,p->digest,32)) {
-            r->gen=0; f->pin_damaged=1; continue;
+            f->pin_damaged=1; continue;
         }
-        if(r->gen>f->roots[f->active].gen) {
+        if(r->gen>f->cur.gen) {
             f->pin_damaged=1;
             if(r->namespace_mode==EFS_NS_RANDOM128 ||
-               f->roots[f->active].namespace_mode==EFS_NS_RANDOM128) {
-                r->gen=0; continue;
-            }
+               f->cur.namespace_mode==EFS_NS_RANDOM128) continue;
         }
-        int agrees=1;
-        for(unsigned j=0;j<2;j++)
-            if(f->roots[j].gen && !namespace_agrees(r,&f->roots[j]))
-                agrees=0;
-        if(!agrees) { r->gen=0; f->pin_damaged=1; continue; }
+        if((f->cur.gen && !namespace_agrees(r,&f->cur)) || (prev->gen && !namespace_agrees(r,prev))) {
+            f->pin_damaged=1; continue;
+        }
+        move(&f->archived[i],r,sizeof(f->archived[i]));
+        f->slot_holds=EFS_SLOT_PIN+i;
         move(&f->pins[i],p,sizeof(*p));
     }
     /* No trustworthy winner between two conflicting archives. Decide all
        conflicts before clearing any entry so slot order cannot pick one. */
     unsigned bad=0;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(f->pins[i].gen)
-        for(unsigned j=0;j<i;j++) if(f->pins[j].gen &&
-           !namespace_agrees(&f->archived[i],&f->archived[j]))
-            bad|=(1u<<i)|(1u<<j);
+        for(unsigned j=0;j<i;j++) if(f->pins[j].gen) {
+            const efs_root *ri=full(f,EFS_SLOT_PIN+i);
+            if(!ri || load_head(f,&f->overlay,&f->archived[j]) || !namespace_agrees(ri,&f->overlay))
+                bad|=(1u<<i)|(1u<<j);
+        }
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(bad&(1u<<i)) {
         f->pins[i].gen=f->archived[i].gen=0; f->pin_damaged=1;
     }
+    f->overlay.gen=0;
+    f->pins_stale=1;
+    if(refresh_pins(f)) f->pin_damaged=1;
 }
 static void invalidate_leases(efs *f) {
-    f->leased.gen=0;
+    clear_lease_view(f);
     f->snapshot_serial=0;
     f->nlease_runs=0;
     for(unsigned i=0;i<EFS_FILE_LEASES;i++) f->files_held[i].references=0;
@@ -645,13 +793,17 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     /* Only a read-only device can assert durable reads by omitting flush. */
     if(d.write && !d.flush) return EFS_UNSUPPORTED;
     efs_super supers[2]={0};
-    efs_rc a=load(f,0,&supers[0]), b=load(f,1,&supers[1]);
+    /* Both roots load in full: slot 0 into cur, slot 1 into the slot. The
+       mounted one ends in cur and the other in the slot. */
+    efs_root *root[2]={&f->cur,&f->slot};
+    f->slot_holds=EFS_SLOT_NONE;
+    efs_rc a=load(f,0,root[0],&supers[0]), b=load(f,1,root[1],&supers[1]);
     if(a==EFS_IO || b==EFS_IO) return EFS_IO;
     if(a==EFS_UNSUPPORTED || b==EFS_UNSUPPORTED) return EFS_UNSUPPORTED;
     if(a && b) return EFS_FORMAT;
     if(!a && !b) {
-        const efs_root *old=&f->roots[f->roots[0].gen>f->roots[1].gen];
-        const efs_root *newer=&f->roots[old==&f->roots[0]];
+        const efs_root *old=root[root[0]->gen>root[1]->gen];
+        const efs_root *newer=root[old==root[0]];
         /* These features may be gained, never lost. */
         const uint64_t grows=EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS|EFS_FEATURE_TIMES|
                              EFS_FEATURE_CRASH|EFS_FEATURE_LINEAGE|EFS_FEATURE_HISTORY;
@@ -663,11 +815,15 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
                                                  newer->lineage_since!=newer->gen) ||
            !namespace_sequence(old,newer)) return EFS_FORMAT;
     }
-    if(!a && !b && (f->roots[0].gen==f->roots[1].gen ||
-       (f->roots[0].gen>f->roots[1].gen? f->roots[0].gen-f->roots[1].gen :
-                                             f->roots[1].gen-f->roots[0].gen)!=1)) return EFS_FORMAT;
-    f->active=a || (!b && f->roots[1].gen>f->roots[0].gen);
-    const efs_root *active=&f->roots[f->active];
+    if(!a && !b && (root[0]->gen==root[1]->gen ||
+       (root[0]->gen>root[1]->gen? root[0]->gen-root[1]->gen :
+                                     root[1]->gen-root[0]->gen)!=1)) return EFS_FORMAT;
+    const int policy_readonly=(!a && root[0]->readonly) || (!b && root[1]->readonly);
+    f->active=a || (!b && root[1]->gen>root[0]->gen);
+    if(f->active) {
+        copy_root(&f->overlay,&f->cur); copy_root(&f->cur,&f->slot); copy_root(&f->slot,&f->overlay);
+    }
+    const efs_root *active=&f->cur;
     if(expected && !same(active->id,expected,16)) return EFS_FORMAT;
     /* Never allocate from an older identity watermark. A valid older
        superblock may point at a bank reused by an unpublished prepare;
@@ -676,7 +832,7 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     const efs_super *other=&supers[alternate];
     int namespace_recovery=0;
     const int suspect=(a || b) && (!other->gen || other->gen>=active->gen ||
-                                   !same(active->id,f->roots[alternate].id,16));
+                                   !same(active->id,f->slot.id,16));
     /* A newer publication may have been lost only if the other superblock
        was ever written: a blank one (a fresh volume's unused slot, or a
        commit cut before its publication point) published nothing. */
@@ -685,7 +841,7 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
         if(!d.read(d.ctx,super_block(f,alternate),f->buf)) return EFS_IO;
         for(unsigned i=0;i<EFS_BLOCK && !f->newer_lost;i++) f->newer_lost=f->buf[i]!=0;
     }
-    const efs_root *lost=&f->roots[alternate];
+    const efs_root *lost=&f->slot;
     if(f->newer_lost && other->gen>active->gen && other->lineage_marked &&
        same(active->id,lost->id,sizeof(active->id)))
         move(f->lost_lineage,lost->lineage,sizeof(f->lost_lineage));
@@ -717,16 +873,18 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
 
     f->pin_damaged=0;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) f->retired[i].gen=f->pins[i].gen=f->archived[i].gen=0;
+    set_prev(f,&f->slot);
+    f->slot_holds=f->slot.gen?EFS_SLOT_PREV:EFS_SLOT_NONE;
+    zero(f->pins_map,map_words(f)*sizeof(uint64_t)); f->npin_oids=0; f->pins_stale=0;
     /* Keep a reservation recovery cannot rule out: the first root with the
        crash area may be the damaged one, and the older root then mounted
        must not hand those blocks to ordinary files. */
-    f->crash_reserved=!!(f->roots[f->active].incompat&EFS_FEATURE_CRASH) ||
+    f->crash_reserved=!!(f->cur.incompat&EFS_FEATURE_CRASH) ||
                       supers[0].crash_hint || supers[1].crash_hint;
     /* A damaged superblock may claim an area that cannot fit at all. */
     if(ordinary_boundary(f)<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) f->crash_reserved=0;
     f->data_end=boundary(f);
-    if(f->roots[f->active].incompat&EFS_FEATURE_PINS) load_pins(f);
-    const int policy_readonly=(!a && f->roots[0].readonly) || (!b && f->roots[1].readonly);
+    if(f->cur.incompat&EFS_FEATURE_PINS) load_pins(f);
     if(namespace_recovery || f->pin_damaged || policy_readonly) {
         f->dev.write=0; f->dev.flush=0;
     }
@@ -737,12 +895,12 @@ efs_rc efs_mount_expected(efs *f,efs_device d,const uint8_t expected[16]) {
     f->ready=1; return EFS_OK;
 }
 efs_rc efs_mount(efs *f,efs_device d) { return efs_mount_expected(f,d,0); }
-uint64_t efs_generation(const efs *f) { return f->ready?f->roots[f->active].gen:0; }
+uint64_t efs_generation(const efs *f) { return f->ready?f->cur.gen:0; }
 efs_rc efs_begin(efs *f,const char *scope) {
     if(!f->ready || f->editing) return EFS_STATE;
     unsigned n=pathlen(scope);
     if(!n) return EFS_PATH_ERROR;
-    const efs_root *r=&f->roots[f->active];
+    const efs_root *r=&f->cur;
     if(n>1) {
         const efs_object *a=lookup(r,scope);
         if(!a) return EFS_MISSING;
@@ -757,9 +915,7 @@ efs_rc efs_begin(efs *f,const char *scope) {
        publication, unless a retained tree already reaches into the area
        (then it stays reserved in memory only). */
     if(f->crash_reserved && !(f->overlay.incompat&EFS_FEATURE_CRASH)) {
-        int owned=owns_from(&f->roots[0],f->data_end) || owns_from(&f->roots[1],f->data_end) ||
-                  owns_from(&f->leased,f->data_end);
-        for(unsigned i=0;i<EFS_PIN_COUNT;i++) owned|=owns_from(&f->archived[i],f->data_end);
+        int owned=owns_from(&f->cur,f->data_end) || kept_own_from(f,f->data_end);
         owned|=runs_own_from(f->lease_runs,f->nlease_runs,f->data_end);
         if(!owned) f->overlay.incompat|=EFS_FEATURE_CRASH;
     }
@@ -779,7 +935,7 @@ static efs_rc path_check(const efs *f,unsigned work,const char *path) {
 }
 int efs_entry(const efs *f,unsigned work,unsigned index,efs_entry_info *out) {
     if(!out || !f->ready || (work && !f->editing)) return 0;
-    const efs_root *r=work?&f->overlay:&f->roots[f->active];
+    const efs_root *r=work?&f->overlay:&f->cur;
     for(unsigned i=0;i<r->n;i++) {
         const efs_binding *b=&r->bindings[i];
         if((!work || within(f->scope,b->path)) && !index--) {
@@ -808,10 +964,8 @@ static efs_rc new_oid(const efs *f,efs_oid *out,const efs_oid *staged,unsigned n
         efs_oid id={{0}};
         if(!f->entropy(f->entropy_ctx,id.bytes)) return EFS_IO;
         if(allzero(id.bytes,sizeof(id.bytes)) || oid_retained(&f->overlay,&id) ||
-           oid_retained(&f->roots[0],&id) || oid_retained(&f->roots[1],&id) ||
-           oid_retained(&f->leased,&id)) continue;
+           oid_retained(&f->cur,&id) || oid_kept(f,&id)) continue;
         unsigned used=0;
-        for(unsigned k=0;k<EFS_PIN_COUNT;k++) used|=oid_retained(&f->archived[k],&id);
         for(unsigned k=0;k<EFS_FILE_LEASES;k++) {
             const efs_file_lease *held=&f->files_held[k];
             if(held->references && held->namespace_mode==EFS_NS_RANDOM128)
@@ -930,7 +1084,7 @@ efs_rc efs_crash_enable(efs *f) {
     if(r->incompat&EFS_FEATURE_CRASH) {
         /* Reserved through recovery but not yet in the mounted root:
            publish it now. */
-        if(!(f->roots[f->active].incompat&EFS_FEATURE_CRASH)) f->touched=1;
+        if(!(f->cur.incompat&EFS_FEATURE_CRASH)) f->touched=1;
         return EFS_OK;
     }
     /* Nothing else in the draft: its pages would be placed by the old
@@ -939,9 +1093,7 @@ efs_rc efs_crash_enable(efs *f) {
     for(unsigned i=0;i<EFS_RAM_PAGES;i++) if(f->dirty[i].used) return EFS_STATE;
     if(ordinary_boundary(f)<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) return EFS_LIMIT;
     const uint64_t end=ordinary_boundary(f)-EFS_CRASH_BLOCKS;
-    int owned=owns_from(&f->roots[0],end) || owns_from(&f->roots[1],end) ||
-              owns_from(r,end) || owns_from(&f->leased,end);
-    for(unsigned i=0;i<EFS_PIN_COUNT;i++) owned|=owns_from(&f->archived[i],end);
+    int owned=owns_from(&f->cur,end) || owns_from(r,end) || kept_own_from(f,end);
     owned|=runs_own_from(f->lease_runs,f->nlease_runs,end);
     if(owned) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,EFS_CRASH_BLOCKS,0);
     r->incompat|=EFS_FEATURE_CRASH;
@@ -956,7 +1108,7 @@ efs_rc efs_crash_area(const efs *f,uint64_t *base,uint64_t *blocks) {
     /* A hint can restrict allocation, never authorize raw writes. Even
        a checksum-valid surviving tree can still own the hinted blocks.
        Only a mounted publication which reserves the area exposes it. */
-    if(!f->ready || !(f->roots[f->active].incompat&EFS_FEATURE_CRASH)) return EFS_UNSUPPORTED;
+    if(!f->ready || !(f->cur.incompat&EFS_FEATURE_CRASH)) return EFS_UNSUPPORTED;
     *base=ordinary_boundary(f)-EFS_CRASH_BLOCKS;
     *blocks=EFS_CRASH_BLOCKS;
     return EFS_OK;
@@ -968,7 +1120,7 @@ static efs_rc lineage_draw(efs *f) {
     if(!f->entropy) return EFS_UNSUPPORTED;
     uint8_t candidate[16]={0};
     if(!f->entropy(f->entropy_ctx,candidate) || allzero(candidate,sizeof(candidate)) ||
-       same(candidate,f->roots[f->active].lineage,sizeof(candidate)) ||
+       same(candidate,f->cur.lineage,sizeof(candidate)) ||
        same(candidate,f->lost_lineage,sizeof(candidate))) return EFS_IO;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++)
         if(f->archived[i].gen && same(candidate,f->archived[i].lineage,sizeof(candidate)))
@@ -981,17 +1133,17 @@ efs_rc efs_lineage(efs *f,uint8_t out[16],uint64_t *since) {
     if(!f->ready || !out) return EFS_STATE;
     efs_rc rc=lineage_draw(f);
     if(rc) return rc;
-    const efs_root *r=&f->roots[f->active];
+    const efs_root *r=&f->cur;
     move(out,f->lineage_state?f->next_lineage:r->lineage,16);
     if(since) *since=f->lineage_state?0:r->lineage_since;
     return EFS_OK;
 }
 int efs_lineage_current(const efs *f,const uint8_t lineage[16]) {
     if(!f->ready || f->lineage_state==1 || !lineage) return 0;
-    return same(lineage,f->lineage_state?f->next_lineage:f->roots[f->active].lineage,16);
+    return same(lineage,f->lineage_state?f->next_lineage:f->cur.lineage,16);
 }
 int efs_lineage_changed(const efs *f) {
-    return f->ready && (f->lineage_state || (f->roots[f->active].incompat&EFS_FEATURE_LINEAGE));
+    return f->ready && (f->lineage_state || (f->cur.incompat&EFS_FEATURE_LINEAGE));
 }
 /* Republish the surviving root as the next generation. The commit writes
    the other bank and superblock, replacing the damaged copies, so the next
@@ -1004,7 +1156,7 @@ efs_rc efs_namespace_accept_surviving(efs *f,efs_prepublished hook,void *arg) {
     if(!f->ready || f->editing || f->stream.state) return EFS_STATE;
     if(!f->quarantine) return EFS_STATE;
     if(!f->held.write || !f->held.flush) return EFS_UNSUPPORTED;
-    const efs_root *active=&f->roots[f->active];
+    const efs_root *active=&f->cur;
     if(active->namespace_mode==EFS_NS_SEQUENTIAL) return EFS_UNSUPPORTED;
     uint64_t watermark=active->next_object;
     if(active->namespace_mode) {
@@ -1124,7 +1276,7 @@ static int read_page(efs *f,const efs_run *runs,const efs_object *a,uint32_t pag
 }
 unsigned efs_pin_available(const efs *f) {
     if(!f->ready || !f->dev.write || !f->dev.flush ||
-       !(f->roots[f->active].incompat&EFS_FEATURE_PINS)) return 0;
+       !(f->cur.incompat&EFS_FEATURE_PINS)) return 0;
     unsigned n=0;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(!f->pins[i].gen) ++n;
     return n;
@@ -1134,13 +1286,18 @@ int efs_has_pin(const efs *f,uint64_t gen) {
         for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(f->pins[i].gen==gen) return 1;
     return 0;
 }
-static const efs_root *view(const efs *f,unsigned work,uint64_t version) {
+/* Read-only callers still fill the slot: it is a cache of decoded roots. */
+static const efs_root *view(const efs *cf,unsigned work,uint64_t version) {
+    efs *f=(efs *)cf;
     if(!f->ready) return 0;
     if(work) return f->editing?&f->overlay:0;
-    if(!version) return &f->roots[f->active];
-    for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(f->pins[i].gen==version) return &f->archived[i];
-    for(unsigned i=0;i<2;i++) if(f->roots[i].gen==version) return &f->roots[i];
+    if(!version || version==f->cur.gen) return &f->cur;
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) if(f->pins[i].gen==version) return full(f,EFS_SLOT_PIN+i);
+    if(f->prev.gen==version) return full(f,EFS_SLOT_PREV);
     return 0;
+}
+const efs_root *efs_retained_root(efs *f,uint64_t generation) {
+    return generation?view(f,0,generation):0;
 }
 efs_rc efs_identity(const efs *f,unsigned work,uint64_t version,const char *path,efs_oid *id) {
     efs_rc rc=path_check(f,work,path);
@@ -1302,8 +1459,10 @@ efs_rc efs_read_pin(efs *f,const efs_pin *pin,const char *path,uint64_t pos,
                     void *out,size_t n,size_t *got) {
     if(!f->ready || !pin || !pin->gen) return EFS_STATE;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++)
-        if(same_pin(&f->pins[i],pin))
-            return read_view(f,0,0,path,pos,out,n,got,&f->archived[i]);
+        if(same_pin(&f->pins[i],pin)) {
+            const efs_root *r=full(f,EFS_SLOT_PIN+i);
+            return r?read_view(f,0,0,path,pos,out,n,got,r):EFS_IO;
+        }
     return EFS_STALE;
 }
 efs_rc efs_lease_open(efs *f,const char *path,uint64_t *serial,efs_info *info) {
@@ -1311,7 +1470,7 @@ efs_rc efs_lease_open(efs *f,const char *path,uint64_t *serial,efs_info *info) {
     if(rc) return rc;
     if(!serial || !info || f->editing) return EFS_STATE;
     if(f->lease_serial==UINT64_MAX) return EFS_LIMIT;
-    const efs_root *root=&f->roots[f->active];
+    const efs_root *root=&f->cur;
     const efs_object *item=lookup(root,path);
     if(!item) return EFS_MISSING;
     if(item->kind!=EFS_FILE) return EFS_KIND;
@@ -1362,7 +1521,7 @@ efs_rc efs_lease_retain(efs *f,uint64_t serial) {
 }
 efs_rc efs_lease_close(efs *f,uint64_t serial) {
     if(f->ready && f->leased.gen && f->snapshot_serial==serial) {
-        f->leased.gen=0;
+        clear_lease_view(f);
         f->snapshot_serial=0;
         return EFS_OK;
     }
@@ -1387,35 +1546,24 @@ efs_rc efs_snapshot_open(efs *f,const char *path,uint64_t *serial) {
     if(rc) return rc;
     if(!serial || f->editing || f->leased.gen) return EFS_STATE;
     if(f->lease_serial==UINT64_MAX) return EFS_LIMIT;
-    const efs_root *root=&f->roots[f->active];
+    const efs_root *root=&f->cur;
     if(path[1]) {
         const efs_object *o=lookup(root,path);
         if(!o) return EFS_MISSING;
         if(o->kind!=EFS_DIR) return EFS_KIND;
     }
-    efs_root *held=&f->leased;
-    copy_root(held,root);
     /* Keep all bindings to check name kind and alias count, but retain
-       payload extents only for files this snapshot can actually read.
-       scratch: an object's only binding plus one, or all ones if aliased. */
-    for(unsigned i=0;i<root->nobj;i++) f->scratch[i]=0;
-    for(unsigned j=0;j<root->n;j++) {
-        const unsigned slot=object_slot(root,root->bindings[j].object);
-        if(slot!=EFS_ENTRIES) f->scratch[slot]=f->scratch[slot]?UINT64_MAX:(uint64_t)j+1;
-    }
-    held->nrun=0;
-    for(unsigned i=0;i<held->nobj;i++) {
-        efs_object *o=&held->objects[i];
-        const efs_object *from=&root->objects[i];
-        const uint64_t only=f->scratch[i];
-        const unsigned readable=o->kind==EFS_FILE && only && only!=UINT64_MAX &&
-            within(path,root->bindings[only-1].path);
-        o->first=held->nrun;
-        o->nr=readable?from->nr:0;
-        if(o->nr) move(held->runs+o->first,root->runs+from->first,o->nr*sizeof(efs_run));
-        held->nrun+=o->nr;
-    }
+       payload extents only for files this snapshot can actually read. The
+       header keeps the full counts; decoding filters again. */
+    move(&f->leased,root,sizeof(f->leased));
     move(f->lease_scope,path,pathlen(path)+1);
+    efs_root *held=&f->slot;
+    copy_root(held,root);
+    filter_snapshot(f,held,f->lease_scope);
+    f->slot_holds=EFS_SLOT_LEASED;
+    zero(f->lease_map,map_words(f)*sizeof(uint64_t));
+    mark_in(f,f->lease_map,held,1);
+    f->nlease_oids=sort_unique(f->lease_oids,add_oids(f->lease_oids,0,held));
     f->snapshot_serial=*serial=++f->lease_serial;
     return EFS_OK;
 }
@@ -1424,7 +1572,8 @@ efs_rc efs_snapshot_stat(const efs *f,uint64_t serial,const char *path,efs_info 
     *out=(efs_info){0};
     if(!f->ready || !f->leased.gen || f->snapshot_serial!=serial || !f->lease_scope[0]) return EFS_STALE;
     if(!pathlen(path) || !within(f->lease_scope,path)) return EFS_PATH_ERROR;
-    const efs_root *r=&f->leased;
+    const efs_root *r=full((efs *)f,EFS_SLOT_LEASED); /* the slot is a cache */
+    if(!r) return EFS_IO;
     if(!path[1]) { *out=(efs_info){0,EFS_DIR,0,0,r->times}; return EFS_OK; }
     const efs_object *o=lookup(r,path);
     if(!o) return EFS_MISSING;
@@ -1440,7 +1589,8 @@ efs_rc efs_snapshot_read(efs *f,uint64_t serial,const char *path,uint64_t pos,
     efs_rc rc=efs_snapshot_stat(f,serial,path,&info);
     if(rc) return rc;
     if(info.kind!=EFS_FILE) return EFS_KIND;
-    const efs_root *r=&f->leased;
+    const efs_root *r=full(f,EFS_SLOT_LEASED);
+    if(!r) return EFS_IO;
     return read_object(f,0,r->runs,lookup(r,path),pos,out,n,got);
 }
 #endif
@@ -1617,30 +1767,32 @@ efs_rc efs_resize(efs *f,const char *path,uint64_t size) {
     }
     a->size=size; f->touched=1; return EFS_OK;
 }
-static void mark_runs(efs *f,const efs_run *runs,unsigned nr) {
+static void mark_runs(efs *f,uint64_t *map,const efs_run *runs,unsigned nr) {
     for(unsigned i=0;i<nr;i++)
         if(runs[i].physical<f->dev.blocks)
-            mark(f->occupied,runs[i].physical,
+            mark(map,runs[i].physical,
                  runs[i].count<f->dev.blocks-runs[i].physical?runs[i].count:f->dev.blocks-runs[i].physical);
 }
-static void mark_root(efs *f,const efs_root *r,int metadata) {
+static void mark_in(efs *f,uint64_t *map,const efs_root *r,int metadata) {
     if(!r->gen) return;
-    mark_runs(f,r->runs,r->nrun);
+    mark_runs(f,map,r->runs,r->nrun);
     if(!metadata) return;
     for(unsigned t=0;t<EFS_TREES;t++) {
         for(unsigned i=0;i<r->layout.nindex[t];i++)
-            if(r->layout.index[t][i].block<f->dev.blocks) mark(f->occupied,r->layout.index[t][i].block,1);
+            if(r->layout.index[t][i].block<f->dev.blocks) mark(map,r->layout.index[t][i].block,1);
         for(unsigned i=0;i<r->layout.nleaf[t];i++) {
             const uint64_t block=r->layout.leaf[leaf_base[t]+i].block;
-            if(block<f->dev.blocks) mark(f->occupied,block,1);
+            if(block<f->dev.blocks) mark(map,block,1);
         }
     }
 }
-/* Blocks that file data leaves for metadata (EFS_META_RESERVE, or an
-   eighth of a small volume's data area). */
+/* Blocks that file data leaves for metadata (see EFS_META_RESERVE). */
 static uint64_t meta_reserve(const efs *f) {
-    const uint64_t eighth=(f->data_end-EFS_FIRST_DATA)/8;
-    return eighth<EFS_META_RESERVE?eighth:EFS_META_RESERVE;
+    const uint64_t area=f->data_end-EFS_FIRST_DATA;
+    uint64_t n=area/8;
+    if(n<2*EFS_COMMIT_METADATA) n=2*EFS_COMMIT_METADATA;
+    if(n>EFS_META_RESERVE) n=EFS_META_RESERVE;
+    return n<area/2?n:area/2;
 }
 /* Free blocks in the occupancy map. */
 static uint64_t free_count(const efs *f) {
@@ -1651,18 +1803,21 @@ static uint64_t free_count(const efs *f) {
     }
     return n;
 }
-/* Every block a retained tree, pin, lease or stream still owns. A snapshot
-   reads payload through its runs; its metadata lives in memory. */
-static void occupancy(efs *f) {
+/* Every block a retained tree, pin, lease or stream still owns. The
+   snapshot keeps its metadata and the payload of the files it can read. */
+static efs_rc occupancy(efs *f) {
+    efs_rc rc=refresh_pins(f);
+    if(rc) return rc;
     clear_map(f->occupied,f->dev.blocks);
     mark(f->occupied,0,EFS_FIRST_DATA);
     if(f->data_end<f->dev.blocks) mark(f->occupied,f->data_end,f->dev.blocks-f->data_end);
-    mark_root(f,&f->roots[0],1);
-    mark_root(f,&f->roots[1],1);
-    for(unsigned i=0;i<EFS_PIN_COUNT;i++) mark_root(f,&f->archived[i],1);
-    mark_root(f,&f->leased,0);
-    mark_runs(f,f->lease_runs,f->nlease_runs);
+    mark_in(f,f->occupied,&f->cur,1);
+    const unsigned words=map_words(f);
+    for(unsigned i=0;i<words;i++)
+        f->occupied[i]|=(f->prev.gen?f->prev_map[i]:0)|f->pins_map[i]|(f->leased.gen?f->lease_map[i]:0);
+    mark_runs(f,f->occupied,f->lease_runs,f->nlease_runs);
     if(f->stream.state==2) mark(f->occupied,f->stream.base,page_count(f->stream.size));
+    return EFS_OK;
 }
 static efs_rc unknown(efs *f,efs_rc ret,enum efs_reason stage) {
     diagnostic(f,ret,stage,0,0);
@@ -1677,7 +1832,7 @@ efs_rc efs_stream_begin(efs *f,const char *path,uint64_t size) {
     if(!size || size>EFS_STREAM_MAX)
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_SIZE,size,EFS_STREAM_MAX);
     uint64_t need=page_count(size),max=0,run=0,last=f->data_end;
-    occupancy(f);
+    if(occupancy(f)) return EFS_IO;
     if(free_count(f)<need+meta_reserve(f))
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,need+meta_reserve(f),free_count(f));
     for(uint64_t p=EFS_FIRST_DATA;p<last;p++) {
@@ -1732,8 +1887,7 @@ static uint64_t allocate(efs *f,uint64_t p) {
     return 0;
 }
 int efs_has_free_data_blocks(efs *f,unsigned count) {
-    if(!f->ready || f->editing || !f->dev.write || !f->dev.flush) return 0;
-    occupancy(f);
+    if(!f->ready || f->editing || !f->dev.write || !f->dev.flush || occupancy(f)) return 0;
     return free_count(f)>=(uint64_t)count+meta_reserve(f);
 }
 static int append(efs_root *r,unsigned first,efs_run x) {
@@ -2021,11 +2175,11 @@ static int mirror_matches(efs *f,unsigned slot,unsigned copy,const efs_pin *p,in
 static efs_rc retire_pin(efs *f,const efs_pin *p,const efs_pin *keep,size_t count) {
     if(!f->ready || !p || !p->gen || count>2*EFS_PIN_COUNT ||
        (count && !keep)) return EFS_STATE;
-    if(!(f->roots[f->active].incompat&EFS_FEATURE_RECYCLE)) return EFS_UNSUPPORTED;
+    if(!(f->cur.incompat&EFS_FEATURE_RECYCLE)) return EFS_UNSUPPORTED;
     if(!f->dev.write || !f->dev.flush) return EFS_STATE;
     for(size_t i=0;i<count;i++)
         if(p->gen==keep[i].gen && same(p->uuid,keep[i].uuid,16)) return EFS_DENIED;
-    for(unsigned i=0;i<2;i++) if(p->gen==f->roots[i].gen) return EFS_DENIED;
+    if(p->gen==f->cur.gen || p->gen==f->prev.gen) return EFS_DENIED;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) {
         if(same_pin(&f->retired[i],p)) return EFS_OK;
         if(!same_pin(&f->pins[i],p)) continue;
@@ -2039,6 +2193,7 @@ static efs_rc retire_pin(efs *f,const efs_pin *p,const efs_pin *keep,size_t coun
             return unknown(f,EFS_IO,EFS_DIAG_PUBLICATION);
         move(&f->retired[i],&target,sizeof(target));
         f->pins[i].gen=f->archived[i].gen=0;
+        f->pins_stale=1;
         return EFS_OK;
     }
     return EFS_STALE;
@@ -2046,9 +2201,44 @@ static efs_rc retire_pin(efs *f,const efs_pin *p,const efs_pin *keep,size_t coun
 efs_rc efs_retire_pin(efs *f,const efs_pin *p,const efs_pin *keep,size_t count) {
     return f->editing?EFS_STATE:retire_pin(f,p,keep,count);
 }
+/* A pin's digest: the chain over its root header copy and the trees in
+   the order load_tree reads them, without decoding the records. */
+static efs_rc tree_digest(efs *f,uint64_t base,uint64_t gen,uint64_t last,uint8_t digest[32]) {
+    uint8_t *b=f->buf;
+    zero(digest,32);
+    if(!f->dev.read(f->dev.ctx,base,b)) return EFS_IO;
+    if(!checked(b,"EFSROOT3") || get(b+8,8)!=gen) return EFS_FORMAT;
+    chain(f,b,digest);
+    clear_map(f->seen,last);
+    for(unsigned t=0,at=0;t<EFS_TREES;t++) {
+        const unsigned n=(unsigned)get(b+R_COUNTS+4*t,4);
+        if(n>EFS_INDEX_MAX) return EFS_FORMAT;
+        for(unsigned i=0;i<n;i++,at++) {
+            efs_ptr ip;
+            decode_ptr(&ip,b+R_PTRS+16*at);
+            efs_rc rc=child_block(f,&ip,"EFSINDX3",t,gen,last,f->other,digest,0);
+            if(rc) return rc;
+            const unsigned kids=(unsigned)get(f->other+16,4);
+            if(!kids || kids>EFS_PTR_PER_INDEX) return EFS_FORMAT;
+            for(unsigned j=0;j<kids;j++) {
+                efs_ptr lp;
+                decode_ptr(&lp,f->other+HDR+PTR_RECORD*j);
+                rc=child_block(f,&lp,leaf_magic[t],t,gen,last,f->leaf,digest,1);
+                if(rc) return rc;
+            }
+        }
+    }
+    return EFS_OK;
+}
 static efs_rc pin_current(efs *f,efs_pin *out,efs_prepublished hook,void *arg,unsigned managed) {
     if(!f->ready || !out) return EFS_STATE;
-    const efs_root *active=&f->roots[f->active];
+    /* Inside a commit the slot holds the publication; the stale set is a
+       superset and has room for one more pin. */
+    if(!f->editing) {
+        efs_rc rc=refresh_pins(f);
+        if(rc) return rc;
+    }
+    const efs_root *active=&f->cur;
     if(!(active->incompat&EFS_FEATURE_PINS)) return EFS_UNSUPPORTED;
     unsigned free=EFS_PIN_COUNT;
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) {
@@ -2074,13 +2264,16 @@ static efs_rc pin_current(efs *f,efs_pin *out,efs_prepublished hook,void *arg,un
     /* The archive is a copy of the root header; the trees are shared. */
     encode_root(active,f->buf);
     if(!f->dev.write(f->dev.ctx,at+2,f->buf) || !f->dev.flush(f->dev.ctx) ||
-       load_tree(f,&f->archived[free],p.gen,at+2,f->data_end,p.digest))
+       tree_digest(f,at+2,p.gen,f->data_end,p.digest))
         return unknown(f,EFS_IO,EFS_DIAG_PREPARE_IO);
     if(hook && !hook(arg)) return unknown(f,EFS_STOP,EFS_DIAG_PREPARE_IO);
     for(unsigned i=0;i<2;i++)
         if(!persist_pin(f,free,i,&p,PIN_SET))
             return unknown(f,EFS_IO,EFS_DIAG_PUBLICATION);
     f->retired[free].gen=0;
+    move(&f->archived[free],active,sizeof(f->archived[free]));
+    if(f->slot_holds==EFS_SLOT_PIN+free) f->slot_holds=EFS_SLOT_NONE;
+    add_pin(f,active);
     move(&f->pins[free],&p,sizeof(p)); move(out,&p,sizeof(p));
     return EFS_OK;
 }
@@ -2091,7 +2284,7 @@ void efs_track_history(efs *f,int enabled) { f->track_history=enabled!=0; }
 
 int efs_history_enabled(const efs *f) {
     if(!f->ready) return 0;
-    const efs_root *root=&f->roots[f->active];
+    const efs_root *root=&f->cur;
     return root->namespace_mode==EFS_NS_RANDOM128 && (root->incompat&EFS_FEATURE_RECYCLE) &&
         (f->track_history || (root->incompat&EFS_FEATURE_HISTORY));
 }
@@ -2099,9 +2292,10 @@ int efs_history_read(const efs *f,uint64_t generation,efs_history *out) {
     if(!f->ready || !out) return 0;
     for(unsigned i=0;i<2+EFS_PIN_COUNT;i++) {
         if(i>=2 && !f->pins[i-2].gen) continue;
-        const efs_root *r=i<2?&f->roots[f->active^i]:&f->archived[i-2];
-        if(r->gen && r->history.actor && (!generation || r->history.predecessor==generation-1)) {
-            *out=r->history;
+        const uint64_t gen=!i?f->cur.gen:i==1?f->prev.gen:f->archived[i-2].gen;
+        const efs_history *h=!i?&f->cur.history:i==1?&f->prev.history:&f->archived[i-2].history;
+        if(gen && h->actor && (!generation || h->predecessor==generation-1)) {
+            *out=*h;
             return 1;
         }
         if(!generation) break;
@@ -2120,11 +2314,11 @@ efs_rc efs_history_actor(efs *f,unsigned actor,const char *name) {
     return EFS_OK;
 }
 static efs_rc history_pin(efs *f) {
-    const uint64_t active=f->roots[f->active].gen;
+    const uint64_t active=f->cur.gen;
     if(efs_has_pin(f,active)) return EFS_OK;
     if(!efs_pin_available(f)) {
         const efs_pin *old=0;
-        const uint64_t alternate=f->roots[1-f->active].gen;
+        const uint64_t alternate=f->prev.gen;
         for(unsigned i=0;i<EFS_PIN_COUNT;i++) {
             const efs_pin *candidate=&f->pins[i];
             if(!candidate->managed || candidate->gen==alternate || candidate->gen==f->restore_source) continue;
@@ -2203,7 +2397,7 @@ static efs_rc restore_merge(efs *f,const efs_root *current,const efs_root *past)
     sort_objects(out->objects,out->nobj);
     for(unsigned i=0;i<out->n;i++) {
         efs_binding *x=&out->bindings[i];
-        x->parent=binding_parent(out,x->path,x->name_offset);
+        x->parent=binding_parent(out,x->path,leaf_offset(x->path,pathlen(x->path)));
         if(!x->parent) return EFS_LIMIT;
     }
     return EFS_OK;
@@ -2214,7 +2408,7 @@ efs_rc efs_restore_work(efs *f,uint64_t generation) {
     if(!generation || generation>efs_generation(f) || !efs_history_read(f,generation,&target) ||
        !efs_has_pin(f,target.predecessor)) return EFS_STALE;
     const efs_root *past=view(f,0,target.predecessor);
-    const efs_root *current=&f->roots[f->active];
+    const efs_root *current=&f->cur;
     if(!past || past->namespace_mode!=EFS_NS_RANDOM128 ||
        !same(past->root_oid.bytes,current->root_oid.bytes,16)) return EFS_DENIED;
     efs_rc rc=efs_begin(f,"/");
@@ -2246,7 +2440,7 @@ static int content_changed(const efs *f,const efs_object *a,const efs_root *old,
     return 0;
 }
 static int work_changed(const efs *f) {
-    const efs_root *old=&f->roots[f->active], *draft=&f->overlay;
+    const efs_root *old=&f->cur, *draft=&f->overlay;
     unsigned a=0,b=0;
     for(;;) {
         while(a<old->n && !within("/work",old->bindings[a].path)) ++a;
@@ -2260,7 +2454,7 @@ static int work_changed(const efs *f) {
 }
 /* One clock reading per publication. Must run before extents are remapped. */
 static void stamp(efs *f,efs_root *pending) {
-    const efs_root *old=&f->roots[f->active];
+    const efs_root *old=&f->cur;
     const uint64_t now=clock_now(f);
     pending->published=now;
     for(unsigned i=0;i<pending->nobj;i++) {
@@ -2279,21 +2473,24 @@ static efs_rc commit(efs *f,efs_prepublished before,efs_prepublished hook,void *
     if(f->overlay.gen==UINT64_MAX)
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_GENERATION,1,0);
     efs_rc rc=lineage_draw(f);
+    if(!rc) rc=refresh_pins(f);
     if(rc) return rc;
-    copy_root(&f->pending,&f->overlay);
-    ++f->pending.gen;
+    /* The publication is prepared in the slot. */
+    f->slot_holds=EFS_SLOT_NONE;
+    copy_root(&f->slot,&f->overlay);
+    ++f->slot.gen;
     const int history=efs_history_enabled(f) && (f->restore_source || work_changed(f));
     if(history) {
-        if(!f->pending.history.actor) f->pending.history.actor=EFS_HISTORY_CONTROLLER;
-        f->pending.history.predecessor=f->overlay.gen;
-        f->pending.incompat|=EFS_FEATURE_HISTORY;
-    } else f->pending.history=f->roots[f->active].history;
+        if(!f->slot.history.actor) f->slot.history.actor=EFS_HISTORY_CONTROLLER;
+        f->slot.history.predecessor=f->overlay.gen;
+        f->slot.incompat|=EFS_FEATURE_HISTORY;
+    } else f->slot.history=f->cur.history;
     if(f->lineage_state) {
-        move(f->pending.lineage,f->next_lineage,sizeof(f->pending.lineage));
-        f->pending.lineage_since=f->pending.gen;
-        f->pending.incompat|=EFS_FEATURE_LINEAGE;
+        move(f->slot.lineage,f->next_lineage,sizeof(f->slot.lineage));
+        f->slot.lineage_since=f->slot.gen;
+        f->slot.incompat|=EFS_FEATURE_LINEAGE;
     }
-    if(f->pending.times) stamp(f,&f->pending);
+    if(f->slot.times) stamp(f,&f->slot);
     /* Dirty pages in object order, then page order: objects are sorted by
        locator, and so are the runs that the publication writes. */
     unsigned dirty_slot[EFS_RAM_PAGES], ordered[EFS_RAM_PAGES],n=0;
@@ -2312,7 +2509,7 @@ static efs_rc commit(efs *f,efs_prepublished before,efs_prepublished hook,void *
     /* Do allocation/extent-cap checks before any disk write. Draft pages
        allocated earlier in this commit are below the increasing cursor. */
     uint64_t phys[EFS_RAM_PAGES],from=EFS_FIRST_DATA;
-    occupancy(f);
+    if((rc=occupancy(f))) return rc;
     if(n && free_count(f)<n+meta_reserve(f))
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,n+meta_reserve(f),free_count(f));
     for(unsigned i=0;i<n;i++) {
@@ -2320,43 +2517,44 @@ static efs_rc commit(efs *f,efs_prepublished before,efs_prepublished hook,void *
         if(!phys[i]) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,n,i);
         from=phys[i]+1;
     }
-    f->pending.nrun=0;
+    f->slot.nrun=0;
     for(unsigned obj=0,j=0;obj<f->overlay.nobj;obj++) {
         const efs_object *a=&f->overlay.objects[obj];
         unsigned start=j;
         while(j<n && obj==dirty_slot[ordered[j]]) ++j;
-        efs_object *dest=&f->pending.objects[obj];
+        efs_object *dest=&f->slot.objects[obj];
         if(f->stream.state==2 && f->stream.object==a->id) {
-            dest->first=f->pending.nrun; dest->nr=1;
-            if(append(&f->pending,dest->first,(efs_run){0,(uint32_t)page_count(f->stream.size),f->stream.base}))
+            dest->first=f->slot.nrun; dest->nr=1;
+            if(append(&f->slot,dest->first,(efs_run){0,(uint32_t)page_count(f->stream.size),f->stream.base}))
                 continue;
-        } else if(remap(&f->pending,dest,a,f,ordered+start,phys+start,j-start)) continue;
+        } else if(remap(&f->slot,dest,a,f,ordered+start,phys+start,j-start)) continue;
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_EXTENTS,EFS_EXTENTS+1,EFS_EXTENTS);
     }
     /* Lay out the trees against the active root and give the blocks it
        cannot share fresh places, still before any write. */
     const uint64_t zone=crash_zone(f);
     for(unsigned t=0;t<EFS_TREES;t++)
-        if(!plan_tree(&f->pending,&f->roots[f->active],t,zone))
-            return diagnostic(f,EFS_LIMIT,EFS_DIAG_ENTRIES,tree_count(&f->pending,t),0);
-    if(!allocate_tree(f,&f->pending,zone)) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,f->nfresh+1,f->nfresh);
+        if(!plan_tree(&f->slot,&f->cur,t,zone))
+            return diagnostic(f,EFS_LIMIT,EFS_DIAG_ENTRIES,tree_count(&f->slot,t),0);
+    if(!allocate_tree(f,&f->slot,zone)) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,f->nfresh+1,f->nfresh);
     if(before && !before(arg)) return EFS_STOP;
     if(history && (rc=history_pin(f))) return rc;
     for(unsigned i=0;i<n;i++)
         if(!f->dev.write(f->dev.ctx,phys[i],f->pages[ordered[i]])) return unknown(f,EFS_IO,EFS_DIAG_PREPARE_IO);
-    if(!store_tree(f,&f->pending,root_block(slot)) || !f->dev.flush(f->dev.ctx)) return unknown(f,EFS_IO,EFS_DIAG_PREPARE_IO);
+    if(!store_tree(f,&f->slot,root_block(slot)) || !f->dev.flush(f->dev.ctx)) return unknown(f,EFS_IO,EFS_DIAG_PREPARE_IO);
     if(hook && !hook(arg)) return unknown(f,EFS_STOP,EFS_DIAG_PREPARE_IO);
     uint8_t *b=f->buf;
     zero(b,EFS_BLOCK); move(b,"EIDFS003",8);
     put(b+8,4,3); put(b+12,4,EFS_BLOCK); put(b+16,8,f->dev.blocks);
-    put(b+24,8,f->pending.gen); put(b+32,8,root_block(slot));
-    put(b+40,8,f->pending.compat); put(b+48,8,f->pending.rocompat); put(b+56,8,f->pending.incompat);
-    move(b+64,f->pending.id,16); seal(b);
+    put(b+24,8,f->slot.gen); put(b+32,8,root_block(slot));
+    put(b+40,8,f->slot.compat); put(b+48,8,f->slot.rocompat); put(b+56,8,f->slot.incompat);
+    move(b+64,f->slot.id,16); seal(b);
     if(!f->dev.write(f->dev.ctx,super_block(f,slot),b) || !f->dev.flush(f->dev.ctx))
         return unknown(f,EFS_IO,EFS_DIAG_PUBLICATION);
-    copy_root(&f->roots[slot],&f->pending);
+    set_prev(f,&f->cur);
+    copy_root(&f->cur,&f->slot);
     f->active=slot; f->newer_lost=f->lineage_state=0;
-    if(f->pending.incompat&EFS_FEATURE_CRASH) f->crash_reserved=1;
+    if(f->slot.incompat&EFS_FEATURE_CRASH) f->crash_reserved=1;
     efs_discard(f);
     return EFS_OK;
 }

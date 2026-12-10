@@ -11,7 +11,7 @@ from check_guest_worker import TOP, boot
 from check_trial import require
 from inspect_efs import export
 from check_guest_packages import current
-from mkefs import build_image
+from mkefs import BLOCK, MAX_ENTRIES as ENTRIES, build_image, minimum_blocks, spare_blocks
 
 LUAU = b"luau> "
 SCOPE = "/work/project"
@@ -200,18 +200,22 @@ def capacity(base, code, variables, sector, entries=False):
     with TemporaryDirectory(prefix="eid-m104-space-") as tmp:
         root = Path(tmp)
         disk = root/"disk.raw"
-        # 34 ordinary data blocks, 32 occupied. The large batch needs
-        # two data blocks plus one for the ledger; the small batch fits.
+        # Two data blocks free beyond the metadata reserve. The large batch
+        # needs two data blocks plus one for the ledger; the small batch fits.
         contents = {SCOPE+"/old": b"original"}
         if entries:
-            # 83 existing names including directories. The larger batch
-            # occupies the last slot before its receipt can be staged.
-            contents.update({f"/work/f{i}": b"" for i in range(79)})
+            # One name short of the limit, directories included. The larger
+            # batch occupies the last slot before its receipt can be staged.
+            names = len({SCOPE, SCOPE+"/old", "/system", "/work"})
+            contents.update({f"/work/f{i:05}": b"" for i in range(ENTRIES-1-names)})
+            sizes = {name: len(data) for name, data in contents.items()}
+            blocks = minimum_blocks(sizes, ["/system"]) + 64
         else:
-            contents["/work/ballast"] = b"x"*(31*4096)
-        disk.write_bytes(build_image(64, contents, ["/system"]))
+            sizes = {SCOPE+"/old": 8, "/work/ballast": BLOCK}
+            contents["/work/ballast"] = b"x"*((1 + spare_blocks(64, sizes, ["/system"]) - 2)*BLOCK)
+            blocks = 64
+        disk.write_bytes(build_image(blocks, contents, ["/system"], stable_ids=True))
         with boot(args, code, variables, root/"vm", disk, sector, f"dir-space-{sector}") as s:
-            s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED")
             snapshot = disk.read_bytes()
             launch(s)
             s.command('fs.dir_create(h,"new","created"); fs.dir_replace(h,"old","changed"); fs.dir_seal(h)', LUAU)
@@ -224,10 +228,10 @@ def capacity(base, code, variables, sector, entries=False):
             launch(s)
             s.command('fs.dir_replace(h,"old","changed"); fs.dir_seal(h)', LUAU)
             s.command(":quit", TOP, b"DRAFT_READY")
-            s.command("commit 5", TOP, b"PUBLISHED generation=0003")
-            s.command("receipt 5", TOP, b"generation=0003 state=committed")
+            s.command("commit 5", TOP, b"PUBLISHED generation=0002")
+            s.command("receipt 5", TOP, b"generation=0002 state=committed")
         gen, files = current(disk)
-        require(gen==3 and SCOPE+"/new" not in files and LEDGER in files, "wrong capacity boundary")
+        require(gen==2 and SCOPE+"/new" not in files and LEDGER in files, "wrong capacity boundary")
         with disk.open("rb") as f:
             exported=root/"old"
             export(f, files[SCOPE+"/old"], exported)

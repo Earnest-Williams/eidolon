@@ -13,7 +13,7 @@ from check_guest_workspaces import launch, stage
 from check_guest_packages import current
 from check_trial import require
 from inspect_efs import export
-from mkefs import BLOCK, build_image
+from mkefs import BLOCK, build_image, spare_blocks
 
 CHECKPOINT = "/system/native-workspace"
 
@@ -232,19 +232,19 @@ def refusal_preserves_state(base, code, variables, sector):
 
         for free in (2, 3):
             disk = root/f"free-{free}.raw"
-            # On 64 blocks there are 34 data blocks. The two 4 KiB
-            # replacements plus checkpoint metadata require three blocks
-            # to save; publishing needs three fresh blocks on its own.
-            # Use a smaller batch for the publish-only refusal so that
-            # saving succeeds and consumes one of its three free blocks.
+            # The ballast leaves exactly `free` data blocks beyond the
+            # metadata reserve. The two 4 KiB replacements plus checkpoint
+            # metadata require three blocks to save; publishing needs three
+            # fresh blocks on its own. Use a smaller batch for the
+            # publish-only refusal so that saving succeeds and consumes one
+            # of its three free blocks.
             payload = 'string.rep("x",4096)' if free == 2 else '"updated"'
-            disk.write_bytes(build_image(64, {
-                SCOPE+"/old": b"original", SCOPE+"/nested/start": b"before",
-                "/work/ballast": b"x"*((32-free)*BLOCK),
-            }, ["/system"]))
+            files = {SCOPE+"/old": b"original", SCOPE+"/nested/start": b"before"}
+            sizes = {name: len(data) for name, data in files.items()} | {"/work/ballast": BLOCK}
+            files["/work/ballast"] = b"x"*((1 + spare_blocks(64, sizes, ["/system"]) - free)*BLOCK)
+            disk.write_bytes(build_image(64, files, ["/system"], stable_ids=True))
             with boot(prod, code, variables, root/f"free-{free}", disk, sector,
                       f"workspace-free-{free}-{sector}") as s:
-                s.command("namespace enable", TOP, b"EIDOLON_NAMESPACE_ENABLED")
                 snapshot = disk.read_bytes()
                 launch(s)
                 s.command(f'fs.dir_replace(h,"old",{payload}); fs.dir_replace(h,"nested/start",{payload})', LUAU)
@@ -257,7 +257,7 @@ def refusal_preserves_state(base, code, variables, sector):
                     s.command("discard", TOP, b"draft discarded")
                     require(disk.read_bytes() == snapshot, "refused save changed disk bytes")
                 else:
-                    s.command("workspace save 7", TOP, b"generation=0003")
+                    s.command("workspace save 7", TOP, b"generation=0002")
                     snapshot = disk.read_bytes()
                     for _ in range(2):
                         s.command("workspace publish 7", TOP, b"reason=no-data-space")

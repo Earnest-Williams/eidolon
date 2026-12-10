@@ -584,7 +584,7 @@ def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int)
     """Stop a VM with a sealed RAM draft and reopen its exact NVMe image."""
     name = f"lifecycle-{sector}"
     disk = root / f"{name}.raw"
-    longest = "z" * 65
+    longest = "z" * 121
     baseline = build_image(
         224,
         {"/work/seed": b"seed", "/work/sub/deep": b"nested",
@@ -606,7 +606,7 @@ def lifecycle_restart_profile(args: argparse.Namespace, root: Path, sector: int)
         listing(s, f"find {longest}", f"find {longest}", f"file /work/{longest}", "matches=1")
         for query in ("Deep", "dee", "*"):
             listing(s, f"find {query}", f"find {query}", "matches=0")
-        for cmd in ("find", "find /work/sub/deep", "find ..", "find deep copy", "find " + "z" * 71):
+        for cmd in ("find", "find /work/sub/deep", "find ..", "find deep copy", "find " + "z" * 127):
             listing(s, cmd, "usage: find NAME (one exact basename)")
         for path, rc in (("/work/missing", "04"), ("/work/seed", "06"),
                          (f"/work/{longest}", "06"), (f"/work/{longest}z", "03"),

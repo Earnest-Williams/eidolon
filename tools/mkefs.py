@@ -13,6 +13,8 @@ PIN_COUNT = 4
 PIN_STRIDE = 3
 PIN_SPAN = PIN_COUNT * PIN_STRIDE
 CRASH_BLOCKS = 16
+META_RESERVE = 32  # src/efs.h EFS_META_RESERVE
+COMMIT_METADATA = 9  # src/efs.h EFS_COMMIT_METADATA
 MAX_ENTRIES = 16384
 MAX_EXTENTS = 32768
 FEATURE_NAMESPACE, FEATURE_RANDOM_IDS = 4, 8
@@ -187,6 +189,37 @@ def metadata_blocks(entries, extents):
         leaves = (count + cap - 1) // cap
         total += leaves + (leaves + PER_INDEX - 1) // PER_INDEX
     return total
+
+
+def minimum_blocks(sizes, dirs=(), *, pins=False, crash=False):
+    """The smallest volume plan() accepts for files of these sizes: data,
+    metadata, both superblocks and any pin or crash reservation. A volume
+    that the kernel will write to needs room beyond this."""
+    names = set(sizes) | set(dirs)
+    for name in list(names):
+        parent = name.rsplit("/", 1)[0]
+        while parent:
+            names.add(parent)
+            parent = parent.rsplit("/", 1)[0]
+    data = sum((size + BLOCK - 1) // BLOCK for size in sizes.values())
+    extents = sum(1 for size in sizes.values() if size)
+    return (FIRST + metadata_blocks(len(names), extents) + data + 1 + (PIN_SPAN if pins else 0)
+            + (CRASH_BLOCKS if crash else 0))
+
+
+def spare_blocks(blocks, sizes, dirs=(), *, pins=False, crash=False):
+    """Blocks a freshly made volume leaves for file data, beyond the
+    metadata reserve that the kernel keeps for publishing deletions."""
+    end = blocks - 1 - (PIN_SPAN if pins else 0) - (CRASH_BLOCKS if crash else 0)
+    used = minimum_blocks(sizes, dirs) - 1
+    return end - used - meta_reserve(end)
+
+
+def meta_reserve(end):
+    """Blocks the kernel keeps from file data on a volume whose data area
+    ends at end (src/efs.c meta_reserve)."""
+    area = end - FIRST
+    return min(max(area // 8, 2 * COMMIT_METADATA), META_RESERVE, area // 2)
 
 
 def build_image(blocks, files, dirs=(), *, pins=False, recycle_pins=False, times=None, crash=False,

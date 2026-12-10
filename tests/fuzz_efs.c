@@ -44,7 +44,7 @@ static void add_target(uint64_t b) {
     for(unsigned i=0;i<ntargets;i++) if(targets[i]==b) return;
     targets[ntargets++]=b;
 }
-static void add_layout(const efs_root *r) {
+static void add_layout(const efs_head *r) {
     if(!r->gen) return;
     for(unsigned t=0;t<EFS_TREES;t++) {
         for(unsigned i=0;i<r->layout.nindex[t];i++) add_target(r->layout.index[t][i].block);
@@ -99,7 +99,7 @@ static void build(void) {
     /* Mutation targets: superblocks, root headers, pin areas, every tree block. */
     add_target(0); add_target(N-1); add_target(1); add_target(2);
     for(uint64_t b=N-1-EFS_PIN_SPAN;b<N-1;b++) add_target(b);
-    add_layout(&f.roots[0]); add_layout(&f.roots[1]);
+    add_layout((const efs_head *)&f.cur); add_layout(&f.prev);
     for(unsigned i=0;i<EFS_PIN_COUNT;i++) add_layout(&f.archived[i]);
 }
 /* Make every reachable tree block checksum-valid again, children first, so
@@ -159,9 +159,15 @@ static void invariants(unsigned it,const efs_root *r) {
     }
     if(r->nobj>r->n) { fprintf(stderr,"it %u: more objects than names\n",it); bad++; }
 }
+/* Every retained root, decoded again from disk as a reader would. */
 static void check_all(unsigned it) {
-    invariants(it,&f.roots[0]); invariants(it,&f.roots[1]);
-    for(unsigned i=0;i<EFS_PIN_COUNT;i++) invariants(it,&f.archived[i]);
+    uint64_t gens[2+EFS_PIN_COUNT]={f.cur.gen,f.prev.gen};
+    for(unsigned i=0;i<EFS_PIN_COUNT;i++) gens[2+i]=f.archived[i].gen;
+    for(unsigned i=0;i<2+EFS_PIN_COUNT;i++) if(gens[i]) {
+        const efs_root *r=efs_retained_root(&f,gens[i]);
+        if(!r) { fprintf(stderr,"it %u: retained generation %llu unreadable\n",it,(unsigned long long)gens[i]); bad++; continue; }
+        invariants(it,r);
+    }
 }
 static char paths[EFS_ENTRIES][EFS_PATH];
 static void exercise(void) {

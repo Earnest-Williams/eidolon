@@ -831,10 +831,10 @@ def crash_profile(args: argparse.Namespace, root: Path, sector: int) -> str:
 def crash_enable_profile(args: argparse.Namespace, root: Path) -> str:
     """An existing volume gains the area in place only when it is free."""
     busy: Path = root / "crash-busy.raw"
+    # The big file fills the volume to its last block, through the area.
+    big: int = 224 - mkefs.minimum_blocks({"/work/seed": 4, "/work/big": 1}) + 1
     busy.write_bytes(
-        build_image(
-            224, {"/work/seed": b"seed", "/work/big": bytes((223 - 29 - 4) * 4096)}
-        )
+        build_image(224, {"/work/seed": b"seed", "/work/big": bytes(big * 4096)})
     )
     with vm(args, root, busy, "crash-busy") as s:
         require(b"EIDOLON_CRASH area=none" in boot_text(s), "area on a plain volume")

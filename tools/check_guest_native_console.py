@@ -184,7 +184,7 @@ def exercise(args, code, variables, sector):
             s.command("eid",PROMPT,READY)
 
             for header,end in ((b":paste",b":end"),
-                               (b":paste "+b"a"*72,b":end"),
+                               (b":paste "+b"a"*128,b":end"),
                                (b":paste "+b"a"*300,b":cancel")):
                 send(s,header+b"\nignored_paste_text = 9\n"+end+b"\n")
                 rejected=s.wait(PROMPT)

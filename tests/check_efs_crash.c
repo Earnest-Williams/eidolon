@@ -121,7 +121,7 @@ int main(void) {
     const unsigned enabled_bank=f.active;
     disk[1+enabled_bank][300]^=1;      /* that root fails its checksum */
     assert(efs_mount(&f,dev)==EFS_OK && f.active!=enabled_bank);
-    assert(!(f.roots[f.active].incompat&EFS_FEATURE_CRASH) && f.crash_reserved);
+    assert(!(f.cur.incompat&EFS_FEATURE_CRASH) && f.crash_reserved);
     assert(efs_crash_area(&f,&base,&count)==EFS_UNSUPPORTED);
     base=N-1-EFS_CRASH_BLOCKS; count=EFS_CRASH_BLOCKS;
     assert(f.data_end==base);
@@ -137,7 +137,7 @@ int main(void) {
     }
     for(uint64_t b=base;b<base+count;b++)
         for(unsigned i=0;i<EFS_BLOCK;i++) assert(disk[b][i]==0xd7);
-    assert(efs_mount(&f,dev)==EFS_OK && (f.roots[f.active].incompat&EFS_FEATURE_CRASH));
+    assert(efs_mount(&f,dev)==EFS_OK && (f.cur.incompat&EFS_FEATURE_CRASH));
     assert(!efs_crash_area(&f,&base,&count) && base==N-1-EFS_CRASH_BLOCKS);
 
     /* With pins: the area sits below them, and pins stay where they were. */

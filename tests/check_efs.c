@@ -62,7 +62,8 @@ enum { R_NEXT=32, R_ROOT_OID=40, R_PUBLISHED=56, R_LINEAGE=64, R_LINEAGE_SINCE=8
 static const unsigned tree_base[EFS_TREES]={0,EFS_BIND_LEAVES,EFS_BIND_LEAVES+EFS_OBJECT_LEAVES};
 static uint32_t get32(const uint8_t *d) { return (uint32_t)get64(d); }
 static unsigned root_block(unsigned slot) { return 1+slot; }
-static const efs_root *root_in(unsigned slot) { return &f.roots[slot]; }
+/* The mounted root is held in full, the other as its header. */
+static efs_head *root_in(unsigned slot) { return slot==f.active?(efs_head *)&f.cur:&f.prev; }
 static uint64_t leaf_block(unsigned slot,unsigned tree,unsigned i) {
     assert(i<root_in(slot)->layout.nleaf[tree]);
     return root_in(slot)->layout.leaf[tree_base[tree]+i].block;
@@ -70,7 +71,7 @@ static uint64_t leaf_block(unsigned slot,unsigned tree,unsigned i) {
 /* After editing leaf i of a tree in image d, seal it and repair the
    checksums above it, so only the content is wrong. */
 static void reseal_leaf(uint8_t d[][EFS_BLOCK],unsigned slot,unsigned tree,unsigned i) {
-    const efs_root *r=root_in(slot);
+    const efs_head *r=root_in(slot);
     const uint64_t leaf=leaf_block(slot,tree,i);
     seal(d[leaf]);
     unsigned at=0,first=0;
@@ -102,7 +103,7 @@ static uint64_t spare_block(uint8_t d[][EFS_BLOCK]) {
 /* Copy leaf i of a tree, and the index block above it, to blocks only this
    root names, so editing it cannot touch another generation. Return it. */
 static uint8_t *private_leaf(uint8_t d[][EFS_BLOCK],unsigned slot,unsigned tree,unsigned i) {
-    efs_root *r=&f.roots[slot];
+    efs_head *r=root_in(slot);
     unsigned at=0,first=0;
     for(unsigned t=0;t<tree;t++) at+=r->layout.nindex[t];
     for(unsigned b=0;b<r->layout.nindex[tree];b++,at++) {
@@ -350,6 +351,25 @@ static unsigned free_blocks(void) {
     }
     return lo;
 }
+static int names_block(const efs_head *r,uint64_t b) {
+    if(!r->gen) return 0;
+    for(unsigned t=0;t<EFS_TREES;t++) {
+        for(unsigned i=0;i<r->layout.nindex[t];i++) if(r->layout.index[t][i].block==b) return 1;
+        for(unsigned i=0;i<r->layout.nleaf[t];i++) if(r->layout.leaf[tree_base[t]+i].block==b) return 1;
+    }
+    return 0;
+}
+/* Metadata blocks of a root that no other retained root names. */
+static unsigned own_metadata(const efs_head *r) {
+    unsigned n=0;
+    for(uint64_t b=EFS_FIRST_DATA;b<f.data_end;b++) {
+        if(!names_block(r,b) || names_block((const efs_head *)&f.cur,b) || names_block(&f.prev,b)) continue;
+        int pinned=0;
+        for(unsigned i=0;i<EFS_PIN_COUNT;i++) pinned|=names_block(&f.archived[i],b);
+        n+=!pinned;
+    }
+    return n;
+}
 static void directory_snapshot(void) {
     uint64_t token=0,next=0;
     efs_info info;
@@ -380,11 +400,13 @@ static void directory_snapshot(void) {
     assert(!efs_read(&f,0,"/work/model",0,scratch,1,&got) && got==1 && scratch[0]==7);
     assert(!efs_snapshot_read(&f,token,"/work/model",0,scratch,sizeof(body),&got) &&
            got==sizeof(body) && !memcmp(scratch,body,got));
-    /* The snapshot holds exactly the three base pages; the out-of-scope
-       file's old three pages are already allocatable. */
-    const unsigned held=free_blocks();
+    /* The snapshot holds exactly the three base pages and the metadata
+       blocks only its generation still names (to decode it again); the
+       out-of-scope file's old three pages are already allocatable. */
+    const unsigned held=free_blocks(), own=own_metadata(&f.leased);
+    assert(own);
     assert(!efs_lease_close(&f,token));
-    assert(free_blocks()==held+3);
+    assert(free_blocks()==held+3+own);
     assert(efs_snapshot_read(&f,token,"/work/model",0,scratch,1,&got)==EFS_STALE && !got);
     assert(!efs_lease_open(&f,"/work/model",&next,&info) && next!=token);
     assert(efs_snapshot_stat(&f,next,"/work/model",&info)==EFS_STALE);
@@ -742,9 +764,9 @@ static void namespace_accept_surviving(const char *quarantined_image) {
        internal locator watermark raised past the readable lost root. */
     const uint8_t *lost=persist[root_block(1-f.active)];
     uint64_t lost_mark=get64(lost+R_NEXT);
-    assert(lost_mark>f.roots[f.active].next_object);
+    assert(lost_mark>f.cur.next_object);
     assert(!efs_namespace_accept_surviving(&f,0,0) && !efs_namespace_quarantined(&f));
-    assert(f.roots[f.active].next_object==lost_mark);
+    assert(f.cur.next_object==lost_mark);
     expect_survivor(kept+1);
     assert(!efs_identity(&f,0,0,"/keep/file",&now) && oid_eq(now,id));
     restart();
@@ -809,15 +831,15 @@ static void namespace_accept_legacy_survivor(void) {
     operation=0; fail_at=ops-1; style=1;
     assert(efs_commit(&f,0,0)==EFS_IO);
     restart();
-    assert(efs_namespace_quarantined(&f) && !f.roots[f.active].namespace_mode);
+    assert(efs_namespace_quarantined(&f) && !f.cur.namespace_mode);
     assert(!efs_namespace_accept_surviving(&f,0,0));
     restart();
     assert(!efs_namespace_quarantined(&f) && f.dev.write && efs_generation(&f)==kept+1);
-    assert(!f.roots[f.active].namespace_mode && efs_stat(&f,0,0,"/created",&info)==EFS_MISSING);
+    assert(!f.cur.namespace_mode && efs_stat(&f,0,0,"/created",&info)==EFS_MISSING);
     assert(!efs_read(&f,0,"/data",0,scratch,6,&n) && n==6 && !memcmp(scratch,"legacy",6));
     assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) && !efs_commit(&f,0,0));
     restart();
-    assert(f.roots[f.active].namespace_mode==EFS_NS_RANDOM128 && !efs_identity(&f,0,0,"/data",&id));
+    assert(f.cur.namespace_mode==EFS_NS_RANDOM128 && !efs_identity(&f,0,0,"/data",&id));
     puts("EFS namespace recovery acceptance: torn activation keeps a legacy survivor, which accepts and reactivates PASS");
 }
 /* Sequential IDs may have left the volume, so their quarantine stays. */
@@ -1305,7 +1327,7 @@ static void timestamps_namespace(const char *witness) {
     uint8_t *super=persist[N-1], *index=persist[root_block(1)];
     put(super+56,8,get64(super+56)&~(uint64_t)EFS_FEATURE_TIMES);
     put(index+28,4,get64(index+28)&0xff); memset(index+R_PUBLISHED,0,8);
-    for(unsigned i=0;i<f.roots[1].layout.nleaf[1];i++) {
+    for(unsigned i=0;i<root_in(1)->layout.nleaf[1];i++) {
         uint8_t *rows=private_leaf(persist,1,1,i);
         for(unsigned k=0;k<get32(rows+16);k++) memset(rows+32+OBJECT_RECORD*k+40,0,16);
         reseal_leaf(persist,1,1,i);

@@ -14,7 +14,7 @@ import time
 
 from check_boot import firmware
 from check_guest_worker import TOP, boot
-from mkefs import BLOCK, FIRST, build_image
+from mkefs import BLOCK, build_image, minimum_blocks
 
 CASES_PER_IMAGE = 32
 FILE_BYTES_LIMIT = 4 * 1024 * 1024
@@ -151,7 +151,7 @@ def run_batch(args, cases):
     code, variables = firmware()
     results = []
     for image_number, (files, launches, used) in enumerate(groups(cases)):
-        blocks = FIRST + 2 + used // BLOCK
+        blocks = minimum_blocks({name: len(data) for name, data in files.items()})
         with tempfile.TemporaryDirectory(prefix="eidolon-j3-") as directory:
             root = Path(directory)
             disk = root / "state.raw"
