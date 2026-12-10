@@ -22,7 +22,7 @@ enum { RECEIPT_LIMIT=64, HANDLES=8, FILE_LIMIT=65535 };
 static uint8_t ledger[8+RECORD*RECEIPT_LIMIT];
 static struct { uint64_t epoch,id; char path[EFS_PATH]; } handles[LANES][HANDLES];
 static uint64_t issued;
-_Static_assert(B_PATH==EFS_PATH,"path ABI");
+_Static_assert(B_PATH<=EFS_PATH,"path ABI");
 
 static void copy(void *out,const void *in,size_t n) {
     volatile uint8_t *d=out; const uint8_t *s=in;

@@ -56,6 +56,88 @@ static int host_entropy(void *ctx,uint8_t id[16]) {
     return 1;
 }
 static int oid_eq(efs_oid a,efs_oid b) { return !memcmp(a.bytes,b.bytes,sizeof(a.bytes)); }
+/* EidolonFS v3 layout, as the tests address it directly. */
+enum { R_NEXT=32, R_ROOT_OID=40, R_PUBLISHED=56, R_LINEAGE=64, R_LINEAGE_SINCE=80,
+       R_COUNTS=128, R_PTRS=144, OBJECT_RECORD=64, RUN_RECORD=24 };
+static const unsigned tree_base[EFS_TREES]={0,EFS_BIND_LEAVES,EFS_BIND_LEAVES+EFS_OBJECT_LEAVES};
+static uint32_t get32(const uint8_t *d) { return (uint32_t)get64(d); }
+static unsigned root_block(unsigned slot) { return 1+slot; }
+/* The mounted root is held in full, the other as its header. */
+static efs_head *root_in(unsigned slot) { return slot==f.active?(efs_head *)&f.cur:&f.prev; }
+static uint64_t leaf_block(unsigned slot,unsigned tree,unsigned i) {
+    assert(i<root_in(slot)->layout.nleaf[tree]);
+    return root_in(slot)->layout.leaf[tree_base[tree]+i].block;
+}
+/* After editing leaf i of a tree in image d, seal it and repair the
+   checksums above it, so only the content is wrong. */
+static void reseal_leaf(uint8_t d[][EFS_BLOCK],unsigned slot,unsigned tree,unsigned i) {
+    const efs_head *r=root_in(slot);
+    const uint64_t leaf=leaf_block(slot,tree,i);
+    seal(d[leaf]);
+    unsigned at=0,first=0;
+    for(unsigned t=0;t<tree;t++) at+=r->layout.nindex[t];
+    for(unsigned b=0;b<r->layout.nindex[tree];b++,at++) {
+        unsigned kids=0,sum=0;
+        while(sum<r->layout.index[tree][b].count) sum+=r->layout.leaf[tree_base[tree]+first+kids++].count;
+        if(i<first+kids) {
+            uint8_t *index=d[r->layout.index[tree][b].block];
+            put(index+32+16*(i-first)+8,4,get32(d[leaf]+4092)); seal(index);
+            uint8_t *root=d[root_block(slot)];
+            put(root+R_PTRS+16*at+8,4,get32(index+4092)); seal(root);
+            return;
+        }
+        first+=kids;
+    }
+    abort();
+}
+/* An unused block for a private copy: zero in the image and owned by no
+   mounted root. */
+static uint64_t spare_block(uint8_t d[][EFS_BLOCK]) {
+    for(uint64_t b=f.data_end;b-->EFS_FIRST_DATA;) {
+        int zeroed=1;
+        for(unsigned i=0;i<EFS_BLOCK && zeroed;i++) zeroed=!d[b][i];
+        if(zeroed) { d[b][0]=0xa5; return b; }
+    }
+    abort();
+}
+/* Copy leaf i of a tree, and the index block above it, to blocks only this
+   root names, so editing it cannot touch another generation. Return it. */
+static uint8_t *private_leaf(uint8_t d[][EFS_BLOCK],unsigned slot,unsigned tree,unsigned i) {
+    efs_head *r=root_in(slot);
+    unsigned at=0,first=0;
+    for(unsigned t=0;t<tree;t++) at+=r->layout.nindex[t];
+    for(unsigned b=0;b<r->layout.nindex[tree];b++,at++) {
+        unsigned kids=0,sum=0;
+        while(sum<r->layout.index[tree][b].count) sum+=r->layout.leaf[tree_base[tree]+first+kids++].count;
+        if(i<first+kids) {
+            efs_ptr *ip=&r->layout.index[tree][b], *lp=&r->layout.leaf[tree_base[tree]+i];
+            const uint64_t index=spare_block(d), leaf=spare_block(d);
+            memcpy(d[index],d[ip->block],EFS_BLOCK); memcpy(d[leaf],d[lp->block],EFS_BLOCK);
+            ip->block=index; lp->block=leaf;
+            put(d[index]+32+16*(i-first),8,leaf);
+            put(d[root_block(slot)]+R_PTRS+16*at,8,index);
+            return d[leaf];
+        }
+        first+=kids;
+    }
+    abort();
+}
+/* Leave a root header checksum-valid but its trees unreachable. */
+static void break_tree(uint8_t d[][EFS_BLOCK],unsigned slot) {
+    uint8_t *root=d[root_block(slot)];
+    root[R_PTRS+8]^=1; seal(root);
+}
+/* Rewrite a random-ID root as a former sequential-ID root. */
+static void strip_ids(uint8_t d[][EFS_BLOCK],unsigned slot) {
+    for(unsigned i=0;i<root_in(slot)->layout.nleaf[1];i++) {
+        uint8_t *leaf=private_leaf(d,slot,1,i);
+        for(unsigned k=0;k<get32(leaf+16);k++) memset(leaf+32+OBJECT_RECORD*k+8,0,16);
+        reseal_leaf(d,slot,1,i);
+    }
+    uint8_t *root=d[root_block(slot)], *super=d[slot?N-1:0];
+    put(super+56,8,EFS_FEATURE_NAMESPACE); seal(super);
+    put(root+28,4,EFS_NS_SEQUENTIAL); memset(root+R_ROOT_OID,0,16); seal(root);
+}
 
 static void restart(void) {
     memcpy(volatile_disk,persist,sizeof(persist));
@@ -66,10 +148,10 @@ static void restart(void) {
 }
 static void format(void) {
     memset(persist,0,sizeof(persist));
-    memcpy(persist[0],"EIDFS002",8);
-    put(persist[0]+8,4,2); persist[0][64]=0x35; put(persist[0]+12,4,EFS_BLOCK); put(persist[0]+16,8,N);
+    memcpy(persist[0],"EIDFS003",8);
+    put(persist[0]+8,4,3); persist[0][64]=0x35; put(persist[0]+12,4,EFS_BLOCK); put(persist[0]+16,8,N);
     put(persist[0]+24,8,1); put(persist[0]+32,8,1); seal(persist[0]);
-    memcpy(persist[1],"EFSROOT2",8); put(persist[1]+8,8,1); seal(persist[1]);
+    memcpy(persist[1],"EFSROOT3",8); put(persist[1]+8,8,1); put(persist[1]+R_NEXT,8,2); seal(persist[1]);
     restart();
 }
 static void seeded(void) {
@@ -112,7 +194,8 @@ static uint32_t random_word(void) {
     rng^=rng<<13; rng^=rng>>17; rng^=rng<<5; return rng;
 }
 static void malformed(void) {
-    const unsigned leaf=2+EFS_BANK;
+    const unsigned slot=f.active;
+    const uint64_t leaf=leaf_block(slot,0,0);
     uint8_t image[EFS_BLOCK];
     memcpy(image,golden[leaf],sizeof(image));
     for(unsigned i=0;i<18000;i++) {
@@ -123,13 +206,15 @@ static void malformed(void) {
         unsigned before=reads;
         assert(efs_mount(&f,dev)==EFS_OK);
         assert(efs_generation(&f)==1 || efs_generation(&f)==2);
-        assert(reads-before<=10);
+        assert(reads-before<=12);
         if(!(i&1)) assert(efs_generation(&f)==1);
     }
-    /* Valid CRC, deliberately out-of-range extent in the model entry. */
+    /* Valid checksums all the way up, deliberately out-of-range extent. */
     memcpy(volatile_disk[leaf],image,sizeof(image));
-    put(volatile_disk[leaf]+32+192+88,4,UINT32_MAX);
-    seal(volatile_disk[leaf]);
+    assert(efs_mount(&f,dev)==EFS_OK && efs_generation(&f)==2);
+    const uint64_t runs=leaf_block(slot,2,0);
+    put(volatile_disk[runs]+32+12,4,UINT32_MAX);
+    reseal_leaf(volatile_disk,slot,2,0);
     assert(efs_mount(&f,dev)==EFS_OK && efs_generation(&f)==1);
 }
 static void fragmentation(void) {
@@ -229,7 +314,9 @@ static void reader_lease(void) {
     /* A one-block free prefix before the lease cannot fit this stream. */
     assert(!efs_begin(&f,"/work") && !efs_create(&f,"/work/stream",EFS_FILE));
     assert(!efs_stream_begin(&f,"/work/stream",2*EFS_BLOCK));
-    assert(f.stream.base>=EFS_FIRST_DATA+4);
+    for(unsigned i=0;i<f.nlease_runs;i++)
+        assert(f.stream.base+2<=f.lease_runs[i].physical ||
+               f.lease_runs[i].physical+f.lease_runs[i].count<=f.stream.base);
     memset(scratch,0x94,sizeof(scratch));
     assert(!efs_stream_push(&f,scratch,2*EFS_BLOCK) && !efs_stream_finish(&f));
     assert(!efs_create(&f,"/work/regular",EFS_FILE));
@@ -254,6 +341,34 @@ static void reader_lease(void) {
     assert(!f.nlease_runs && !f.leased.gen);
     restart();
     printf("EFS read lease: normal and contiguous allocators, root rotation, close/remount/fault invalidation PASS\n");
+}
+/* The most blocks a commit could still allocate. */
+static unsigned free_blocks(void) {
+    unsigned lo=0,hi=(unsigned)f.data_end;
+    while(lo<hi) {
+        unsigned m=lo+(hi-lo+1)/2;
+        if(efs_has_free_data_blocks(&f,m)) lo=m; else hi=m-1;
+    }
+    return lo;
+}
+static int names_block(const efs_head *r,uint64_t b) {
+    if(!r->gen) return 0;
+    for(unsigned t=0;t<EFS_TREES;t++) {
+        for(unsigned i=0;i<r->layout.nindex[t];i++) if(r->layout.index[t][i].block==b) return 1;
+        for(unsigned i=0;i<r->layout.nleaf[t];i++) if(r->layout.leaf[tree_base[t]+i].block==b) return 1;
+    }
+    return 0;
+}
+/* Metadata blocks of a root that no other retained root names. */
+static unsigned own_metadata(const efs_head *r) {
+    unsigned n=0;
+    for(uint64_t b=EFS_FIRST_DATA;b<f.data_end;b++) {
+        if(!names_block(r,b) || names_block((const efs_head *)&f.cur,b) || names_block(&f.prev,b)) continue;
+        int pinned=0;
+        for(unsigned i=0;i<EFS_PIN_COUNT;i++) pinned|=names_block(&f.archived[i],b);
+        n+=!pinned;
+    }
+    return n;
 }
 static void directory_snapshot(void) {
     uint64_t token=0,next=0;
@@ -285,12 +400,13 @@ static void directory_snapshot(void) {
     assert(!efs_read(&f,0,"/work/model",0,scratch,1,&got) && got==1 && scratch[0]==7);
     assert(!efs_snapshot_read(&f,token,"/work/model",0,scratch,sizeof(body),&got) &&
            got==sizeof(body) && !memcmp(scratch,body,got));
-    /* Only the two live versions and three held base pages are occupied.
-       The out-of-scope file's old three pages are already allocatable. */
-    const unsigned ordinary=(unsigned)(f.data_end-EFS_FIRST_DATA);
-    assert(efs_has_free_data_blocks(&f,ordinary-9) && !efs_has_free_data_blocks(&f,ordinary-8));
+    /* The snapshot holds exactly the three base pages and the metadata
+       blocks only its generation still names (to decode it again); the
+       out-of-scope file's old three pages are already allocatable. */
+    const unsigned held=free_blocks(), own=own_metadata(&f.leased);
+    assert(own);
     assert(!efs_lease_close(&f,token));
-    assert(efs_has_free_data_blocks(&f,ordinary-6) && !efs_has_free_data_blocks(&f,ordinary-5));
+    assert(free_blocks()==held+3+own);
     assert(efs_snapshot_read(&f,token,"/work/model",0,scratch,1,&got)==EFS_STALE && !got);
     assert(!efs_lease_open(&f,"/work/model",&next,&info) && next!=token);
     assert(efs_snapshot_stat(&f,next,"/work/model",&info)==EFS_STALE);
@@ -561,7 +677,7 @@ static void namespace_recovery(void) {
     /* The new bank's valid superblock still witnesses publication, but its
        lost tree can no longer provide a trustworthy allocation watermark. */
     memcpy(golden,persist,sizeof(golden));
-    volatile_disk[1+EFS_BANK][0]^=1;
+    volatile_disk[root_block(1)][0]^=1;
     assert(!efs_mount(&f,dev) && efs_generation(&f)==3 && !f.dev.write);
     assert(!efs_identity(&f,0,0,"/activation",&survivor));
     assert(efs_identity(&f,0,0,"/lost",&lost)==EFS_MISSING);
@@ -646,12 +762,11 @@ static void namespace_accept_surviving(const char *quarantined_image) {
 
     /* Accepting publishes the survivor as the next generation, with the
        internal locator watermark raised past the readable lost root. */
-    const uint8_t *lost=persist[1+(1-f.active)*EFS_BANK];
-    uint64_t lost_mark=0;
-    for(unsigned i=0;i<8;i++) lost_mark|=(uint64_t)lost[352+i]<<(8*i);
-    assert(lost_mark>f.roots[f.active].next_object);
+    const uint8_t *lost=persist[root_block(1-f.active)];
+    uint64_t lost_mark=get64(lost+R_NEXT);
+    assert(lost_mark>f.cur.next_object);
     assert(!efs_namespace_accept_surviving(&f,0,0) && !efs_namespace_quarantined(&f));
-    assert(f.roots[f.active].next_object==lost_mark);
+    assert(f.cur.next_object==lost_mark);
     expect_survivor(kept+1);
     assert(!efs_identity(&f,0,0,"/keep/file",&now) && oid_eq(now,id));
     restart();
@@ -669,7 +784,7 @@ static void namespace_accept_surviving(const char *quarantined_image) {
     const uint64_t before=efs_generation(&f);
     size_t n;
     assert(!efs_begin(&f,"/") && !efs_write(&f,"/keep/after",0,"no",2) && !efs_commit(&f,0,0));
-    persist[1+f.active*EFS_BANK][200]^=1;
+    persist[root_block(f.active)][200]^=1;
     restart();
     assert(efs_namespace_quarantined(&f) && efs_generation(&f)==before);
     assert(!efs_read(&f,0,"/keep/after",0,scratch,2,&n) && n==2 && !memcmp(scratch,"ok",2));
@@ -716,15 +831,15 @@ static void namespace_accept_legacy_survivor(void) {
     operation=0; fail_at=ops-1; style=1;
     assert(efs_commit(&f,0,0)==EFS_IO);
     restart();
-    assert(efs_namespace_quarantined(&f) && !f.roots[f.active].namespace_mode);
+    assert(efs_namespace_quarantined(&f) && !f.cur.namespace_mode);
     assert(!efs_namespace_accept_surviving(&f,0,0));
     restart();
     assert(!efs_namespace_quarantined(&f) && f.dev.write && efs_generation(&f)==kept+1);
-    assert(!f.roots[f.active].namespace_mode && efs_stat(&f,0,0,"/created",&info)==EFS_MISSING);
+    assert(!f.cur.namespace_mode && efs_stat(&f,0,0,"/created",&info)==EFS_MISSING);
     assert(!efs_read(&f,0,"/data",0,scratch,6,&n) && n==6 && !memcmp(scratch,"legacy",6));
     assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) && !efs_commit(&f,0,0));
     restart();
-    assert(f.roots[f.active].namespace_mode==EFS_NS_RANDOM128 && !efs_identity(&f,0,0,"/data",&id));
+    assert(f.cur.namespace_mode==EFS_NS_RANDOM128 && !efs_identity(&f,0,0,"/data",&id));
     puts("EFS namespace recovery acceptance: torn activation keeps a legacy survivor, which accepts and reactivates PASS");
 }
 /* Sequential IDs may have left the volume, so their quarantine stays. */
@@ -733,12 +848,8 @@ static void namespace_accept_refuses_sequential(void) {
     assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
            !efs_create(&f,"/data",EFS_FILE) && !efs_write(&f,"/data",0,"legacy",6) &&
            !efs_commit(&f,0,0));
-    uint8_t *super=persist[N-1], *index=persist[1+EFS_BANK], *leaf=persist[2+EFS_BANK];
-    put(super+56,8,EFS_FEATURE_NAMESPACE);
-    put(index+28,4,EFS_NS_SEQUENTIAL);
-    memset(index+360,0,16);
-    memset(leaf+32+108,0,16);
-    seal(super); seal(index); seal(leaf);
+    assert(f.active==1);
+    strip_ids(persist,1);
     restart();
     tear_superblock("/data","/created");
     assert(efs_namespace_quarantined(&f));
@@ -802,34 +913,6 @@ static void namespace_rename_bounds(void) {
     assert(!efs_read(&f,0,moved,0,scratch,4,&n) && n==4 && !memcmp(scratch,"deep",4));
     assert(efs_stat(&f,0,0,longest,&info)==EFS_MISSING);
     puts("EFS namespace rename bounds: over-long descendant refused atomically, same length moves PASS");
-}
-static void namespace_capacity(void) {
-    format();
-    assert(!efs_begin(&f,"/") && !efs_namespace_enable(&f) &&
-           !efs_create(&f,"/work",EFS_DIR) && !efs_create(&f,"/work/name00",EFS_FILE) &&
-           !efs_write(&f,"/work/name00",0,"proof",5));
-    for(unsigned i=1;i<EFS_ENTRIES-1;i++) {
-        char path[32];
-        assert(snprintf(path,sizeof(path),"/work/name%02u",i)>0);
-        assert(!efs_link(&f,"/work/name00",path));
-    }
-    assert(efs_link(&f,"/work/name00","/work/overflow")==EFS_LIMIT);
-    assert(!efs_commit(&f,0,0));
-    restart();
-    efs_oid id;
-    assert(!efs_identity(&f,0,0,"/work/name00",&id) && f.roots[f.active].n==EFS_ENTRIES &&
-           f.roots[f.active].nobj==2 && f.roots[f.active].nrun==1);
-    for(unsigned i=0;i<EFS_ENTRIES-1;i++) {
-        char path[32];
-        efs_oid actual;
-        assert(snprintf(path,sizeof(path),"/work/name%02u",i)>0);
-        assert(!efs_identity(&f,0,0,path,&actual) && oid_eq(actual,id));
-    }
-    /* A later binding may not introduce a second canonical record. */
-    const unsigned leaf=2+EFS_BANK+1;
-    put(volatile_disk[leaf]+32+80,4,EFS_FILE); seal(volatile_disk[leaf]);
-    assert(!efs_mount(&f,dev) && efs_generation(&f)==1);
-    puts("EFS namespace bounds: 84 bindings, shared runs across leaves, duplicate object metadata rejected PASS");
 }
 typedef struct { efs_oid id; unsigned calls, fail_after; } entropy_script;
 static int scripted_entropy(void *ctx,uint8_t id[16]) {
@@ -895,14 +978,16 @@ static void namespace_random_ids(void) {
 
     /* CRC-valid corruption: a canonical row may neither share an ID with
        another object nor introduce zero. The older bank stays readable. */
-    const unsigned leaf=2;
+    const unsigned slot=f.active;
+    const uint64_t leaf=leaf_block(slot,1,0);
     uint8_t *rows=volatile_disk[leaf]+32;
-    memcpy(rows+192+108,rows+108,16);
-    seal(volatile_disk[leaf]);
+    assert(get32(volatile_disk[leaf]+16)>=2);
+    memcpy(rows+OBJECT_RECORD+8,rows+8,16);
+    reseal_leaf(volatile_disk,slot,1,0);
     assert(!efs_mount(&f,dev) && efs_generation(&f)==2 && !f.dev.write);
     restart();
-    memset(rows+192+108,0,16);
-    seal(volatile_disk[leaf]);
+    memset(rows+OBJECT_RECORD+8,0,16);
+    reseal_leaf(volatile_disk,slot,1,0);
     assert(!efs_mount(&f,dev) && efs_generation(&f)==2 && !f.dev.write);
     puts("EFS random IDs: snapshot restore, atomic entropy refusal, retained collision and corrupt ID rejection PASS");
 }
@@ -1044,15 +1129,18 @@ static void retained_file_leases(void) {
 }
 
 static void file_lease_extent_pressure(void) {
-    enum { RUNS=EFS_RAM_PAGES+1, FULL=EFS_LEASE_EXTENTS/RUNS };
+    /* Enough runs per file that fewer than the lease slots fill the table. */
+    enum { RUNS=EFS_LEASE_EXTENTS/48+1, FULL=EFS_LEASE_EXTENTS/RUNS };
     uint64_t tokens[FULL], refused=0, empty, new;
     efs_info info;
     size_t got;
     format();
     assert(!efs_begin(&f,"/") && !efs_create(&f,"/sparse",EFS_FILE) &&
            !efs_create(&f,"/empty",EFS_FILE));
-    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+    for(unsigned i=0;i<RUNS-1;i++) {
+        if(i && !(i%EFS_RAM_PAGES)) assert(!efs_commit(&f,0,0) && !efs_begin(&f,"/"));
         assert(!efs_write(&f,"/sparse",2*EFS_BLOCK*i,"A",1));
+    }
     assert(!efs_commit(&f,0,0) && !efs_begin(&f,"/") &&
            !efs_write(&f,"/sparse",2*EFS_BLOCK*(RUNS-1),"Z",1) && !efs_commit(&f,0,0));
     for(unsigned i=0;i<FULL;i++) assert(!efs_lease_open(&f,"/sparse",&tokens[i],&info));
@@ -1080,13 +1168,8 @@ static void namespace_sequential_upgrade(void) {
            !efs_create(&f,"/data",EFS_FILE) && !efs_write(&f,"/data",0,"legacy",6) &&
            !efs_link(&f,"/data","/same") && !efs_commit(&f,0,0));
     /* Materialize the precise former wire mode, including its alias row. */
-    uint8_t *super=persist[N-1], *index=persist[1+EFS_BANK];
-    uint8_t *leaf=persist[2+EFS_BANK];
-    put(super+56,8,EFS_FEATURE_NAMESPACE);
-    put(index+28,4,EFS_NS_SEQUENTIAL);
-    memset(index+360,0,16);
-    memset(leaf+32+108,0,16);
-    seal(super); seal(index); seal(leaf);
+    assert(f.active==1);
+    strip_ids(persist,1);
     restart();
     assert(efs_generation(&f)==2 && efs_identity(&f,0,0,"/data",&old)==EFS_UNSUPPORTED &&
            !efs_stat(&f,0,0,"/same",&info) && info.size==6);
@@ -1207,7 +1290,7 @@ static void timestamps(void) {
     assert(efs_generation(&f)==gen-1);
     /* So is a timestamp flag set without the feature. */
     memcpy(persist,golden,sizeof(golden));
-    uint8_t *root=persist[1+EFS_BANK];
+    uint8_t *root=persist[root_block(1)];
     put(root+28,4,get64(root+28)|0x100); seal(root);
     restart();
     assert(efs_generation(&f)==1);
@@ -1240,19 +1323,22 @@ static void timestamps_namespace(const char *witness) {
     /* A newer bank that consistently drops timestamps while the older one
        has them is a downgrade: the volume refuses to mount. */
     memcpy(golden,persist,sizeof(golden));
-    uint8_t *super=persist[N-1], *index=persist[1+EFS_BANK], *rows=persist[2+EFS_BANK];
-    assert(bank_of(gen)==1);
+    assert(bank_of(gen)==1 && f.active==1);
+    uint8_t *super=persist[N-1], *index=persist[root_block(1)];
     put(super+56,8,get64(super+56)&~(uint64_t)EFS_FEATURE_TIMES);
-    put(index+28,4,get64(index+28)&0xff); memset(index+376,0,8);
-    for(unsigned i=0;i<3;i++) memset(rows+32+i*192+124,0,16);
-    seal(super); seal(index); seal(rows);
+    put(index+28,4,get64(index+28)&0xff); memset(index+R_PUBLISHED,0,8);
+    for(unsigned i=0;i<root_in(1)->layout.nleaf[1];i++) {
+        uint8_t *rows=private_leaf(persist,1,1,i);
+        for(unsigned k=0;k<get32(rows+16);k++) memset(rows+32+OBJECT_RECORD*k+40,0,16);
+        reseal_leaf(persist,1,1,i);
+    }
+    seal(super); seal(index);
     memcpy(volatile_disk,persist,sizeof(persist));
     assert(efs_mount(&f,dev)==EFS_FORMAT);
-    memcpy(persist,golden,sizeof(golden));
-    /* An alias row must not carry times: rows are /d, /d/y, /d/z. */
-    uint8_t *leaf=persist[2+bank_of(gen)*EFS_BANK];
-    assert(!memcmp(leaf+32+2*192,"/d/z",4));
-    leaf[32+2*192+124]=1; seal(leaf);
+    memcpy(persist,golden,sizeof(golden)); restart();
+    /* An object record's reserved tail must stay zero. */
+    uint8_t *leaf=private_leaf(persist,1,1,0);
+    leaf[32+OBJECT_RECORD-1]=1; reseal_leaf(persist,1,1,0);
     restart();
     assert(efs_generation(&f)==gen-1);
     memcpy(persist,golden,sizeof(golden)); restart();
@@ -1300,7 +1386,7 @@ static void lineage_recovery(void) {
     restart();
     assert(efs_lineage_current(&f,legacy) && !efs_lineage_changed(&f));
     assert(!efs_checkpoint(&f));
-    persist[1+f.active*EFS_BANK][200]^=1;
+    persist[root_block(f.active)][200]^=1;
     restart();
     assert(efs_namespace_quarantined(&f) && efs_lineage_changed(&f));
     assert(!efs_lineage_current(&f,legacy) && efs_target_stat(&f,&target,&info)==EFS_STALE);
@@ -1326,10 +1412,10 @@ static void lineage_recovery(void) {
     assert(efs_target_stat(&f,&target,&info)==EFS_STALE);
     assert(!efs_target_file(&f,"/file",&target) && !efs_target_stat(&f,&target,&info));
 
-    /* Lose the first publication of b by damaging a leaf, leaving the
-       superblock and root header intact. A stuck entropy source must not
-       revive b or let this failed attempt write anything. */
-    persist[2+f.active*EFS_BANK][200]^=1;
+    /* Lose the first publication of b by making its trees unreachable,
+       leaving the superblock and a checked root header. A stuck entropy
+       source must not revive b or let this failed attempt write anything. */
+    break_tree(persist,f.active);
     restart();
     entropy_script stuck={.fail_after=100};
     memcpy(stuck.id.bytes,b,16);
@@ -1347,22 +1433,22 @@ static void lineage_recovery(void) {
     assert(efs_target_stat(&f,&target,&info)==EFS_STALE && efs_has_pin(&f,pin.gen));
 
     unsigned slot=f.active;
-    uint8_t *root=persist[1+slot*EFS_BANK], *super=persist[slot?N-1:0];
+    uint8_t *root=persist[root_block(slot)], *super=persist[slot?N-1:0];
     memcpy(golden,persist,sizeof(golden));
     for(unsigned n=0;n<5;n++) {
         memcpy(persist,golden,sizeof(persist));
         if(n==0) { /* same token, incompatible start */
-            put(root+400,8,survivor+2);
+            put(root+R_LINEAGE_SINCE,8,survivor+2);
         } else if(n==1) { /* different token, publication not the start */
-            root[384]^=1;
+            root[R_LINEAGE]^=1;
         } else if(n==2) { /* valid bank is not allowed to lose the bit */
             put(root+28,4,EFS_NS_RANDOM128);
-            memset(root+384,0,24);
+            memset(root+R_LINEAGE,0,24);
             put(super+56,8,EFS_FEATURE_PINS|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS);
         } else if(n==3) { /* flag without the bit */
             put(super+56,8,EFS_FEATURE_PINS|EFS_FEATURE_NAMESPACE|EFS_FEATURE_RANDOM_IDS);
         } else { /* formerly reserved time field without the time flag */
-            root[376]=1;
+            root[R_PUBLISHED]=1;
         }
         seal(root); seal(super);
         memcpy(volatile_disk,persist,sizeof(persist));
@@ -1376,7 +1462,7 @@ static void lineage_recovery(void) {
        commit cannot issue even its first write without trusted entropy. */
     seeded();
     assert(!efs_checkpoint(&f));
-    persist[1+f.active*EFS_BANK][200]^=1;
+    persist[root_block(f.active)][200]^=1;
     restart();
     assert(efs_lineage_changed(&f) && !efs_namespace_quarantined(&f));
     efs_set_entropy(&f,0,0);
@@ -1495,7 +1581,7 @@ int main(int argc,char **argv) {
     edit();
     assert(!efs_commit(&f,0,0));
     const unsigned points=operation;
-    assert(points==9);
+    assert(points==13); /* three pages, two blocks per tree, root, superblock, two fences */
     restart(); check(1);
     unsigned failures=0;
     for(unsigned mode=0;mode<3;mode++) for(unsigned cut=1;cut<=points;cut++) {
@@ -1528,7 +1614,7 @@ int main(int argc,char **argv) {
     fragmentation(); replacements(); compatibility(); reader_lease(); directory_snapshot();
     namespace_recovery(); namespace_aliased_operands();
     lineage_recovery();
-    namespace_capacity(); namespace_rename_bounds(); namespace_accept_surviving(argc>=3?argv[2]:0);
+    namespace_rename_bounds(); namespace_accept_surviving(argc>=3?argv[2]:0);
     namespace_accept_legacy_survivor();
     namespace_accept_refuses_sequential();
     namespace_random_ids(); namespace_random_read_lease(); retained_file_leases(); file_lease_extent_pressure();

@@ -386,7 +386,7 @@ $(eval $(call build_efi,efs-discard,0,1,$(FS_SOURCES),-DEIDOLON_NATIVE_FS=1 -DEI
 
 .PHONY: check-efs efs check-efs-host
 efs: $(foreach v,edit reopen cut discard,$(OUT)/efs-$(v)/BOOTX64.EFI)
-check-efs: efs check-efs-host
+check-efs: efs check-efs-host check-efs-scale
 	$(PYTHON) tools/model_efs_commit.py
 	$(PYTHON) tools/check_efs.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-efs-host: $(OUT)/host/check_efs $(OUT)/host/efs-recover $(OUT)/host/check_efs_crash
@@ -405,6 +405,29 @@ $(OUT)/host/check_efs_crash: tests/check_efs_crash.c src/efs.c src/efs.h src/tri
 $(OUT)/host/check_efs: tests/check_efs.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -Isrc tests/check_efs.c src/efs.c src/trial_hash.c -o $@
+
+# L6 tree-structured metadata at scale: capacity, publication cost proportional
+# to tree depth, a 256 MiB stream, both source trees in one volume, and a
+# metadata fuzzer. FUZZ_SEED and FUZZ_VALID select one CI shard.
+LUB_REPO ?= ../lub
+FUZZ_SEED ?= 1
+FUZZ_VALID ?= 20000
+.PHONY: check-efs-scale check-efs-trees check-efs-fuzz
+check-efs-scale: $(OUT)/host/check_efs_scale
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_efs_scale
+check-efs-trees: $(OUT)/host/efs-read-all
+	$(PYTHON) tools/check_efs_trees.py --lub "$(LUB_REPO)" --reader $(OUT)/host/efs-read-all
+check-efs-fuzz: $(OUT)/host/fuzz_efs
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/fuzz_efs $(FUZZ_VALID) $(FUZZ_SEED)
+$(OUT)/host/check_efs_scale: tests/check_efs_scale.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -Isrc tests/check_efs_scale.c src/efs.c src/trial_hash.c -o $@
+$(OUT)/host/efs-read-all: tests/efs_read_all.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -Isrc tests/efs_read_all.c src/efs.c src/trial_hash.c -o $@
+$(OUT)/host/fuzz_efs: tests/fuzz_efs.c src/efs.c src/efs.h src/trial_hash.c src/hash.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -Isrc tests/fuzz_efs.c src/efs.c src/trial_hash.c -o $@
 
 # M35 scoped worker and streaming test profile, native NVMe and host IPC.
 EFS_SERVICE = src/efs_service.c src/efs_service.h src/efs_service_internal.h src/efs_worker.c src/efs_worker.h src/efs_worker_demo.c src/efs_worker_demo.h

@@ -10,7 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from check_guest_stored_batch import IMAGE, Case, run_batch
+from check_guest_stored_batch import IMAGE, Case, pinned_image, run_batch
 
 ABI_PIN = "5224234241d2555bcae5e1abb89285dc8db107a5"
 ADMISSION_PIN = "227d966cb7588901c06d3f36de033b85f556cc8c"
@@ -94,7 +94,8 @@ def exercise(args):
         test_m1_image_boundary(compiler, admit, source, root)
         data = root / "fixture.input"
         data.write_bytes(b"")
-        observed = run_batch(args, [Case("M1 checked struct", builds[0], data, 8000, 1048576)])
+        observed = run_batch(args, [Case("M1 checked struct", builds[0], data, 8000, 1048576)],
+                             pinned_image(args.abi))
         expected = [{
             "name": "M1 checked struct", "console": args.expected_console,
             "status": args.expected_status, "reason": "exit", "receipt": 1,

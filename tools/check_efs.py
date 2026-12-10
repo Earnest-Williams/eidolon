@@ -5,7 +5,6 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
-import secrets
 import struct
 import subprocess
 import sys
@@ -15,57 +14,46 @@ from inspect_efs import evaluate, export
 from check_boot import firmware
 from check_generations import launch
 from check_trial import require
-from mkefs import BANK, BLOCK, EXT_PER, FIRST, block, build_image, crc
+from mkefs import BLOCK, FIRST, build_image, crc
 
 BLOCKS = 128
 BASE = {"/work/weights.bin": bytes((i * 17 + (i >> 8) + 9) & 255 for i in range(3 * BLOCK)),
         "/work/delete.me": b"remove me", "/system/keep.bin": b"\x87"}
-BASE.update({f"/system/file{i:02}": bytes([i]) for i in range(23)})
+BASE.update({f"/system/file{i:02}": bytes([i]) for i in range(27)})
 TERMINAL = re.compile(rb"EIDOLON_FS_(?:VERIFIED gen=[0-9a-f]{4}|CUT stage=pre-publication|FAIL [^\n]*)\r?\n")
 
 
+def tree(raw, generation):
+    """The independent inspector's view of one generation of an image."""
+    with tempfile.TemporaryFile() as f:
+        f.write(raw)
+        f.flush()
+        report = evaluate(f)
+    found = [b for b in report["banks"] if b["valid"] and b["generation"] == generation]
+    require(len(found) == 1, f"generation {generation} not readable")
+    return found[0]
+
+
 def decode(raw, generation):
-    bank = 0 if generation == 1 else BLOCKS - 1
-    superblock = raw[bank * BLOCK:(bank + 1) * BLOCK]
+    slot = 0 if generation == 1 else 1
+    superblock = raw[(0 if not slot else BLOCKS - 1) * BLOCK:][:BLOCK]
     magic, version, bs, blocks, gen, root = struct.unpack_from("<8sIIQQQ", superblock)
-    require((magic, version, bs, blocks, gen, root) ==
-            (b"EIDFS002", 2, BLOCK, BLOCKS, generation, 1 if generation == 1 else 1+BANK), "super header")
-
-    def checked(i, magic):
-        data = raw[i * BLOCK:(i + 1) * BLOCK]
-        require(data[:8] == magic and struct.unpack_from("<I", data, BLOCK - 4)[0] == crc(data[:-4]),
-                f"CRC / magic, block {i}")
-        return data
-
-    checked(bank, b"EIDFS002")
-    index = checked(root, b"EFSROOT2")
-    leaves, count, nr = struct.unpack_from("<III", index, 16)
-    all_runs = []
-    for i in range(0, nr, EXT_PER):
-        ext = checked(root+5+i//EXT_PER, b"EFSEXT02")
-        for j in range(min(nr-i, EXT_PER)):
-            all_runs.append(struct.unpack_from("<IIQ", ext, 32+16*j))
-    require(leaves >= 2, "test must span leaves")
-    result = {}
-    locations = {}
-    for l in range(leaves):
-        anchor, addr = struct.unpack_from("<72sQ", index, 32 + l * 80)
-        leaf = checked(addr, b"EFSLEAF2")
-        require(anchor == leaf[32:104], "index key")
-        for j in range(struct.unpack_from("<I", leaf, 20)[0]):
-            off = 32 + 192 * j
-            name, size, kind, runs, first = struct.unpack_from("<72sQIII", leaf, off)
-            name = name.rstrip(b"\0").decode()
-            if kind != 1:
-                continue
-            data = bytearray((size + BLOCK - 1) // BLOCK * BLOCK)
-            for i in range(runs):
-                x, n, physical = all_runs[first+i]
-                data[x * BLOCK:(x + n) * BLOCK] = raw[physical * BLOCK:(physical + n) * BLOCK]
-                for k in range(n):
-                    locations[name, x + k] = physical + k
-            result[name] = bytes(data[:size])
-    require(count > len(result), "directories not present")
+    require((magic, version, bs, blocks, gen, root) == (b"EIDFS003", 3, BLOCK, BLOCKS, generation, 1 + slot),
+            "super header")
+    view = tree(raw, generation)
+    names = sum(1 for _ in view["files"])
+    require(names > 28, "test must span binding leaves")
+    result, locations = {}, {}
+    for name, entry in view["files"].items():
+        if entry["kind"] != "file":
+            continue
+        data = bytearray((entry["size"] + BLOCK - 1) // BLOCK * BLOCK)
+        for x, n, physical in entry["extents"]:
+            data[x * BLOCK:(x + n) * BLOCK] = raw[physical * BLOCK:(physical + n) * BLOCK]
+            for k in range(n):
+                locations[name, x + k] = physical + k
+        result[name] = bytes(data[:entry["size"]])
+    require(names > len(result), "directories not present")
     return result, locations
 
 
@@ -113,7 +101,7 @@ def scenario(args, code, variables, root, case, logical):
     elif case == "cut":
         run("cut")
         cut = disk.read_bytes()
-        require(cut[:(1+BANK)*BLOCK] == raw[:(1+BANK)*BLOCK] and cut[-BLOCK:] == raw[-BLOCK:] and cut != raw,
+        require(cut[:2*BLOCK] == raw[:2*BLOCK] and cut[-BLOCK:] == raw[-BLOCK:] and cut != raw,
                 "cut did not leave unreferenced data with original superblocks")
         run("reopen")
         require(disk.read_bytes() == cut, "read-only mount altered disk")
@@ -132,14 +120,16 @@ def scenario(args, code, variables, root, case, logical):
         require(original == BASE and newer == expected, "old/new independent disk decode differs")
         dirty = {key for key, addr in new_phys.items() if addr != old_phys.get(key)}
         require(dirty == {(k, 0), (k, 1), ("/work/agents/task.bin", 3)}, "unchanged pages were recopied")
+        fresh = set(tree(current, 2)["metadata"]) - set(tree(current, 1)["metadata"])
         require({i for i in range(FIRST, BLOCKS-1) if
                  raw[i*BLOCK:(i+1)*BLOCK] != current[i*BLOCK:(i+1)*BLOCK]} ==
-                {new_phys[key] for key in dirty}, "unexpected data writes")
+                {new_phys[key] for key in dirty} | fresh, "unexpected data writes")
+        new_leaf = min(fresh)
         run("reopen", gen=2)
         inspect_test(disk, root / (name + "-reopen"))
         require(disk.read_bytes() == current, "read-only mount altered disk")
         for label, at, gen in [("bad-mirror", (BLOCKS-1)*BLOCK + 40, 1),
-                               ("bad-new-leaf", (3+BANK)*BLOCK + 61, 1),
+                               ("bad-new-leaf", new_leaf*BLOCK + 61, 1),
                                ("bad-primary-marker", 0, 2)]:
             broken = bytearray(current)
             broken[at] ^= 1
@@ -169,62 +159,16 @@ def worker(args, code, variables, root, cut):
         require(wanted in log and b"EIDOLON_KERNEL_OK post-exit-boot-services" in log,
                 f"{name}{suffix}: {log[-2200:]!r}")
     final = disk.read_bytes()
-    require(final != raw and final[:(1+BANK)*BLOCK] == raw[:(1+BANK)*BLOCK],
+    require(final != raw and final[:2*BLOCK] == raw[:2*BLOCK],
             "staging or prior metadata incorrect")
     require((final[-BLOCK:] == raw[-BLOCK:]) == cut, "unexpected superblock publication")
     print(name + ": streamed 320 KiB+ over scoped service, cold recovery PASS", flush=True)
 
 
-def check_v1_inspector(root):
-    disk = root / "v1-archive.raw"
-    raw = bytearray(64*BLOCK)
-    raw[:BLOCK] = block(struct.pack("<8sIIQQQ", b"EIDFS001", 1, BLOCK, 64, 1, 1))
-    row = struct.pack("<72sQIIIIQ", b"/old", 3, 1, 1, 0, 1, 11).ljust(192, b"\0")
-    raw[BLOCK:2*BLOCK] = block(struct.pack("<8sQIIQ", b"EFSROOT1", 1, 1, 1, 0)+row[:72]+
-                              struct.pack("<Q", 2))
-    raw[2*BLOCK:3*BLOCK] = block(struct.pack("<8sQIIQ", b"EFSLEAF1", 1, 0, 1, 0)+row)
-    raw[11*BLOCK:11*BLOCK+3] = b"old"
-    disk.write_bytes(raw)
-    with disk.open("rb") as f:
-        report = evaluate(f)
-        require(report["selected"] == 1 and report["banks"][0]["format"] == 1, "v1 archive")
-        out = root / "old.out"
-        export(f, report["banks"][0]["files"]["/old"], out)
-        require(out.read_bytes() == b"old", "v1 export")
-    print("inspector: v1 archive validation and export PASS", flush=True)
-
-
 def random_namespace_reopen(args, code, variables, root, logical):
     """Build a marker-2 image independently of the C writer, then cold boot."""
     name = f"random-id-{logical}"
-    raw = bytearray(build_image(BLOCKS, BASE))
-    ids = {"/": secrets.token_bytes(16)}
-    locators = {"/": 1}
-
-    def seal(index, data):
-        struct.pack_into("<I", data, BLOCK-4, crc(data[:-4]))
-        raw[index*BLOCK:(index+1)*BLOCK] = data
-
-    superblock, index = raw[:BLOCK], raw[BLOCK:2*BLOCK]
-    incompat = struct.unpack_from("<Q", superblock, 56)[0]
-    struct.pack_into("<Q", superblock, 56, incompat | 12)
-    seal(0, superblock)
-    leaves, count = struct.unpack_from("<II", index, 16)
-    struct.pack_into("<I", index, 28, 2)
-    struct.pack_into("<Q", index, 352, count+2)
-    index[360:376] = ids["/"]
-    seal(1, index)
-
-    for i in range(leaves):
-        addr = 2+i
-        leaf = raw[addr*BLOCK:(addr+1)*BLOCK]
-        for j in range(struct.unpack_from("<I", leaf, 20)[0]):
-            off = 32+192*j
-            path = bytes(leaf[off:off+72]).rstrip(b"\0").decode("ascii")
-            parent = path.rsplit("/", 1)[0] or "/"
-            locators[path], ids[path] = len(locators)+1, secrets.token_bytes(16)
-            struct.pack_into("<QQ16s", leaf, off+92, locators[path], locators[parent], ids[path])
-        seal(addr, leaf)
+    raw = bytearray(build_image(BLOCKS, BASE, stable_ids=True))
 
     disk = root / (name + ".raw")
     disk.write_bytes(raw)
@@ -232,7 +176,7 @@ def random_namespace_reopen(args, code, variables, root, logical):
         parsed = evaluate(f)
     require(parsed["selected"] == 1 and parsed["banks"][0]["namespace_mode"] == 2,
             "inspector rejected an independently built random-ID image")
-    expected = ids["/work/weights.bin"].hex()
+    expected = parsed["banks"][0]["files"]["/work/weights.bin"]["object_id"]
     nsid = 7 if logical == 4096 else 1
     for trial in (0, 1):
         log = launch(args, code, variables, root / f"{name}-{trial}", disk, "Haswell", name,
@@ -272,7 +216,6 @@ def main():
     code, variables = firmware()
     with tempfile.TemporaryDirectory(prefix="eidolon-m34-") as tmp, ThreadPoolExecutor(max_workers=3) as pool:
         check_formatter(Path(tmp))
-        check_v1_inspector(Path(tmp))
         jobs = [pool.submit(scenario, args, code, variables, Path(tmp), case, logical)
                 for case, logical in [("commit", 512), ("commit", 4096), ("cut", 512), ("discard", 4096)]]
         jobs += [pool.submit(worker, args, code, variables, Path(tmp), cut) for cut in (False, True)]
@@ -280,6 +223,8 @@ def main():
                  for logical in (512, 4096)]
         for job in jobs:
             job.result()
+    # Both commit scenarios ran inspect_test on their reopened image.
+    print("inspector: native publications selected, previous-only blocks, sparse map and export PASS", flush=True)
 
 
 if __name__ == "__main__":

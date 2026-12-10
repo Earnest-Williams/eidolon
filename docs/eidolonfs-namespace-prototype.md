@@ -35,17 +35,17 @@ published format and names unchanged.
   source, which only the native kernel binds; images without one, and the
   check fixtures built for them by `mkefs.build_image`, keep positional IDs
   (`build_image(..., stable_ids=True)` opts in). A fresh volume whose other
-  bank has never been written is not treated as a namespace recovery at
+  root header has never been written is not treated as a namespace recovery at
   mount: nothing was ever prepared there.
-  An open read lease retains the object's ID even after both banks rotate.
+  An open read lease retains the object's ID even after both root headers rotate.
   Renames, links, content edits and reads do not allocate identities. The
   bounded prototype cannot detect a collision with forgotten history;
   independence from rollback depends on fresh entropy.
 - The volume still uses sequential 64-bit locators internally to join
   bindings and objects; never put locators in broker grants or receipts.
-  The recovery quarantine stays in force when an alternate bank
+  The recovery quarantine stays in force when an alternate root header
   could witness a newer publication. A verifiably older superblock whose
-  bank was reused by an unpublished prepare does not trigger quarantine.
+  root header was reused by an unpublished prepare does not trigger quarantine.
   See [Recovery quarantine](#recovery-quarantine) for what it means and how
   to lift it.
 - `efs_rename` preserves identity and can move directory subtrees. It
@@ -58,53 +58,46 @@ published format and names unchanged.
 - Removing a binding leaves data readable through any remaining binding.
   The existing generation, pin and reader-lease mechanisms keep their old
   views; reclamation still requires that no retained root owns the extents.
-- Prototype limits remain 84 bindings, each drawn from the existing aggregate
-  pathname bound (71 ASCII bytes excluding NUL), and the existing extent,
-  draft, and media limits. Aliases consume binding slots but not object or
+- Limits are those of [current storage](current-storage.md): 16,384
+  bindings, each drawn from the aggregate pathname bound (127 ASCII bytes
+  excluding NUL), and the extent, draft and media limits listed there. Aliases consume binding slots but not object or
   extent slots. UTF-8, longer components, and per-directory policy are separate
   work.
 
-## Format and compatibility
+## Format
 
-Unactivated roots keep the exact prior wire layout on ordinary commits.
-The former sequential namespace is still readable and keeps its wire layout
-until explicitly upgraded. `efs_namespace_enable` enables random IDs from
-either prior mode, allocating one for every canonical object and the root in
-the same draft. A failed conversion leaves the draft unchanged; older pins
-and retained roots keep their original format and content, with no conversion
-of old sequential references.
+Format 3 (L6) replaced the four fixed metadata leaves with three trees; see
+[current storage](current-storage.md#on-disk-layout-format-3-l6). Old
+volumes are reformatted, not migrated. Unactivated roots stay in
+sequential mode on ordinary commits. `efs_namespace_enable` enables random
+IDs, allocating one for every object and the root in the same draft. A
+failed conversion leaves the draft unchanged; older pins and retained roots
+keep their content.
 
-V2 incompatible bits `0x4 | 0x8` require root header offset 28 marker 2.
-The root's random ID occupies bytes 360–375. Bytes 352–359 retain the
-internal locator watermark. The existing leaf projection keeps target and
-parent locators at offsets 92 and 100; its first row for each object stores
-the raw 16-byte ID at offset 108. Alias rows must keep those bytes and the
-metadata zero. The root and every canonical object must have distinct,
-nonzero IDs; adjacent complete random-mode banks must agree on the identity
-of surviving objects. Archive roots carry their own marker. A random-mode
-archive must agree with the live banks and other retained archives on
-identity history. Copies of a generation must match after decoding in
-every namespace mode, regardless of physical metadata placement. Conflicting
-archives are not offered for reads and the mount becomes read-only.
-Consistent pre-activation archives remain readable. The offline inspector
-refuses extraction, even with an explicit generation, if it cannot select
-a valid volume history. Geometry,
-extent capacity, and guest/broker wire protocols are unchanged. Readers
-without support for bit `0x8` refuse switched media, not fall back silently
-to the older bank.
+The root header's word at offset 28 holds the namespace mode in its low
+byte. The next locator is at offset 32 and the root's random ID at 40–55.
+Bindings are separate records (path, object locator, parent locator), so
+an alias is a second binding of one object, and the object record holds the
+16-byte ID once. The root and every object must have distinct, nonzero
+IDs; every object must be bound; adjacent complete random-mode roots must
+agree on the identity of surviving objects. A random-mode pin must agree
+with the live roots and other retained pins on identity history. Copies of
+a generation must match after decoding, regardless of physical metadata
+placement. Conflicting pins are not offered for reads and the mount
+becomes read-only. The offline inspector refuses extraction, even with an
+explicit generation, if it cannot select a valid volume history.
 
 The timestamps feature ([M99](history/eidolonfs-timestamps-m99.md)) is orthogonal
-to the namespace modes. It adds incompatible bit `0x10`, root word bit
-`0x100` with the publication time at offset 376, and created and modified
-times at row offsets 124 and 132, which alias rows must leave zero.
+to the namespace modes. It sets root word bit `0x100`, the publication time
+at offset 56, and created and modified times in each object record.
 
 ## Recovery quarantine
 
 ### What it is
 
 A namespace-enabled volume keeps two superblocks, each pointing at its own
-root bank, and alternates between them on every commit. If one superblock
-or its root bank is damaged, mount uses the other, surviving generation.
+root header, and alternates between them on every commit. If one superblock
+or its root header is damaged, mount uses the other, surviving generation.
 On a volume without the namespace feature that is the end of it. On a
 namespace volume the mount cannot prove that the damaged copy never held
 a newer, published generation, whose object identities might have been
@@ -114,14 +107,14 @@ quarantine.
 
 The most common cause is ordinary: power is lost while a commit is writing
 its superblock, and that write is torn. Media damage to a superblock or
-root bank has the same effect. The surviving generation is intact and
+root header has the same effect. The surviving generation is intact and
 readable throughout. Remounting does not clear the quarantine, because the
 damaged copy is still there.
 
 ### What accepting the survivor does
 
 Accepting the surviving generation republishes it, unchanged, as the next
-generation. That commit overwrites the damaged superblock and root bank
+generation. That commit overwrites the damaged superblock and root header
 with valid ones, so every later mount sees two valid, adjacent generations
 and is writable as normal. File contents, names, and object identities in
 the surviving generation are preserved exactly.
@@ -201,7 +194,7 @@ removal, a full-image rollback with the locator reused but the ID changed,
 atomic refusal when entropy is absent or fails, bounded zero/collision
 retries, sequential format upgrade, and old/new pins and exports. Recovery
 quarantine tests tear a commit's superblock write and damage a published
-root bank, then check that each quarantines, that a stopped acceptance
+root header, then check that each quarantines, that a stopped acceptance
 leaves the quarantine, that acceptance restores writes with contents and
 identities intact across remounts, that a volume without the namespace
 feature is never quarantined, and that pin damage and sequential-ID volumes
@@ -212,8 +205,9 @@ acceptance. `tools/check_efs_recover.py` runs `efs-recover` end to end on
 a quarantined image: report mode leaves it byte-identical, acceptance is
 refused while another process holds a QEMU-style lock and then makes the
 image writable, and the independent inspector decodes the result.
-An independent capacity check verifies 84 bindings across all four metadata
-leaves and rejects a duplicate metadata row for a shared object. Existing
+An independent capacity check (`tests/check_efs_scale.c`) verifies 16,384
+bindings of one shared object, refuses the next, and rejects a duplicate
+object record even when its checksums are valid. Existing
 512-byte and 4096-byte Q35 runs exercise prior disk formats and twice cold
 mount an independently built random-ID image to check its exact identity and
 contents. The host test uses the Linux CSPRNG. Native allocation, the

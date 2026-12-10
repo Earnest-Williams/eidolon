@@ -31,7 +31,7 @@ name bindings are separate (see [`src/efs.h`](../src/efs.h)), renaming
 preserves identity, and writes and streams target objects. The opt-in random-ID format now gives objects 128-bit identities.
 Extra names remain limited to the same directory and the 71-byte full-path
 bound still applies. Volumes that do not enable the feature keep path-keyed semantics.
-A namespace volume that loses one superblock or root bank, for example to a
+A namespace volume that loses one superblock or root header, for example to a
 torn write during a power cut, mounts read-only in recovery quarantine
 until trusted maintenance accepts the surviving generation; see the
 prototype's [recovery quarantine](eidolonfs-namespace-prototype.md#recovery-quarantine).

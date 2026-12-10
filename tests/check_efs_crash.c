@@ -23,10 +23,10 @@ static int wr(void *ctx,uint64_t n,const void *p) { (void)ctx; assert(n<dev.bloc
 static void format(uint64_t incompat,uint64_t blocks) {
     dev.blocks=blocks;
     memset(disk,0,sizeof(disk));
-    memcpy(disk[0],"EIDFS002",8);
-    put(disk[0]+8,4,2); disk[0][64]=0x46; put(disk[0]+12,4,EFS_BLOCK); put(disk[0]+16,8,blocks);
+    memcpy(disk[0],"EIDFS003",8);
+    put(disk[0]+8,4,3); disk[0][64]=0x46; put(disk[0]+12,4,EFS_BLOCK); put(disk[0]+16,8,blocks);
     put(disk[0]+24,8,1); put(disk[0]+32,8,1); put(disk[0]+56,8,incompat); seal(disk[0]);
-    memcpy(disk[1],"EFSROOT2",8); put(disk[1]+8,8,1); seal(disk[1]);
+    memcpy(disk[1],"EFSROOT3",8); put(disk[1]+8,8,1); put(disk[1]+32,8,2); seal(disk[1]);
     assert(efs_mount(&f,dev)==EFS_OK);
 }
 static void commit_file(const char *path,size_t bytes) {
@@ -61,7 +61,8 @@ int main(void) {
     assert(efs_crash_area(&f,&base,&count)==EFS_UNSUPPORTED);
     /* A file reaching into the would-be area blocks enabling, and so does
        the older bank that still holds it after an unlink. */
-    commit_file("/big",(size_t)60*EFS_BLOCK);
+    commit_file("/pad",(size_t)30*EFS_BLOCK);
+    commit_file("/big",(size_t)40*EFS_BLOCK);
     assert(enable()==EFS_LIMIT);
     commit_unlink("/big");
     assert(enable()==EFS_LIMIT);
@@ -77,6 +78,7 @@ int main(void) {
     assert(enable()==EFS_OK);
     assert(!efs_crash_area(&f,&base,&count) && base==N-1-EFS_CRASH_BLOCKS && count==EFS_CRASH_BLOCKS);
     assert(enable()==EFS_OK); /* already enabled: a no-op draft */
+    commit_unlink("/pad");
     /* Raw bytes in the area survive filling the volume and remounting. */
     for(uint64_t b=base;b<base+count;b++) memset(disk[b],(int)(0xc0+b-base),EFS_BLOCK);
     assert(efs_mount(&f,dev)==EFS_OK);
@@ -117,9 +119,9 @@ int main(void) {
     commit_file("/a",EFS_BLOCK);
     assert(enable()==EFS_OK);
     const unsigned enabled_bank=f.active;
-    disk[1+enabled_bank*EFS_BANK][300]^=1;      /* that root fails its checksum */
+    disk[1+enabled_bank][300]^=1;      /* that root fails its checksum */
     assert(efs_mount(&f,dev)==EFS_OK && f.active!=enabled_bank);
-    assert(!(f.roots[f.active].incompat&EFS_FEATURE_CRASH) && f.crash_reserved);
+    assert(!(f.cur.incompat&EFS_FEATURE_CRASH) && f.crash_reserved);
     assert(efs_crash_area(&f,&base,&count)==EFS_UNSUPPORTED);
     base=N-1-EFS_CRASH_BLOCKS; count=EFS_CRASH_BLOCKS;
     assert(f.data_end==base);
@@ -135,7 +137,7 @@ int main(void) {
     }
     for(uint64_t b=base;b<base+count;b++)
         for(unsigned i=0;i<EFS_BLOCK;i++) assert(disk[b][i]==0xd7);
-    assert(efs_mount(&f,dev)==EFS_OK && (f.roots[f.active].incompat&EFS_FEATURE_CRASH));
+    assert(efs_mount(&f,dev)==EFS_OK && (f.cur.incompat&EFS_FEATURE_CRASH));
     assert(!efs_crash_area(&f,&base,&count) && base==N-1-EFS_CRASH_BLOCKS);
 
     /* With pins: the area sits below them, and pins stay where they were. */

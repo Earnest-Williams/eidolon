@@ -46,10 +46,10 @@ These are prototype bounds, not external API promises.
 | Limit | Value |
 | --- | --- |
 | Filesystem block | 4 KiB |
-| Path field, including terminator | 72 bytes |
-| Maximum streamed object | 16 MiB |
-| Entries per root | 84 |
-| Extent records | 2,048 |
+| Path field, including terminator | 128 bytes |
+| Maximum streamed object | 16 GiB |
+| Entries per root | 16,384 |
+| Extent records | 32,768 |
 | Dirty RAM draft pages | 64 |
 | Archived boot pins | 4 |
 | Open file leases | 64 |
@@ -57,6 +57,54 @@ These are prototype bounds, not external API promises.
 | Default NVMe completion mode | MSI-X interrupt |
 
 <!-- END GENERATED LIMITS: storage -->
+
+### On-disk layout (format 3, L6)
+
+Block 0 and the last block hold the two superblocks (`EIDFS003`). Each
+names one of two root headers, blocks 1 and 2, and the commits alternate
+between them. A root header (`EFSROOT3`) carries the generation, the
+namespace and history fields, and the index pointers of three
+copy-on-write trees: bindings ordered by path, objects ordered by locator,
+and extent runs ordered by object and logical block. Each tree is one
+level of index blocks (`EFSINDX3`, 253 pointers each, at most 16) over
+leaf blocks (`EFSBIND3` 28 bindings, `EFSOBJS3` 63 objects, `EFSRUNS3`
+169 runs). Every pointer carries the child's checksum and record count,
+and every block its generation and tree, so a misplaced or stale block
+is refused, not read.
+
+A publication rewrites only the leaves whose records changed, the index
+blocks above them and the root header. Unchanged leaves stay shared with
+older roots and pins. In a 10,000-file volume a one-file write or rename
+writes 3 metadata blocks of 762, and a create or unlink 7
+(`make check-efs-scale`). Allocation uses an occupancy bitmap built from
+every retained root and pin, so no block is shared between a live tree and
+a new one. Data never takes the last `min(32, data blocks / 8)` free
+blocks; they are kept so that a full volume can still publish deletions.
+
+The trees have no fixed size on disk. The resident filesystem holds at
+most 16,384 bindings and objects and 32,768 extent runs, and mounts
+volumes of up to 2<sup>22</sup> blocks (16 GiB); a stream is bounded by
+the free space of the volume. It keeps three roots in full: the mounted
+one, the draft, and a slot for whichever other retained root was read
+last (the previous generation, a pin or the directory snapshot) or for
+the publication being prepared. The others are kept as headers, with a
+block map and a set of identity prefixes each, and are decoded from disk
+when read; a snapshot therefore keeps its metadata blocks as well as the
+payload of the files it can read. The whole mount object is about
+16.5 MiB.
+
+Paths are 128 bytes in the filesystem and on the controller console, but
+the ring-3 mailbox and directory-listing entries keep their 72-byte
+fields: they are the ABI that Lub's Eidolon platform is built against
+([ABI pin](lub-convergence.md)). A program therefore names paths of up to
+71 bytes, and a listing leaves out names longer than an entry holds. `make check-efs-trees` loads the Eidolon and
+Lub source trees, about 1,240 files, into one volume with `mkefs` and
+reads every file back through the C reader and the inspector.
+`make check-efs-fuzz` mutates the metadata of a volume that uses every
+feature, resealing most mutations so that the structural checks, not the
+checksums, decide, and checks that whatever mounts shares no block between
+runs and metadata; CI runs eight shards of 20,000 checksum-valid
+mutations.
 
 Sequential object construction can exceed the
 RAM draft window through the trusted bounded streaming API. Publication is

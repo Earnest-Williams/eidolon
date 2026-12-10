@@ -2,6 +2,7 @@
 """Run a manifest of stored programs on Q35 and report their console and receipts."""
 
 import argparse
+import importlib.util
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
 import json
@@ -14,7 +15,7 @@ import time
 
 from check_boot import firmware
 from check_guest_worker import TOP, boot
-from mkefs import BLOCK, FIRST, build_image
+from mkefs import BLOCK, build_image, minimum_blocks
 
 CASES_PER_IMAGE = 32
 FILE_BYTES_LIMIT = 4 * 1024 * 1024
@@ -147,15 +148,35 @@ def groups(cases):
         yield files, launches, used
 
 
-def run_batch(args, cases):
+def pinned_image(eidolon):
+    """Volumes for a kernel built from the Eidolon checkout at eidolon, made
+    with that checkout's own mkefs: the volume format follows the kernel."""
+    spec = importlib.util.spec_from_file_location("pinned_mkefs", Path(eidolon) / "tools/mkefs.py")
+    mkefs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mkefs)
+
+    def image(files):
+        data = sum((len(body) + mkefs.BLOCK - 1) // mkefs.BLOCK for body in files.values())
+        return mkefs.build_image(max(128, mkefs.FIRST + 2 + data), files, stable_ids=True)
+    return image
+
+
+def current_image(files):
+    """A volume in this checkout's format, just large enough for files."""
+    blocks = minimum_blocks({name: len(data) for name, data in files.items()})
+    return build_image(max(128, blocks), files, stable_ids=True)
+
+
+def run_batch(args, cases, image_for=current_image):
+    """image_for builds the volume; a kernel built from another revision
+    needs that revision's image tools."""
     code, variables = firmware()
     results = []
     for image_number, (files, launches, used) in enumerate(groups(cases)):
-        blocks = FIRST + 2 + used // BLOCK
         with tempfile.TemporaryDirectory(prefix="eidolon-j3-") as directory:
             root = Path(directory)
             disk = root / "state.raw"
-            image = build_image(max(128, blocks), files, stable_ids=True)
+            image = image_for(files)
             disk.write_bytes(image)
             original = sha256(image).digest()
             del image, files

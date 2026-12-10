@@ -34,7 +34,8 @@ static _Alignas(PAGE) uint8_t code[4*PAGE],user_stack[4*PAGE];
 static efs fs;
 static efs_service svc;
 #ifdef EIDOLON_NATIVE_BROKER_FS
-_Static_assert((int)EI_PATH==(int)EFS_PATH,"directory operand bounds");
+/* Ring 3 names paths of up to EI_PATH bytes; the filesystem holds longer. */
+_Static_assert((int)EI_PATH<=(int)EFS_PATH,"directory operand bounds");
 enum { DIR_DRAFT_OPS=8, NATIVE_FS_COMMIT=0x100 };
 #define WORKSPACE_FILE "/system/native-workspace"
 typedef struct {

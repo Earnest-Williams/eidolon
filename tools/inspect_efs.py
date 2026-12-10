@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independently inspect and export from a regular EidolonFS v1 or v2 image."""
+"""Independently inspect and export from a regular EidolonFS v3 image."""
 import argparse
 import hashlib
 import json
@@ -9,7 +9,8 @@ import stat
 import struct
 import uuid
 
-from mkefs import BLOCK, CRASH_BLOCKS, PIN_COUNT, PIN_SPAN, PIN_STRIDE, crc, key
+from mkefs import (BLOCK, CRASH_BLOCKS, FIRST, INDEX_MAX, LEAF_MAGIC, MAX_ENTRIES, MAX_EXTENTS, PATH,
+                   PER_INDEX, PER_LEAF, PIN_COUNT, PIN_SPAN, PIN_STRIDE, RECORD, crc, key)
 
 
 class Invalid(Exception):
@@ -48,149 +49,163 @@ def reader(f, blocks):
 
 
 ROOT_TIMES, ROOT_LINEAGE, ROOT_HISTORY = 0x100, 0x200, 0x400
-LINEAGE_AT, LINEAGE_SINCE_AT = 384, 400
-PUBLISHED_AT, CREATED_AT, MODIFIED_AT, TIMED_ROW = 376, 124, 132, 140
+R_NEXT, R_ROOT_OID, R_PUBLISHED, R_LINEAGE, R_LINEAGE_SINCE = 32, 40, 56, 64, 80
+R_HISTORY, R_ACTOR, R_NAME, R_NAME_END, R_COUNTS, R_PTRS = 88, 96, 100, 125, 128, 144
 
 
-def inspect_tree(read, record, v, generation, base, first, end_data, hashes=None,
+def inspect_tree(read, record, generation, base, first, end_data, hashes=None,
                  namespace_mode=None, timestamps=None, has_lineage=None, has_history=None):
+    """Decode and check one root and its three trees: bindings by path,
+    objects by locator, runs by object and page."""
     def page(i, kind):
         raw = record(i, kind)
         if hashes is not None:
             hashes.append(raw)
         return raw
-    b = page(base, f"EFSROOT{v}".encode())
-    g, leaves, names, run_count, word = unpack("QIIII", b, 8)
-    # Low byte: namespace mode. ROOT_TIMES: per-object and publication times.
-    marker, timed = word & 0xff, bool(word & ROOT_TIMES) and v == 2
-    identity = marker in (1, 2) and v == 2
-    random_ids = marker == 2 and v == 2
-    root_oid = b[360:376] if random_ids else b""
-    next_object = unpack("Q", b, 352)[0] if identity else 0
-    identity_tail = (376 if random_ids else 360) if identity else 352
-    published = unpack("Q", b, PUBLISHED_AT)[0] if timed else 0
-    lineage = bool(word & ROOT_LINEAGE) and v == 2
-    token = b[LINEAGE_AT:LINEAGE_SINCE_AT] if lineage else b""
-    since = unpack("Q", b, LINEAGE_SINCE_AT)[0] if lineage else 0
-    tail = identity_tail
-    zero_tail = not any(b[32 + leaves*80:352])
-    if timed:
-        zero_tail = zero_tail and not any(b[tail:PUBLISHED_AT])
-        tail = PUBLISHED_AT + 8
-    if lineage:
-        zero_tail = zero_tail and not any(b[tail:LINEAGE_AT])
-        tail = LINEAGE_SINCE_AT + 8
-    history = bool(word & ROOT_HISTORY) and v == 2
-    if history:
-        predecessor, actor = unpack("QI", b, 408)
-        raw_name = b[420:445]
-        profile = raw_name.split(b"\0", 1)[0]
-        need(random_ids and not any(b[tail:408]) and generation >= 2 and 0 < predecessor < generation and
-             actor in (1, 2, 3) and
-             (re.fullmatch(rb"[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?", profile) is not None
-              and not any(raw_name[len(profile):]) and len(profile) < len(raw_name) if actor == 2
-              else not any(raw_name)), f"invalid publication record at block {base}")
-        tail = 445
-    zero_tail = zero_tail and not any(b[tail:4092])
-    need(g == generation and 0 <= names <= 84 and leaves == (names + 20) // 21 and
-         not word & ~(ROOT_TIMES | ROOT_LINEAGE | ROOT_HISTORY | 0xff) and
-         marker in ((0, 1, 2) if v == 2 else (0,)) and
-         (v == 2 or not word & (ROOT_TIMES | ROOT_LINEAGE | ROOT_HISTORY)) and
+    b = page(base, b"EFSROOT3")
+    g, names, objects_count, run_count, word = unpack("QIIII", b, 8)
+    marker = word & 0xff
+    timed, lineage, history = bool(word & ROOT_TIMES), bool(word & ROOT_LINEAGE), bool(word & ROOT_HISTORY)
+    identity, random_ids = marker in (1, 2), marker == 2
+    next_object, = unpack("Q", b, R_NEXT)
+    root_oid = b[R_ROOT_OID:R_ROOT_OID + 16]
+    published, = unpack("Q", b, R_PUBLISHED)
+    token = b[R_LINEAGE:R_LINEAGE + 16]
+    since, = unpack("Q", b, R_LINEAGE_SINCE)
+    predecessor, actor = unpack("QI", b, R_HISTORY)
+    raw_name = b[R_NAME:R_NAME_END]
+    profile = raw_name.split(b"\0", 1)[0]
+    counts = unpack("III", b, R_COUNTS)
+    pointers = sum(counts)
+    need(g == generation and not word & ~(ROOT_TIMES | ROOT_LINEAGE | ROOT_HISTORY | 0xff) and
+         marker in (0, 1, 2) and
          (namespace_mode is None or namespace_mode == marker) and
          (timestamps is None or timestamps == timed) and
          (has_lineage is None or has_lineage == lineage) and
          (has_history is None or has_history == history) and
-         (not lineage or (any(token) and 0 < since <= generation)) and
-         (not identity or next_object >= 2) and (not random_ids or any(root_oid)) and
-         run_count <= (0 if v == 1 else 2048) and zero_tail,
-         f"invalid index at block {base}")
-    oids = {root_oid}
-    shared = []
-    for i in range(0, run_count, 253):
-        block_number = base + 5 + i // 253
-        ext = page(block_number, b"EFSEXT02")
-        cnt = min(253, run_count-i)
-        need(unpack("QIIQ", ext, 8) == (g, i//253, cnt, 0) and not any(ext[32+cnt*16:4092]),
-             f"invalid extent page at block {block_number}")
-        shared.extend(unpack("IIQ", ext, 32 + j*16) for j in range(cnt))
-    items, objects, allocated, cursor = {}, {}, [], 0
-    last = ""
-    for i in range(leaves):
-        dest = base + i + 1
-        partial = page(dest, f"EFSLEAF{v}".encode())
-        cnt = min(21, names - 21*i)
-        need(unpack("QIIQ", partial, 8) == (g, i, cnt, 0) and not any(partial[32+cnt*192:4092]) and
-             b[32+i*80:104+i*80] == partial[32:104] and unpack("Q", b, 104+i*80)[0] == dest,
-             f"invalid leaf/index linkage at block {dest}")
-        for j in range(cnt):
-            row = partial[32+192*j:32+192*(j+1)]
-            raw, size, kind, n = unpack("72sQII", row)
-            name = path_bytes(raw)
-            need(name != "/" and name > last and not any(raw[len(name):]),
-                 f"invalid entry {name!r} in block {dest}")
-            last = name
-            parent = name.rsplit("/", 1)[0]
-            need(not parent or items.get(parent, {}).get("kind") == "directory",
-                 f"missing directory parent for {name}")
-            identity_used = (124 if random_ids else 108) if identity else 92
-            need(v == 1 or (not any(row[identity_used:CREATED_AT if timed else 192]) and
-                             (not timed or not any(row[TIMED_ROW:]))),
-                 f"nonzero reserved bytes for {name}")
-            if identity:
-                obj, parent_id = unpack("QQ", row, 92)
-                expected = items[parent]["object_locator"] if parent else 1
-                need(2 <= obj < next_object and parent_id == expected,
-                     f"invalid object or parent for {name}")
-                if obj in objects:
-                    first_row = objects[obj]
-                    need(first_row["kind"] == "file" and first_row["parent_locator"] == parent_id and
-                         not any(row[72:92]) and (not random_ids or not any(row[108:124])) and
-                         (not timed or not any(row[CREATED_AT:TIMED_ROW])), f"invalid alias for {name}")
-                    items[name] = dict(first_row)
-                    continue
-            need(size <= 0xffffffff*BLOCK and (kind == 1 or (kind == 2 and not n and not size)),
-                 f"invalid metadata for {name}")
-            if v == 2:
-                start = unpack("I", row, 88)[0]
-                need(start == cursor and n <= run_count-cursor,
-                     f"invalid shared extent range for {name}")
-                runs = shared[cursor:cursor+n]
-                cursor += n
-            else:
-                need(n <= 6 and not any(row[88+n*16:]), f"invalid inline extents for {name}")
-                runs = [unpack("IIQ", row, 88+16*k) for k in range(n)]
-            hole, end, eof = [], 0, (size + BLOCK - 1)//BLOCK
-            for start, length, addr in runs:
-                need(length and end <= start and start+length <= eof and
-                     first <= addr < end_data and addr+length <= end_data,
-                     f"invalid logical or physical range for {name}")
-                if start > end:
-                    hole.append([end, start-end])
-                end = start + length
-                allocated.append((addr, addr+length))
-                if end == eof and size % BLOCK:
-                    need(not any(read(addr+length-1)[size % BLOCK:]), f"nonzero EOF tail for {name}")
-            if end < eof:
-                hole.append([end, eof-end])
-            items[name] = {"size": size, "kind": "file" if kind == 1 else "directory",
-                           "extent_count": n, "extents": runs, "sparse_blocks": hole}
-            if timed:
-                # UTC nanoseconds since 1970; 0 means the writer had no time.
-                created, modified = unpack("QQ", row, CREATED_AT)
-                items[name].update(created_ns=created, modified_ns=modified)
-            if identity:
-                items[name].update(object_locator=obj, parent_locator=parent_id)
-                if random_ids:
-                    oid = row[108:124]
-                    need(any(oid) and oid not in oids, f"zero or duplicate object ID for {name}")
-                    oids.add(oid)
-                    parent_oid = items[parent]["object_id"] if parent else root_oid.hex()
-                    items[name].update(object_id=oid.hex(), parent_id=parent_oid)
-                objects[obj] = items[name]
-    need(cursor == run_count, "unowned extent records")
+         next_object >= 2 and names <= MAX_ENTRIES and objects_count <= names and run_count <= MAX_EXTENTS and
+         (any(root_oid) if random_ids else not any(root_oid)) and
+         (timed or not published) and
+         ((any(token) and 0 < since <= generation) if lineage else not any(b[R_LINEAGE:R_HISTORY])) and
+         ((random_ids and 0 < predecessor < generation and actor in (1, 2, 3) and
+           (re.fullmatch(rb"[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?", profile) is not None
+            and not any(raw_name[len(profile):]) and len(profile) < len(raw_name) if actor == 2
+            else not any(raw_name))) if history else not any(b[R_HISTORY:R_NAME_END])) and
+         not any(b[R_NAME_END:R_COUNTS]) and not any(b[R_COUNTS + 12:R_PTRS]) and
+         all(c <= INDEX_MAX for c in counts) and not any(b[R_PTRS + 16 * pointers:4092]),
+         f"invalid root header at block {base}")
+    claimed = set()
+
+    def claim(start, count, what):
+        need(first <= start and start + count <= end_data, f"{what} outside the data area")
+        span = set(range(start, start + count))
+        need(not span & claimed, f"{what} shares blocks")
+        claimed.update(span)
+
+    def child(ptr, magic, tree, leaf):
+        at, check, count = ptr
+        claim(at, 1, f"metadata block {at}")
+        raw = page(at, magic)
+        written, header_count, header_tree = unpack("QII", raw, 8)
+        need(unpack("I", raw, 4092)[0] == check and 0 < written <= g and header_tree == tree and
+             (not leaf or header_count == count) and not any(raw[24:32]),
+             f"invalid {'leaf' if leaf else 'index'} block {at}")
+        return raw, header_count
+
+    records, metadata = ([], [], []), []
+    expect = (names, objects_count, run_count)
+    for tree, at in zip(range(3), (0, counts[0], counts[0] + counts[1])):
+        need(bool(counts[tree]) == bool(expect[tree]), f"tree {tree} index count disagrees")
+        for i in range(counts[tree]):
+            ptr = unpack("QII", b, R_PTRS + 16 * (at + i))
+            raw, kids = child(ptr, b"EFSINDX3", tree, False)
+            metadata.append(ptr[0])
+            need(0 < kids <= PER_INDEX and not any(raw[32 + 16 * kids:4092]), f"invalid index block {ptr[0]}")
+            total = 0
+            for k in range(kids):
+                lp = unpack("QII", raw, 32 + 16 * k)
+                need(0 < lp[2] <= PER_LEAF[tree], f"invalid leaf pointer in block {ptr[0]}")
+                leaf, _ = child(lp, LEAF_MAGIC[tree], tree, True)
+                metadata.append(lp[0])
+                size = RECORD[tree]
+                need(not any(leaf[32 + size * lp[2]:4092]), f"nonzero leaf tail at block {lp[0]}")
+                records[tree].extend(leaf[32 + size * j:32 + size * (j + 1)] for j in range(lp[2]))
+                total += lp[2]
+            need(total == ptr[2], f"index block {ptr[0]} covers the wrong record count")
+        need(len(records[tree]) == expect[tree], f"tree {tree} holds the wrong record count")
+    objects, last = {}, 0
+    oids = {root_oid} if random_ids else set()
+    for row in records[1]:
+        obj, oid, size, kind, n, created, modified = unpack("Q16sQIIQQ", row)
+        need(last < obj < next_object and obj >= 2 and kind in (1, 2) and size <= 0xffffffff * BLOCK and
+             (kind == 1 or (not size and not n)) and not any(row[56:]) and
+             (timed or not (created or modified)) and
+             ((any(oid) and oid not in oids) if random_ids else not any(oid)),
+             f"invalid object record {obj}")
+        oids.add(oid)
+        last = obj
+        objects[obj] = dict(size=size, kind=kind, n=n, oid=oid, created=created, modified=modified, runs=[])
+    owners = iter(sorted(objects))
+    current = None
+    for row in records[2]:
+        obj, logical, length, physical = unpack("QIIQ", row)
+        while current is None or (obj != current and len(objects[current]["runs"]) == objects[current]["n"]):
+            current = next(owners, None)
+            need(current is not None, "runs without an owner")
+        entry = objects[current]
+        need(obj == current and len(entry["runs"]) < entry["n"] and length, f"invalid run for object {obj}")
+        end = entry["runs"][-1][0] + entry["runs"][-1][1] if entry["runs"] else 0
+        need(end <= logical and logical + length <= (entry["size"] + BLOCK - 1) // BLOCK,
+             f"invalid logical range for object {obj}")
+        claim(physical, length, f"extent of object {obj}")
+        entry["runs"].append((logical, length, physical))
+    need(all(len(o["runs"]) == o["n"] for o in objects.values()), "objects missing runs")
+    items, bound, last_name = {}, {}, ""
+    for row in records[0]:
+        raw = row[:PATH]
+        obj, parent_id = unpack("QQ", row, PATH)
+        name = path_bytes(raw)
+        need(name != "/" and name > last_name and not any(raw[len(name):]), f"invalid entry {name!r}")
+        last_name = name
+        parent = name.rsplit("/", 1)[0]
+        need(not parent or items.get(parent, {}).get("kind") == "directory",
+             f"missing directory parent for {name}")
+        expected = items[parent]["object_locator_"] if parent else 1
+        need(obj in objects and parent_id == expected, f"invalid object or parent for {name}")
+        o = objects[obj]
+        if obj in bound:
+            need(o["kind"] == 1 and bound[obj] == parent_id, f"invalid alias for {name}")
+        bound[obj] = parent_id
+        hole, end, eof = [], 0, (o["size"] + BLOCK - 1) // BLOCK
+        for start, length, _ in o["runs"]:
+            if start > end:
+                hole.append([end, start - end])
+            end = start + length
+        if end < eof:
+            hole.append([end, eof - end])
+        entry = {"size": o["size"], "kind": "file" if o["kind"] == 1 else "directory",
+                 "extent_count": o["n"], "extents": list(o["runs"]), "sparse_blocks": hole,
+                 "object_locator_": obj}
+        if timed:
+            # UTC nanoseconds since 1970; 0 means the writer had no time.
+            entry.update(created_ns=o["created"], modified_ns=o["modified"])
+        if identity:
+            entry.update(object_locator=obj, parent_locator=parent_id)
+            if random_ids:
+                parent_oid = items[parent]["object_id"] if parent else root_oid.hex()
+                entry.update(object_id=o["oid"].hex(), parent_id=parent_oid)
+        items[name] = entry
+    need(set(bound) == set(objects), "unnamed objects")
+    allocated = []
+    for obj, o in objects.items():
+        for start, length, physical in o["runs"]:
+            allocated.append((physical, physical + length))
+            if start + length == (o["size"] + BLOCK - 1) // BLOCK and o["size"] % BLOCK:
+                need(not any(read(physical + length - 1)[o["size"] % BLOCK:]), f"nonzero EOF tail for object {obj}")
+    for entry in items.values():
+        del entry["object_locator_"]
     allocated.sort()
-    need(all(a[1] <= b[0] for a, b in zip(allocated, allocated[1:])), "overlapping physical extents")
-    report = dict(valid=True, files=items, allocated=allocated, timestamps=timed)
+    report = dict(valid=True, files=items, allocated=allocated, metadata=sorted(metadata), timestamps=timed)
     if timed:
         report["published_ns"] = published
     if lineage:
@@ -212,40 +227,32 @@ def inspect_bank(f, blocks, slot):
         raw_sb = read(sb_i)
         magic = raw_sb[:8]
         if magic.startswith(b"EIDFS") and unpack("I", raw_sb, 4092)[0] == crc(raw_sb[:4092]) and (
-                magic not in (b"EIDFS001", b"EIDFS002") or
-                unpack("I", raw_sb, 8)[0] != int(chr(magic[-1]))):
+                magic != b"EIDFS003" or unpack("I", raw_sb, 8)[0] != 3):
             report["unsupported"] = True
             raise Invalid(f"unsupported superblock format at block {sb_i}")
-        need(magic in (b"EIDFS001", b"EIDFS002"), f"no supported superblock marker at block {sb_i}")
-        v = 1 if magic == b"EIDFS001" else 2
+        need(magic == b"EIDFS003", f"no supported superblock marker at block {sb_i}")
         b = record(sb_i, magic)
         version, block_size, count, generation, base = unpack("IIQQQ", b, 8)
-        report.update(generation=generation, format=v)
-        bank = 5 if v == 1 else 14
-        first = 1 + 2 * bank
-        need(version == v and block_size == BLOCK and count == blocks and blocks > first + 1 and
-             generation and base == 1 + bank * slot, "invalid superblock geometry")
-        if v == 2:
-            comp, ro, inc, idb = unpack("QQQ16s", b, 40)
-            need(any(idb) and not any(b[80:4092]), "invalid UUID or reserved bytes")
-            report.update(uuid=str(uuid.UUID(bytes=idb)), compatible=comp, read_only=bool(ro))
-            report["pins_feature"] = bool(inc & 1)
-            report["recycle_pins"] = bool(inc & 2)
-            report["timestamps_feature"] = bool(inc & 16)
-            report["crash_feature"] = bool(inc & 32)
-            if inc & ~240 not in (0, 1, 3, 4, 5, 7, 12, 13, 15) or (inc & 128 and inc & 15 != 15):
-                report["unsupported"] = True
-                raise Invalid(f"unsupported incompatible feature mask 0x{inc:x}")
-        else:
-            need(not any(b[40:4092]), "reserved superblock bytes are nonzero")
+        report.update(generation=generation, format=3)
+        need(version == 3 and block_size == BLOCK and count == blocks and blocks > FIRST + 1 and
+             blocks <= 1 << 22 and generation and base == 1 + slot, "invalid superblock geometry")
+        comp, ro, inc, idb = unpack("QQQ16s", b, 40)
+        need(any(idb) and not any(b[80:4092]), "invalid UUID or reserved bytes")
+        report.update(uuid=str(uuid.UUID(bytes=idb)), compatible=comp, read_only=bool(ro))
+        report["pins_feature"] = bool(inc & 1)
+        report["recycle_pins"] = bool(inc & 2)
+        report["timestamps_feature"] = bool(inc & 16)
+        report["crash_feature"] = bool(inc & 32)
+        if inc & ~240 not in (0, 1, 3, 4, 5, 7, 12, 13, 15) or (inc & 128 and inc & 15 != 15):
+            report["unsupported"] = True
+            raise Invalid(f"unsupported incompatible feature mask 0x{inc:x}")
         end_data = (blocks-1-(PIN_SPAN if report.get("pins_feature") else 0)
                     -(CRASH_BLOCKS if report.get("crash_feature") else 0))
-        need(end_data > first+1, "pin or crash reservation leaves insufficient data space")
-        report.update(inspect_tree(read, record, v, generation, base, first, end_data,
-                                   namespace_mode=(2 if inc & 8 else int(bool(inc & 4))) if v == 2 else 0,
-                                   timestamps=bool(inc & 16) if v == 2 else False,
-                                   has_lineage=bool(inc & 64) if v == 2 else False,
-                                   has_history=bool(inc & 128) if v == 2 else False))
+        need(end_data > FIRST+1, "pin or crash reservation leaves insufficient data space")
+        report.update(inspect_tree(read, record, generation, base, FIRST, end_data,
+                                   namespace_mode=2 if inc & 8 else int(bool(inc & 4)),
+                                   timestamps=bool(inc & 16), has_lineage=bool(inc & 64),
+                                   has_history=bool(inc & 128)))
     except (Invalid, UnicodeError, ValueError) as exc:
         report["reason"] = str(exc)
     return report
@@ -265,8 +272,8 @@ def inspect_pins(f, blocks, identity, recycle):
                 raw = read(at+j)
                 if not any(raw):
                     continue
-                retired = recycle and raw[:8] == b"EFSFREE2"
-                desc = record(at+j, b"EFSFREE2" if retired else b"EFSPIN01")
+                retired = recycle and raw[:8] == b"EFSFREE3"
+                desc = record(at+j, b"EFSFREE3" if retired else b"EFSPIN03")
                 slot, managed, generation, base, ident, digest = unpack("IIQQ16s32s", desc, 8)
                 need((slot, base, ident) == (i, at+2, uuid.UUID(identity).bytes)
                      and (managed == 0 or (managed == 1 and recycle)) and generation and any(digest) and not any(desc[80:4092]),
@@ -297,7 +304,7 @@ def inspect_pins(f, blocks, identity, recycle):
                     continue
                 row.update(generation=generation, digest=digest.hex())
                 receipts = []
-                tree = inspect_tree(read, record, 2, generation, at+2, 29, end_data, receipts)
+                tree = inspect_tree(read, record, generation, at+2, FIRST, end_data, receipts)
                 check = bytes(32)
                 for page in receipts:
                     check = hashlib.sha256(check+page).digest()
@@ -366,7 +373,7 @@ def lineage_sequence(old, new):
 
 def evaluate(f, expected=None):
     st = os.fstat(f.fileno())
-    need(stat.S_ISREG(st.st_mode) and not st.st_size % BLOCK and st.st_size >= 13*BLOCK,
+    need(stat.S_ISREG(st.st_mode) and not st.st_size % BLOCK and st.st_size >= (FIRST + 2)*BLOCK,
          "expected a block-aligned regular image")
     blocks = st.st_size//BLOCK
     banks = [inspect_bank(f, blocks, s) for s in (0, 1)]

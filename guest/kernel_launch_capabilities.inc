@@ -4,7 +4,7 @@ static unsigned launch_fixture_payload_fail,launch_payload_reads;
 #endif
 _Static_assert(GU_LAUNCH_CAPS_MAX>=6+GU_LAUNCH_FILES_MAX+GU_LAUNCH_DIRS_MAX+GU_LAUNCH_WRITES_MAX,
                "capability table fits every grant");
-_Static_assert(GU_DIR_NAME_MAX==EFS_PATH,"a listed name always fits an entry");
+_Static_assert(GU_DIR_NAME_MAX<=EFS_PATH,"listing entry bounds");
 _Static_assert(GU_LAUNCH_MEMORY_MAX==GU_RT_WINDOW_END-GU_ANON_LOW,"launch memory cap is what a program can map");
 _Static_assert(EIDOLON_IMAGE_CEILING<=GU_RT_WINDOW_BASE,"the seed keeps the kernel image below the program range");
 typedef struct {
@@ -132,7 +132,10 @@ static uint64_t launch_dir_entry(gu_sandbox *sandbox,uint64_t handle,uint64_t in
         int direct=1;
         for(size_t j=0;direct && j<bn;j++) direct=e.path[j]==base[j];
         for(size_t j=bn+1;direct && j<n;j++) direct=e.path[j]!='/';
-        if(!direct) continue;
+        /* A name longer than a listing entry holds is one a program could
+           not name back either (its paths are at most EI_PATH bytes), so
+           it is not listed. */
+        if(!direct || n-bn-1>GU_DIR_NAME_MAX) continue;
         if(index) { --index; continue; }
         gu_dir_entry out;
         clear(&out,sizeof(out));

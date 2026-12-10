@@ -61,10 +61,10 @@ static void restart(void) {
 }
 static void format_volume(int namespace) {
     memset(persist,0,sizeof(persist));
-    memcpy(persist[0],"EIDFS002",8);
-    put(persist[0]+8,4,2); persist[0][64]=0x46; put(persist[0]+12,4,EFS_BLOCK); put(persist[0]+16,8,N);
+    memcpy(persist[0],"EIDFS003",8);
+    put(persist[0]+8,4,3); persist[0][64]=0x46; put(persist[0]+12,4,EFS_BLOCK); put(persist[0]+16,8,N);
     put(persist[0]+24,8,1); put(persist[0]+32,8,1); seal(persist[0]);
-    memcpy(persist[1],"EFSROOT2",8); put(persist[1]+8,8,1); seal(persist[1]);
+    memcpy(persist[1],"EFSROOT3",8); put(persist[1]+8,8,1); put(persist[1]+32,8,2); seal(persist[1]);
     restart();
     assert(!efs_begin(&f,"/") && (!namespace || !efs_namespace_enable(&f)) && !efs_create(&f,"/work",EFS_DIR) &&
            !efs_create(&f,"/work/a",EFS_FILE) && !efs_write(&f,"/work/a",0,"alpha",5) &&
@@ -164,7 +164,7 @@ static void volume_service(void) {
     assert(!efs_namespace_accept_surviving(&f,0,0) && lc_volume(&f)==LC_AVAILABLE);
     restart();
     assert(lc_volume(&f)==LC_AVAILABLE);
-    efs unmounted={0};
+    static efs unmounted;
     assert(lc_volume(&unmounted)==LC_UNAVAILABLE);
     puts("Lifecycle service: available, unavailable after a failed commit, restarting under quarantine PASS");
 }
@@ -236,7 +236,7 @@ static void lose_newest(uint64_t id,const uint8_t digest[32]) {
     const uint64_t committed=efs_generation(&f);
     uint64_t highest;
     assert(state_of(l0,id,digest,&highest)==LC_COMMITTED);
-    persist[1+f.active*EFS_BANK][200]^=1;
+    persist[1+f.active][200]^=1;
     restart();
     assert(efs_generation(&f)==committed-1 && efs_view_may_be_rolled_back(&f));
 }
@@ -318,7 +318,7 @@ static void stale_draft(void) {
     assert(!es_grant(&s,1,"/work",0) && !es_begin(&s,1,&tx));
     assert(!es_open(&s,1,tx,(es_version){0},"/work/a",&file));
     assert(!es_replace(&s,1,file,"stale",5));
-    persist[1+f.active*EFS_BANK][200]^=1;
+    persist[1+f.active][200]^=1;
     restart();
     efs_set_entropy(&f,0,0);
     assert(es_seal(&s,1,tx)==ES_STALE);
@@ -349,7 +349,7 @@ static void stale_version(void) {
     assert(!es_grant(&s,1,"/work",0) && !es_version_open(&s,1,gen,&old));
     assert(!es_open(&s,1,(es_transaction){0},old,"/work/a",&original));
     assert(!es_read(&s,1,original,0,data,sizeof(data),&n) && n==3 && !memcmp(data,"old",3));
-    persist[1+f.active*EFS_BANK][200]^=1;
+    persist[1+f.active][200]^=1;
     restart();
     assert(es_read(&s,1,original,0,data,sizeof(data),&n)==ES_STALE);
     assert(!efs_begin(&f,"/") && !efs_replace(&f,"/work/a","new",3) && !efs_commit(&f,0,0));

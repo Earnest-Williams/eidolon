@@ -31,7 +31,7 @@ class GeneratedLimitsTests(unittest.TestCase):
                  "Startup capability table slots"),
                 ("guest/launch.h", "GU_LAUNCH_MEMORY_MAX", "docs/native-launch-contract.md",
                  "Maximum anonymous budget"),
-                ("src/efs.h", "EFS_LEAF_ENTRIES", "docs/current-storage.md", "Entries per root"),
+                ("src/efs.h", "EFS_ENTRIES", "docs/current-storage.md", "Entries per root"),
                 ("guest/conversation.inc", "CONVERSATION_RECORDS", "docs/conversation.md",
                  "Records including conversation creation"),
                 ("guest/model_link.h", "GU_MODEL_PROMPT_MAX", "docs/host-model-capability.md",

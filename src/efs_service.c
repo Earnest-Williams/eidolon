@@ -247,7 +247,7 @@ int es_publish(efs_service *s,uint64_t o,es_transaction t,efs_prepublished hook,
     es_slot *h=current_tx(s,o,t.value);
     if(!h) return ES_STALE;
     if(!h->flags) return ES_DENIED;
-    uint64_t target=s->disk->roots[1-s->disk->active].gen;
+    uint64_t target=s->disk->prev.gen;
     if(target && s->disk->touched && !efs_has_pin(s->disk,target)) for(unsigned i=0;i<ES_HANDLES;i++) {
         const es_slot *v=&s->slots[i];
         if(v->token && live_mount(s,v) && v->kind==VER && v->generation==target) return ES_PINNED;

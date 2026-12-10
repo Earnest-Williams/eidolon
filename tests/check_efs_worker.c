@@ -32,10 +32,10 @@ static void seal(uint8_t *b) { le(b+4092,4,efs_crc(b,4092)); }
 static void format(void) {
     uint8_t b[EFS_BLOCK]={0};
     assert(!ftruncate(volume,BLOCKS*EFS_BLOCK));
-    memcpy(b,"EIDFS002",8); le(b+8,4,2); le(b+12,4,EFS_BLOCK);
+    memcpy(b,"EIDFS003",8); le(b+8,4,3); le(b+12,4,EFS_BLOCK);
     le(b+16,8,BLOCKS); le(b+24,8,1); le(b+32,8,1); b[64]=0x35; seal(b);
     assert(wr(&volume,0,b)); memset(b,0,sizeof(b));
-    memcpy(b,"EFSROOT2",8); le(b+8,8,1); seal(b);
+    memcpy(b,"EFSROOT3",8); le(b+8,8,1); le(b+32,8,2); seal(b);
     assert(wr(&volume,1,b) && flush(&volume));
     assert(!efs_mount(&fs,dev));
     assert(!efs_begin(&fs,"/"));
