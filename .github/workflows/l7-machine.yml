@@ -13,7 +13,7 @@ permissions:
 
 env:
   # Lub with standard output to a granted file (its J7 Eidolon platform).
-  LUB_PIN: adce34afcc88363004a944b6a9b756cb444686b5
+  LUB_PIN: 9411dfaac206af60308d08aafddabc37b4ed6066
 
 jobs:
   contract:
