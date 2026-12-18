@@ -3,13 +3,17 @@
    thread's own page tables, else 0. */
 static unsigned counter_instruction(gu_sandbox *sandbox,uint64_t cr3,uint64_t rip) {
     (void)sandbox;
+    /* The core fetched from rip's page to fault there, so it is mapped and
+       executable; bytes on the next page need the address space's word. */
+    const uint64_t left=PAGE-(rip&(PAGE-1));
 #ifdef EIDOLON_GUEST_LUAU
-    if(!gu_rt_span(SPACE_ARGS(sandbox) rip,2,GU_PERM_EXEC)) return 0;
-    const int three=gu_rt_span(SPACE_ARGS(sandbox) rip,3,GU_PERM_EXEC);
+    const int two=left>=2 || gu_rt_span(SPACE_ARGS(sandbox) rip,2,GU_PERM_EXEC);
+    const int three=two && (left>=3 || gu_rt_span(SPACE_ARGS(sandbox) rip,3,GU_PERM_EXEC));
 #else
-    if(rip<GU_CODE || rip-GU_CODE>sizeof(code)-2) return 0;
-    const int three=rip-GU_CODE<=sizeof(code)-3;
+    const int two=rip>=GU_CODE && rip-GU_CODE<=sizeof(code)-2;
+    const int three=two && rip-GU_CODE<=sizeof(code)-3;
 #endif
+    if(!two) return 0;
     uint8_t b[3]={0,0,0};
     uint64_t kernel;
     __asm__ volatile("mov %%cr3,%0; mov %1,%%cr3":"=&r"(kernel):"r"(cr3):"memory");

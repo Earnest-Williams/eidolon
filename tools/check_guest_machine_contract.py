@@ -37,6 +37,15 @@ def finished(s, marker):
         s.wait(b"EIDOLON_LAUNCH_END")
 
 
+def lines(s, at, prefix, count):
+    """Wait until count whole lines starting with prefix follow at; the
+    other program's output can split a line."""
+    pattern = re.compile(re.escape(prefix) + rb"[ A-Z0-9]*\r\n")
+    while len(pattern.findall(bytes(s.log[at:]))) < count:
+        s.wait(b"\n")
+    return bytes(s.log[at:])
+
+
 def run(s, command, *markers):
     at = len(s.log)
     s.command(command, TOP)
@@ -90,10 +99,7 @@ def profile(args, code, variables, cpu, smp, want_umip, want_xsave, want_avx):
             at = len(s.log)
             s.command(f"run --time 20000 {PROGRAM} segment-hold", TOP)
             s.command(f"run {PROGRAM} segment-read", TOP)
-            s.wait(b"LAUNCH SEGMENTS")
-            if b"LAUNCH SEGMENT " not in s.log[at:]:
-                s.wait(b"LAUNCH SEGMENT ")
-            log = bytes(s.log[at:])
+            log = lines(s, at, b"LAUNCH SEGMENT", 2)
             require(b"LAUNCH SEGMENTS 0 0 0 0" in log, f"{cpu}: a selector passed between sandboxes {log!r}")
             require(b"LAUNCH SEGMENT KEPT" in log, f"{cpu}: a thread lost its selector {log!r}")
             while log.count(b"EIDOLON_LAUNCH_END") < 2:
@@ -103,9 +109,7 @@ def profile(args, code, variables, cpu, smp, want_umip, want_xsave, want_avx):
             at = len(s.log)
             s.command(f"run --time 20000 {PROGRAM} ymm-b", TOP)
             s.command(f"run --time 20000 {PROGRAM} ymm-a", TOP)
-            while bytes(s.log[at:]).count(b"LAUNCH YMM") < 2:
-                s.wait(b"LAUNCH YMM")
-            log = bytes(s.log[at:])
+            log = lines(s, at, b"LAUNCH YMM", 2)
             if want_avx:
                 require(log.count(b"LAUNCH YMM KEPT") == 2, f"{cpu}: YMM state lost {log!r}")
             else:
