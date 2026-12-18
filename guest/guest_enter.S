@@ -33,7 +33,19 @@ gu_resume:
     movq %cr3,%rax
     movq %rax,%gs:16
     fxsave64 %gs:32
-    fxrstor64 176(%rcx)
+    /* The thread's vector state: XSAVE form when the core enables it. */
+    cmpl $0,gu_xsave_on(%rip)
+    je 1f
+    movl $-1,%eax
+    movl $-1,%edx
+    xrstor64 192(%rcx)
+    jmp 2f
+1:  fxrstor64 192(%rcx)
+2:
+    /* Its data-segment selectors (replay F2). Loading FS clears its base,
+       so the thread's base is written after; GS is loaded after swapgs. */
+    movw 1032(%rcx),%ds
+    movw 1034(%rcx),%es
 #ifdef EIDOLON_GUEST_LUAU
     movq %rcx,%r10
     movl $0xc0000100,%ecx
@@ -41,12 +53,17 @@ gu_resume:
     shlq $32,%rdx
     orq %rdx,%rax
     movq %rax,%gs:24
-    movq 688(%r10),%rax
+    movw 1036(%r10),%fs
+    movq 1024(%r10),%rax
     movq %rax,%rdx
     shrq $32,%rdx
     wrmsr
     movq %r10,%rcx
+#else
+    movw 1036(%rcx),%fs
 #endif
+    movzwl 1038(%rcx),%eax
+    movq %rax,120(%rcx)         /* the vector slot, popped past below */
     movq %r11,%cr3
     movq %rcx,%rsp
     popq %rax
@@ -66,6 +83,7 @@ gu_resume:
     popq %r15
     addq $16,%rsp
     swapgs
+    movw -16(%rsp),%gs
     lfence
     iretq
 
@@ -128,14 +146,24 @@ ERR gu_df, 8
     movq %rdi,%r8
     movl $22,%ecx
     rep movsq
-    fxsave64 176(%r8)
-    fxrstor64 %gs:32
+    movw %ds,1032(%r8)
+    movw %es,1034(%r8)
+    movw %fs,1036(%r8)
+    movw %gs,1038(%r8)
+    cmpl $0,gu_xsave_on(%rip)
+    je 1f
+    movl $-1,%eax
+    movl $-1,%edx
+    xsave64 192(%r8)
+    jmp 2f
+1:  fxsave64 192(%r8)
+2:  fxrstor64 %gs:32
 #ifdef EIDOLON_GUEST_LUAU
     movl $0xc0000100,%ecx
     rdmsr
     shlq $32,%rdx
     orq %rdx,%rax
-    movq %rax,688(%r8)
+    movq %rax,1024(%r8)
     movq %gs:24,%rax
     movq %rax,%rdx
     shrq $32,%rdx

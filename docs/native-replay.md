@@ -80,8 +80,8 @@ exactly as it did. Two guarantees, kept apart:
 | --- | --- |
 | `int $0x80` is the only way in: `EFER.SCE` cleared, `SYSENTER_CS` zeroed | `platform` in `guest/kernel_platform.inc` |
 | No page is writable and executable: the loader refuses such a segment; anonymous memory is `RW\|NX` | `plan_image` and `gu_rt_pages` in `guest/runtime.c` |
-| `xgetbv`, AVX and `rdfsbase` fault in ring 3: `CR4.OSXSAVE` and `FSGSBASE` are cleared | `platform` in `guest/kernel_platform.inc` |
-| Each thread starts with a fixed FPU state, and its 15 general registers, FXSAVE image and FS base are saved per thread | `worker_begin` (`guest/kernel_worker_start.inc`), `process_thread_start` (`guest/kernel_process_threads.inc`); `guest/guest_enter.S` |
+| `rdfsbase` faults in ring 3 (`FSGSBASE` clear); XSAVE is on with a fixed component set on every core (`XCR0` = x87, SSE and, where present, AVX) | `machine_boot` and `machine_apply` in `guest/kernel_platform.inc` (L7) |
+| Each thread starts with a clean vector state, and its 15 general registers, XSAVE (or FXSAVE) image, data-segment selectors and FS base are saved per thread | `worker_begin` (`guest/kernel_worker_start.inc`), `process_thread_start` (`guest/kernel_process_threads.inc`); `guest/guest_enter.S` |
 | The mailbox is a resident snapshot, copied in whole at a call and out whole when the thread resumes | `gu_rt_mail_copy` in `guest/runtime.c` |
 | `GU_SERVICE` and `GU_HEALTH_INIT` are reachable from a launch and already deterministic (denied; zero) | `worker_step` in `guest/kernel_worker_dispatch.inc` |
 
@@ -89,12 +89,12 @@ exactly as it did. Two guarantees, kept apart:
 
 | # | Finding | Where |
 | --- | --- | --- |
-| F1 | `rdtsc` and `rdtscp` run in ring 3, so a launch without the `clock` grant can still time itself. On AMD Zen 2 and later `rdpru` does the same. | `CR4.TSD` is never set |
-| F2 | **Data-segment selectors are never saved or reset.** `DS`, `ES`, `FS` and `GS` are loaded once at install; neither trap entry nor `gu_resume` touches them. A selector one thread loads (`0x1b` or null) is what the next thread on that core reads back. This passes bits between sandboxes and is an input no native call delivers. | `guest/guest_enter.S:11–14`, and nowhere else |
-| F3 | **`sgdt` reveals the core.** Each application processor has its own GDT, and `CR4.UMIP` is not set, so `sgdt`, `sidt`, `sldt`, `str` and `smsw` run in ring 3. | `src/ap_probe.c:281–286` |
-| F4 | **Cores do not share one control-register state.** The boot core keeps the firmware's CR0 and CR4 with three bits cleared; the others build CR4 as `0x620` from reset. Nothing checks that the ring-3-visible bits agree. | `platform` in `guest/kernel_platform.inc`, `src/ap_trampoline.S:28–31` |
+| F1 | **Closed (L7).** `rdtsc` and `rdtscp` ran in ring 3, so a launch without the `clock` grant could time itself. `CR4.TSD` is now set on every core and both are emulated: monotonic nanoseconds with the grant, the thread's count of readings without it. `rdpru` faults under TSD. | `counter_instruction` and `worker_step` in `guest/kernel_worker_dispatch.inc` |
+| F2 | **Closed (L7).** Data-segment selectors were never saved or reset, so a selector one thread loaded was what the next thread on that core read back. Trap entry now saves `DS`, `ES`, `FS` and `GS` in the thread and `gu_resume` restores them (`GS` after `swapgs`). | `guest/guest_enter.S` |
+| F3 | **Closed where the CPU has UMIP (L7).** Each application processor has its own GDT, so `sgdt` revealed the core. `CR4.UMIP` is now set on every core that offers it, and `sgdt`, `sidt`, `sldt`, `str` and `smsw` fault in ring 3. Without UMIP (Haswell, IvyBridge, Nehalem) they still run. | `machine_boot` in `guest/kernel_platform.inc` |
+| F4 | **Closed (L7).** The boot core kept the firmware's CR0 and CR4 and the others built CR4 from reset. One target for the ring-3-visible bits of CR0, CR4, XCR0 and EFER is now applied on every core and read back; the boot core logs it (`EIDOLON_MACHINE_CONTRACT`), each application processor reports `EIDOLON_AP_CONTRACT`, and a core that does not match runs nothing (`core-contract`). | `machine_apply` in `guest/kernel_platform.inc`, `worker_ap_enter` in `guest/kernel_ap_execution.inc` |
 | F5 | **Calls complete in five places.** The dispatcher; the application-processor fast path for `GU_CLOCK` and `GU_VM_QUERY`, which never reaches the dispatcher; child-wait completion; virtual line and key delivery; and key-wait expiry. All but the fast path meet at the copy-out on resume. | `worker_ap_local` (`guest/kernel_ap_execution.inc`), `process_ready` (`guest/kernel_process_scheduler.inc`), `background_input` (`guest/kernel_background_commands.inc`), `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
-| F6 | `GU_THREAD_START` returns a system-wide serial, so its result depends on other sandboxes. | `process_thread_start` in `guest/kernel_process_threads.inc` |
+| F6 | **Closed (L7).** `GU_THREAD_START` returned a system-wide serial, so its result depended on other sandboxes. It now counts within the sandbox. | `process_thread_start` in `guest/kernel_process_threads.inc` |
 | F7 | Request and output budgets are reset by input and enforced inside handlers. A replay that skips handlers must not enforce them, or a long interactive run ends early with `request-limit`. | `worker_step` (`guest/kernel_worker_dispatch.inc`) and `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
 | F8 | The vendored C++ runtime contains real `rdrand` (1), `rdseed` (4) and `cpuid` (15) in `std::random_device`; `libgcc.a` has 13 `cpuid` and one `xgetbv`. | `vendor/native-cxx-gcc14/` |
 
@@ -125,7 +125,7 @@ the default class is the safe one:
 | Segment-register loads | Selectors saved and restored per thread (F2) | Yes |
 | `cpuid` | The guard (R4): trapped and answered from a virtual profile. CPUID faulting where the CPU offers it. | Guard: expected, tested first in R4. Faulting: to confirm in R0. |
 | `rdrand`, `rdseed`, `rdpid`, `xbegin` | Absent from the virtual profile, so correct programs never run them. The guard turns an attempt into an invalid-instruction fault. | As the guard |
-| `xgetbv` | `#UD` today. It becomes a source when AVX is enabled for stored programs (J7 needs that); the switch to XSAVE must then keep which state components are in use the same on every resume. | n/a |
+| `xgetbv` | Runs since L7 (J7 needs AVX). `XCR0` is the same fixed set on every core and part of the contract; XSAVE saves and restores every enabled component on every switch, so a thread's state never depends on another's. `XINUSE` (`xgetbv` with `ecx=1`) is not yet virtualized. | Yes |
 | Approximate floating point, undefined flags, FXSAVE detail | The CPU profile | Profile differs from hardware |
 
 **The CPU profile** is: vendor, family, model and stepping; the hypervisor
@@ -151,8 +151,13 @@ the stop exact.
 
 One function establishes ring 3's view on **every** core and asserts the
 cores agree: `CR4.TSD` set, `PCE` clear, `UMIP` set where present,
-`OSXSAVE` and `FSGSBASE` clear, `OSFXSR` and `OSXMMEXCPT` set; `CR0.AM`,
-`EM` and `TS` fixed; `EFER.SCE` clear. The values go in every log header.
+`OSXSAVE` set where XSAVE is present with `XCR0` fixed (x87, SSE and AVX
+where present), `FSGSBASE`, `PKE` and `CET` clear, `OSFXSR` and
+`OSXMMEXCPT` set; `CR0.MP` and `NE` set, `AM`, `EM` and `TS` clear;
+`EFER.NXE` set and `SCE` clear. The values go in every log header. L7
+implemented this, with the selector, counter and thread-number items
+below; `make check-guest-machine-contract` checks them on CPU profiles
+with and without UMIP, XSAVE and AVX.
 
 - **Selectors (F2).** `DS`, `ES`, `FS` and `GS` selectors join the saved
   thread state. They must be saved and restored, not reset: a reset on

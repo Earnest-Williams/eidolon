@@ -26,6 +26,66 @@ static unsigned features(unsigned leaf,unsigned sub,unsigned reg) {
     __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(leaf),"c"(sub));
     return reg==0?a:reg==1?b:reg==2?c:d;
 }
+/* What ring 3 can see of a core's control state (replay R0, F3 and F4):
+   built the same on every core from one target and read back. Counter
+   reads fault (TSD) and are emulated; UMIP where the CPU has it; XSAVE
+   with x87, SSE and, where present, AVX; no user FS/GS bases, PCE, PKE or
+   CET; SSE on and x87 errors native; no alignment checks; NX on and fast
+   system calls off. */
+enum { CR0_MP=1u<<1, CR0_EM=1u<<2, CR0_TS=1u<<3, CR0_NE=1u<<5, CR0_AM=1u<<18 };
+enum { CR4_TSD=1u<<2, CR4_PCE=1u<<8, CR4_OSFXSR=1u<<9, CR4_OSXMMEXCPT=1u<<10, CR4_UMIP=1u<<11,
+       CR4_FSGSBASE=1u<<16, CR4_OSXSAVE=1u<<18, CR4_PKE=1u<<22, CR4_CET=1u<<23 };
+#define CR0_RING3 (CR0_MP|CR0_EM|CR0_TS|CR0_NE|CR0_AM)
+#define CR4_RING3 (CR4_TSD|CR4_PCE|CR4_OSFXSR|CR4_OSXMMEXCPT|CR4_UMIP|CR4_FSGSBASE|CR4_OSXSAVE|CR4_PKE|CR4_CET)
+#define EFER_RING3 (UINT64_C(1)|UINT64_C(1)<<11)
+typedef struct { uint64_t cr0, cr4, xcr0, efer; } machine_view;
+static machine_view machine_target;
+/* Read by guest_enter.S: threads' vector state is in XSAVE form. */
+unsigned gu_xsave_on;
+static uint64_t xgetbv0(void) {
+    uint32_t lo,hi;
+    __asm__ volatile("xgetbv":"=a"(lo),"=d"(hi):"c"(0));
+    return (uint64_t)hi<<32|lo;
+}
+static machine_view machine_read(void) {
+    uint64_t cr0,cr4;
+    __asm__ volatile("mov %%cr0,%0; mov %%cr4,%1":"=r"(cr0),"=r"(cr4));
+    return (machine_view){cr0&CR0_RING3,cr4&CR4_RING3,(cr4&CR4_OSXSAVE)?xgetbv0():0,
+                          msr(0xc0000080)&EFER_RING3};
+}
+/* Apply the target on this core; 1 if the core now shows exactly it. */
+static int machine_apply(const machine_view *want,machine_view *got) {
+    uint64_t cr0,cr4;
+    __asm__ volatile("mov %%cr0,%0; mov %%cr4,%1":"=r"(cr0),"=r"(cr4));
+    cr0=(cr0&~(uint64_t)CR0_RING3)|want->cr0;
+    cr4=(cr4&~(uint64_t)CR4_RING3)|want->cr4;
+    __asm__ volatile("mov %0,%%cr0; mov %1,%%cr4"::"r"(cr0),"r"(cr4):"memory");
+    if(want->cr4&CR4_OSXSAVE)
+        __asm__ volatile("xsetbv"::"c"(0),"a"((uint32_t)want->xcr0),"d"((uint32_t)(want->xcr0>>32)):"memory");
+    set_msr(0xc0000080,(msr(0xc0000080)&~EFER_RING3)|want->efer);
+    *got=machine_read();
+    return got->cr0==want->cr0 && got->cr4==want->cr4 && got->xcr0==want->xcr0 && got->efer==want->efer;
+}
+static int machine_boot(void) {
+    machine_view want={CR0_MP|CR0_NE,CR4_TSD|CR4_OSFXSR|CR4_OSXMMEXCPT,0,UINT64_C(1)<<11},got;
+    if(features(0,0,0)>=7 && (features(7,0,2)&(1u<<2))) want.cr4|=CR4_UMIP;
+    const unsigned ecx=features(1,0,2);
+    if(ecx&(1u<<26)) {
+        want.cr4|=CR4_OSXSAVE;
+        want.xcr0=3|((ecx&(1u<<28))?4:0);
+        if(!machine_apply(&want,&got) || features(0xd,0,1)>GU_FX_BYTES) {
+            want.cr4&=~(uint64_t)CR4_OSXSAVE; want.xcr0=0; /* FXSAVE only */
+        }
+    }
+    if(!machine_apply(&want,&got)) return 0;
+    machine_target=want;
+    gu_xsave_on=(want.cr4&CR4_OSXSAVE)!=0;
+    serial_write("EIDOLON_MACHINE_CONTRACT cr0="); serial_hex(got.cr0);
+    serial_write(" cr4="); serial_hex(got.cr4);
+    serial_write(" xcr0="); serial_hex(got.xcr0);
+    serial_write(" efer="); serial_hex(got.efer); serial_write("\n");
+    return 1;
+}
 static void gate(unsigned n,void (*fn)(void),unsigned dpl) {
     uint64_t addr=(uintptr_t)fn;
     idt[n]=(struct gate){(uint16_t)addr,8,0,(uint8_t)(0x8e|(dpl<<5)),(uint16_t)(addr>>16),(uint32_t)(addr>>32),0};
@@ -71,12 +131,12 @@ static int platform(void) {
     uint64_t a=msr(0x1b);
     if((a&0xC00)!=0x800 || (a&UINT64_C(0x000ffffffffff000))!=0xfee00000) return 0;
     apic=(volatile uint32_t *)(uintptr_t)0xfee00000;
-    /* Drop firmware global entries, unsaved AVX, and user-controlled FS/GS bases. */
-    cr4&=~((UINT64_C(1)<<7)|(UINT64_C(1)<<16)|(UINT64_C(1)<<18));
+    /* Drop firmware global entries; the contract does the rest. */
+    cr4&=~(UINT64_C(1)<<7);
     __asm__ volatile("mov %0,%%cr4"::"r"(cr4):"memory");
     /* Keep the fixed interrupt ABI as the only user privilege transition;
        do not inherit firmware fast syscall entry points. */
-    set_msr(0xc0000080,(msr(0xc0000080)|(1u<<11))&~UINT64_C(1));
+    if(!machine_boot()) return 0;
     if(features(1,0,3)&(1u<<11)) set_msr(0x174,0);
 #ifndef EIDOLON_GUEST_LUAU
     size_t image=(uintptr_t)gu_blob_end-(uintptr_t)gu_blob_start;

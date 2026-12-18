@@ -23,6 +23,7 @@ static int worker_begin(gu_sandbox *sandbox,gu_thread *thread,const gu_health *h
     thread->mail_snapshot=&sandbox->mail_snapshot;
 #endif
     sandbox->thread_cursor=0;
+    sandbox->thread_serial=0;
 #ifdef EIDOLON_GUEST_LUAU
     _Static_assert(sizeof(health->package)==PK_LABEL+1,"health package name");
     sandbox->health_init=sandbox->health_reads=sandbox->nview=sandbox->invalid_views=0;

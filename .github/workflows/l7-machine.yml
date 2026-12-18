@@ -1,0 +1,80 @@
+name: L7 machine contract and vector state
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Lub with standard output to a granted file (its J7 Eidolon platform).
+  LUB_PIN: 9411dfaac206af60308d08aafddabc37b4ed6066
+
+jobs:
+  contract:
+    name: Ring-3 contract on Q35 ${{ matrix.profile }}
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [max, haswell, nehalem]
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build the SMP guest and the probe program
+        run: make -j4 OUT=out-l7 out-l7/guest-native-smp-probe/BOOTX64.EFI out-l7/guest/launch-user.elf
+      - name: Counter, UMIP, selectors, thread numbers and YMM state
+        run: python3 tools/check_guest_machine_contract.py --machine pc-q35-7.2 --build-dir out-l7 --profile ${{ matrix.profile }}
+      - name: Upload serial transcript
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: l7-contract-${{ matrix.profile }}
+          path: out-l7/serial
+          if-no-files-found: ignore
+          retention-days: 14
+
+  j7:
+    name: J7 Lub XOR variants through the build handoff
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 40
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned Lub sources
+        shell: bash
+        run: |
+          [[ "$LUB_PIN" =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$RUNNER_TEMP/lub"
+          git -C "$RUNNER_TEMP/lub" fetch --no-tags --depth=1 https://github.com/Earnest-Williams/lub.git "$LUB_PIN"
+          git -C "$RUNNER_TEMP/lub" checkout -q --detach FETCH_HEAD
+      - name: Build this revision's handoff guest
+        run: make -j4 OUT=out-l7 out-l7/guest-build-handoff/BOOTX64.EFI
+      - name: Haswell promotes the AVX2 variant; IvyBridge refuses it and promotes the scalar one
+        run: python3 tests/check_guest_j7_handoff.py --machine pc-q35-7.2 --build-dir out-l7 --lub "$RUNNER_TEMP/lub"
+      - name: Upload serial transcript
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: l7-j7-handoff
+          path: out-l7/serial
+          if-no-files-found: ignore
+          retention-days: 14

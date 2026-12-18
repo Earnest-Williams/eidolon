@@ -1,3 +1,30 @@
+/* Replay F1: CR4.TSD makes rdtsc and rdtscp fault in ring 3. The length
+   of the instruction at rip if it is one of them, read through the
+   thread's own page tables, else 0. */
+static unsigned counter_instruction(gu_sandbox *sandbox,uint64_t cr3,uint64_t rip) {
+    (void)sandbox;
+    /* The core fetched from rip's page to fault there, so it is mapped and
+       executable; bytes on the next page need the address space's word. */
+#ifdef EIDOLON_GUEST_LUAU
+    const uint64_t left=PAGE-(rip&(PAGE-1));
+    const int two=left>=2 || gu_rt_span(SPACE_ARGS(sandbox) rip,2,GU_PERM_EXEC);
+    const int three=two && (left>=3 || gu_rt_span(SPACE_ARGS(sandbox) rip,3,GU_PERM_EXEC));
+#else
+    const int two=rip>=GU_CODE && rip-GU_CODE<=sizeof(code)-2;
+    const int three=two && rip-GU_CODE<=sizeof(code)-3;
+#endif
+    if(!two) return 0;
+    uint8_t b[3]={0,0,0};
+    uint64_t kernel;
+    __asm__ volatile("mov %%cr3,%0; mov %1,%%cr3":"=&r"(kernel):"r"(cr3):"memory");
+    const volatile uint8_t *at=(const volatile uint8_t *)(uintptr_t)rip;
+    b[0]=at[0]; b[1]=at[1];
+    if(three) b[2]=at[2];
+    __asm__ volatile("mov %0,%%cr3"::"r"(kernel):"memory");
+    if(b[0]==0x0f && b[1]==0x31) return 2;
+    if(three && b[0]==0x0f && b[1]==0x01 && b[2]==0xf9) return 3;
+    return 0;
+}
 static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *health) {
     struct frame *regs=&thread->regs;
 #ifdef EIDOLON_RT_DEMAND
@@ -79,6 +106,24 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     if(!resident)
 #endif
     if(!sandbox->cpu_ticks) { sandbox->cpu_ticks=1; return WORKER_RESUME; }
+    if(regs->vec==13 && !regs->error) {
+        const unsigned length=counter_instruction(sandbox,worker_cr3,regs->rip);
+        if(length) {
+            /* With the clock grant the counter is the monotonic clock in
+               nanoseconds; without it, the thread's count of readings. */
+            uint64_t value=0;
+#ifdef EIDOLON_GUEST_NATIVE
+            if(!health && LAUNCH_ALLOWED(sandbox,GU_CAP_CLOCK) && boot_clock.calibrated)
+                value=clk_monotonic_ns(&boot_clock);
+#endif
+            if(!value) value=++thread->tsc_reads;
+            regs->rax=(uint32_t)value; regs->rdx=value>>32;
+            if(length==3) regs->rcx=0;
+            regs->rip+=length;
+            --sandbox->call_count; /* an instruction, not a request */
+            return WORKER_RESUME;
+        }
+    }
 #if defined(EIDOLON_GUEST_LUAU) && !defined(EIDOLON_GUEST_NATIVE)
     /* Deliver an admissible user exception without interpreting its
        opcode or deciding what the trapped registers mean. */

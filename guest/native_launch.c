@@ -464,6 +464,78 @@ static void spin_thread(uint64_t unused) {
     (void)unused;
     for(;;) __asm__ volatile("pause");
 }
+/* L7: vector state, counter reads, descriptor-table instructions and
+   data-segment selectors as ring 3 sees them. */
+static int has_avx(void) {
+    unsigned a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
+    if(!(c&(1u<<27)) || !(c&(1u<<28))) return 0;
+    uint32_t lo,hi;
+    __asm__ volatile("xgetbv":"=a"(lo),"=d"(hi):"c"(0));
+    return (lo&6)==6;
+}
+/* Hold a pattern in all sixteen YMM registers across a long spin, during
+   which the timer moves the core to other work, and check it each round. */
+static void ymm_hold(uint64_t seed) {
+    if(!has_avx()) { say("LAUNCH YMM UNAVAILABLE\n"); return; }
+    _Alignas(32) uint64_t want[64], got[64];
+    for(unsigned i=0;i<64;i++) want[i]=(seed+i)*UINT64_C(0x9e3779b97f4a7c15);
+    unsigned lost=0;
+    for(unsigned round=0;round<40;round++) {
+        __asm__ volatile(
+            "vmovdqu 0(%0),%%ymm0\n vmovdqu 32(%0),%%ymm1\n vmovdqu 64(%0),%%ymm2\n vmovdqu 96(%0),%%ymm3\n"
+            "vmovdqu 128(%0),%%ymm4\n vmovdqu 160(%0),%%ymm5\n vmovdqu 192(%0),%%ymm6\n vmovdqu 224(%0),%%ymm7\n"
+            "vmovdqu 256(%0),%%ymm8\n vmovdqu 288(%0),%%ymm9\n vmovdqu 320(%0),%%ymm10\n vmovdqu 352(%0),%%ymm11\n"
+            "vmovdqu 384(%0),%%ymm12\n vmovdqu 416(%0),%%ymm13\n vmovdqu 448(%0),%%ymm14\n vmovdqu 480(%0),%%ymm15\n"
+            "mov $400000,%%ecx\n 1: pause\n dec %%ecx\n jnz 1b\n"
+            "vmovdqu %%ymm0,0(%1)\n vmovdqu %%ymm1,32(%1)\n vmovdqu %%ymm2,64(%1)\n vmovdqu %%ymm3,96(%1)\n"
+            "vmovdqu %%ymm4,128(%1)\n vmovdqu %%ymm5,160(%1)\n vmovdqu %%ymm6,192(%1)\n vmovdqu %%ymm7,224(%1)\n"
+            "vmovdqu %%ymm8,256(%1)\n vmovdqu %%ymm9,288(%1)\n vmovdqu %%ymm10,320(%1)\n vmovdqu %%ymm11,352(%1)\n"
+            "vmovdqu %%ymm12,384(%1)\n vmovdqu %%ymm13,416(%1)\n vmovdqu %%ymm14,448(%1)\n vmovdqu %%ymm15,480(%1)\n"
+            "vzeroupper"
+            ::"r"(want),"r"(got):"rcx","memory","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7",
+              "xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15");
+        for(unsigned i=0;i<64;i++) lost+=got[i]!=want[i];
+    }
+    say(lost?"LAUNCH YMM LOST\n":"LAUNCH YMM KEPT\n");
+}
+static void counter_reads(void) {
+    uint64_t v[4];
+    for(unsigned i=0;i<3;i++) {
+        uint32_t lo,hi;
+        __asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));
+        v[i]=(uint64_t)hi<<32|lo;
+    }
+    uint32_t lo,hi,aux=0,a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(0x80000001),"c"(0));
+    if(d&(1u<<27)) __asm__ volatile("rdtscp":"=a"(lo),"=d"(hi),"=c"(aux));
+    else __asm__ volatile("rdtsc":"=a"(lo),"=d"(hi)); /* no RDTSCP on this CPU */
+    v[3]=(uint64_t)hi<<32|lo;
+    say("LAUNCH COUNTER");
+    for(unsigned i=0;i<4;i++) { say(" "); number(v[i]); }
+    say(" AUX "); number(aux); say("\n");
+}
+static void descriptor_read(void) {
+    struct __attribute__((packed)) { uint16_t limit; uint64_t base; } d;
+    __asm__ volatile("sgdt %0":"=m"(d));
+    say("LAUNCH SGDT RAN\n");
+}
+static void spin_while(unsigned n) {
+    __asm__ volatile("1: pause\n dec %0\n jnz 1b":"+r"(n)::"memory");
+}
+static void segment_hold(void) {
+    const uint16_t selector=0x1b;
+    __asm__ volatile("mov %0,%%gs; mov %0,%%es"::"r"(selector));
+    for(unsigned i=0;i<20;i++) spin_while(400000);
+    uint16_t gs,es;
+    __asm__ volatile("mov %%gs,%0; mov %%es,%1":"=r"(gs),"=r"(es));
+    say(gs==selector && es==selector?"LAUNCH SEGMENT KEPT\n":"LAUNCH SEGMENT LOST\n");
+}
+static void segment_read(void) {
+    uint16_t ds,es,fs,gs;
+    __asm__ volatile("mov %%ds,%0; mov %%es,%1; mov %%fs,%2; mov %%gs,%3":"=r"(ds),"=r"(es),"=r"(fs),"=r"(gs));
+    say("LAUNCH SEGMENTS "); number(ds); say(" "); number(es); say(" "); number(fs); say(" "); number(gs); say("\n");
+}
 static void sibling_fault(uint64_t unused) {
     (void)unused;
     __asm__ volatile("ud2");
@@ -592,6 +664,16 @@ _Noreturn void en_entry(uint64_t record) {
                 require_child(en_call(GU_VM_QUERY,(uintptr_t)&en_entry,1,GU_PERM_EXEC));
             }
             say("LAUNCH LOCAL FAST CALLS OK\n");
+        }
+        if(same(arg,"ymm-a")) ymm_hold(1);
+        if(same(arg,"ymm-b")) ymm_hold(UINT64_C(0x5000));
+        if(same(arg,"counter")) counter_reads();
+        if(same(arg,"sgdt")) descriptor_read();
+        if(same(arg,"segment-hold")) segment_hold();
+        if(same(arg,"segment-read")) segment_read();
+        if(same(arg,"thread-number")) {
+            const uint64_t n=en_thread_start(spin_thread,0);
+            say("LAUNCH THREAD NUMBER "); number(n); say("\n");
         }
         if(same(arg,"capacity-threads")) {
             for(unsigned k=0;k<GU_EXTRA_THREADS;k++) require_child(en_thread_start(spin_thread,k));

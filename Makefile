@@ -429,6 +429,14 @@ $(OUT)/host/fuzz_efs: tests/fuzz_efs.c src/efs.c src/efs.h src/trial_hash.c src/
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -Isrc tests/fuzz_efs.c src/efs.c src/trial_hash.c -o $@
 
+# L7: the machine contract ring 3 sees (replay R0) and per-thread vector
+# state; J7's Lub XOR variants through the build handoff (needs LUB_REPO).
+.PHONY: check-guest-machine-contract check-guest-j7-handoff
+check-guest-machine-contract: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
+	$(PYTHON) tools/check_guest_machine_contract.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+check-guest-j7-handoff: $(OUT)/guest-build-handoff/BOOTX64.EFI
+	$(PYTHON) tests/check_guest_j7_handoff.py --machine "$(MACHINE)" --build-dir "$(OUT)" --lub "$(LUB_REPO)"
+
 # M35 scoped worker and streaming test profile, native NVMe and host IPC.
 EFS_SERVICE = src/efs_service.c src/efs_service.h src/efs_service_internal.h src/efs_worker.c src/efs_worker.h src/efs_worker_demo.c src/efs_worker_demo.h
 EFS_WORKER = $(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(EFS_SERVICE) src/efs_worker_fixture.c

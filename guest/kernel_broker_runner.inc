@@ -135,6 +135,8 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
     map_user(GU_STACK,t->stack,4,RW|NX);
 #endif
     gu_thread context;
+    _Static_assert(sizeof(context.fx)==sizeof(t->fx),"broker vector state");
+    clear(&context,sizeof(context));
     bytes(&context.regs,&t->frame,sizeof(t->frame));
     bytes(context.fx,t->fx,sizeof(t->fx));
     context.fs_base=0;

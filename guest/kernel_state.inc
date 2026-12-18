@@ -114,6 +114,7 @@ typedef struct {
     es_transaction tx;
     int sealed, output_mid_line;
     unsigned call_count, output_budget, cpu_ticks, thread_cursor;
+    uint64_t thread_serial; /* threads this sandbox has started (replay F6) */
 #ifdef EIDOLON_GUEST_NATIVE
     uint64_t map_budget;
 #endif
@@ -323,8 +324,13 @@ typedef struct {
 
 typedef struct {
     struct frame regs;
-    _Alignas(16) uint8_t fx[512];
+    _Alignas(64) uint8_t fx[GU_FX_BYTES];
     uint64_t fs_base;
+    /* Data-segment selectors as the thread left them: restored on resume,
+       so a selector never passes from one thread to another. */
+    uint16_t ds, es, fs, gs;
+    /* Counter readings (rdtsc, rdtscp) without the clock grant. */
+    uint64_t tsc_reads;
     unsigned slice_ticks;
 #ifdef EIDOLON_LAUNCH_RESIDENT
     uint64_t waiting_for, wait_until;
@@ -350,8 +356,9 @@ typedef struct {
     unsigned handling;
 #endif
 } gu_thread;
-_Static_assert(offsetof(gu_thread,regs)==0 && offsetof(gu_thread,fx)==176 &&
-               offsetof(gu_thread,fs_base)==688 && _Alignof(gu_thread)>=16,"thread trap ABI");
+_Static_assert(offsetof(gu_thread,regs)==0 && offsetof(gu_thread,fx)==192 &&
+               offsetof(gu_thread,fs_base)==1024 && offsetof(gu_thread,ds)==1032 &&
+               _Alignof(gu_thread)>=64,"thread trap ABI");
 typedef struct {
     gu_thread *running;
     uint64_t saved_rsp, old_cr3, kernel_fs;

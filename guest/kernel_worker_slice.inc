@@ -18,7 +18,11 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
         if(sandbox->launch.stranded) return WORKER_EXIT;
         *result=thread->ap_result;
         thread->ap_ready=0;
-        if(result->refused) { fault(sandbox,result->refused==AP_TIMER_BUDGET?"timeout":"ap-timer-unsupported"); return WORKER_EXIT; }
+        if(result->refused) {
+            fault(sandbox,result->refused==AP_TIMER_BUDGET?"timeout":
+                          result->refused==AP_CONTRACT?"core-contract":"ap-timer-unsupported");
+            return WORKER_EXIT;
+        }
         return WORKER_RESUME;
     }
     if((slot || pool) && sandbox->launch.reserved_ticks &&

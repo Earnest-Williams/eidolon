@@ -8,6 +8,10 @@ struct frame {
     uint64_t rax,rbx,rcx,rdx,rbp,rsi,rdi,r8,r9,r10,r11,r12,r13,r14,r15;
     uint64_t vec,error,rip,cs,flags,rsp,ss;
 };
+/* A thread's vector state: the XSAVE standard form for x87, SSE and AVX
+   (legacy area, header, YMM upper halves), or the FXSAVE area alone on a
+   CPU without XSAVE. Zero with MXCSR 0x1f80 is the clean initial state. */
+enum { GU_FX_BYTES=832 };
 #define GU_RT_WINDOW_BASE UINT64_C(0x60000000)
 /* The program range: the upper half of the sandbox's page directory for
    1 GiB to 2 GiB. Its page tables are taken when first needed. */
