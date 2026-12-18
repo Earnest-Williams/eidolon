@@ -4,8 +4,8 @@
 
 **Status: plan.** This is the one joint plan for the two repositories.
 Lub's roadmap links here rather than keeping a copy. Steps J0 to J6
-merged on 6 December 2026, as each step below records; J7 and J8 are
-open.
+merged on 6 December 2026 and J7 on 18 December 2026, as each step below
+records; J8 is open.
 
 Both projects are heading for the same point: acceptance test 3a in the
 [integration contract](lub-design.md#acceptance-tests-in-eidolon). A Lub
