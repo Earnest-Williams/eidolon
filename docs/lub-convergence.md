@@ -360,6 +360,17 @@ when* this is acceptance test 3a with the compiler run outside Eidolon:
 both Q35 CPU profiles select, validate and promote the right variant,
 and a wrong one is rejected.
 
+*Done in Eidolon L7 with Lub #32.* L7 turned on XSAVE (with AVX in
+`XCR0`) on every core and saves it per thread. Lub's Eidolon platform
+now sends standard output to a granted file, which is how a trial
+candidate returns its result. `tests/check_guest_j7_handoff.py` (the
+`l7-machine` workflow, pinned to that Lub revision) builds the scalar
+and AVX2 compilers and both variants on Linux, checks that the scalar
+compiler refuses the AVX2 source, and on each CPU profile selects from
+the `avx2=` bit Eidolon reports: Haswell promotes the AVX2 variant;
+IvyBridge first refuses the AVX2 variant (it faults with `#UD`, nothing
+becomes active) and then promotes the scalar one, on both sector sizes.
+
 **J8. The compiler inside Eidolon (both).**
 The J8 build gate runs a stored Lub compiler on Q35 with the J5 grants:
 the source as the first file and the declared trial input as the

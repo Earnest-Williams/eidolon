@@ -40,7 +40,7 @@ typedef struct {
 #else
     _Alignas(4096) uint8_t mail[8192], stack[16384];
 #endif
-    _Alignas(16) uint8_t fx[512];
+    _Alignas(64) uint8_t fx[832]; /* GU_FX_BYTES */
 } b_task;
 #ifdef EIDOLON_NATIVE_BROKER
 int b_start(b_task *,const uint8_t *image,size_t size);

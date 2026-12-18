@@ -11,7 +11,6 @@ static process_child process_children[PROCESS_CHILDREN];
 static uint64_t process_serial;
 typedef struct { gu_thread thread; gu_mail liaison; gu_sandbox *sandbox; } process_thread;
 static process_thread process_threads[(PROCESS_CHILDREN+DETACHED_ROOTS+1)*GU_EXTRA_THREADS];
-static uint64_t thread_serial;
 static process_thread *process_find_thread(const gu_sandbox *sandbox,unsigned index) {
     for(unsigned i=0;i<sizeof(process_threads)/sizeof(*process_threads);i++)
         if(process_threads[i].sandbox==sandbox && process_threads[i].thread.mail_index==index)
@@ -19,7 +18,7 @@ static process_thread *process_find_thread(const gu_sandbox *sandbox,unsigned in
     return 0;
 }
 static uint64_t process_thread_start(gu_sandbox *sandbox,const struct frame *regs) {
-    if(thread_serial==UINT64_MAX ||
+    if(sandbox->thread_serial==UINT64_MAX ||
        !gu_rt_span(&sandbox->address_space,regs->rdi,1,GU_PERM_EXEC) ||
        !gu_rt_span(&sandbox->address_space,regs->rdx,1,GU_PERM_EXEC)) return 0;
     unsigned slot=0;
@@ -49,7 +48,8 @@ static uint64_t process_thread_start(gu_sandbox *sandbox,const struct frame *reg
     t->regs.rsp=top-8;
     t->regs.cs=0x23; t->regs.ss=0x1b; t->regs.flags=0x202;
     entry->sandbox=sandbox;
-    return ++thread_serial;
+    /* Numbered within the sandbox, so the number says nothing of others. */
+    return ++sandbox->thread_serial;
 }
 static void process_end_thread(gu_sandbox *sandbox,unsigned index) {
     process_thread *t=process_find_thread(sandbox,index);

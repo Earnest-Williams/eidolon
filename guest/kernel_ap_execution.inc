@@ -1,5 +1,5 @@
 #ifdef EIDOLON_AP_EXEC
-enum { AP_TIMER_UNAVAILABLE=1, AP_TIMER_BUDGET };
+enum { AP_TIMER_UNAVAILABLE=1, AP_TIMER_BUDGET, AP_CONTRACT };
 typedef struct {
     gu_cpu_context cpu;
     gu_sandbox *owner;
@@ -7,6 +7,8 @@ typedef struct {
     uint64_t cr3, submitted, reserved_ns;
     worker_slice result;
     unsigned initialized, executing, stop, slot, last_pool, recalling, offline, stall_test, fast_allowance;
+    unsigned contract, contract_reported; /* 1 the core shows machine_target, 2 it does not */
+    machine_view view;
     cp_timer timer;
     uint64_t incarnation, last_incarnation;
     cp_slice pool_slice;
@@ -76,7 +78,13 @@ static void worker_ap_enter(void *arg) {
         set_msr(0xc0000101,(uintptr_t)&job->cpu);
         set_msr(0xc0000102,0);
         apic[0x3e0/4]=3;
+        job->contract=machine_apply(&machine_target,&job->view)?1:2;
         job->initialized=1;
+    }
+    if(job->contract!=1) {
+        job->result.remaining=job->result.programmed;
+        job->result.refused=AP_CONTRACT;
+        return;
     }
     if(!job->timer.scale) worker_timer_check(&job->timer,&job->stop);
     if(job->last_pool!=job->pool_slice.id || job->incarnation!=job->last_incarnation) {
@@ -237,6 +245,13 @@ static void worker_ap_collect(ap_slice *job) {
     gu_sandbox *s=job->owner;
     gu_thread *t=job->thread;
     worker_slice *r=&job->result;
+    if(job->contract && !job->contract_reported) {
+        job->contract_reported=1;
+        worker_line_end(s);
+        serial_write("EIDOLON_AP_CONTRACT slot="); serial_hex_width(job->slot,2);
+        serial_write(job->contract==1?" match cr4=":" mismatch cr4="); serial_hex(job->view.cr4);
+        serial_write(" xcr0="); serial_hex(job->view.xcr0); serial_write("\n");
+    }
     if(r->remaining>r->programmed || r->programmed>s->launch.reserved_ticks ||
        r->programmed-r->remaining>s->cpu_ticks || t->ap_ready) eidolon_park();
     if(r->fast_calls>job->fast_allowance || job->fast_allowance>s->launch.reserved_fast)
