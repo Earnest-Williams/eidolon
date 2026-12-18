@@ -1,0 +1,96 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+
+EIDOLON_KERNEL_OK post-exit-boot-services attempts=0000000000000001 descriptors=000000000000007d conventional_pages=000000000001be42
+EIDOLON_CPU_PROFILE max_basic=0000000d xsave=1 avx=1 avx2=1 xcr0_supported_low=00000007 aes=1
+EIDOLON_TUNE_CPU 756e654749656e696c65746e000306c4f6d83203078bfbfd000003a90000000000000000
+EIDOLON_PCI_CONFIG ecam segment=0000 base=00000000e0000000 buses=00-ff
+EIDOLON_PCI_FUNCTION bdf=00:00.0 vendor=8086 device=29c0 revision=00 class=0600
+EIDOLON_PCI_FUNCTION bdf=00:06.0 vendor=1b36 device=0010 revision=02 class=0108
+EIDOLON_PCI_FUNCTION bdf=00:1f.0 vendor=8086 device=2918 revision=02 class=0601
+EIDOLON_PCI_FUNCTION bdf=00:1f.2 vendor=8086 device=2922 revision=02 class=0106
+EIDOLON_PCI_FUNCTION bdf=00:1f.3 vendor=8086 device=2930 revision=02 class=0c05
+EIDOLON_CELL_NONE
+EIDOLON_BUILD_PLAN {"cells":["kernel-core-x64-v1","pci-mech1-discovery-v1","seed-uefi-x64-v1"],"profile":"q35-x86_64-v1","schema":1}
+EIDOLON_PCI_DONE functions=0005 selected=0000
+EIDOLON_NVME_FRAMES take pages=5
+EIDOLON_FS_NVME ns=00000007 sector=0200
+EIDOLON_NVME_QUEUES io=1 crash=2 msix=on
+EIDOLON_CLOCK tsc_hz=2099771807 invariant_tsc=0 century=rtc century_register=0x32 wall=2026-12-10T02:48:18Z unix=1796870898 monotonic_ns=1783165
+EIDOLON_ENTROPY source=rdrand status=ok samples=1024
+EIDOLON_LOG ring entries=256 boot=4fbfc1c41012599c
+EIDOLON_DISPLAY none
+EIDOLON_KEYBOARD ps2 ready layout=us
+EIDOLON_BROKER_FRAMES_TAKE owner=8000000000000003 pages=8
+EIDOLON_BROKER_ENDPOINT_READY caller-owned mount
+EIDOLON_SETTINGS system=0 ignored=0
+EIDOLON_CRASH area=207 blocks=16 state=ready path=nvme-queue2
+EIDOLON_INTERRUPTS ioapic=fec00000 entries=24 keyboard=irq gsi=1 serial=irq gsi=4 idle=hlt
+EIDOLON_HPET base=fed00000 period_fs=10000000 timers=3 counter=64 timer0=unrouted tsc_ppm=-783
+EIDOLON_STORAGE_INTERRUPTS msix crash_queue=2
+EIDOLON_NATIVE_STORAGE brokered receipts=rolling-64
+EIDOLON_GUEST_READY x64 serial controller
+eidolon> [secho off
+console echo off
+eidolon> frames total=110343 runs=13 free=110330 owned=13 quarantined=0 dirty=0 dma=5 loaned=0 owners=2
+owner 8000000000000003 broker owned=8 quarantined=0 dirty=0 dma=0 loaned=0
+owner fffffffffffffffe nvme owned=5 quarantined=0 dirty=0 dma=5 loaned=0
+eidolon> crash test: faulting inside the NVMe driver
+
+EIDOLON_CRASH boot=4fbfc1c41012599c vector=0000000000000006 error=0000000000000000 rip=000000001cc3c188 cs=0000000000000008 rflags=0000000000000097 rsp=000000001cdd45c0 ss=0000000000000000 cr2=0000000000000000 cr3=000000001fc01000
+registers rax=0000000800000000 rbx=0000000001782000 rcx=0000000000000001 rdx=0000000000001008 rbp=000000001cdaa724 rsi=0000000000180000 rdi=000000001cdd5008 r8=0000000000000000 r9=0000000000000007 r10=00000000000003c0 r11=0000000000000000 r12=000000001ce09018 r13=000000001cdd4731 r14=000000001cdd5070 r15=0000000000000000
+stack rsp=000000001cdd45c0
+log
+boot=4fbfc1c41012599c seq=1 mono=0.001953663 wall=2026-12-10T02:48:18Z clock.info EIDOLON_CLOCK tsc_hz=2099771807 invariant_tsc=0 century=rtc century_register=0x32 wall=2026-12-10T02:48:18Z unix=1796870898 monotonic_ns=1783165
+boot=4fbfc1c41012599c seq=2 mono=0.003920439 wall=2026-12-10T02:48:18Z entropy.info EIDOLON_ENTROPY source=rdrand status=ok samples=1024
+boot=4fbfc1c41012599c seq=3 mono=0.005091842 wall=2026-12-10T02:48:18Z log.info EIDOLON_LOG ring entries=256 boot=4fbfc1c41012599c
+boot=4fbfc1c41012599c seq=4 mono=0.005728727 wall=2026-12-10T02:48:18Z display.info EIDOLON_DISPLAY none
+boot=4fbfc1c41012599c seq=5 mono=0.007004438 wall=2026-12-10T02:48:18Z keyboard.info EIDOLON_KEYBOARD ps2 ready layout=us
+boot=4fbfc1c41012599c seq=6 mono=0.022089292 wall=2026-12-10T02:48:18Z kernel.info EIDOLON_SETTINGS system=0 ignored=0
+boot=4fbfc1c41012599c seq=7 mono=0.023544834 wall=2026-12-10T02:48:18Z kernel.info EIDOLON_CRASH area=207 blocks=16 state=ready path=nvme-queue2
+boot=4fbfc1c41012599c seq=8 mono=0.045199495 wall=2026-12-10T02:48:18Z kernel.info EIDOLON_INTERRUPTS ioapic=fec00000 entries=24 keyboard=irq gsi=1 serial=irq gsi=4 idle=hlt
+boot=4fbfc1c41012599c seq=9 mono=0.045589385 wall=2026-12-10T02:48:18Z clock.info EIDOLON_HPET base=fed00000 period_fs=10000000 timers=3 counter=64 timer0=unrouted tsc_ppm=-783
+boot=4fbfc1c41012599c seq=10 mono=0.045858468 wall=2026-12-10T02:48:18Z storage.info EIDOLON_STORAGE_INTERRUPTS msix crash_queue=2
+boot=4fbfc1c41012599c seq=11 mono=0.048979137 wall=2026-12-10T02:48:18Z console.debug command echo off
+boot=4fbfc1c41012599c seq=12 mono=0.049976164 wall=2026-12-10T02:48:18Z console.debug command memory
+boot=4fbfc1c41012599c seq=13 mono=0.055611077 wall=2026-12-10T02:48:18Z console.debug command crash test nvme
+end
+EIDOLON_CRASH_SAVED bytes=2371 controller_resets=0
+frames total=110343 runs=13 free=110330 owned=13 quarantined=0 dirty=0 dma=5 loaned=0 owners=2
+owner 8000000000000003 broker owned=8 quarantined=0 dirty=0 dma=0 loaned=0
+owner fffffffffffffffe nvme owned=5 quarantined=0 dirty=0 dma=5 loaned=0
+EIDOLON_CRASH rebooting
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+
+EIDOLON_KERNEL_OK post-exit-boot-services attempts=0000000000000001 descriptors=000000000000007d conventional_pages=000000000001be42
+EIDOLON_CPU_PROFILE max_basic=0000000d xsave=1 avx=1 avx2=1 xcr0_supported_low=00000007 aes=1
+EIDOLON_TUNE_CPU 756e654749656e696c65746e000306c4f6d83203078bfbfd000003a90000000000000000
+EIDOLON_PCI_CONFIG ecam segment=0000 base=00000000e0000000 buses=00-ff
+EIDOLON_PCI_FUNCTION bdf=00:00.0 vendor=8086 device=29c0 revision=00 class=0600
+EIDOLON_PCI_FUNCTION bdf=00:06.0 vendor=1b36 device=0010 revision=02 class=0108
+EIDOLON_PCI_FUNCTION bdf=00:1f.0 vendor=8086 device=2918 revision=02 class=0601
+EIDOLON_PCI_FUNCTION bdf=00:1f.2 vendor=8086 device=2922 revision=02 class=0106
+EIDOLON_PCI_FUNCTION bdf=00:1f.3 vendor=8086 device=2930 revision=02 class=0c05
+EIDOLON_CELL_NONE
+EIDOLON_BUILD_PLAN {"cells":["kernel-core-x64-v1","pci-mech1-discovery-v1","seed-uefi-x64-v1"],"profile":"q35-x86_64-v1","schema":1}
+EIDOLON_PCI_DONE functions=0005 selected=0000
+EIDOLON_NVME_FRAMES take pages=5
+EIDOLON_FS_NVME ns=00000007 sector=0200
+EIDOLON_NVME_QUEUES io=1 crash=2 msix=on
+EIDOLON_CLOCK tsc_hz=2097789164 invariant_tsc=0 century=rtc century_register=0x32 wall=2026-12-10T02:48:21Z unix=1796870901 monotonic_ns=3061782
+EIDOLON_ENTROPY source=rdrand status=ok samples=1024
+EIDOLON_LOG ring entries=256 boot=66a937651f84f422
+EIDOLON_DISPLAY none
+EIDOLON_KEYBOARD ps2 ready layout=us
+EIDOLON_BROKER_FRAMES_TAKE owner=8000000000000003 pages=8
+EIDOLON_BROKER_ENDPOINT_READY caller-owned mount
+EIDOLON_SETTINGS system=0 ignored=0
+EIDOLON_CRASH_FOUND state=imported boot=4fbfc1c41012599c bytes=2371 path=/system/crash/4fbfc1c41012599c
+EIDOLON_CRASH area=207 blocks=16 state=ready path=nvme-queue2
+EIDOLON_INTERRUPTS ioapic=fec00000 entries=24 keyboard=irq gsi=1 serial=irq gsi=4 idle=hlt
+EIDOLON_HPET base=fed00000 period_fs=10000000 timers=3 counter=64 timer0=unrouted tsc_ppm=-119
+EIDOLON_STORAGE_INTERRUPTS msix crash_queue=2
+EIDOLON_NATIVE_STORAGE brokered receipts=rolling-64
+EIDOLON_GUEST_READY x64 serial controller
+eidolon> 
