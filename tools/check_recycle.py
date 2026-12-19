@@ -75,7 +75,7 @@ def exercise(args, code, variables, root, name, logical):
     require(b"EIDOLON_BOOTFS_RETIRED generation=0002" in initial, "orphan not retired")
     retired = fs.read_bytes()
     at = orphan*BLOCK
-    require(retired[at:at+8]==b"EFSFREE2" and retired[at:at+BLOCK]==retired[at+BLOCK:at+2*BLOCK],
+    require(retired[at:at+8]==b"EFSFREE3" and retired[at:at+BLOCK]==retired[at+BLOCK:at+2*BLOCK],
             "not mirrored")
     require(retired[:at]==raw[:at] and retired[at+2*BLOCK:]==raw[at+2*BLOCK:], "retirement altered live/archive data")
     with fs.open("rb") as f:

@@ -300,7 +300,7 @@ $(REMOVABLE)/EIDOLON.BIN $(OUT)/probe_data.h &: tools/make_probe_data.py
 $(REMOVABLE)/EFI/BOOT/BOOTX64.EFI: src/uefi_probe.c src/uefi_probe.h src/uefi_native.c src/probe_shell.c src/probe_shell.h src/probe_acpi.c src/probe_acpi.h src/x86_io.h src/uefi_native_entry.S src/efi.h src/trial_hash.c src/hash.h $(OUT)/probe_data.h Makefile
 	mkdir -p "$(@D)"
 	$(CLANG) $(COMMON) -DEIDOLON_SHA_X86 -I"$(OUT)" -c src/uefi_probe.c -o "$(@D)/probe.obj"
-	$(CLANG) $(COMMON) -DEIDOLON_SHA_X86 -c src/trial_hash.c -o "$(@D)/hash.obj"
+	$(CLANG) $(COMMON) -DEIDOLON_SHA_X86 -msha -c src/trial_hash.c -o "$(@D)/hash.obj"
 	$(CLANG) $(COMMON) -c src/uefi_native.c -o "$(@D)/native.obj"
 	$(CLANG) $(COMMON) -c src/probe_shell.c -o "$(@D)/shell.obj"
 	$(CLANG) $(COMMON) -c src/probe_acpi.c -o "$(@D)/acpi.obj"
