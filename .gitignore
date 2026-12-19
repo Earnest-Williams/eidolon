@@ -9,6 +9,7 @@
 # Generated build output (keep bundled vendor archives and historical evidence)
 /build/
 /build-*/
+/out-*/
 __pycache__/
 *.py[cod]
 .pytest_cache/
