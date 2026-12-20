@@ -256,6 +256,59 @@ static _Noreturn void child_main(const gu_startup *startup) {
     }
     en_exit(23);
 }
+/* Replay R0: each kind of call, for the invariant checker. The test
+   answers the line and the first key; the second key wait expires. */
+enum { REPLAY_WORDS=3*EN_PAGE/8 };
+static void replay_calls(void) {
+    /* Data the kernel must not touch, on pages of its own (statics would
+       count against the smallest memory budgets other gates use). */
+    uint64_t *data=en_map(GU_ANON_LOW+8*EN_PAGE,3*EN_PAGE);
+    require_child(data!=0);
+    for(unsigned i=0;i<REPLAY_WORDS;i++) data[i]=i*UINT64_C(0x9e3779b97f4a7c15)+1;
+    gu_time t;
+    unsigned char noise[16];
+    require_child(en_clock(GU_CLOCK_MONOTONIC,&t) && en_clock(GU_CLOCK_WALL,&t)>=0);
+    require_child(en_random(noise,sizeof(noise)));
+    unsigned char *p=en_map(GU_ANON_LOW,2*EN_PAGE);
+    require_child(p!=0);
+    for(unsigned i=0;i<2*EN_PAGE;i++) p[i]=(unsigned char)(i*7+1);
+    require_child(en_call(GU_VM_QUERY,(uintptr_t)p,2*EN_PAGE,GU_PERM_WRITE)==1);
+    require_child(en_unmap(p+EN_PAGE,EN_PAGE));
+    char line[GU_LINE_BYTES];
+    const int n=en_line(line,GU_PROMPT_C);
+    require_child(n>0 && n<GU_LINE_BYTES);
+    say("REPLAY LINE "); en_write(line,(size_t)n); say("\n");
+    gu_key key;
+    require_child(en_key_capture(1));
+    require_child(en_key_next(GU_KEY_WAIT_MAX,&key));
+    say("REPLAY KEY "); number(key.key); say("\n");
+    require_child(!en_key_next(50,&key));
+    say("REPLAY KEY EXPIRED\n");
+    (void)en_key_layout();
+    /* A child that spins until its time runs out, so the wait is
+       answered later, when the child ends. */
+    const gu_spawn_request q={1,300,1048576,GU_CAP_RANDOM,{0,0},0,0,0};
+    const gu_child_status c=collect(en_spawn(&q));
+    require_child(c.reason==GU_CHILD_TIMEOUT);
+    say("REPLAY CHILD TIMEOUT\n");
+    const gu_spawn_request spinner={1,20000,1048576,GU_CAP_RANDOM,{0,0},0,0,0};
+    const uint64_t h=en_spawn(&spinner);
+    require_child(h && en_child_end(h));
+    require_child(collect(h).reason==GU_CHILD_ENDED);
+    require_child(en_call(GU_VM_MAP_REQUIRED,GU_ANON_LOW+4*EN_PAGE,EN_PAGE,0)==1);
+    (void)en_call(GU_BUDGET,0,0,0);
+    require_child(!en_call(GU_PUBLISH,0,0,0));
+    require_child(!en_call(42,0,0,0)); /* GU_MODEL_AVAILABLE: no model link here */
+    (void)en_call(30,0,0,0);           /* GU_JOB_START: not a kept job */
+    for(unsigned i=0;i<REPLAY_WORDS;i++) require_child(data[i]==i*UINT64_C(0x9e3779b97f4a7c15)+1);
+    say("REPLAY CALLS DONE\n");
+}
+/* A kernel that breaks the invariant on request (the check image only). */
+static void replay_break(uint64_t how) {
+    volatile uint64_t target=0x5a;
+    (void)en_call(250,how,(uintptr_t)&target,0);
+    say("REPLAY BREAK RETURNED\n");
+}
 static void process_probe(void) {
     gu_spawn_request q={1,350,0,0,{2,0},0,0,0};
     gu_child_status status={0,0,0};
@@ -657,6 +710,10 @@ _Noreturn void en_entry(uint64_t record) {
             require_child(c.reason==GU_CHILD_EXIT && c.status==23);
             say("SUBPOOL QUOTA EXCESS REFUSED CHILD EXIT OK\n");
         }
+        if(same(arg,"replay-calls")) replay_calls();
+        if(same(arg,"replay-break-register")) replay_break(1);
+        if(same(arg,"replay-break-memory")) replay_break(2);
+        if(same(arg,"replay-break-vector")) replay_break(3);
         if(same(arg,"local-calls")) {
             for(unsigned j=0;j<20;j++) {
                 gu_time t;

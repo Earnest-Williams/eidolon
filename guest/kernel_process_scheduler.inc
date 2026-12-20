@@ -250,6 +250,7 @@ static int process_ready(gu_sandbox *s,gu_thread *thread) {
     if(thread->input_op) {
         if(thread->input_op!=GU_KEY || clk_monotonic_ns(&boot_clock)<thread->input_until) return 0;
         thread->input_op=0;
+        REPLAY_DEFERRED(thread,REPLAY_KEY_EXPIRED);
     }
 #endif
     if(thread->waiting_for) {
@@ -260,6 +261,7 @@ static int process_ready(gu_sandbox *s,gu_thread *thread) {
         } else if(c && clk_monotonic_ns(&boot_clock)<thread->wait_until) return 0;
         else if(!c) thread->regs.rax=GU_CHILD_REFUSED;
         thread->waiting_for=0;
+        REPLAY_DEFERRED(thread,REPLAY_CHILD);
     }
 #ifdef EIDOLON_AP_EXEC
     if(l->resident_ticks) return resident_ready(s,clk_monotonic_ns(&boot_clock));

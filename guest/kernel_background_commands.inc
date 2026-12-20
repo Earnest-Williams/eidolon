@@ -108,6 +108,7 @@ static void background_input(const char *arg,int key) {
             if(t) {
                 bytes(t->mail_snapshot->q.bytes,&evt,sizeof(evt));
                 t->regs.rax=1;
+                REPLAY_DEFERRED(t,REPLAY_KEY);
             } else {
                 if(owner->launch.queued_key) goto refuse;
                 owner->launch.virtual_key=evt;
@@ -123,6 +124,7 @@ static void background_input(const char *arg,int key) {
                 for(size_t j=0;j<n;j++) if(unsupported_byte((uint8_t)arg[j])) goto refuse;
             bytes(t->mail_snapshot->q.bytes,arg,n+1);
             t->regs.rax=n;
+            REPLAY_DEFERRED(t,REPLAY_LINE);
         }
         if(t) t->input_op=0;
         serial_write("EIDOLON_JOB_INPUT accepted\n");

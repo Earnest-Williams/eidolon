@@ -1,0 +1,39 @@
+name: R0 replay invariant checker
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  invariants:
+    name: Every call keeps registers and user pages (Q35, 1 and 2 vCPUs)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build the checking kernel and the probe program
+        run: make -j4 OUT=out-r0 out-r0/guest-native-replay-check/BOOTX64.EFI out-r0/guest/launch-user.elf
+      - name: Planted changes are reported; every call and later completion passes
+        run: python3 tools/check_guest_replay_invariants.py --machine pc-q35-7.2 --build-dir out-r0
+      - name: Upload serial transcript
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: r0-replay-invariants
+          path: out-r0/serial
+          if-no-files-found: ignore
+          retention-days: 14

@@ -355,6 +355,14 @@ typedef struct {
     uint64_t image_entry;
     unsigned handling;
 #endif
+#ifdef EIDOLON_REPLAY_CHECK
+    /* The open call, for the invariant checker (kernel_replay_check.inc). */
+    struct frame call_regs;
+    uint8_t call_fx[GU_FX_BYTES];
+    uint64_t call_fs_base, call_digest, call_skip_from, call_skip_to;
+    uint16_t call_sel[4];
+    unsigned call_open, call_pages, call_deferred;
+#endif
 } gu_thread;
 _Static_assert(offsetof(gu_thread,regs)==0 && offsetof(gu_thread,fx)==192 &&
                offsetof(gu_thread,fs_base)==1024 && offsetof(gu_thread,ds)==1032 &&

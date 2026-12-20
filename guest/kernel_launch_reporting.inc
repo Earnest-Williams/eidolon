@@ -59,6 +59,9 @@ static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
     r->generation=(unsigned)generation;
     r->reason=name;
     r->maps_denied=sandbox->launch.maps_denied;
+#ifdef EIDOLON_REPLAY_CHECK
+    replay_report();
+#endif
     KLOG_BEGIN(LOG_RECEIPTS,LOG_INFO);
     serial_write("EIDOLON_LAUNCH_END status="); serial_dec(sandbox->launch.status,1);
     serial_write(" reason="); serial_write(name);
