@@ -13,6 +13,8 @@ static const setting_def defs[SETTINGS_KEYS]={
     [SET_REPLAY_RECORD]={"replay.record","record native launches for replay (docs/native-replay.md)",SETTING_BOOL,0,0,1,0},
     [SET_REPLAY_RECORD_LOCKED]={"replay.record_locked","force the system replay.record in all sandboxes and launches",SETTING_BOOL,0,0,1,0},
     [SET_REPLAY_LOG_BYTES]={"replay.log_bytes","bound on one recording in bytes",SETTING_UINT,1048576,65536,16777216,0},
+    [SET_LAUNCH_CALLS_PER_PERIOD]={"launch.calls_per_period","calls a launch may make in each 100 ms period",SETTING_UINT,16384,16,16384,0},
+    [SET_LAUNCH_OUTPUT_PER_PERIOD]={"launch.output_per_period","console bytes a launch may write in each 100 ms period",SETTING_UINT,73728,1024,73728,0},
 };
 
 const setting_def *setting_def_of(unsigned key) { return key<SETTINGS_KEYS?&defs[key]:0; }

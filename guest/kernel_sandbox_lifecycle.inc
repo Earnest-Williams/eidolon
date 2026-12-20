@@ -1,3 +1,9 @@
+/* Not a request after all: give the resume back. Saturating, because a
+   period can renew the window (launch_window) while an application
+   processor's slice is still out. */
+static inline void call_refund(gu_sandbox *sandbox) {
+    if(sandbox->call_count) --sandbox->call_count;
+}
 static void sandbox_discard(gu_sandbox *sandbox) {
 #ifdef EIDOLON_MODEL_LINK
     model_cancel(sandbox);

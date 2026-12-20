@@ -1,0 +1,39 @@
+name: Launch rates
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rates:
+    name: Call and output rates (jobs at 2 vCPUs, foreground at 1)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 45
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build the kernels and the probe image
+        run: make -j4 OUT=out-rates out-rates/guest-native-smp-probe/BOOTX64.EFI out-rates/guest-native-source/BOOTX64.EFI out-rates/guest/launch-user.elf
+      - name: Long runs and floods with no input; turned-down rates make launches wait
+        run: python3 tools/check_guest_launch_rates.py --machine pc-q35-7.2 --build-dir out-rates
+      - name: Upload serial transcript
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: launch-rates
+          path: out-rates/serial
+          if-no-files-found: ignore
+          retention-days: 14

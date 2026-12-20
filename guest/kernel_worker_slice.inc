@@ -1,3 +1,40 @@
+#ifdef EIDOLON_LAUNCH_RESIDENT
+#ifdef EIDOLON_AP_EXEC
+_Static_assert(GU_LAUNCH_PERIOD_NS==CP_PERIOD_NS,"one accounting period");
+#endif
+/* A launch's request and output budgets are rates, not totals. Each
+   accounting period renews the call window (launch.calls_per_period) and
+   the output share (launch.output_per_period); a launch that has used
+   its share waits for the next period and is not ended. Its time budget
+   bounds the whole run. Resident launches keep their own per-period
+   budgets (resident_ready), and a replay renews at every call (F7). */
+static int launch_window(gu_sandbox *s) {
+    launch_state *l=&s->launch;
+    const uint64_t epoch=clk_monotonic_ns(&boot_clock)/GU_LAUNCH_PERIOD_NS;
+    if(l->window_epoch!=epoch) {
+        const unsigned rate=l->output_rate?l->output_rate:GU_CONSOLE_BYTES;
+        l->window_epoch=epoch;
+        s->call_count=0;
+        s->output_budget=rate>l->output_debt?rate-l->output_debt:0;
+        l->output_debt=rate>l->output_debt?0:l->output_debt-rate;
+    }
+    unsigned calls=l->calls_rate?l->calls_rate:WORKER_CALLS;
+    if(calls>WORKER_CALLS) calls=WORKER_CALLS;
+    if(s->call_count<calls && s->output_budget) {
+        l->window_wait=0;
+        return 1;
+    }
+    if(!l->window_wait++ && l->throttled!=UINT64_MAX) ++l->throttled;
+    return 0;
+}
+static int launch_rated(const gu_sandbox *s) {
+    return s->launch.active && !replay_active(s)
+#ifdef EIDOLON_AP_EXEC
+           && !s->launch.resident_ticks
+#endif
+        ;
+}
+#endif
 static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t cr3,
                                 worker_slice *result) {
     *result=(worker_slice){0};
@@ -28,6 +65,11 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
     if((slot || pool) && sandbox->launch.reserved_ticks &&
        (!sandbox->launch.cpu_left_ns || sandbox->launch.reserved_ticks>=sandbox->cpu_ticks))
         return WORKER_PENDING;
+#endif
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    /* Wait for the next period, before anything is reserved for this
+       resume, unless the launch is out of time. */
+    if(launch_rated(sandbox) && !launch_expired(sandbox) && !launch_window(sandbox)) return WORKER_PENDING;
 #endif
     result->programmed=sandbox->cpu_ticks;
 #ifdef EIDOLON_LAUNCH_RESIDENT
@@ -177,7 +219,7 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
             const uint64_t now=clk_monotonic_ns(&boot_clock);
             const uint64_t boundary_ns=CP_PERIOD_NS-now%CP_PERIOD_NS;
             if(boundary_ns<1000u*CP_TICK_NS+2000 || now/CP_PERIOD_NS!=sandbox->launch.resident_epoch) {
-                --sandbox->call_count;
+                call_refund(sandbox);
                 return WORKER_PENDING;
             }
             const uint64_t boundary=(boundary_ns-2000)/CP_TICK_NS;

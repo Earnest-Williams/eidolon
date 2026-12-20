@@ -162,6 +162,8 @@ static uint64_t process_spawn(gu_sandbox *parent,const gu_spawn_request *request
     l->granted=request->capabilities|(l->nfiles?GU_CAP_FILE_READ:0);
     l->active=l->managed=1;
     l->root=p->root;
+    l->calls_rate=p->calls_rate;
+    l->output_rate=p->output_rate;
 #ifdef EIDOLON_AP_EXEC
     l->ap_slot=l->child_ap=p->child_ap;
     l->detached=p->detached;

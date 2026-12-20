@@ -10,6 +10,9 @@ enum {
     GU_RESIDENT_CALLS_PER_PERIOD=1024,
     GU_RESIDENT_OUTPUT_PER_PERIOD=1024
 };
+/* The period that renews a launch's call window and output share; the
+   core pools' accounting period. */
+#define GU_LAUNCH_PERIOD_NS UINT64_C(100000000)
 
 enum { GU_LAUNCH_VERSION=1,
        GU_ARG_COUNT_MAX=8, GU_ARG_BYTES_MAX=64, GU_ARG_TOTAL_MAX=256,

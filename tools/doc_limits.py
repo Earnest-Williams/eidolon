@@ -121,9 +121,17 @@ def rows(limits):
         ("Maximum resident CPU allowance per period", "GU_RESIDENT_CPU_MAX_MS"),
     )]
     launch += numbers("launch", [("Resident kernel entries per period", "GU_RESIDENT_CALLS_PER_PERIOD")])
+    calls, calls_min, calls_max = limits.setting("SET_LAUNCH_CALLS_PER_PERIOD", "UINT")
+    output, output_min, output_max = limits.setting("SET_LAUNCH_OUTPUT_PER_PERIOD", "UINT")
+    launch += [
+        ("Launch calls per period (`launch.calls_per_period`)",
+         f"{calls:,} (setting, {calls_min:,} to {calls_max:,})"),
+        ("Launch console output per period (`launch.output_per_period`)",
+         f"{size(output)} (setting, {size(output_min)} to {size(output_max)})"),
+    ]
     launch += numbers("jobs", [("Kept job records per volume", "GU_KEPT_JOBS")])
     launch += [
-        ("Resident accounting period", milliseconds(get("pool", "CP_PERIOD_NS"))),
+        ("Accounting period", milliseconds(get("pool", "CP_PERIOD_NS"))),
         ("Anonymous address range", f"`[0x{get('runtime', 'GU_ANON_LOW'):x}, 0x{get('runtime', 'GU_RT_WINDOW_END'):x})`"),
         ("Maximum admitted ELF file size", size(get("runtime", "GU_RT_STATIC_ELF_FILE_MAX"))),
         ("Maximum file-backed image pages", f"{get('runtime', 'GU_RT_IMAGE_MAX') // 4096:,}"),

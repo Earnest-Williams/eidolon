@@ -78,7 +78,13 @@ static int worker(const gu_health *health) {
             (void)background_tick();
 #endif
             result=worker_step(sandbox,&worker_thread,health);
+#ifdef EIDOLON_LAUNCH_RESIDENT
+            /* A launch that used its period's share waits for the next. */
+            if(result==WORKER_PENDING) timed_sleep();
+        } while(result==WORKER_RESUME || result==WORKER_BACKED || result==WORKER_PENDING);
+#else
         } while(result==WORKER_RESUME || result==WORKER_BACKED);
+#endif
     worker_release(sandbox,health);
     return result;
 }
