@@ -32,6 +32,12 @@ def check_layout(admit, path):
     return tuple(map(int, match.groups()))
 
 
+def directory_file(directory, name, data):
+    path = directory / name
+    path.write_bytes(data)
+    return path
+
+
 def marker(kind, reference):
     return f"EIDOLON_HANDOFF_{kind} sha256={sha256(reference).hexdigest()}\r\n".encode()
 
@@ -75,6 +81,10 @@ def exercise(args, directory):
     check_layout(admit, oracle)
     near = bytearray(reference)
     near[8] = 1
+    systems = (ROOT / "tests/fixtures/lub_l9_smoke.lub").read_bytes()
+    systems_reference = compile_on_linux(host, systems)
+    require(compile_on_linux(host, systems) == systems_reference, "the Linux systems reference did not reproduce")
+    check_layout(admit, directory_file(directory, "systems.elf", systems_reference))
 
     data = bytes((i * 29 + 17) & 255 for i in range(5140))
     files = {
@@ -84,6 +94,8 @@ def exercise(args, directory):
         "/work/input": data,
         "/work/bad-input": bytes([data[0] ^ 1]) + data[1:],
         "/work/reference.elf": reference,
+        "/work/systems.lub": systems,
+        "/work/systems.elf": systems_reference,
         "/work/bad-reference.elf": bytes(near),
     }
     disk = directory / "state.raw"
@@ -109,6 +121,10 @@ def exercise(args, directory):
             check_build(serial, "handoff run-sealed", True, marker("RAN", reference))
             serial.command("handoff discard", TOP, b"EIDOLON_HANDOFF_DISCARDED")
             serial.command("handoff run-sealed", TOP, b"EIDOLON_HANDOFF_REFUSED reason=no-sealed-workspace")
+            check_build(serial, build.replace("/smoke.lub", "/systems.lub"), True, marker("SEALED", systems_reference))
+            serial.command("handoff compare /work/systems.elf", TOP, marker("MATCHED", systems_reference))
+            check_build(serial, "handoff run-sealed", True, marker("RAN", systems_reference))
+            serial.command("handoff discard", TOP, b"EIDOLON_HANDOFF_DISCARDED")
             if attempt == 1:
                 check_build(serial, build.replace("/work/input", "/work/bad-input"), True,
                             marker("SEALED", reference))
@@ -127,7 +143,9 @@ def exercise(args, directory):
           f"canary-source sha256={sha256(smoke).hexdigest()} trial-input sha256={sha256(data).hexdigest()}",
           flush=True)
     print(f"Q35 {args.sector}: two cold Lub builds matched {len(reference)} raw Linux bytes and executed "
-          f"the checked ABI smoke from the seal (SHA-256 {sha256(reference).hexdigest()}) PASS", flush=True)
+          f"the checked ABI smoke from the seal (SHA-256 {sha256(reference).hexdigest()}); "
+          f"the systems-type program ({len(systems_reference)} bytes: pointers, records, function values, "
+          f"f64 // and %, f32) matched and ran too PASS", flush=True)
 
 
 def main():

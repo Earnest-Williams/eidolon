@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  LUB_PIN: b4412985371f54f893783be4fb1b6f8c3fef261f
+  LUB_PIN: 42ba4524b706110a2b8d2cae540b6324b2f214d9
 
 jobs:
   q35:

@@ -1,0 +1,84 @@
+--!lub
+-- Built by the native Lub compiler inside Eidolon (tests/check_guest_lub_compiler.py).
+-- It reads the 5,140-byte trial input through its file grant, keeps a
+-- u64-keyed hash table of records reached through pointers, folds it through
+-- a table of function values in f64, and checks f64 // and % (x87 fprem) and
+-- an f32 division. The expected bit patterns were computed in Python from the
+-- same arithmetic, not by running Lub.
+
+struct Bucket
+    key: u64
+    sum: f64
+    hits: u32
+    used: bool
+end
+
+struct Table
+    slots: [64]Bucket
+end
+
+systems static input_bytes: [5141]u8 = {..zero}
+
+systems function slot(t: *Table, key: u64): *Bucket
+    local at: u64 = (key *% 0x9e3779b97f4a7c15) >> 58
+    local probes: i32 = 0
+    while probes < 64 do
+        local b: *Bucket = &t.slots[at]
+        if not b.used or b.key == key then return b end
+        at = (at + 1) & 63
+        probes = probes + 1
+    end
+    return &t.slots[0]
+end
+
+systems function add(a: f64, b: f64): f64 return a + b end
+systems function blend(a: f64, b: f64): f64 return a * 0.5 + b end
+systems function larger(a: f64, b: f64): f64
+    if a > b then return a end
+    return b
+end
+
+systems function read_all(): bool
+    local n: i64 = 0
+    while n < 5140 do
+        local got: i64 = sys_read(0, input_bytes:sub(n, 5140))
+        if got <= 0 then return false end
+        n = n + got
+    end
+    return sys_read(0, input_bytes:sub(5140, 5141)) == 0
+end
+
+systems function main(): i32
+    if not read_all() then return 1 end
+    local t: Table = zero(Table)
+    local i: usize = 0
+    while i < 5140 do
+        local byte: u8 = input_bytes[i]
+        if i64(byte) ~= (i64(i) * 29 + 17) & 255 then return 2 end
+        local b: *Bucket = slot(&t, u64(byte % 37))
+        b.used = true
+        b.key = u64(byte % 37)
+        b.sum = b.sum + f64(byte) * 0.125
+        b.hits = b.hits + 1
+        i = i + 1
+    end
+    local ops: [3]fn(f64, f64): f64 = {add, blend, larger}
+    local total: f64 = 0.0
+    local used: i32 = 0
+    local s: usize = 0
+    while s < 64 do
+        local b: *const Bucket = &t.slots[s]
+        if b.used then
+            local f: fn(f64, f64): f64 = ops[b.key % 3]
+            total = f(total, b.sum / f64(b.hits))
+            used = used + 1
+        end
+        s = s + 1
+    end
+    if used ~= 37 then return 3 end
+    if bitcast(u64, total) ~= 0x40528f617c683b20 then return 4 end
+    if bitcast(u64, total // 7.0) ~= 0x4024000000000000 then return 5 end
+    if bitcast(u64, total % 7.0) ~= 0x4010f617c683b200 then return 6 end
+    if bitcast(u32, f32(total) / 3.0) ~= 0x41c5f965 then return 7 end
+    return 0
+end
