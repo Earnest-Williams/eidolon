@@ -54,14 +54,15 @@ $(OUT)/host/check_compose: tests/check_compose.c src/compose.c $(HEADERS) Makefi
 SECTION_FLAGS = -ffunction-sections -fdata-sections
 GUEST_KERNEL_PARTS := $(wildcard guest/kernel_*.inc)
 # The kernel revision a replay recording names (docs/native-replay.md): the
-# commit, marked dirty when the tree differs from it. Rewritten only when
-# it changes, so an unchanged tree rebuilds nothing.
-.PHONY: kernel-revision-force
-$(OUT)/kernel_revision.h: kernel-revision-force
-	@mkdir -p $(@D); rev=$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown); \
+# commit, marked dirty when the tree differs from it. Written when make
+# reads this file, and only when it changes, so an unchanged tree rebuilds
+# nothing and make -q sees it up to date.
+KERNEL_REVISION_WRITTEN := $(shell mkdir -p "$(OUT)"; rev=$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown); \
 	if [ "$$rev" != unknown ] && ! git diff --quiet HEAD -- 2>/dev/null; then rev="$$rev-dirty"; fi; \
-	printf '#define EIDOLON_KERNEL_REVISION "%s"\n' "$$rev" > $@.tmp; \
-	if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+	printf '\043define EIDOLON_KERNEL_REVISION "%s"\n' "$$rev" > "$(OUT)/kernel_revision.h.tmp"; \
+	if cmp -s "$(OUT)/kernel_revision.h.tmp" "$(OUT)/kernel_revision.h"; then rm -f "$(OUT)/kernel_revision.h.tmp"; \
+	else mv "$(OUT)/kernel_revision.h.tmp" "$(OUT)/kernel_revision.h"; fi)
+$(OUT)/kernel_revision.h: ;
 define build_efi
 $(OUT)/$(1)/BOOTX64.EFI: $(SOURCES) $(HEADERS) $(TRIAL_HEADERS) $(4) $(6) $(if $(filter guest/guest_kernel.c,$(4)),$(GUEST_KERNEL_PARTS) $(OUT)/kernel_revision.h) Makefile
 	mkdir -p $$(@D)
