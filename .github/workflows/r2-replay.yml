@@ -1,0 +1,39 @@
+name: R2 replay
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Replay recordings (Q35, 2 vCPUs; staged write at 1)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 45
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build the kernels and the probe images
+        run: make -j4 OUT=out-r2 out-r2/guest-native-smp-probe/BOOTX64.EFI out-r2/guest-native-source/BOOTX64.EFI out-r2/guest/launch-user.elf out-r2/guest/launch-changed.elf out-r2/guest/launch-relaid.elf
+      - name: Exact and comparison replay, environment failures, a long run
+        run: python3 tools/check_guest_replay.py --machine pc-q35-7.2 --build-dir out-r2
+      - name: Upload serial transcript
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: r2-replay
+          path: out-r2/serial
+          if-no-files-found: ignore
+          retention-days: 14

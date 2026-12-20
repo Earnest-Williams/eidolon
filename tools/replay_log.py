@@ -59,6 +59,7 @@ class End:
     reason: str
     detail: str
     status: int
+    fault_address: int
     open_call: Entry | None
     thread: int
     frame: dict
@@ -142,13 +143,13 @@ def decode(data: bytes) -> Log:
         elif tag == b"X":
             log.partial_at = (r.u(8), r.u(8))
         elif tag == b"Z":
-            reason, detail, status = r.text(), r.text(), r.u(8)
+            reason, detail, status, address = r.text(), r.text(), r.u(8), r.u(8)
             open_call = call(r) if r.u(1) else None
             thread = r.u(1)
             frame = dict(zip(FRAME_FIELDS, struct.unpack("<22Q", r.take(176))))
             fx = r.take(FX_BYTES)
             fs_base = r.u(8)
-            log.end = End(reason, detail, status, open_call, thread, frame, fx, fs_base,
+            log.end = End(reason, detail, status, address, open_call, thread, frame, fx, fs_base,
                           tuple(r.u(2) for _ in range(4)))
         else:
             raise LogError(f"unknown record {tag!r} at {r.at - 1}")

@@ -320,8 +320,11 @@ static int resident_prepare(gu_sandbox *sandbox,gu_image_start *image) {
 #endif
 }
 #ifdef EIDOLON_LAUNCH_RESIDENT
+static void replay_startup(const gu_sandbox *,uint64_t *,uint64_t *);
 static uint64_t resident_startup(gu_sandbox *sandbox,gu_image_start *image) {
-    const gu_startup_spec spec={sandbox->launch.args,sandbox->launch.argc,sandbox->launch.time_ms,sandbox->launch.memory_bytes,
+    uint64_t time_ms=sandbox->launch.time_ms, memory=sandbox->launch.memory_bytes;
+    replay_startup(sandbox,&time_ms,&memory);
+    const gu_startup_spec spec={sandbox->launch.args,sandbox->launch.argc,time_ms,memory,
                                 sandbox->launch.caps,sandbox->launch.ncaps};
     return gu_rt_startup(SPACE_ARGS(sandbox) &spec,image);
 }

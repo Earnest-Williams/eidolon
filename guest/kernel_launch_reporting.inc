@@ -60,6 +60,7 @@ static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
     r->reason=name;
     r->maps_denied=sandbox->launch.maps_denied;
     r->recording=record_end(sandbox,name,r->serial);
+    replay_finish(sandbox,name);
 #ifdef EIDOLON_REPLAY_CHECK
     replay_report();
 #endif

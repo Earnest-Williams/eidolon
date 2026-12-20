@@ -107,6 +107,7 @@ typedef struct {
     const char *reason;
     uint64_t maps_denied; /* maps the memory budget refused; not fatal */
     unsigned record; /* replay R1: the recorder's slot plus one, or 0 */
+    uint64_t fault_address; /* the page-fault address of a trap end */
 } launch_state;
 #endif
 typedef struct {

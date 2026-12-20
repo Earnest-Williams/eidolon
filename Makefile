@@ -441,11 +441,13 @@ $(OUT)/host/fuzz_efs: tests/fuzz_efs.c src/efs.c src/efs.h src/trial_hash.c src/
 
 # L7: the machine contract ring 3 sees (replay R0) and per-thread vector
 # state; J7's Lub XOR variants through the build handoff (needs LUB_REPO).
-.PHONY: check-guest-machine-contract check-guest-j7-handoff check-guest-replay-invariants check-guest-record
+.PHONY: check-guest-machine-contract check-guest-j7-handoff check-guest-replay-invariants check-guest-record check-guest-replay
 check-guest-machine-contract: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_machine_contract.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-guest-record: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_record.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+check-guest-replay: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest-native-source/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/guest/launch-changed.elf $(OUT)/guest/launch-relaid.elf
+	$(PYTHON) tools/check_guest_replay.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-guest-replay-invariants: $(OUT)/guest-native-replay-check/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_replay_invariants.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-guest-j7-handoff: $(OUT)/guest-build-handoff/BOOTX64.EFI
@@ -748,6 +750,14 @@ $(OUT)/guest/launch-user.elf: guest/native_launch.c guest/native_user.c guest/na
 	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c guest/native_user.c -o $(@D)/launch-runtime.o
 	$(CLANG) --target=x86_64-none-elf -c guest/native_jump.S -o $(@D)/launch-jump.o
 	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/launch-entry.o $(@D)/launch-runtime.o $(@D)/launch-jump.o -o "$@"
+# Replay R2's rebuilt images: one call changed; the same program laid out
+# at other addresses.
+$(OUT)/guest/launch-changed.elf $(OUT)/guest/launch-relaid.elf: $(OUT)/guest/launch-%.elf: guest/native_launch.c guest/native_user.c guest/native_user.h guest/native_jump.S guest/native_user.ld $(GUEST_HEADERS) Makefile
+	mkdir -p $(@D)
+	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -DLAUNCH_REPLAY_$(shell echo $* | tr a-z A-Z)=1 -c guest/native_launch.c -o $(@D)/$*-entry.o
+	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c guest/native_user.c -o $(@D)/$*-runtime.o
+	$(CLANG) --target=x86_64-none-elf -c guest/native_jump.S -o $(@D)/$*-jump.o
+	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/$*-entry.o $(@D)/$*-runtime.o $(@D)/$*-jump.o -o "$@"
 $(eval $(call build_efi,guest-native-launch,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(NATIVE_ABI_FRAME_SOURCES) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_LAUNCH_TEST=1))
 $(eval $(call build_efi,guest-model-link,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) $(TIME_SOURCES) guest/model_link.inc guest/model_link.h guest/model_wire.h guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(NATIVE_ABI_FRAME_SOURCES) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_MODEL_LINK=1))
 $(eval $(call build_efi,guest-build-handoff,0,1,$(filter-out src/efs_fixture.c,$(FS_SOURCES)) guest/build_handoff.h guest/build_handoff.inc $(TIME_SOURCES) guest/guest_kernel.c guest/runtime.c guest/runtime.h shell/eid_dispatch.c shell/eid_package.c shell/eid_package.h shell/eid_package_limits.h src/efs_service.c $(GUEST_HEADERS) $(NATIVE_ABI_FRAME_SOURCES) $(OUT)/guest/luau-enter.obj $(OUT)/guest/native-blob.obj,-DEIDOLON_NATIVE_FS=1 -DEIDOLON_GUEST_LUAU=1 -DEIDOLON_GUEST_NATIVE=1 -DEIDOLON_FRAME_SEED=1 -DEIDOLON_NVME_FRAME_LEASES=1 -DEIDOLON_RT_DEMAND=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_BUILD_HANDOFF=1))

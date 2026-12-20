@@ -2,12 +2,13 @@
 
 [Launch contract (M107)](native-launch-contract.md) · [Processes, threads and core pools](native-processes-and-core-pools.md) · [Discovery design](discovery-design.md) · [Future systems plan](future-systems-plan.md) · [Lub convergence plan](lub-convergence.md)
 
-**Status: plan, revision 2, decisions taken. R0 and R1 are done (20
+**Status: plan, revision 2, decisions taken. R0, R1 and R2 are done (20
 December 2026).** L7 closed F1 to F4 and F6; the CPUID-faulting report,
 the invariant checker and the remaining audit items followed (see [the
 machine contract](#the-machine-contract-r0) and R0's entry under the
-milestones). R1 records a launch ([as built](#recording-as-built)).
-Nothing from R2 (replay) on is implemented. Written on 7 December 2026; it replaces revision 1 of the
+milestones). R1 records a launch ([as built](#recording-as-built)) and
+R2 replays one thread ([as built](#replay-as-built)). Nothing from R3
+(the gate) on is implemented. Written on 7 December 2026; it replaces revision 1 of the
 same date. Code facts were read at `main` `63fa409`, whose code is
 identical to `8d6c55f`. When it was written nothing in it had been run on
 Q35: every code fact came from reading the source, and R0 turns each one
@@ -283,8 +284,9 @@ written against the plan above. Where it differs:
   handles (the start-up record's contents), the CPU vendor, signature
   and hypervisor, the machine contract, CPUID faulting, the guard class
   (0 until R4) and the application processor named.
-- **The end** has the reason and its detail, the status, the open call if
-  any, and the main thread's registers and vector state. Other threads'
+- **The end** has the reason and its detail, the status, the page-fault
+  address of a trap end, the open call if any, and the main thread's
+  registers and vector state. Other threads'
   final state and child sandboxes are not recorded yet (R6, R7).
 - **Storage.** Frames of a pool account of their own (owner 3,
   `recordings` in `memory`), at most a quarter of the pool and 64 MiB,
@@ -329,6 +331,57 @@ SMP-probe kernel at two virtual CPUs.
 - **Later:** stepping to an entry and inspecting memory there. This is the
   [design backlog's](future-systems-plan.md#design-backlog) post-mortem
   inspection without keeping the dead sandbox.
+
+### Replay as built
+
+`guest/kernel_replay.inc`. `replay ID` replays a recording kept in the
+ring; `replay --image /work/PATH ID` is the comparison mode, and
+`replay --memory BYTES ID` gives the replay a smaller environment.
+
+- **Admission.** The log's format and kernel revision must be this
+  kernel's (rule 7). Exact mode also needs the same CPU profile (vendor,
+  signature, hypervisor and the machine contract) and an image whose
+  SHA-256 matches the header; otherwise it is refused with a named reason.
+- **Start.** The ordinary launch path runs with the header's arguments,
+  granted set and capability handles. No granted file, directory or
+  write target is opened: the calls that would use them are served. The
+  program is told the original's time and memory; the replay runs under
+  its own budgets (the longest launch time, and the largest launch memory
+  or `--memory`). A replay is never recorded.
+- **Each call** reaches `worker_step` through the real trap path. Exact
+  mode checks the operation, the arguments, the thread-state digest and
+  the presented mailbox's digest against the next entry, then acts by
+  class (the table in [Native calls](#native-calls)). Served calls get the
+  logged register changes and the logged mailbox changes, applied to the
+  resident snapshot and delivered by the real copy-out. Forced calls
+  refused in the log are refused without trying; done in the log, they
+  run for real and get the logged result, and a failure there is the
+  replay environment's. `GU_VM_QUERY` and `GU_EXIT` run for real and are
+  compared. Counter reads are served from their entries.
+- **Ends.** A call the original ended inside ends the replay with the
+  logged reason, in the logged final state. An outside end (a timeout, a
+  console `end`) stops the replay at the next call after the log ends;
+  R9 makes that exact. At the end the reason, detail, status, page-fault
+  address and the main thread's final registers and vector state are
+  compared. A first-touch `out-of-memory` the original did not meet is
+  reported as the environment, as is a partial log.
+- **Reports.** `EIDOLON_REPLAY_DIVERGED` names the entry, what differed
+  and, for an operation, both calls by name; `EIDOLON_REPLAY_ENVIRONMENT`
+  names the machine's shortfall; `EIDOLON_REPLAY_END` gives the result
+  (`matched`, `diverged` or `environment`) and the entries replayed.
+- **Comparison mode** skips thread-state and mailbox digests, skips the
+  original's memory calls and runs the new image's for real, serves
+  inputs in order, and compares output bytes, the other calls' arguments,
+  and the end's reason and status.
+- **F7.** The request and output budgets that input renews are renewed at
+  every replayed call.
+- **One replay at a time**, on the boot processor. Threads and child
+  trees replay in R6 and R7; until then a recording that started them is
+  served, not re-created, and is not promised to match.
+
+`make check-guest-replay` (workflow `r2-replay.yml`) runs on the
+SMP-probe kernel at two virtual CPUs, and on `guest-native-source` for
+the staged write.
 
 ## The gate (R3)
 
@@ -531,6 +584,25 @@ carries on.
 - replay changes nothing on disk, prompts nobody and publishes nothing,
   and works after the files the program read are changed or deleted;
 - comparison mode accepts an image rebuilt with a different layout.
+
+*Done 20 December 2026* (`check-guest-replay`):
+- replay-calls (81 entries), a counter reader, an unassigned call, a
+  faulting `rdpmc`, a page fault at a recorded address and 40 calls
+  answered on an application processor each replay to the recorded end,
+  registers, vector state and address included, prompting nobody and
+  leaving the volume's generation unchanged;
+- a launch that read a file and staged a write replays after the edit was
+  published and the file changed, and the replay stages nothing;
+- an image with one changed call diverges at entry 42 (expected `clock`,
+  got `random`); the same program laid out at other addresses matches in
+  comparison mode;
+- a map refused over budget is refused in a replay that has memory for
+  it; a replay with less memory than a recorded map reports its
+  environment, not a divergence; a partial log reports the log;
+- a resident run of 18,034 calls, more than one request window, replays
+  to its end.
+Not tested: a file deleted after recording (no console command deletes
+one; replay opens no granted file either way).
 
 **R3. The gate (S, 30–60 h).** *Done when* every stored-program gate case
 records and replays on 1, 2 and 4 virtual CPUs, and the deliberate-leak
