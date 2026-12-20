@@ -14,7 +14,9 @@ the source kernel, where launches run in the foreground:
   it is refused;
 - with the rates turned down, both still finish, the launch end reports
   how often the launch waited (throttled=N), and the time taken is at
-  least what the rate allows.
+  least what the rate allows;
+- a launch waiting for a period still ends at its deadline, and `end ID`
+  ends a waiting job.
 """
 import argparse
 import os
@@ -72,6 +74,34 @@ def check(s, where: str) -> None:
         require(waits >= 3 and took >= 0.5, f"{where}: output-flood waited {waits} times in {took:.2f} s")
         print(f"launch rates ({where}): at 16 KiB a period, 100 KiB waits {waits} times and takes "
               f"{took:.1f} s, with nothing dropped PASS", flush=True)
+        # The deadline still ends a launch that is waiting for a period.
+        s.command("set launch.calls_per_period 16", TOP, b"\n")
+        at = len(s.log)
+        began = time.monotonic()
+        s.command(f"run --time 1000 --grant clock {PROGRAM} long-loop", TOP)
+        if b"EIDOLON_LAUNCH_END" not in s.log[at:]:
+            slow_wait(s, b"EIDOLON_LAUNCH_END", 60)
+        out = finished(s, at)
+        took = time.monotonic() - began
+        m = END.search(out)
+        require(m is not None and m.group(2) == b"timeout" and took < 10,
+                f"{where}: a waiting launch past its deadline: {out[-800:]!r} after {took:.1f} s")
+        print(f"launch rates ({where}): a launch waiting for a period still ends at its deadline "
+              f"({took:.1f} s for --time 1000) PASS", flush=True)
+        if where == "job":
+            # A waiting job can be ended from the console.
+            at = len(s.log)
+            s.command(f"run --time 60000 --grant clock {PROGRAM} long-loop", TOP, b"EIDOLON_BG_START id=")
+            ident = re.search(rb"EIDOLON_BG_START id=(\d+)", bytes(s.log[at:])).group(1).decode()
+            time.sleep(1)
+            s.command(f"end {ident}", TOP)
+            if b"EIDOLON_LAUNCH_END" not in s.log[at:]:
+                slow_wait(s, b"EIDOLON_LAUNCH_END", 30)
+            out = finished(s, at)
+            require(b"LAUNCH LONG LOOP DONE" not in out and END.search(out) is not None,
+                    f"end on a waiting job: {out[-800:]!r}")
+            print(f"launch rates (job): end on a job waiting for a period ends it "
+                  f"({END.search(out).group(0).decode()}) PASS", flush=True)
     finally:
         s.command("unset launch.calls_per_period", TOP, b"\n")
         s.command("unset launch.output_per_period", TOP, b"\n")
