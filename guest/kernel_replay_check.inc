@@ -133,11 +133,6 @@ static void replay_close(gu_sandbox *s,gu_thread *t,uint64_t cr3,int ap) {
     if(ap) __atomic_fetch_add(&replay_ap,1,__ATOMIC_RELAXED);
     __atomic_fetch_add(&replay_calls,1,__ATOMIC_RELAXED);
 }
-static void worker_enter(gu_sandbox *s,gu_thread *t,uint64_t cr3,int ap) {
-    replay_close(s,t,cr3,ap);
-    gu_resume(t,cr3);
-    replay_open(s,t,cr3);
-}
 /* The kernel bug the gate plants on purpose; see GU_REPLAY_BREAK. */
 static void replay_break(gu_sandbox *s,struct frame *regs,gu_thread *t,uint64_t cr3) {
     (void)s;
@@ -165,5 +160,19 @@ static void replay_report(void) {
 }
 #else
 #define REPLAY_DEFERRED(t,kind) ((void)0)
-#define worker_enter(s,t,cr3,ap) gu_resume((t),(cr3))
 #endif
+/* Every resume of a ring-3 thread, on any core, passes here: the
+   invariant checker (test kernel) and the recorder (R1) observe each
+   call from both sides of it. */
+static void worker_enter(gu_sandbox *s,gu_thread *t,uint64_t cr3,int ap) {
+#ifdef EIDOLON_REPLAY_CHECK
+    replay_close(s,t,cr3,ap);
+#endif
+    RECORD_CLOSE(s,t);
+    gu_resume(t,cr3);
+    RECORD_OPEN(s,t);
+#ifdef EIDOLON_REPLAY_CHECK
+    replay_open(s,t,cr3);
+#endif
+    (void)s; (void)cr3; (void)ap;
+}

@@ -72,6 +72,41 @@ static void hash(const uint8_t *p, unsigned n, uint8_t *out, sha_compressor bloc
     for (unsigned i=0; i<32; ++i) out[i]=(uint8_t)(s[i/4]>>(24u-8u*(i%4)));
 }
 
+/* Streaming form, scalar only: the same digest as tw_hash over the
+   concatenation of every update. */
+void tw_sha_begin(tw_sha *h) {
+    static const uint32_t iv[8]={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+                                 0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+    for (unsigned i=0; i<8; ++i) h->s[i]=iv[i];
+    h->n=0;
+}
+/* Byte by byte into the buffer: a plain copy loop would become a call to
+   memcpy, which the freestanding kernels do not have. */
+void tw_sha_update(tw_sha *h, const uint8_t *p, uint64_t n) {
+    unsigned used=(unsigned)(h->n&63);
+    h->n+=n;
+    while (n) {
+        if (!used && n>=64) { compress(h->s,p); p+=64; n-=64; continue; }
+        h->buf[used++]=*p++;
+        --n;
+        if (used==64) { compress(h->s,h->buf); used=0; }
+    }
+}
+void tw_sha_end(tw_sha *h, uint8_t *out) {
+    const uint64_t bits=h->n<<3;
+    unsigned used=(unsigned)(h->n&63);
+    h->buf[used++]=0x80;
+    if (used>56) {
+        while (used<64) h->buf[used++]=0;
+        compress(h->s,h->buf);
+        used=0;
+    }
+    while (used<56) h->buf[used++]=0;
+    for (unsigned i=0; i<8; ++i) h->buf[63-i]=(uint8_t)(bits>>(8u*i));
+    compress(h->s,h->buf);
+    for (unsigned i=0; i<32; ++i) out[i]=(uint8_t)(h->s[i/4]>>(24u-8u*(i%4)));
+}
+
 void tw_hash(const uint8_t *p, unsigned n, uint8_t *out) {
     hash(p,n,out,compress);
 }

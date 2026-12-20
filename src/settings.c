@@ -10,6 +10,9 @@ static const setting_def defs[SETTINGS_KEYS]={
     [SET_STORAGE_INTERRUPTS]={"storage.interrupts","NVMe completions by MSI-X interrupt (off: polled)",SETTING_BOOL,1,0,1,0},
     [SET_KEYBOARD_LAYOUT_LOCKED]={"keyboard.layout_locked","force the system keyboard layout in all sandboxes",SETTING_BOOL,0,0,1,0},
     [SET_MODEL_WAIT_SECONDS]={"model.wait_seconds","longest wait for one model reply, in seconds",SETTING_UINT,300,1,3600,0},
+    [SET_REPLAY_RECORD]={"replay.record","record native launches for replay (docs/native-replay.md)",SETTING_BOOL,0,0,1,0},
+    [SET_REPLAY_RECORD_LOCKED]={"replay.record_locked","force the system replay.record in all sandboxes and launches",SETTING_BOOL,0,0,1,0},
+    [SET_REPLAY_LOG_BYTES]={"replay.log_bytes","bound on one recording in bytes",SETTING_UINT,1048576,65536,16777216,0},
 };
 
 const setting_def *setting_def_of(unsigned key) { return key<SETTINGS_KEYS?&defs[key]:0; }
@@ -41,10 +44,11 @@ uint32_t setting_get(const settings *s,unsigned key,unsigned level,unsigned *fro
     return defs[key].fallback;
 }
 
-int setting_sandbox_allowed(unsigned key) { return key==SET_KEYBOARD_LAYOUT; }
+int setting_sandbox_allowed(unsigned key) { return key==SET_KEYBOARD_LAYOUT || key==SET_REPLAY_RECORD; }
 int setting_sandbox_locked(const settings *system,unsigned key) {
-    return key==SET_KEYBOARD_LAYOUT &&
-           setting_get(system,SET_KEYBOARD_LAYOUT_LOCKED,SETTINGS_SYSTEM,0)!=0;
+    if(key==SET_KEYBOARD_LAYOUT) return setting_get(system,SET_KEYBOARD_LAYOUT_LOCKED,SETTINGS_SYSTEM,0)!=0;
+    if(key==SET_REPLAY_RECORD) return setting_get(system,SET_REPLAY_RECORD_LOCKED,SETTINGS_SYSTEM,0)!=0;
+    return 0;
 }
 uint32_t setting_for_sandbox(const settings *system,const settings *profile,unsigned key,unsigned *from) {
     if(profile && setting_sandbox_allowed(key) && !setting_sandbox_locked(system,key) &&
@@ -135,11 +139,19 @@ size_t settings_save(const settings *s,unsigned level,char *out,size_t cap) {
     return at;
 }
 
+/* A plain copy: assigning the struct would become a call to memcpy, which
+   the freestanding kernels do not have. */
+void settings_copy(settings *to,const settings *from) {
+    volatile uint8_t *d=(volatile uint8_t *)to;
+    const volatile uint8_t *s=(const volatile uint8_t *)from;
+    for(size_t i=0;i<sizeof(settings);i++) d[i]=s[i];
+}
 static int load_level(settings *s,unsigned level,const char *text,size_t n,unsigned *ignored,int scoped) {
     *ignored=0;
     if(level>=SETTINGS_LEVELS || n>SETTINGS_TEXT) return -1;
     if(n && text[n-1]!='\n') return -1;
-    settings fresh=*s;
+    settings fresh;
+    settings_copy(&fresh,s);
     for(unsigned k=0;k<SETTINGS_KEYS;k++) setting_unset(&fresh,level,k);
     int loaded=0;
     for(size_t at=0;at<n;) {
@@ -154,7 +166,7 @@ static int load_level(settings *s,unsigned level,const char *text,size_t n,unsig
         else { setting_set(&fresh,level,(unsigned)key,v); ++loaded; }
         at=end+1;
     }
-    *s=fresh;
+    settings_copy(s,&fresh);
     return loaded;
 }
 

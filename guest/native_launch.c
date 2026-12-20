@@ -733,6 +733,17 @@ _Noreturn void en_entry(uint64_t record) {
         if(same(arg,"counter")) counter_reads();
         if(same(arg,"sgdt")) descriptor_read();
         if(same(arg,"rdpmc")) counter_read();
+        if(same(arg,"call-loop")) {
+            /* Replay R1: enough calls to fill a small recording. */
+            gu_time t;
+            for(unsigned j=0;j<1000;j++) require_child(en_clock(GU_CLOCK_MONOTONIC,&t));
+            say("LAUNCH CALL LOOP DONE\n");
+        }
+        if(same(arg,"unassigned")) {
+            /* Replay R1: a call number nothing answers is still recorded. */
+            const uint64_t r=en_call(200,1,2,3);
+            say(r?"LAUNCH UNASSIGNED ANSWERED\n":"LAUNCH UNASSIGNED REFUSED\n");
+        }
         if(same(arg,"segment-hold")) segment_hold();
         if(same(arg,"segment-read")) segment_read();
         if(same(arg,"thread-number")) {

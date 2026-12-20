@@ -59,6 +59,7 @@ static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
     r->generation=(unsigned)generation;
     r->reason=name;
     r->maps_denied=sandbox->launch.maps_denied;
+    r->recording=record_end(sandbox,name,r->serial);
 #ifdef EIDOLON_REPLAY_CHECK
     replay_report();
 #endif
@@ -102,6 +103,7 @@ static void launch_receipts_command(void) {
             serial_write(" maps-denied="); serial_dec(r->maps_denied,1);
         }
         serial_write(" generation="); serial_hex_width(r->generation,4);
+        if(r->recording) { serial_write(" recording="); serial_dec(r->recording,1); }
         serial_write("\n");
     }
 }
@@ -109,7 +111,7 @@ static void launch_usage(void) {
 #ifdef EIDOLON_MODEL_LINK
     serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] [--model-wait SECONDS] /work/PATH [ARG...]\n");
 #else
-    serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]\n");
+    serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] [--record|--no-record] /work/PATH [ARG...]\n");
 #endif
 #ifdef EIDOLON_AP_EXEC
     serial_write("usage: start --resident [--keep] [--cpu-ms MS] [--grant LIST] [--memory BYTES] /work/PATH [ARG...]\n");
