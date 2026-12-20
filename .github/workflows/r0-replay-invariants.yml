@@ -37,3 +37,31 @@ jobs:
           path: out-r0/serial
           if-no-files-found: ignore
           retention-days: 14
+
+  counter-readers:
+    name: Programs that read rdtsc still work (Linux personality, Luau seed fallback)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 40
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: The Linux personality's startup cookie reads rdtsc
+        run: make -j4 OUT=out-r0-ring3 GUEST_RT_PROBE=1 GUEST_RT_DEBUG=1 check-guest-ring3
+      - name: Luau seeds math.random from rdtsc without an entropy source
+        run: make -j4 OUT=out-r0 check-guest-native-time
+      - name: Upload serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: r0-counter-readers
+          path: |
+            out-r0-ring3/serial
+            out-r0/serial
+          if-no-files-found: ignore
+          retention-days: 14

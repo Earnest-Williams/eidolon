@@ -573,6 +573,12 @@ static void descriptor_read(void) {
     __asm__ volatile("sgdt %0":"=m"(d));
     say("LAUNCH SGDT RAN\n");
 }
+/* Replay R0: CR4.PCE is clear, so this faults in ring 3. */
+static void counter_read(void) {
+    unsigned lo,hi;
+    __asm__ volatile("rdpmc":"=a"(lo),"=d"(hi):"c"(0));
+    say("LAUNCH RDPMC RAN\n");
+}
 static void spin_while(unsigned n) {
     __asm__ volatile("1: pause\n dec %0\n jnz 1b":"+r"(n)::"memory");
 }
@@ -726,6 +732,7 @@ _Noreturn void en_entry(uint64_t record) {
         if(same(arg,"ymm-b")) ymm_hold(UINT64_C(0x5000));
         if(same(arg,"counter")) counter_reads();
         if(same(arg,"sgdt")) descriptor_read();
+        if(same(arg,"rdpmc")) counter_read();
         if(same(arg,"segment-hold")) segment_hold();
         if(same(arg,"segment-read")) segment_read();
         if(same(arg,"thread-number")) {
