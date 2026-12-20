@@ -59,6 +59,7 @@ static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
     r->generation=(unsigned)generation;
     r->reason=name;
     r->maps_denied=sandbox->launch.maps_denied;
+    r->throttled=sandbox->launch.throttled;
     r->recording=record_end(sandbox,name,r->serial);
     replay_finish(sandbox,name);
 #ifdef EIDOLON_REPLAY_CHECK
@@ -87,6 +88,9 @@ static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
     if(sandbox->launch.maps_denied) {
         serial_write(" maps-denied="); serial_dec(sandbox->launch.maps_denied,1);
     }
+    if(sandbox->launch.throttled) {
+        serial_write(" throttled="); serial_dec(sandbox->launch.throttled,1);
+    }
     serial_write(" generation="); serial_hex_width(generation,4);
     serial_write(" receipt="); serial_dec(r->serial,1);
     serial_write("\n");
@@ -102,6 +106,9 @@ static void launch_receipts_command(void) {
         serial_write(" reason="); serial_write(r->reason);
         if(r->maps_denied) {
             serial_write(" maps-denied="); serial_dec(r->maps_denied,1);
+        }
+        if(r->throttled) {
+            serial_write(" throttled="); serial_dec(r->throttled,1);
         }
         serial_write(" generation="); serial_hex_width(r->generation,4);
         if(r->recording) { serial_write(" recording="); serial_dec(r->recording,1); }

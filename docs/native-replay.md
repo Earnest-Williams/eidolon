@@ -101,7 +101,7 @@ exactly as it did. Two guarantees, kept apart:
 | F4 | **Closed (L7).** The boot core kept the firmware's CR0 and CR4 and the others built CR4 from reset. One target for the ring-3-visible bits of CR0, CR4, XCR0 and EFER is now applied on every core and read back; the boot core logs it (`EIDOLON_MACHINE_CONTRACT`), each application processor reports `EIDOLON_AP_CONTRACT`, and a core that does not match runs nothing (`core-contract`). | `machine_apply` in `guest/kernel_platform.inc`, `worker_ap_enter` in `guest/kernel_ap_execution.inc` |
 | F5 | **Calls complete in five places.** The dispatcher; the application-processor fast path for `GU_CLOCK` and `GU_VM_QUERY`, which never reaches the dispatcher; child-wait completion; virtual line and key delivery; and key-wait expiry. All but the fast path meet at the copy-out on resume. The R0 invariant checker hooks the one place all five resume (`worker_enter`) and checks each kind. | `worker_ap_local` (`guest/kernel_ap_execution.inc`), `process_ready` (`guest/kernel_process_scheduler.inc`), `background_input` (`guest/kernel_background_commands.inc`), `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
 | F6 | **Closed (L7).** `GU_THREAD_START` returned a system-wide serial, so its result depended on other sandboxes. It now counts within the sandbox. | `process_thread_start` in `guest/kernel_process_threads.inc` |
-| F7 | Request and output budgets are reset by input and enforced inside handlers. A replay that skips handlers must not enforce them, or a long interactive run ends early with `request-limit`. | `worker_step` (`guest/kernel_worker_dispatch.inc`) and `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
+| F7 | Request and output budgets are enforced inside handlers. A replay that skips handlers must not enforce them. (Launch budgets are now per-period rates that make a launch wait rather than end; a replay is exempt from the wait.) | `worker_step` (`guest/kernel_worker_dispatch.inc`) and `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
 | F8 | The vendored C++ runtime contains real `rdrand` (1), `rdseed` (4) and `cpuid` (15) in `std::random_device`; `libgcc.a` has 13 `cpuid` and one `xgetbv`. | `vendor/native-cxx-gcc14/` |
 
 `GU_VM_READONLY` and `GU_VM_TLS` are handled only on the Linux personality
@@ -373,8 +373,10 @@ ring; `replay --image /work/PATH ID` is the comparison mode, and
   original's memory calls and runs the new image's for real, serves
   inputs in order, and compares output bytes, the other calls' arguments,
   and the end's reason and status.
-- **F7.** The request and output budgets that input renews are renewed at
-  every replayed call.
+- **F7.** A replay renews the request and output budgets at every
+  replayed call and never waits for a period. A launch's rate waits
+  (see [the launch contract](native-launch-contract.md)) change only its
+  timing, and that is not recorded.
 - **One replay at a time**, on the boot processor. Threads and child
   trees replay in R6 and R7; until then a recording that started them is
   served, not re-created, and is not promised to match.

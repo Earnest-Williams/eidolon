@@ -496,6 +496,8 @@ static void run_launch(const char *cmd,int detach
     bytes(s->launch.conversation_author,pin.target.object.bytes,sizeof(s->launch.conversation_author));
 #endif
     s->launch.frame_parent=FRAME_SEED_NATIVE_PARENT;
+    s->launch.calls_rate=setting_get(&gk_settings,SET_LAUNCH_CALLS_PER_PERIOD,SETTINGS_SYSTEM,0);
+    s->launch.output_rate=setting_get(&gk_settings,SET_LAUNCH_OUTPUT_PER_PERIOD,SETTINGS_SYSTEM,0);
     s->launch.managed=(granted&(GU_CAP_SPAWN|GU_CAP_THREADS))!=0;
 #ifdef EIDOLON_AP_EXEC
     s->launch.job_start_count=GU_JOB_NOT_KEPT;

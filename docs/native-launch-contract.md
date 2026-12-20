@@ -233,8 +233,10 @@ generated from the current implementation.
 | Default resident CPU allowance per period | 10 ms |
 | Maximum resident CPU allowance per period | 50 ms |
 | Resident kernel entries per period | 1,024 |
+| Launch calls per period (`launch.calls_per_period`) | 16,384 (setting, 16 to 16,384) |
+| Launch console output per period (`launch.output_per_period`) | 72 KiB (setting, 1 KiB to 72 KiB) |
 | Kept job records per volume | 8 |
-| Resident accounting period | 100 ms |
+| Accounting period | 100 ms |
 | Anonymous address range | `[0x60800000, 0x80000000)` |
 | Maximum admitted ELF file size | 4 MiB |
 | Maximum file-backed image pages | 1,024 |
@@ -316,6 +318,26 @@ the sandbox as `out-of-memory`, the same end cause used when fixed
 frames cannot be acquired at launch. Unreserved and forbidden accesses
 remain faults. `storage-error` is a payload read failing part-way.
 
+**Calls and output are rates, not totals.** Every launch that is not
+resident, foreground or background, gets a call window and a console
+output share for each 100 ms [accounting period](#the-contract): by
+default 16,384 calls and 72 KiB, set system-wide by
+`launch.calls_per_period` and `launch.output_per_period`. The rates are
+read when the launch starts, and its children inherit them.
+
+- A launch that has used its period's share waits for the next period.
+  It is not ended, and nothing it wrote is dropped. A write that runs past
+  the share is made whole, and the excess comes out of the next period.
+- The launch's deadline bounds the whole run, including its waits.
+- The end line and receipt count how often the launch waited, as
+  `throttled=N`, when it waited at all.
+- Typed input does not renew a launch's window. Only the period does, so
+  a job that is never given input has the same allowance as a foreground
+  program.
+- A write longer than one mailbox (4 KiB) still ends the launch as
+  `output-limit`.
+- Shell sandboxes keep budgets that renew on each input.
+
 **`--time` must be positive.** A nonresident launch runs with a finite deadline,
 including while it waits for a line or a key: a wait ends when the deadline
 passes and the launch ends as `timeout`. `--time 0` is refused as
@@ -324,8 +346,8 @@ passes and the launch ends as `timeout`. `--time 0` is refused as
 
 **A resident launch has no deadline.** On the multiprocessor image,
 `start --resident [--keep] [--cpu-ms MS] [--grant LIST] [--memory BYTES] PATH` runs a
-background program with `time_ms=0`. Instead of a deadline and a lifetime
-call count it gets, per [accounting period](#the-contract), the CPU, kernel-entry and
+background program with `time_ms=0`. Instead of a deadline it gets its own
+allowances per [accounting period](#the-contract): the CPU, kernel-entry and
 output allowances listed above. First-touch memory faults count toward
 kernel entries and are reported as `backing-faults`; an exhausted budget pauses it
 until the next period, and output past the budget is dropped. Memory is the

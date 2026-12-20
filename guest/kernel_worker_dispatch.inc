@@ -62,13 +62,13 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     if(regs->vec==64) {
 #ifdef EIDOLON_AP_EXEC
         if(resident) {
-            --sandbox->call_count;
+            call_refund(sandbox);
             return WORKER_RESUME;
         }
 #endif
 #ifdef EIDOLON_LAUNCH_RESIDENT
         if(scheduled && sandbox->cpu_ticks && sandbox->launch.cpu_left_ns && !launch_expired(sandbox)) {
-            --sandbox->call_count;
+            call_refund(sandbox);
             return WORKER_RESUME;
         }
 #endif
@@ -86,7 +86,7 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     ) {
         if(launch_expired(sandbox)) { fault(sandbox,"timeout"); return 0; }
         /* Not a request: do not charge it against the call budget. */
-        --sandbox->call_count;
+        call_refund(sandbox);
 #ifdef EIDOLON_AP_EXEC
         if(resident) return WORKER_RESUME;
 #endif
@@ -110,7 +110,7 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         const unsigned length=counter_instruction(sandbox,worker_cr3,regs->rip);
 #ifdef EIDOLON_LAUNCH_RESIDENT
         if(length && replay_active(sandbox)) {
-            --sandbox->call_count;
+            call_refund(sandbox);
             return replay_counter(sandbox,thread)?WORKER_RESUME:0;
         }
 #endif
@@ -126,7 +126,7 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
             regs->rax=(uint32_t)value; regs->rdx=value>>32;
             if(length==3) regs->rcx=0;
             regs->rip+=length;
-            --sandbox->call_count; /* an instruction, not a request */
+            call_refund(sandbox); /* an instruction, not a request */
             return WORKER_RESUME;
         }
     }
@@ -200,7 +200,7 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
                     if(sandbox->launch.resident_faults!=UINT64_MAX) ++sandbox->launch.resident_faults;
                 } else
 #endif
-                    --sandbox->call_count;
+                    call_refund(sandbox);
                 return WORKER_BACKED;
             }
             if(memory==GU_RT_FAULT_OOM) { fault(sandbox,"out-of-memory"); return WORKER_EXIT; }
@@ -336,7 +336,11 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
 #endif
         sandbox->output_mid_line=0; /* the editor ends the input row itself */
         if(launch_expired(sandbox)) { fault(sandbox,"timeout"); return 0; }
-        sandbox->cpu_ticks=WORKER_TICKS; sandbox->call_count=0; sandbox->output_budget=GU_CONSOLE_BYTES;
+        sandbox->cpu_ticks=WORKER_TICKS;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        if(!launch_rated(sandbox)) /* a launch's budgets renew by period */
+#endif
+        { sandbox->call_count=0; sandbox->output_budget=GU_CONSOLE_BYTES; }
 #ifdef EIDOLON_GUEST_NATIVE
         /* Fresh per-input work for the embedded runtime. A launch is
            limited by live memory instead, which input cannot reset. */
@@ -468,6 +472,13 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         unsigned n=m->q.n;
 #ifdef EIDOLON_AP_EXEC
         if(resident && n<=EI_DATA && n>sandbox->output_budget) { regs->rax=1; return WORKER_RESUME; }
+#endif
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        if(n<=EI_DATA && n>sandbox->output_budget && launch_rated(sandbox)) {
+            /* Rated: the write is made, the excess repaid next period. */
+            sandbox->launch.output_debt+=n-sandbox->output_budget;
+            sandbox->output_budget=n;
+        }
 #endif
         if(n>EI_DATA || n>sandbox->output_budget) { fault(sandbox,"output-limit"); return 0; }
 #ifdef EIDOLON_LAUNCH_RESIDENT

@@ -273,7 +273,7 @@ static void worker_ap_collect(ap_slice *job) {
     if((r->entered && !r->fast_only) || r->refused) {
         t->ap_result=*r;
         t->ap_ready=1;
-    } else --s->call_count;
+    } else call_refund(s);
     job->owner=0;
 }
 static void worker_ap_quiesce(gu_sandbox *sandbox,int discard) {

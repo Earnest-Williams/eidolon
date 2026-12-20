@@ -108,6 +108,11 @@ typedef struct {
     uint64_t maps_denied; /* maps the memory budget refused; not fatal */
     unsigned record; /* replay R1: the recorder's slot plus one, or 0 */
     uint64_t fault_address; /* the page-fault address of a trap end */
+    /* Request and output budgets are rates: each accounting period renews
+       call_count and output_budget (launch_window). A write past the
+       share is made and repaid from the next period (output_debt). */
+    uint64_t window_epoch, throttled;
+    unsigned calls_rate, output_rate, output_debt, window_wait;
 } launch_state;
 #endif
 typedef struct {
