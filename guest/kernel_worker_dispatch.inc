@@ -108,6 +108,12 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     if(!sandbox->cpu_ticks) { sandbox->cpu_ticks=1; return WORKER_RESUME; }
     if(regs->vec==13 && !regs->error) {
         const unsigned length=counter_instruction(sandbox,worker_cr3,regs->rip);
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        if(length && replay_active(sandbox)) {
+            --sandbox->call_count;
+            return replay_counter(sandbox,thread)?WORKER_RESUME:0;
+        }
+#endif
         if(length) {
             /* With the clock grant the counter is the monotonic clock in
                nanoseconds; without it, the thread's count of readings. */
@@ -212,7 +218,10 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         worker_line_end(sandbox);
         sandbox_discard(sandbox);
 #ifdef EIDOLON_LAUNCH_RESIDENT
-        if(sandbox->launch.active) sandbox->launch.reason="trap";
+        if(sandbox->launch.active) {
+            sandbox->launch.reason="trap";
+            sandbox->launch.fault_address=regs->vec==14?address:0;
+        }
 #endif
         KLOG_BEGIN(LOG_KERNEL,LOG_ERROR);
         serial_write("EIDOLON_GUEST_REVOKED fault=");
@@ -226,6 +235,13 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     uint64_t op=regs->rax;
 #ifdef EIDOLON_REPLAY_CHECK
     if(op==GU_REPLAY_BREAK) { replay_break(sandbox,regs,thread,worker_cr3); return WORKER_RESUME; }
+#endif
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    /* Replay (R2): the log answers, or says to run the call for real. */
+    if(replay_active(sandbox)) {
+        const int answer=replay_call(sandbox,thread);
+        if(answer!=RP_PERFORM) return answer;
+    }
 #endif
 #ifdef EIDOLON_RT_DEMAND
     if(op==GU_LINE || op==GU_PASTE_LINE || op==GU_HEALTH_INIT || op==GU_CLOCK ||

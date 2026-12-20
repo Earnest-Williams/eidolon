@@ -34,7 +34,8 @@
              presented-changes, and changes = n16 { off16 len16 digest[16] }
              (a counter read has no mailbox: both change lists are empty)
      partial 'X' stamp64 entries64               (entries stop here)
-     end     'Z' reason(len8) detail(len8) status64 open8 [open call]
+     end     'Z' reason(len8) detail(len8) status64 fault_address64
+             open8 [open call]
              thread8 frame[176] fx[832] fs_base64 ds16 es16 fs16 gs16
              (open is 1 when the main thread ended inside a call; the call
              follows in the same form as an entry's)
@@ -339,6 +340,7 @@ static uint64_t record_end(gu_sandbox *s,const char *reason,uint64_t receipt) {
     rec_range pre[REC_RANGES];
     const unsigned npre=open?rec_presented(r,t,t->rec_open,pre):0;
     rec_u8(r,'Z'); rec_text(r,reason); rec_text(r,s->launch.reason); rec_u64(r,s->launch.status);
+    rec_u64(r,s->launch.fault_address);
     rec_u8(r,open);
     if(open) { rec_call(r,t,t->rec_open,pre,npre); t->rec_open=0; }
     struct frame f;

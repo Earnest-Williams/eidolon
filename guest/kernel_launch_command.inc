@@ -194,6 +194,8 @@ static void run_launch(const char *cmd,int detach
     const unsigned record_system=setting_get(&gk_settings,SET_REPLAY_RECORD,SETTINGS_SYSTEM,0)!=0;
     if(record_flag==1 && record_locked && !record_system) { launch_refused("recording-locked"); return; }
     unsigned record=record_flag==2?0:record_flag==1?1:record_system;
+    if(rp.active) record=0; /* a replay is not recorded again */
+    replay_budgets(&time_ms,&memory);
 #ifdef EIDOLON_RESTORE_POINTS
     if(!record_flag && !record_locked && profile[0]) {
         settings layer;
@@ -471,6 +473,12 @@ static void run_launch(const char *cmd,int detach
     s->launch.exec_lease=lease;
     s->launch.ctx=&s->launch.exec_lease;
     s->launch.size=(size_t)file.size;
+    if(!replay_admit(s)) {
+        (void)launch_release_files(s);
+        (void)efs_lease_close(&fs,lease);
+        launch_refused("image-differs");
+        return;
+    }
     s->launch.args=argv;
     s->launch.argc=argc;
     s->launch.time_ms=time_ms;
@@ -516,6 +524,7 @@ static void run_launch(const char *cmd,int detach
     s->launch.tool_kind=tool_kind;
 #endif
     launch_caps(&s->launch);
+    replay_setup(s);
     s->launch.status=0;
     s->launch.reason=0;
     s->launch.maps_denied=0;

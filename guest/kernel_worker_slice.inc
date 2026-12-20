@@ -100,6 +100,11 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
         return WORKER_PENDING;
     }
 #endif
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    /* Replay (R2): a call performed for real gets its logged result, or
+       ends the replay as this machine's failure. */
+    if(!replay_resume(sandbox,thread)) return WORKER_EXIT;
+#endif
     if(sandbox->call_count++>=WORKER_CALLS) {
 #ifdef EIDOLON_AP_EXEC
         if(offer.id) cp_return(&core_pools,&offer,0,clk_monotonic_ns(&boot_clock));

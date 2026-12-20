@@ -267,7 +267,13 @@ static void replay_calls(void) {
     for(unsigned i=0;i<REPLAY_WORDS;i++) data[i]=i*UINT64_C(0x9e3779b97f4a7c15)+1;
     gu_time t;
     unsigned char noise[16];
+#ifdef LAUNCH_REPLAY_CHANGED
+    /* Replay R2's rebuilt image: one call changed, a random read for the
+       wall clock, so comparison diverges at that call. */
+    require_child(en_clock(GU_CLOCK_MONOTONIC,&t) && en_random(noise,1));
+#else
     require_child(en_clock(GU_CLOCK_MONOTONIC,&t) && en_clock(GU_CLOCK_WALL,&t)>=0);
+#endif
     require_child(en_random(noise,sizeof(noise)));
     unsigned char *p=en_map(GU_ANON_LOW,2*EN_PAGE);
     require_child(p!=0);
@@ -573,6 +579,11 @@ static void descriptor_read(void) {
     __asm__ volatile("sgdt %0":"=m"(d));
     say("LAUNCH SGDT RAN\n");
 }
+#ifdef LAUNCH_REPLAY_RELAID
+/* Replay R2's rebuilt image with another layout: the same behaviour at
+   other addresses. */
+__attribute__((used,noinline)) void launch_relaid_padding(void) { __asm__ volatile(".skip 12288,0x90"); }
+#endif
 /* Replay R0: CR4.PCE is clear, so this faults in ring 3. */
 static void counter_read(void) {
     unsigned lo,hi;
@@ -733,6 +744,18 @@ _Noreturn void en_entry(uint64_t record) {
         if(same(arg,"counter")) counter_reads();
         if(same(arg,"sgdt")) descriptor_read();
         if(same(arg,"rdpmc")) counter_read();
+        if(same(arg,"page-fault")) {
+            /* Replay R2: a fault with an address, at a page nothing maps. */
+            *(volatile uint64_t *)(uintptr_t)0x5000=1;
+            say("LAUNCH PAGE FAULT MISSED\n");
+        }
+        if(same(arg,"long-loop")) {
+            /* Replay R2: more calls than one request window (16384); a
+               resident launch is not held to that window. */
+            gu_time t;
+            for(unsigned j=0;j<18000;j++) require_child(en_clock(GU_CLOCK_MONOTONIC,&t));
+            say("LAUNCH LONG LOOP DONE\n");
+        }
         if(same(arg,"call-loop")) {
             /* Replay R1: enough calls to fill a small recording. */
             gu_time t;
@@ -777,6 +800,16 @@ _Noreturn void en_entry(uint64_t record) {
         if(same(arg,"dir-revoke-child")) dir_revoke_child();
         if(same(arg,"thread-test")) thread_probe();
         if(same(arg,"map-big")) map_big(&startup);
+        if(same(arg,"map-replay")) {
+            /* Replay R2: a map refused over budget, then 2 MiB mapped and
+               written. */
+            require_child(!en_map(GU_ANON_LOW,2*startup.memory_bytes));
+            volatile uint8_t *p=en_map(GU_ANON_LOW,GU_NATIVE_MAP_BATCH);
+            require_child(p!=0);
+            for(uint64_t at=0;at<GU_NATIVE_MAP_BATCH;at+=EN_PAGE) p[at]=(uint8_t)(at>>12);
+            require_child(en_unmap((void *)(uintptr_t)p,GU_NATIVE_MAP_BATCH));
+            say("LAUNCH MAP REPLAY OK\n");
+        }
         if(same(arg,"map-anywhere")) map_anywhere();
         if(same(arg,"map-hop")) map_hop(&startup);
         if(same(arg,"map-reserve")) map_reserve(&startup,0);
