@@ -134,7 +134,7 @@ static void worker_ap_enter(void *arg) {
     if(__atomic_fetch_add(&job->owner->launch.running_cpus,1u,__ATOMIC_ACQ_REL))
         __atomic_store_n(&job->owner->launch.parallel,1u,__ATOMIC_RELEASE);
     __atomic_store_n(&job->executing,1u,__ATOMIC_RELEASE);
-    gu_resume(job->thread,job->cr3);
+    worker_enter(job->owner,job->thread,job->cr3,1);
     job->result.entered=1;
     __atomic_store_n(&job->executing,0u,__ATOMIC_RELEASE);
     __atomic_fetch_sub(&job->owner->launch.running_cpus,1u,__ATOMIC_ACQ_REL);

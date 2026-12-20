@@ -188,7 +188,7 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
     if(scheduled) cpu_start=clk_monotonic_ns(&boot_clock);
 #endif
     apic[0x380/4]=reload;
-    gu_resume(thread,cr3);
+    worker_enter(sandbox,thread,cr3,0);
     const unsigned remaining=apic[0x390/4];
     apic[0x380/4]=0;
 #ifdef EIDOLON_AP_EXEC

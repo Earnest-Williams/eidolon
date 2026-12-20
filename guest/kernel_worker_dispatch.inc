@@ -224,6 +224,9 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         return 0;
     }
     uint64_t op=regs->rax;
+#ifdef EIDOLON_REPLAY_CHECK
+    if(op==GU_REPLAY_BREAK) { replay_break(sandbox,regs,thread,worker_cr3); return WORKER_RESUME; }
+#endif
 #ifdef EIDOLON_RT_DEMAND
     if(op==GU_LINE || op==GU_PASTE_LINE || op==GU_HEALTH_INIT || op==GU_CLOCK ||
        op==GU_RANDOM || op==GU_KEY || op==GU_OUTPUT || op==GU_SERVICE

@@ -2,11 +2,15 @@
 
 [Launch contract (M107)](native-launch-contract.md) · [Processes, threads and core pools](native-processes-and-core-pools.md) · [Discovery design](discovery-design.md) · [Future systems plan](future-systems-plan.md) · [Lub convergence plan](lub-convergence.md)
 
-**Status: plan, revision 2, decisions taken.** Nothing here is
+**Status: plan, revision 2, decisions taken.** R0 is under way: L7
+closed F1 to F4 and F6, and the CPUID-faulting report and the invariant
+checker landed on 20 December 2026 (see [the machine
+contract](#the-machine-contract-r0)). Nothing from R1 on is
 implemented. Written on 7 December 2026; it replaces revision 1 of the
 same date. Code facts were read at `main` `63fa409`, whose code is
-identical to `8d6c55f`. Nothing here was run on Q35: every code fact below
-comes from reading the source, and R0 turns each one into a test. The
+identical to `8d6c55f`. When it was written nothing in it had been run on
+Q35: every code fact came from reading the source, and R0 turns each one
+into a test. The
 [decisions](#decisions-taken) were settled the same day.
 
 ## What changed from revision 1
@@ -93,7 +97,7 @@ exactly as it did. Two guarantees, kept apart:
 | F2 | **Closed (L7).** Data-segment selectors were never saved or reset, so a selector one thread loaded was what the next thread on that core read back. Trap entry now saves `DS`, `ES`, `FS` and `GS` in the thread and `gu_resume` restores them (`GS` after `swapgs`). | `guest/guest_enter.S` |
 | F3 | **Closed where the CPU has UMIP (L7).** Each application processor has its own GDT, so `sgdt` revealed the core. `CR4.UMIP` is now set on every core that offers it, and `sgdt`, `sidt`, `sldt`, `str` and `smsw` fault in ring 3. Without UMIP (Haswell, IvyBridge, Nehalem) they still run. | `machine_boot` in `guest/kernel_platform.inc` |
 | F4 | **Closed (L7).** The boot core kept the firmware's CR0 and CR4 and the others built CR4 from reset. One target for the ring-3-visible bits of CR0, CR4, XCR0 and EFER is now applied on every core and read back; the boot core logs it (`EIDOLON_MACHINE_CONTRACT`), each application processor reports `EIDOLON_AP_CONTRACT`, and a core that does not match runs nothing (`core-contract`). | `machine_apply` in `guest/kernel_platform.inc`, `worker_ap_enter` in `guest/kernel_ap_execution.inc` |
-| F5 | **Calls complete in five places.** The dispatcher; the application-processor fast path for `GU_CLOCK` and `GU_VM_QUERY`, which never reaches the dispatcher; child-wait completion; virtual line and key delivery; and key-wait expiry. All but the fast path meet at the copy-out on resume. | `worker_ap_local` (`guest/kernel_ap_execution.inc`), `process_ready` (`guest/kernel_process_scheduler.inc`), `background_input` (`guest/kernel_background_commands.inc`), `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
+| F5 | **Calls complete in five places.** The dispatcher; the application-processor fast path for `GU_CLOCK` and `GU_VM_QUERY`, which never reaches the dispatcher; child-wait completion; virtual line and key delivery; and key-wait expiry. All but the fast path meet at the copy-out on resume. The R0 invariant checker hooks the one place all five resume (`worker_enter`) and checks each kind. | `worker_ap_local` (`guest/kernel_ap_execution.inc`), `process_ready` (`guest/kernel_process_scheduler.inc`), `background_input` (`guest/kernel_background_commands.inc`), `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
 | F6 | **Closed (L7).** `GU_THREAD_START` returned a system-wide serial, so its result depended on other sandboxes. It now counts within the sandbox. | `process_thread_start` in `guest/kernel_process_threads.inc` |
 | F7 | Request and output budgets are reset by input and enforced inside handlers. A replay that skips handlers must not enforce them, or a long interactive run ends early with `request-limit`. | `worker_step` (`guest/kernel_worker_dispatch.inc`) and `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
 | F8 | The vendored C++ runtime contains real `rdrand` (1), `rdseed` (4) and `cpuid` (15) in `std::random_device`; `libgcc.a` has 13 `cpuid` and one `xgetbv`. | `vendor/native-cxx-gcc14/` |
@@ -178,6 +182,36 @@ be a ring-0 #GP). QEMU's TCG reports 0 on every profile the gates use.
   that no register but `%rax` changed and no mapped user page outside the
   thread's mailbox changed. Run single-threaded over a fixture that uses
   every call, including the four deferred completions in F5.
+  **Implemented (20 December 2026):** `guest/kernel_replay_check.inc`,
+  built only into the test kernel `guest-native-replay-check`. Every
+  resume of a ring-3 thread, on the boot processor or an application
+  processor, passes one function, `worker_enter`; a thread that leaves
+  on a call has its registers, vector state, selectors and FS base copied
+  and its user pages digested, and its next resume compares them, however
+  the call completed. The digest is a sum over nonzero pages of a hash of
+  each page's address and bytes, so pages a map call adds and zero pages
+  the kernel reclaims do not count as changes. It leaves out the main
+  thread's mailbox, the secondary threads' region (their mailboxes and
+  stacks) and the range a `GU_VM_UNMAP` names, and compares pages only
+  while the sandbox has one thread. `make check-guest-replay-invariants`
+  (workflow `r0-replay-invariants.yml`) plants three kernel bugs (a
+  changed `%rbx`, user byte and `%xmm0`) and requires each to be reported,
+  then runs a fixture making the 23 calls this kernel answers and resumes
+  after, with each of the four later completions (a line and a key
+  delivered to a job, a key wait that expires, a child that ends), at one
+  and two virtual CPUs (74 fast-path calls checked on the application
+  processor). Not covered: `GU_EXIT` and `GU_THREAD_EXIT`, which never
+  resume; `GU_CAP_WRITE`, which needs a foreground launch this kernel
+  does not offer; and the health, paste, model, tool, conversation and
+  handoff calls, which live in other kernels. As a wider sweep, the whole
+  `check_guest_launch.py` suite for `guest-native-smp-probe` was run once
+  on this kernel: at 1 and 2 virtual CPUs to the end (2,243 and 2,817
+  calls checked in one boot, none broken), and at 4 to its thread test
+  (3,164 calls, none broken). Two of its timing assertions fail on this
+  kernel (40 fast calls in one application-processor slice, and two
+  threads seen running at once), because hashing the pages on every call
+  slows each call; the first was skipped for that run, the second ended
+  the 4-CPU run.
 - **Per-sandbox thread serials (F6).** Not required for replay, but the
   system-wide serial is a small channel and is cheap to fix here.
 

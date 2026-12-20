@@ -78,6 +78,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #include "kernel_sandbox_lifecycle.inc"
 #include "kernel_worker_storage.inc"
 #include "kernel_worker_start.inc"
+#include "kernel_replay_check.inc"
 #include "kernel_ap_execution.inc"
 
 #include "kernel_worker_slice.inc"
