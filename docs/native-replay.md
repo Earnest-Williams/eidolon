@@ -123,7 +123,7 @@ the default class is the safe one:
 | `rdpmc` | `CR4.PCE` clear | Yes |
 | `sgdt`, `sidt`, `sldt`, `str`, `smsw` | `CR4.UMIP` where the CPU has it. Without it, a recording is pinned to one core and the header says so. | Yes, if the CPU model enables it |
 | Segment-register loads | Selectors saved and restored per thread (F2) | Yes |
-| `cpuid` | The guard (R4): trapped and answered from a virtual profile. CPUID faulting where the CPU offers it. | Guard: expected, tested first in R4. Faulting: to confirm in R0. |
+| `cpuid` | The guard (R4): trapped and answered from a virtual profile. CPUID faulting where the CPU offers it. | Guard: expected, tested first in R4. Faulting: QEMU's TCG offers none on any profile the gates use (`max`, Haswell, Nehalem; R0, 20 December 2026), so the guard is the only route there. Each boot reports it as `cpuid_fault=` on the contract line. |
 | `rdrand`, `rdseed`, `rdpid`, `xbegin` | Absent from the virtual profile, so correct programs never run them. The guard turns an attempt into an invalid-instruction fault. | As the guard |
 | `xgetbv` | Runs since L7 (J7 needs AVX). `XCR0` is the same fixed set on every core and part of the contract; XSAVE saves and restores every enabled component on every switch, so a thread's state never depends on another's. `XINUSE` (`xgetbv` with `ecx=1`) is not yet virtualized. | Yes |
 | Approximate floating point, undefined flags, FXSAVE detail | The CPU profile | Profile differs from hardware |
@@ -157,7 +157,11 @@ where present), `FSGSBASE`, `PKE` and `CET` clear, `OSFXSR` and
 `EFER.NXE` set and `SCE` clear. The values go in every log header. L7
 implemented this, with the selector, counter and thread-number items
 below; `make check-guest-machine-contract` checks them on CPU profiles
-with and without UMIP, XSAVE and AVX.
+with and without UMIP, XSAVE and AVX. The line also reports
+`cpuid_fault=0`, `1` or `unknown`: AMD's `CpuidUserDis` from CPUID, and
+Intel's `MSR_PLATFORM_INFO` bit 31, read only from Nehalem on and, under a
+hypervisor, only under KVM or TCG (an MSR another hypervisor lacks would
+be a ring-0 #GP). QEMU's TCG reports 0 on every profile the gates use.
 
 - **Selectors (F2).** `DS`, `ES`, `FS` and `GS` selectors join the saved
   thread state. They must be saved and restored, not reset: a reset on

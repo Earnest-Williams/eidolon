@@ -66,6 +66,33 @@ static int machine_apply(const machine_view *want,machine_view *got) {
     *got=machine_read();
     return got->cr0==want->cr0 && got->cr4==want->cr4 && got->xcr0==want->xcr0 && got->efer==want->efer;
 }
+/* Whether ring-3 cpuid can be made to fault (replay R0 reports it; R4
+   decides whether to use it). AMD reports CpuidUserDis in CPUID. Intel
+   reports it in MSR_PLATFORM_INFO bit 31, which exists from Nehalem on;
+   under a hypervisor it is read only where the MSR is known to be
+   emulated (KVM, QEMU's TCG), since an unknown MSR is a #GP in ring 0.
+   0: not offered; 1: offered; 2: not known without that read. */
+static unsigned vendor_is(unsigned leaf,const char *name) {
+    unsigned b=features(leaf,0,1),d=features(leaf,0,3),c=features(leaf,0,2);
+    const unsigned char *n=(const unsigned char *)name;
+    unsigned w0=n[0]|n[1]<<8|n[2]<<16|(unsigned)n[3]<<24,w1=n[4]|n[5]<<8|n[6]<<16|(unsigned)n[7]<<24,
+             w2=n[8]|n[9]<<8|n[10]<<16|(unsigned)n[11]<<24;
+    return b==w0 && (leaf?c==w1:d==w1) && (leaf?d==w2:c==w2);
+}
+static unsigned cpuid_faulting(void) {
+    if(vendor_is(0,"AuthenticAMD") || vendor_is(0,"HygonGenuine")) {
+        if(features(0x80000000,0,0)<0x80000021) return 0;
+        return (features(0x80000021,0,0)>>17)&1;
+    }
+    if(!vendor_is(0,"GenuineIntel")) return 0;
+    unsigned sig=features(1,0,0),family=(sig>>8)&15,model=((sig>>4)&15)|((sig>>12)&0xf0);
+    if(family!=6 || model<0x1a) return 0;
+    if((features(1,0,2)>>31)&1) {
+        if(features(0x40000000,0,0)<0x40000000) return 2;
+        if(!vendor_is(0x40000000,"KVMKVMKVM\0\0\0") && !vendor_is(0x40000000,"TCGTCGTCGTCG")) return 2;
+    }
+    return (unsigned)(msr(0xce)>>31)&1;
+}
 static int machine_boot(void) {
     machine_view want={CR0_MP|CR0_NE,CR4_TSD|CR4_OSFXSR|CR4_OSXMMEXCPT,0,UINT64_C(1)<<11},got;
     if(features(0,0,0)>=7 && (features(7,0,2)&(1u<<2))) want.cr4|=CR4_UMIP;
@@ -83,7 +110,9 @@ static int machine_boot(void) {
     serial_write("EIDOLON_MACHINE_CONTRACT cr0="); serial_hex(got.cr0);
     serial_write(" cr4="); serial_hex(got.cr4);
     serial_write(" xcr0="); serial_hex(got.xcr0);
-    serial_write(" efer="); serial_hex(got.efer); serial_write("\n");
+    serial_write(" efer="); serial_hex(got.efer);
+    unsigned fault=cpuid_faulting();
+    serial_write(" cpuid_fault="); serial_write(fault==1?"1":fault==0?"0":"unknown"); serial_write("\n");
     return 1;
 }
 static void gate(unsigned n,void (*fn)(void),unsigned dpl) {
