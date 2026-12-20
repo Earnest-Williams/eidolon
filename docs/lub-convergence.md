@@ -4,8 +4,11 @@
 
 **Status: plan.** This is the one joint plan for the two repositories.
 Lub's roadmap links here rather than keeping a copy. Steps J0 to J6
-merged on 6 December 2026 and J7 on 18 December 2026, as each step below
-records; J8 is open.
+merged on 6 December 2026, J8 on 7 December 2026 (K9, #75) and J7 on
+18 December 2026, as each step below records. Every step is done. Since
+20 December the J7 and J8 gates pin Lub `42ba452`, which has L8's
+pointers, arrays and function values and L9's floating point; J8 also
+builds and runs a program using them inside Eidolon.
 
 Both projects are heading for the same point: acceptance test 3a in the
 [integration contract](lub-design.md#acceptance-tests-in-eidolon). A Lub
@@ -381,6 +384,13 @@ It repeats from a cold boot, checking both NVMe sector sizes. The
 sealed artifact must pass loader admission and a fixed-layout struct
 and checked read-through-EOF smoke test. A mismatched reference or
 trial input is tested, and the proof commands never publish a binding.
+
+The same cold boots also build `tests/fixtures/lub_l9_smoke.lub` with
+the stored compiler, compare it byte for byte with the Linux build and
+run it from the seal. It reads the trial input through its grant, keeps
+a `u64`-keyed table of records reached through pointers, folds it
+through a table of function values in `f64`, and checks `//`, `%` (x87
+`fprem`) and an `f32` division against bit patterns computed in Python.
 
 This gate replaces the M1 console-rendered comparison. It proves the
 compiler and handoff part of [acceptance tests 1 and 3a](lub-design.md#acceptance-tests-in-eidolon).
