@@ -90,6 +90,10 @@ def profile(args, code, variables, cpu, smp, want_umip, want_xsave, want_avx):
             else:
                 require(b"LAUNCH SGDT RAN" in out, f"{cpu}: sgdt without UMIP {out!r}")
 
+            out = run(s, f"run {PROGRAM} rdpmc")
+            require(b"EIDOLON_GUEST_REVOKED fault=0d" in out and b"LAUNCH RDPMC RAN" not in out,
+                    f"{cpu}: rdpmc did not trap {out!r}")
+
             out = run(s, f"run --grant threads --memory 8388608 {PROGRAM} thread-number", b"THREAD NUMBER")
             require(b"LAUNCH THREAD NUMBER 1\r" in out, f"{cpu}: first thread {out!r}")
             out = run(s, f"run --grant threads --memory 8388608 {PROGRAM} thread-number", b"THREAD NUMBER")
@@ -119,16 +123,23 @@ def profile(args, code, variables, cpu, smp, want_umip, want_xsave, want_avx):
                 s.wait(b"EIDOLON_LAUNCH_END")
                 log = bytes(s.log[at:])
 
-            if smp > 1:
-                # A program on an application processor: the core applies
+            for slot in range(1, smp):
+                # A program on each application processor: the core applies
                 # and reports the same contract, and reads are emulated.
-                out = run(s, f"run --ap 1 {PROGRAM} counter", b"LAUNCH COUNTER")
-                require(b"EIDOLON_AP_CONTRACT slot=01 match" in s.log, f"{cpu}: AP contract {s.log[-3000:]!r}")
-                require(b"LAUNCH COUNTER 1 2 3 4 AUX 0" in out, f"{cpu}: counter on an AP {out!r}")
-                out = run(s, f"run --ap 1 {PROGRAM} sgdt")
-                require((b"fault=0d" in out) == want_umip, f"{cpu}: sgdt on an AP {out!r}")
+                out = run(s, f"run --ap {slot} {PROGRAM} counter", b"LAUNCH COUNTER")
+                line = re.search(rb"EIDOLON_AP_CONTRACT slot=%02x match cr4=([0-9a-f]+) xcr0=([0-9a-f]+)" % slot,
+                                 bytes(s.log))
+                require(line is not None, f"{cpu}: AP {slot} contract {s.log[-3000:]!r}")
+                require((int(line.group(1), 16), int(line.group(2), 16)) == (cr4, xcr0),
+                        f"{cpu}: AP {slot} reports {line.group(0)!r}, boot core cr4={cr4:#x} xcr0={xcr0:#x}")
+                require(b"LAUNCH COUNTER 1 2 3 4 AUX 0" in out, f"{cpu}: counter on AP {slot} {out!r}")
+                out = run(s, f"run --ap {slot} {PROGRAM} sgdt")
+                require((b"fault=0d" in out) == want_umip, f"{cpu}: sgdt on AP {slot} {out!r}")
+                out = run(s, f"run --ap {slot} {PROGRAM} rdpmc")
+                require(b"fault=0d" in out and b"LAUNCH RDPMC RAN" not in out, f"{cpu}: rdpmc on AP {slot} {out!r}")
     print(f"L7 {cpu} smp={smp}: cr4={cr4:#x} xcr0={xcr0:#x}; counter reads emulated, "
-          f"sgdt {'traps' if want_umip else 'runs (no UMIP)'}, selectors and "
+          f"rdpmc traps, sgdt {'traps' if want_umip else 'runs (no UMIP)'}, "
+          f"{'the same contract on every core, ' if smp > 1 else ''}selectors and "
           f"{'YMM' if want_avx else 'XMM'} state stay with their thread, thread numbers per sandbox PASS",
           flush=True)
 
@@ -143,7 +154,7 @@ def main():
     code, variables = firmware()
     base = argparse.Namespace(machine=args.machine, build_dir=args.build_dir, qemu=args.qemu, memory=512)
     profiles = {
-        "max": [("max", 2, True, True, True)],
+        "max": [("max", 1, True, True, True), ("max", 2, True, True, True), ("max", 4, True, True, True)],
         "haswell": [("Haswell", 1, False, True, True)],
         "nehalem": [("Nehalem", 1, False, False, False)],
     }

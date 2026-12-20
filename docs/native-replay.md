@@ -2,11 +2,11 @@
 
 [Launch contract (M107)](native-launch-contract.md) · [Processes, threads and core pools](native-processes-and-core-pools.md) · [Discovery design](discovery-design.md) · [Future systems plan](future-systems-plan.md) · [Lub convergence plan](lub-convergence.md)
 
-**Status: plan, revision 2, decisions taken.** R0 is under way: L7
-closed F1 to F4 and F6, and the CPUID-faulting report and the invariant
-checker landed on 20 December 2026 (see [the machine
-contract](#the-machine-contract-r0)). Nothing from R1 on is
-implemented. Written on 7 December 2026; it replaces revision 1 of the
+**Status: plan, revision 2, decisions taken. R0 is done (20 December
+2026).** L7 closed F1 to F4 and F6; the CPUID-faulting report, the
+invariant checker and the remaining audit items followed (see [the
+machine contract](#the-machine-contract-r0) and R0's entry under the
+milestones). Nothing from R1 on is implemented. Written on 7 December 2026; it replaces revision 1 of the
 same date. Code facts were read at `main` `63fa409`, whose code is
 identical to `8d6c55f`. When it was written nothing in it had been run on
 Q35: every code fact came from reading the source, and R0 turns each one
@@ -124,7 +124,7 @@ the default class is the safe one:
 | --- | --- | --- |
 | `rdtsc`, `rdtscp` | `CR4.TSD`, then emulation with the virtual counter | Yes |
 | `rdpru` (AMD) | `CR4.TSD` makes it `#UD` in ring 3 | Same, if offered |
-| `rdpmc` | `CR4.PCE` clear | Yes |
+| `rdpmc` | `CR4.PCE` clear | Yes: faults on every core (R0) |
 | `sgdt`, `sidt`, `sldt`, `str`, `smsw` | `CR4.UMIP` where the CPU has it. Without it, a recording is pinned to one core and the header says so. | Yes, if the CPU model enables it |
 | Segment-register loads | Selectors saved and restored per thread (F2) | Yes |
 | `cpuid` | The guard (R4): trapped and answered from a virtual profile. CPUID faulting where the CPU offers it. | Guard: expected, tested first in R4. Faulting: QEMU's TCG offers none on any profile the gates use (`max`, Haswell, Nehalem; R0, 20 December 2026), so the guard is the only route there. Each boot reports it as `cpuid_fault=` on the contract line. |
@@ -431,6 +431,18 @@ Hours are estimates for one experienced engineer, including tests.
 - the invariant checker passes a fixture using every call and every
   deferred completion;
 - R0 reports whether the pinned QEMU offers CPUID faulting.
+
+*Done 20 December 2026.* `check-guest-machine-contract` (workflow
+`l7-machine.yml`) boots `max` at 1, 2 and 4 virtual CPUs and Haswell and
+Nehalem at 1. It requires each application processor's reported CR4 and
+XCR0 to equal the boot core's, and runs the counter, `sgdt` and a new
+`rdpmc` probe on every core; `rdpmc` faults everywhere. Counter readings
+without the clock grant are 1, 2, 3, 4 on every run and every core. The
+segment fixtures are L7's. The Linux personality's startup cookie and
+Luau's `math.random` seed fallback both read `rdtsc` and work under
+emulation: `check-guest-ring3` and the no-entropy profile of
+`check-guest-native-time`, both now run by `r0-replay-invariants.yml`.
+The invariant checker and the CPUID-faulting report are described above.
 
 **R1. Recording, one thread (M, 80–150 h).** *Done when* a fixture using
 every call produces a log matching an independently written expectation; a
