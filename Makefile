@@ -53,8 +53,18 @@ $(OUT)/host/check_compose: tests/check_compose.c src/compose.c $(HEADERS) Makefi
 # below, so the linker can drop unreferenced functions everywhere.
 SECTION_FLAGS = -ffunction-sections -fdata-sections
 GUEST_KERNEL_PARTS := $(wildcard guest/kernel_*.inc)
+# The kernel revision a replay recording names (docs/native-replay.md): the
+# commit, marked dirty when the tree differs from it. Written when make
+# reads this file, and only when it changes, so an unchanged tree rebuilds
+# nothing and make -q sees it up to date.
+KERNEL_REVISION_WRITTEN := $(shell mkdir -p "$(OUT)"; rev=$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown); \
+	if [ "$$rev" != unknown ] && ! git diff --quiet HEAD -- 2>/dev/null; then rev="$$rev-dirty"; fi; \
+	printf '\043define EIDOLON_KERNEL_REVISION "%s"\n' "$$rev" > "$(OUT)/kernel_revision.h.tmp"; \
+	if cmp -s "$(OUT)/kernel_revision.h.tmp" "$(OUT)/kernel_revision.h"; then rm -f "$(OUT)/kernel_revision.h.tmp"; \
+	else mv "$(OUT)/kernel_revision.h.tmp" "$(OUT)/kernel_revision.h"; fi)
+$(OUT)/kernel_revision.h: ;
 define build_efi
-$(OUT)/$(1)/BOOTX64.EFI: $(SOURCES) $(HEADERS) $(TRIAL_HEADERS) $(4) $(6) $(if $(filter guest/guest_kernel.c,$(4)),$(GUEST_KERNEL_PARTS)) Makefile
+$(OUT)/$(1)/BOOTX64.EFI: $(SOURCES) $(HEADERS) $(TRIAL_HEADERS) $(4) $(6) $(if $(filter guest/guest_kernel.c,$(4)),$(GUEST_KERNEL_PARTS) $(OUT)/kernel_revision.h) Makefile
 	mkdir -p $$(@D)
 	$(CLANG) $(COMMON) -DEIDOLON_TEST_STALE_KEY=$(2) $(if $(filter src/probe_acpi.c,$(4)),-DEIDOLON_SEED_ACPI=1) $(if $(filter src/display.c,$(4)),-DEIDOLON_SEED_DISPLAY=1) $(if $(filter src/pci_ecam.c,$(4)),-DEIDOLON_SEED_ECAM=1) $(5) -c src/seed.c -o $$(@D)/seed.obj
 	$(CLANG) $(COMMON) -DEIDOLON_BLOCK_TEST_MODE=$(3) $(if $(filter src/pci_ecam.c,$(4)),-DEIDOLON_PCI_ECAM=1) $(5) -c src/kernel.c -o $$(@D)/kernel.obj
@@ -431,9 +441,11 @@ $(OUT)/host/fuzz_efs: tests/fuzz_efs.c src/efs.c src/efs.h src/trial_hash.c src/
 
 # L7: the machine contract ring 3 sees (replay R0) and per-thread vector
 # state; J7's Lub XOR variants through the build handoff (needs LUB_REPO).
-.PHONY: check-guest-machine-contract check-guest-j7-handoff check-guest-replay-invariants
+.PHONY: check-guest-machine-contract check-guest-j7-handoff check-guest-replay-invariants check-guest-record
 check-guest-machine-contract: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_machine_contract.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+check-guest-record: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
+	$(PYTHON) tools/check_guest_record.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-guest-replay-invariants: $(OUT)/guest-native-replay-check/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_replay_invariants.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-guest-j7-handoff: $(OUT)/guest-build-handoff/BOOTX64.EFI

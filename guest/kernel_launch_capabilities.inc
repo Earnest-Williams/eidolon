@@ -8,7 +8,7 @@ _Static_assert(GU_DIR_NAME_MAX<=EFS_PATH,"listing entry bounds");
 _Static_assert(GU_LAUNCH_MEMORY_MAX==GU_RT_WINDOW_END-GU_ANON_LOW,"launch memory cap is what a program can map");
 _Static_assert(EIDOLON_IMAGE_CEILING<=GU_RT_WINDOW_BASE,"the seed keeps the kernel image below the program range");
 typedef struct {
-    uint64_t serial, maps_denied;
+    uint64_t serial, maps_denied, recording;
     unsigned status, generation;
     const char *reason;
 } launch_receipt;

@@ -1,0 +1,39 @@
+name: R1 recording
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    name: Record one launch (Q35, 2 vCPUs)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build the SMP-probe kernel and the probe program
+        run: make -j4 OUT=out-r1 out-r1/guest-native-smp-probe/BOOTX64.EFI out-r1/guest/launch-user.elf
+      - name: Every call recorded, decoded and rebuilt; partial logs; the switches
+        run: python3 tools/check_guest_record.py --machine pc-q35-7.2 --build-dir out-r1
+      - name: Upload serial transcript
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: r1-record
+          path: out-r1/serial
+          if-no-files-found: ignore
+          retention-days: 14

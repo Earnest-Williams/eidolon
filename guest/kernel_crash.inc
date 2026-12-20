@@ -32,6 +32,7 @@ static uint64_t crash_get(const uint8_t *p,unsigned n) {
 static const char *owner_label(uint64_t owner) {
     if(owner==FRAME_SEED_RECOVERY_OWNER) return "recovery";
     if(owner==FRAME_SEED_NVME_OWNER) return "nvme";
+    if(owner==FRAME_SEED_RECORD_PARENT) return "recordings";
     if(owner>=FRAME_SEED_BROKER_BASE) return "broker";
     if(owner>=(UINT64_C(1)<<62)) return "dynamic";
     return "account";

@@ -2,11 +2,12 @@
 
 [Launch contract (M107)](native-launch-contract.md) · [Processes, threads and core pools](native-processes-and-core-pools.md) · [Discovery design](discovery-design.md) · [Future systems plan](future-systems-plan.md) · [Lub convergence plan](lub-convergence.md)
 
-**Status: plan, revision 2, decisions taken. R0 is done (20 December
-2026).** L7 closed F1 to F4 and F6; the CPUID-faulting report, the
-invariant checker and the remaining audit items followed (see [the
+**Status: plan, revision 2, decisions taken. R0 and R1 are done (20
+December 2026).** L7 closed F1 to F4 and F6; the CPUID-faulting report,
+the invariant checker and the remaining audit items followed (see [the
 machine contract](#the-machine-contract-r0) and R0's entry under the
-milestones). Nothing from R1 on is implemented. Written on 7 December 2026; it replaces revision 1 of the
+milestones). R1 records a launch ([as built](#recording-as-built)).
+Nothing from R2 (replay) on is implemented. Written on 7 December 2026; it replaces revision 1 of the
 same date. Code facts were read at `main` `63fa409`, whose code is
 identical to `8d6c55f`. When it was written nothing in it had been run on
 Q35: every code fact came from reading the source, and R0 turns each one
@@ -249,6 +250,61 @@ be a ring-0 #GP). QEMU's TCG reports 0 on every profile the gates use.
   the digest. Boot-local first, in a bounded ring like the launch
   receipts.
 
+### Recording as built
+
+`guest/kernel_record.inc`, in every kernel that runs stored launches,
+written against the plan above. Where it differs:
+
+- **The switch.** `replay.record` (system and sandbox profile, off by
+  default), `replay.record_locked` (forces the system value and refuses
+  `--record` against it), and the launch options `--record` and
+  `--no-record`; `--no-record` always wins. The profile level applies
+  where launches take `--profile` (restore-point kernels); that path is
+  reasoned, not yet tested. `replay.log_bytes` bounds one log (64 KiB to
+  16 MiB, default 1 MiB).
+- **The hook** is `worker_enter`, the one function every ring-3 resume
+  passes on any core, so the dispatcher, the fast path and every later
+  completion are recorded by the same code. A thread leaving on a call
+  or an emulated counter read opens a record; its next resume closes it
+  as an entry. A call the launch ends inside (an exit, a refused or
+  unassigned number) is the end record's *open call*.
+- **Mailboxes are changes.** An entry stores what the program presented
+  as changes against what the thread's previous entry left (zeros before
+  its first), and what the kernel left as changes against what was
+  presented. Each changed run is a payload stored once by digest. The
+  replay-calls fixture's 81 entries take 13 KiB.
+- **Register changes** are a mask over the trap frame and the new values.
+  Entries also carry a digest of the whole thread state at entry
+  (registers, vector state, FS base, selectors) and of the presented
+  mailbox.
+- **The header** has the format (`EIDREC01`), the kernel revision (the
+  commit, from `$(OUT)/kernel_revision.h`), the image's SHA-256, the
+  mailbox size, the arguments, budgets, granted set and capability
+  handles (the start-up record's contents), the CPU vendor, signature
+  and hypervisor, the machine contract, CPUID faulting, the guard class
+  (0 until R4) and the application processor named.
+- **The end** has the reason and its detail, the status, the open call if
+  any, and the main thread's registers and vector state. Other threads'
+  final state and child sandboxes are not recorded yet (R6, R7).
+- **Storage.** Frames of a pool account of their own (owner 3,
+  `recordings` in `memory`), at most a quarter of the pool and 64 MiB,
+  reserving nothing. A recording never takes a program's frames; it can
+  only take frames nobody holds, so on an exhausted machine the log, not
+  the program, goes short. At its limit a log writes a partial mark and
+  stops taking entries. Logs are sealed with SHA-256 and kept in a ring
+  of eight; four can be written at once. `recordings` lists them, each
+  launch receipt names its recording, and `recording ID` prints one in
+  hexadecimal. `tools/replay_log.py` decodes the format and rebuilds
+  every mailbox; it was written from the format description, not from
+  the recorder.
+- **What the program can see.** Nothing changes in its registers,
+  memory or results. Recording costs kernel time on each call, so a run
+  near a wall-clock deadline can end sooner when recorded; this is the
+  one way rule 1 is not exact.
+
+`make check-guest-record` (workflow `r1-record.yml`) runs this on the
+SMP-probe kernel at two virtual CPUs.
+
 ## Replay (R2)
 
 - **How it starts.** `replay <log>` admits the image only if its SHA-256
@@ -450,6 +506,20 @@ clock call answered on an application processor appears in order; an
 unassigned call number is recorded with no code change; the log is charged
 to the right account; a log at its limit is marked partial while the run
 carries on.
+
+*Done 20 December 2026* (`check-guest-record`):
+- a recorded run of the replay-calls fixture shows the program what an
+  unrecorded run does, and its log holds the 30 calls apart from output
+  in the order the test expects from reading the fixture (with the four
+  later completions), the program's output, and mailboxes that all
+  rebuild from the log;
+- counter reads are entries with the emulated values;
+- an unassigned call number is the end's open call, with no code for it;
+- 40 calls answered on an application processor appear in order;
+- every kept log's frames are owned by the recording account, and each
+  launch receipt names its recording;
+- a 64 KiB log is marked partial after 331 entries and the run's output
+  is unchanged.
 
 **R2. Replay, one thread (M, 100–200 h).** *Done when:*
 - every R1 fixture replays with identical output, staged edit and end;

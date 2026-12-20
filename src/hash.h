@@ -4,6 +4,10 @@
 #include <stdint.h>
 
 void tw_hash(const uint8_t *, unsigned, uint8_t *);
+typedef struct { uint32_t s[8]; uint8_t buf[64]; uint64_t n; } tw_sha;
+void tw_sha_begin(tw_sha *);
+void tw_sha_update(tw_sha *, const uint8_t *, uint64_t);
+void tw_sha_end(tw_sha *, uint8_t *);
 
 #ifdef EIDOLON_SHA_X86
 /* Caller must gate on SHA, SSE2 and usable XMM state. */

@@ -29,6 +29,7 @@ static void run_launch(const char *cmd,int detach
 #endif
     const char *p=cmd;
     int have_path=0;
+    unsigned record_flag=0; /* replay R1: 1 --record, 2 --no-record */
 #ifdef EIDOLON_AP_EXEC
     unsigned ap_slot=0,child_ap=0,pool=0;
     unsigned resident=0,time_given=0,cpu_ms=0,keep=0;
@@ -40,6 +41,13 @@ static void run_launch(const char *cmd,int detach
         while(*at && *at!=' ') ++at;
         const unsigned n=(unsigned)(at-p);
         if(!have_path && n>2 && p[0]=='-' && p[1]=='-') {
+            if(launch_is(p,n,"--record") || launch_is(p,n,"--no-record")) {
+                const unsigned flag=launch_is(p,n,"--record")?1:2;
+                if(record_flag && record_flag!=flag) { launch_refused("invalid-option"); return; }
+                record_flag=flag;
+                p=at;
+                continue;
+            }
 #ifdef EIDOLON_AP_EXEC
             if(launch_is(p,n,"--keep")) {
                 keep=1;
@@ -178,6 +186,22 @@ static void run_launch(const char *cmd,int detach
         p=at;
     }
     if(!have_path) { launch_usage(); return; }
+    /* Replay R1: whether this launch is recorded. --no-record always
+       wins; a system lock forces the system value and refuses --record
+       against it; otherwise --record, then the sandbox profile, then the
+       system setting. */
+    const unsigned record_locked=setting_get(&gk_settings,SET_REPLAY_RECORD_LOCKED,SETTINGS_SYSTEM,0)!=0;
+    const unsigned record_system=setting_get(&gk_settings,SET_REPLAY_RECORD,SETTINGS_SYSTEM,0)!=0;
+    if(record_flag==1 && record_locked && !record_system) { launch_refused("recording-locked"); return; }
+    unsigned record=record_flag==2?0:record_flag==1?1:record_system;
+#ifdef EIDOLON_RESTORE_POINTS
+    if(!record_flag && !record_locked && profile[0]) {
+        settings layer;
+        size_t got;
+        if(sandbox_settings_read(profile,&layer,&got)==EFS_OK)
+            record=setting_for_sandbox(&gk_settings,&layer,SET_REPLAY_RECORD,0)!=0;
+    }
+#endif
 #ifdef EIDOLON_HOST_TOOLS
     if(tool_kind && (!detach || !resident || ap_slot || child_ap || pool ||
                     (granted&(GU_CAP_SPAWN|GU_CAP_THREADS)))) {
@@ -524,6 +548,7 @@ static void run_launch(const char *cmd,int detach
     serial_write(" generation="); serial_hex_width(generation,4);
     serial_write("\n");
     KLOG_END();
+    if(record) record_begin(s,path);
 #ifdef EIDOLON_AP_EXEC
     if(root) {
         root->cursor=0;

@@ -106,6 +106,7 @@ typedef struct {
     unsigned status;
     const char *reason;
     uint64_t maps_denied; /* maps the memory budget refused; not fatal */
+    unsigned record; /* replay R1: the recorder's slot plus one, or 0 */
 } launch_state;
 #endif
 typedef struct {
@@ -354,6 +355,13 @@ typedef struct {
     struct frame saved_exception;
     uint64_t image_entry;
     unsigned handling;
+#endif
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    /* The open record of a recorded launch (kernel_record.inc). */
+    struct frame rec_regs;
+    uint8_t rec_state[16], rec_mail[16];
+    uint64_t rec_stamp;
+    unsigned rec_open;
 #endif
 #ifdef EIDOLON_REPLAY_CHECK
     /* The open call, for the invariant checker (kernel_replay_check.inc). */

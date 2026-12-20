@@ -18,6 +18,7 @@ enum { SETTINGS_SYSTEM, SETTINGS_SANDBOX, SETTINGS_DOCUMENT, SETTINGS_LEVELS };
 enum { SETTING_BOOL, SETTING_ENUM, SETTING_UINT };
 enum setting_key { SET_KEYBOARD_LAYOUT, SET_LOG_AUTOSAVE, SET_LOG_CONSOLE, SET_LOG_SAVE_BYTES,
                    SET_STORAGE_INTERRUPTS, SET_KEYBOARD_LAYOUT_LOCKED, SET_MODEL_WAIT_SECONDS,
+                   SET_REPLAY_RECORD, SET_REPLAY_RECORD_LOCKED, SET_REPLAY_LOG_BYTES,
                    SETTINGS_KEYS };
 enum { SETTINGS_TEXT=1024, SETTINGS_VALUE=24, SETTINGS_SANDBOX_NAME=24 };
 typedef struct {
@@ -35,6 +36,7 @@ const setting_def *setting_def_of(unsigned key);
 /* Key index for a name, or -1. */
 int setting_find(const char *name);
 void settings_init(settings *);
+void settings_copy(settings *,const settings *);
 /* Effective value at a level; *from receives the level it came from, or
    SETTINGS_LEVELS for the default. */
 uint32_t setting_get(const settings *,unsigned key,unsigned level,unsigned *from);

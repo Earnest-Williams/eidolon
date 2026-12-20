@@ -68,7 +68,8 @@ static int setting_store(unsigned key,const char *value) {
         serial_write(value); serial_write("\n");
         return 0;
     }
-    settings next=gk_settings;
+    settings next;
+    settings_copy(&next,&gk_settings);
     if(value) setting_set(&next,SETTINGS_SYSTEM,key,v);
     else setting_unset(&next,SETTINGS_SYSTEM,key);
     size_t n=settings_save(&next,SETTINGS_SYSTEM,settings_text,sizeof(settings_text));
@@ -101,7 +102,7 @@ static int setting_store(unsigned key,const char *value) {
         serial_write("EIDOLON_SETTING_REFUSED "); serial_write(d->name); serial_write(" ");
         serial_write(why); serial_write(" rc="); serial_hex_width((unsigned)rc,2);
     } else {
-        gk_settings=next;
+        settings_copy(&gk_settings,&next);
         settings_apply();
         setting_format(key,setting_get(&gk_settings,key,SETTINGS_SYSTEM,0),now);
         serial_write("EIDOLON_SETTING "); serial_write(d->name); serial_write("="); serial_write(now);

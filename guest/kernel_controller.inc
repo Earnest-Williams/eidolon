@@ -275,6 +275,8 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(prefix(cmd,"key ")) background_input(cmd+4,1);
 #endif
         else if(equals(cmd,"launch receipts")) launch_receipts_command();
+        else if(equals(cmd,"recordings")) recordings_command();
+        else if(prefix(cmd,"recording ")) recording_command(cmd+10);
 #if EIDOLON_LAUNCH_TEST
         else if(equals(cmd,"launch-cut-rebind")) {
             launch_fixture_rebind=1;

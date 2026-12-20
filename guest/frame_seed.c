@@ -102,6 +102,10 @@ int frame_seed_init(const eidolon_handoff *h) {
 #ifdef EIDOLON_RT_DEMAND
 #ifdef EIDOLON_LAUNCH
         {FRAME_SEED_NATIVE_PARENT,native,0,0},
+        /* Recordings take free frames up to a quarter of the pool, at
+           most 64 MiB; they reserve none, so programs keep every frame
+           nobody has taken. */
+        {FRAME_SEED_RECORD_PARENT,native/4<16384?native/4:16384,0,0},
 #else
         {FRAME_SEED_NATIVE_PARENT,native,native,0},
 #endif
