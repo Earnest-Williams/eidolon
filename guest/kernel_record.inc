@@ -30,7 +30,7 @@
      payload 'P' digest[16] len32 bytes           (before its first use)
      entry   'E' call  mask32 { value64 per set bit of struct frame } changes
              where call = stamp64 thread8 kind8(1 call, 2 counter read)
-             op64 rdi64 rsi64 rdx64 state_digest[16] mail_digest[16]
+             op64 rdi64 rsi64 rdx64 state_digest[32] mail_digest[16]
              presented-changes, and changes = n16 { off16 len16 digest[16] }
              (a counter read has no mailbox: both change lists are empty)
      partial 'X' stamp64 entries64               (entries stop here)
@@ -39,19 +39,25 @@
              thread8 frame[176] fx[832] fs_base64 ds16 es16 fs16 gs16
              (open is 1 when the main thread ended inside a call; the call
              follows in the same form as an entry's)
-   Digests are the first 16 bytes of SHA-256. A state digest covers the
-   frame (vector and error code zeroed), the vector state, FS base and
-   selectors; a mail digest covers the whole presented mailbox. */
+   Digests are the first 16 bytes of SHA-256. A state digest is two: the
+   frame (vector and error code zeroed, RF clear) with FS base and selectors, then
+   the vector state in canonical form (rec_fx_canonical); a mail digest
+   covers the whole presented mailbox. */
 #ifdef EIDOLON_LAUNCH_RESIDENT
 #include "kernel_revision.h"
 #include "../src/hash.h"
 static settings gk_settings;
+#if EIDOLON_LAUNCH_TEST
+#define REC_QUIET(on) (launch_payload_quiet=(on))
+#else
+#define REC_QUIET(on) ((void)0)
+#endif
 static int launch_decimal(const char *,unsigned,uint64_t *);
 #ifdef EIDOLON_RESTORE_POINTS
 static efs_rc sandbox_settings_read(const char *,settings *,size_t *);
 #endif
 enum { REC_SLOTS=8, REC_WORK=4, REC_FRAMES_MAX=4096, REC_SEEN=512,
-       REC_END_RESERVE=4096, REC_DIGEST=16, REC_THREADS=GU_EXTRA_THREADS+1, REC_RANGES=64 };
+       REC_END_RESERVE=4096, REC_DIGEST=16, REC_STATE=32, REC_FLAGS_RF=1u<<16, REC_THREADS=GU_EXTRA_THREADS+1, REC_RANGES=64 };
 enum { REC_FREE, REC_ACTIVE, REC_SEALED };
 enum { REC_KIND_CALL=1, REC_KIND_COUNTER=2 };
 typedef struct { uint16_t off,len; uint8_t digest[REC_DIGEST]; } rec_range;
@@ -156,20 +162,49 @@ static void rec_ranges(rec_log *r,const rec_range *x,unsigned n) {
     rec_u16(r,n);
     for(unsigned i=0;i<n;i++) { rec_u16(r,x[i].off); rec_u16(r,x[i].len); (void)rec_raw(r,x[i].digest,REC_DIGEST); }
 }
-static void rec_state_digest(const gu_thread *t,uint8_t out[REC_DIGEST]) {
+/* The vector state as the program sees it. FXSAVE never writes bytes
+   416-511 or anything past 512, and XSAVE leaves a component whose in-use
+   bit is clear unwritten, so those bytes are whatever an earlier save left
+   there (a slice on another core, an earlier state). Equal states must
+   hash equal: a clear component reads as its initial state, and the
+   header (whose in-use bits xgetbv(1) would show, not yet virtualized)
+   and the unwritten bytes are zero. */
+static void rec_fx_canonical(uint8_t fx[GU_FX_BYTES]) {
+    clear(fx+416,96);
+    if(!gu_xsave_on) { clear(fx+512,GU_FX_BYTES-512); return; }
+    uint64_t in_use;
+    bytes(&in_use,fx+512,8);
+    if(!(in_use&1)) {
+        /* x87 initial state: FCW 0x037f, every other field and ST0-7 zero. */
+        clear(fx,24); fx[0]=0x7f; fx[1]=0x03;
+        clear(fx+32,128);
+    }
+    if(!(in_use&2)) clear(fx+160,256); /* XMM0-15 */
+    if(!(in_use&4)) clear(fx+576,256); /* the upper halves of YMM0-15 */
+    clear(fx+512,64);
+}
+/* Two digests, so a divergence can say which differs: the registers
+   (with FS base and selectors), then the vector state. */
+static void rec_state_digest(const gu_thread *t,uint8_t out[REC_STATE]) {
     struct {
         struct frame f;
-        uint8_t fx[GU_FX_BYTES];
         uint64_t fs_base;
         uint16_t sel[4];
     } st;
+    uint8_t fx[GU_FX_BYTES];
     clear(&st,sizeof(st));
     bytes(&st.f,&t->regs,sizeof(st.f));
     st.f.vec=0; st.f.error=0;
-    bytes(st.fx,t->fx,GU_FX_BYTES);
+    /* RF (the resume flag) is not the program's: an interrupt can leave it
+       set in the frame of the call that follows, and no instruction the
+       program runs can read it (pushf clears it). */
+    st.f.flags&=~REC_FLAGS_RF;
     st.fs_base=t->fs_base;
     st.sel[0]=t->ds; st.sel[1]=t->es; st.sel[2]=t->fs; st.sel[3]=t->gs;
     rec_digest(&st,sizeof(st),out);
+    bytes(fx,t->fx,GU_FX_BYTES);
+    rec_fx_canonical(fx);
+    rec_digest(fx,GU_FX_BYTES,out+REC_DIGEST);
 }
 static void rec_cpuid(unsigned leaf,unsigned out[4]) {
     __asm__ volatile("cpuid":"=a"(out[0]),"=b"(out[1]),"=c"(out[2]),"=d"(out[3]):"a"(leaf),"c"(0));
@@ -207,16 +242,20 @@ static void record_begin(gu_sandbox *s,const char *path) {
         tw_sha h;
         uint8_t chunk[512];
         tw_sha_begin(&h);
-        for(uint64_t at=0;at<s->launch.size;) {
+        int readable=1;
+        REC_QUIET(1);
+        for(uint64_t at=0;at<s->launch.size && readable;) {
             const size_t n=s->launch.size-at<sizeof(chunk)?(size_t)(s->launch.size-at):sizeof(chunk);
-            if(!s->launch.read(s->launch.ctx,at,chunk,n)) {
-                serial_write("EIDOLON_RECORDING_UNAVAILABLE reason=image-unreadable\n");
-                rec_free(r);
-                s->launch.record=0;
-                return;
-            }
-            tw_sha_update(&h,chunk,n);
+            readable=s->launch.read(s->launch.ctx,at,chunk,n);
+            if(readable) tw_sha_update(&h,chunk,n);
             at+=n;
+        }
+        REC_QUIET(0);
+        if(!readable) {
+            serial_write("EIDOLON_RECORDING_UNAVAILABLE reason=image-unreadable\n");
+            rec_free(r);
+            s->launch.record=0;
+            return;
         }
         tw_sha_end(&h,image);
     }
@@ -289,7 +328,7 @@ static void rec_call(rec_log *r,const gu_thread *t,unsigned kind,const rec_range
     if(kind==REC_KIND_COUNTER) op=t->regs.rip-t->rec_regs.rip==3?0x0f01f9:0x0f31;
     rec_u64(r,t->rec_stamp); rec_u8(r,t->mail_index); rec_u8(r,kind);
     rec_u64(r,op); rec_u64(r,t->rec_regs.rdi); rec_u64(r,t->rec_regs.rsi); rec_u64(r,t->rec_regs.rdx);
-    (void)rec_raw(r,t->rec_state,REC_DIGEST); (void)rec_raw(r,t->rec_mail,REC_DIGEST);
+    (void)rec_raw(r,t->rec_state,REC_STATE); (void)rec_raw(r,t->rec_mail,REC_DIGEST);
     rec_ranges(r,pre,npre);
 }
 static void record_close(gu_sandbox *s,gu_thread *t) {
@@ -385,16 +424,29 @@ static void recordings_command(void) {
         }
     if(!any) serial_write("EIDOLON_RECORDINGS none\n");
 }
-/* "recording ID": the sealed log as hexadecimal lines of 96 bytes. */
+static int replay_uses(const rec_log *);
+/* "recording ID": the sealed log as hexadecimal lines of 96 bytes.
+   "recording drop ID": discard it and give its frames back. */
 static void recording_command(const char *arg) {
     uint64_t id=0;
     unsigned n=0;
+    const int drop=arg[0]=='d' && arg[1]=='r' && arg[2]=='o' && arg[3]=='p' && arg[4]==' ';
+    if(drop) arg+=5;
     while(arg[n]) ++n;
-    if(!launch_decimal(arg,n,&id)) { serial_write("usage: recording ID\n"); return; }
-    const rec_log *r=0;
+    if(!launch_decimal(arg,n,&id)) { serial_write("usage: recording [drop] ID\n"); return; }
+    rec_log *r=0;
     for(unsigned i=0;i<REC_SLOTS;i++)
         if(rec_logs[i].state==REC_SEALED && rec_logs[i].id==id) r=&rec_logs[i];
     if(!r) { serial_write("EIDOLON_RECORDING_REFUSED reason=no-such-recording\n"); return; }
+    if(drop) {
+        if(replay_uses(r)) { serial_write("EIDOLON_RECORDING_REFUSED reason=replaying\n"); return; }
+        const unsigned frames=r->frames;
+        rec_free(r);
+        serial_write("EIDOLON_RECORDING_DROPPED id="); serial_dec(id,1);
+        serial_write(" frames="); serial_dec(frames,1);
+        serial_write("\n");
+        return;
+    }
     fp_pool *pool=frame_seed_pool();
     for(uint64_t at=0;at<r->bytes;) {
         const unsigned k=r->bytes-at<96?(unsigned)(r->bytes-at):96;

@@ -9,11 +9,12 @@ import tempfile
 import time
 
 from check_boot import firmware
-from check_guest_native_source import frame_totals, image_load_pages
-from check_guest_worker import TOP, boot
+from check_guest_native_source import frame_totals as _frame_totals, image_load_pages
+from check_guest_worker import TOP, boot as _boot
 from check_trial import require
 from inspect_efs import evaluate, export
 from mkefs import build_image
+from replay_gate import Gate, flushed
 
 PROGRAM = b"native> "
 WRITE_AT_PATH = "/work/partial.txt"
@@ -32,6 +33,20 @@ MIB = 1024 * 1024
 MEMORY_MAX = 504 * MIB
 # launch-statics.elf declares 300 MiB of zero-filled statics.
 STATICS = 300 * MIB
+# Set by --replay: record every case that ends, then replay it (R3).
+GATE = None
+
+
+def boot(*args, **kwargs):
+    return flushed(GATE, _boot(*args, **kwargs))
+
+
+def frame_totals(s):
+    """Under the gate, a deferred replay runs first, so its log is dropped
+    and the resident is back at its baseline."""
+    if GATE:
+        GATE.flush(s)
+    return _frame_totals(s)
 
 
 def memory_report(s):
@@ -110,6 +125,7 @@ def first_touch_oom(args, code, variables, root, disk, logical, label):
 
 def ended(s, command, status, reason, expected=()):
     """Run one controller command and read its end line, not just its start."""
+    command, original = GATE.command(s, command) if GATE else (command, None)
     out = s.command(command, TOP)
     if b"EIDOLON_LAUNCH_END" not in out and b"EIDOLON_BG_START" in out:
         out += s.wait(b"EIDOLON_LAUNCH_END") + s.wait(b"\r\n")
@@ -119,17 +135,35 @@ def ended(s, command, status, reason, expected=()):
     require(b"EIDOLON_GUEST_DRAFT_READY" not in out, f"{command}: a launch left a draft")
     for marker in expected:
         require(marker in out, f"{command}: {marker!r} not in {out!r}")
+    if GATE:
+        GATE.after(s, out, original)
     return out
+
+
+def overlapped(s, command, status, reason, expected=()):
+    """Two threads on two cores ran at the same time. Under emulation the
+    overlap is opportunistic (the gate's two machines share the host's
+    cores), so up to three runs may show it; each run must pass the rest."""
+    for attempt in range(3):
+        out = ended(s, command, status, reason, expected)
+        if b"parallel-threads=1" in out:
+            return out
+    require(False, f"{command}: threads never ran in parallel in three runs: {out!r}")
 
 
 def drafted(s, command, status, expected=()):
     """Run a launch that ends normally with a sealed draft for the controller."""
+    command, original = GATE.command(s, command) if GATE else (command, None)
     out = s.command(command, TOP)
     require(f"EIDOLON_LAUNCH_END status={status} reason=exit".encode() in out,
             f"{command}: no normal end in {out!r}")
     require(b"EIDOLON_GUEST_DRAFT_READY" in out, f"{command}: no draft offered in {out!r}")
     for marker in expected:
         require(marker in out, f"{command}: {marker!r} not in {out!r}")
+    if GATE:
+        # A launch cannot start while a draft is held: replay this one once
+        # the draft is settled (at the next case or frame count).
+        GATE.after(s, out, original, deferred=True)
     return out
 
 
@@ -410,6 +444,8 @@ def exercise(args, code, variables, sector):
                 require(b"EIDOLON_LAUNCH_FIXTURE rebound" in out, "the rebind fixture did not publish")
                 require(b"LAUNCH ARGS" not in out, "a changed file was entered")
                 require(generation(s) > before, "the changed file was not a new generation")
+                if GATE:
+                    GATE.leak(s, "run /work/bin/launch-safe.elf leak")
                 s.command("launch-cut-read", TOP, b"EIDOLON_LAUNCH_FIXTURE armed segment read failure")
                 ended(s, "run /work/bin/launch-safe.elf", 0, "storage-error")
                 require(frame_totals(s) == baseline, "partial segment read leaked worker frames")
@@ -509,7 +545,9 @@ def exercise(args, code, variables, sector):
                     out = ended(s, "run --ap 1 --grant clock /work/bin/launch-safe.elf local-calls",
                                 2, "exit", (b"LAUNCH LOCAL FAST CALLS OK",))
                     local = re.search(rb"ap-local-calls=(\d+)", out)
-                    require(local is not None and int(local.group(1)) >= 40, repr(out))
+                    # Recording costs kernel time on every resume, so under the
+                    # replay gate a slice can end before all forty calls.
+                    require(local is not None and int(local.group(1)) >= (20 if GATE else 40), repr(out))
                     ended(s, "run --ap 1 /work/bin/launch-safe.elf fault", 0, "fault",
                           (b"EIDOLON_GUEST_REVOKED fault=06",))
                     ended(s, "run --ap 1 --time 120 /work/bin/launch-safe.elf spin", 0, "timeout",
@@ -617,14 +655,12 @@ def exercise(args, code, variables, sector):
                                 b"borrowed=" not in out, f"live dedicated move not verified: {out!r}")
                     if args.smp >= 4:
                         s.command("pool dedicated 1 6 isolated", TOP, b"EIDOLON_POOL_CHANGED dedicated")
-                        ended(s, "run --pool 1 --grant threads,clock,file:/work/data.txt --memory 147456 "
-                              "--time 4000 /work/bin/launch-safe.elf thread-test", 2, "exit",
-                              (b"THREAD SHARED MEMORY MAILBOX SLOTS BUDGET OK", b"parallel-threads=1",
-                               b"ap-mask=06"))
-                        ended(s, "run --pool 1 --grant threads --memory 262144 --time 4000 "
-                              "/work/bin/launch-safe.elf thread-unmap", 0, "fault",
-                              (b"THREAD READERS LIVE", b"EIDOLON_GUEST_REVOKED fault=0e",
-                               b"parallel-threads=1"))
+                        overlapped(s, "run --pool 1 --grant threads,clock,file:/work/data.txt --memory 147456 "
+                                   "--time 4000 /work/bin/launch-safe.elf thread-test", 2, "exit",
+                                   (b"THREAD SHARED MEMORY MAILBOX SLOTS BUDGET OK", b"ap-mask=06"))
+                        overlapped(s, "run --pool 1 --grant threads --memory 262144 --time 4000 "
+                                   "/work/bin/launch-safe.elf thread-unmap", 0, "fault",
+                                   (b"THREAD READERS LIVE", b"EIDOLON_GUEST_REVOKED fault=0e"))
                         require(frame_totals(s) == baseline, "a live unmap left address-space leases")
 
                     if args.smp >= 4:
@@ -735,7 +771,11 @@ def main():
     p.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
     p.add_argument("--image", default="guest-native-launch",
                    help="guest-native-launch (with fault fixtures) or guest-native-source")
+    p.add_argument("--replay", action="store_true",
+                   help="record every case that ends and replay it exactly (the R3 gate)")
     args = p.parse_args()
+    global GATE
+    GATE = Gate() if args.replay else None
     args.selector = args.image
     args.fixtures = args.image == "guest-native-launch"
     args.cpu = "max"
@@ -745,6 +785,8 @@ def main():
     with ThreadPoolExecutor(max_workers=2) as pool:
         for task in [pool.submit(exercise, args, code, variables, w) for w in (512, 4096)]:
             task.result()
+    if GATE:
+        GATE.report(f"{args.image} at {args.smp} vCPU{'s' if args.smp > 1 else ''}")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 #ifdef EIDOLON_LAUNCH_RESIDENT
 #if EIDOLON_LAUNCH_TEST
-static unsigned launch_fixture_payload_fail,launch_payload_reads;
+/* launch_payload_quiet: reads by the recorder and replay, not the loader,
+   which the segment-read fixture must not count. */
+static unsigned launch_fixture_payload_fail,launch_payload_reads,launch_payload_quiet;
 #endif
 _Static_assert(GU_LAUNCH_CAPS_MAX>=6+GU_LAUNCH_FILES_MAX+GU_LAUNCH_DIRS_MAX+GU_LAUNCH_WRITES_MAX,
                "capability table fits every grant");
@@ -291,7 +293,7 @@ static int launch_storage_session(gu_sandbox *sandbox) { return !sandbox->launch
 static int elf_check_read(void *,uint64_t,void *,size_t);
 static int launch_payload_reader(void *ctx,uint64_t offset,void *out,size_t n) {
 #if EIDOLON_LAUNCH_TEST
-    if(launch_fixture_payload_fail && ++launch_payload_reads==3) {
+    if(launch_fixture_payload_fail && !launch_payload_quiet && ++launch_payload_reads==3) {
         launch_fixture_payload_fail=0;
         return 0;
     }

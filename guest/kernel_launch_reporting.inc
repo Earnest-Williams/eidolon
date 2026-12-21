@@ -53,8 +53,13 @@ static int launch_decimal(const char *s,unsigned n,uint64_t *out) {
 }
 static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
     const char *name=launch_end_name(sandbox->launch.reason);
-    launch_receipt *r=&launch_receipts[launch_serial%GU_LAUNCH_RECEIPTS];
-    r->serial=++launch_serial;
+    /* A replay is not a run for effect: its record is the replay report,
+       and it takes no launch receipt. */
+    static launch_receipt replayed;
+    const int replaying=replay_active(sandbox);
+    launch_receipt *r=replaying?&replayed:&launch_receipts[launch_serial%GU_LAUNCH_RECEIPTS];
+    if(replaying) clear(r,sizeof(*r));
+    else r->serial=++launch_serial;
     r->status=sandbox->launch.status;
     r->generation=(unsigned)generation;
     r->reason=name;
@@ -92,7 +97,8 @@ static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
         serial_write(" throttled="); serial_dec(sandbox->launch.throttled,1);
     }
     serial_write(" generation="); serial_hex_width(generation,4);
-    serial_write(" receipt="); serial_dec(r->serial,1);
+    if(replaying) serial_write(" replay=1");
+    else { serial_write(" receipt="); serial_dec(r->serial,1); }
     serial_write("\n");
     KLOG_END();
 }

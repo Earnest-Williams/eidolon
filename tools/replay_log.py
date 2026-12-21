@@ -47,7 +47,7 @@ class Entry:
     kind: int
     op: int
     args: tuple
-    state_digest: bytes
+    state_digest: bytes  # 32: the registers' digest, then the vector state's
     mail_digest: bytes
     presented: list  # changes against the thread's previous mailbox: (offset, length, digest)
     changed: dict = field(default_factory=dict)
@@ -103,7 +103,7 @@ def changes(r: Reader) -> list:
 def call(r: Reader) -> Entry:
     stamp, thread, kind, op = r.u(8), r.u(1), r.u(1), r.u(8)
     args = (r.u(8), r.u(8), r.u(8))
-    state, mail = r.take(16), r.take(16)
+    state, mail = r.take(32), r.take(16)  # registers then vector state; mailbox
     return Entry(stamp, thread, kind, op, args, state, mail, changes(r))
 
 
