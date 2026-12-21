@@ -340,7 +340,12 @@ read when the launch starts, and its children inherit them.
 
 **`--time` must be positive.** A nonresident launch runs with a finite deadline,
 including while it waits for a line or a key: a wait ends when the deadline
-passes and the launch ends as `timeout`. `--time 0` is refused as
+passes and the launch ends as `timeout`. The deadline, not input, bounds a
+launch's CPU: a launch that never reads input computes until it. On a
+kernel without application-processor execution the CPU runs in slices of
+about 1.44 s, renewed until the deadline, and the deadline is checked at
+the end of a slice or at any earlier interrupt, so such a launch can run
+up to one slice past it. `--time 0` is refused as
 `invalid-option`, and a launch is refused as
 `time-source-unavailable` when the monotonic clock is not calibrated.
 

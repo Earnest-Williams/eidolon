@@ -71,6 +71,13 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
             call_refund(sandbox);
             return WORKER_RESUME;
         }
+        if(!scheduled && sandbox->launch.active && !launch_expired(sandbox)) {
+            /* An unscheduled launch's slice ran out, not its budget: its
+               deadline bounds it (--time), and input renews nothing. */
+            sandbox->cpu_ticks=WORKER_TICKS;
+            call_refund(sandbox);
+            return WORKER_RESUME;
+        }
 #endif
         fault(sandbox,launch_expired(sandbox)?"timeout":"timer"); return 0;
     }
@@ -242,6 +249,9 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         const int answer=replay_call(sandbox,thread);
         if(answer!=RP_PERFORM) return answer;
     }
+#if EIDOLON_LAUNCH_TEST
+    if(op==GU_TEST_LEAK) { regs->rax=__builtin_ia32_rdtsc(); return WORKER_RESUME; }
+#endif
 #endif
 #ifdef EIDOLON_RT_DEMAND
     if(op==GU_LINE || op==GU_PASTE_LINE || op==GU_HEALTH_INIT || op==GU_CLOCK ||

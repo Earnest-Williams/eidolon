@@ -1,0 +1,53 @@
+name: R3 replay gate
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Record and replay every case (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: launch kernel, 1 vCPU
+            run: python3 tools/check_guest_launch.py --machine pc-q35-7.2 --build-dir out-r3 --replay
+          - name: source kernel, 1 vCPU
+            run: python3 tools/check_guest_launch.py --machine pc-q35-7.2 --build-dir out-r3 --image guest-native-source --replay
+          - name: SMP probe, 1 vCPU
+            run: python3 tools/check_guest_launch.py --machine pc-q35-7.2 --build-dir out-r3 --image guest-native-smp-probe --smp 1 --replay
+          - name: SMP probe, 2 vCPUs
+            run: python3 tools/check_guest_launch.py --machine pc-q35-7.2 --build-dir out-r3 --image guest-native-smp-probe --smp 2 --replay
+          - name: SMP probe, 4 vCPUs
+            run: python3 tools/check_guest_launch.py --machine pc-q35-7.2 --build-dir out-r3 --image guest-native-smp-probe --smp 4 --replay
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build the kernels and the probe images
+        run: make -j4 OUT=out-r3 out-r3/guest-native-launch/BOOTX64.EFI out-r3/guest-native-source/BOOTX64.EFI out-r3/guest-native-smp-probe/BOOTX64.EFI out-r3/guest/launch-user.elf out-r3/guest/launch-statics.elf
+      - name: Launch gate with every case recorded and replayed
+        run: ${{ matrix.run }}
+      - name: Upload serial transcript
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: r3-replay-gate-${{ strategy.job-index }}
+          path: out-r3/serial
+          if-no-files-found: ignore
+          retention-days: 14

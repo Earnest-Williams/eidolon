@@ -762,6 +762,12 @@ _Noreturn void en_entry(uint64_t record) {
             for(unsigned j=0;j<1000;j++) require_child(en_clock(GU_CLOCK_MONOTONIC,&t));
             say("LAUNCH CALL LOOP DONE\n");
         }
+        if(same(arg,"leak")) {
+            /* The replay gate's deliberate leak (test builds): an answer
+               replay does not serve, printed and kept. */
+            const uint64_t t=en_call(99,0,0,0); /* GU_TEST_LEAK, guest/launch.h */
+            say("LAUNCH LEAK "); number((unsigned)(t>>8)); say("\n");
+        }
         if(same(arg,"unassigned")) {
             /* Replay R1: a call number nothing answers is still recorded. */
             const uint64_t r=en_call(200,1,2,3);

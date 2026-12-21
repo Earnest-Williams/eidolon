@@ -46,6 +46,11 @@
 #include "kernel_revision.h"
 #include "../src/hash.h"
 static settings gk_settings;
+#if EIDOLON_LAUNCH_TEST
+#define REC_QUIET(on) (launch_payload_quiet=(on))
+#else
+#define REC_QUIET(on) ((void)0)
+#endif
 static int launch_decimal(const char *,unsigned,uint64_t *);
 #ifdef EIDOLON_RESTORE_POINTS
 static efs_rc sandbox_settings_read(const char *,settings *,size_t *);
@@ -207,16 +212,20 @@ static void record_begin(gu_sandbox *s,const char *path) {
         tw_sha h;
         uint8_t chunk[512];
         tw_sha_begin(&h);
-        for(uint64_t at=0;at<s->launch.size;) {
+        int readable=1;
+        REC_QUIET(1);
+        for(uint64_t at=0;at<s->launch.size && readable;) {
             const size_t n=s->launch.size-at<sizeof(chunk)?(size_t)(s->launch.size-at):sizeof(chunk);
-            if(!s->launch.read(s->launch.ctx,at,chunk,n)) {
-                serial_write("EIDOLON_RECORDING_UNAVAILABLE reason=image-unreadable\n");
-                rec_free(r);
-                s->launch.record=0;
-                return;
-            }
-            tw_sha_update(&h,chunk,n);
+            readable=s->launch.read(s->launch.ctx,at,chunk,n);
+            if(readable) tw_sha_update(&h,chunk,n);
             at+=n;
+        }
+        REC_QUIET(0);
+        if(!readable) {
+            serial_write("EIDOLON_RECORDING_UNAVAILABLE reason=image-unreadable\n");
+            rec_free(r);
+            s->launch.record=0;
+            return;
         }
         tw_sha_end(&h,image);
     }
@@ -385,16 +394,29 @@ static void recordings_command(void) {
         }
     if(!any) serial_write("EIDOLON_RECORDINGS none\n");
 }
-/* "recording ID": the sealed log as hexadecimal lines of 96 bytes. */
+static int replay_uses(const rec_log *);
+/* "recording ID": the sealed log as hexadecimal lines of 96 bytes.
+   "recording drop ID": discard it and give its frames back. */
 static void recording_command(const char *arg) {
     uint64_t id=0;
     unsigned n=0;
+    const int drop=arg[0]=='d' && arg[1]=='r' && arg[2]=='o' && arg[3]=='p' && arg[4]==' ';
+    if(drop) arg+=5;
     while(arg[n]) ++n;
-    if(!launch_decimal(arg,n,&id)) { serial_write("usage: recording ID\n"); return; }
-    const rec_log *r=0;
+    if(!launch_decimal(arg,n,&id)) { serial_write("usage: recording [drop] ID\n"); return; }
+    rec_log *r=0;
     for(unsigned i=0;i<REC_SLOTS;i++)
         if(rec_logs[i].state==REC_SEALED && rec_logs[i].id==id) r=&rec_logs[i];
     if(!r) { serial_write("EIDOLON_RECORDING_REFUSED reason=no-such-recording\n"); return; }
+    if(drop) {
+        if(replay_uses(r)) { serial_write("EIDOLON_RECORDING_REFUSED reason=replaying\n"); return; }
+        const unsigned frames=r->frames;
+        rec_free(r);
+        serial_write("EIDOLON_RECORDING_DROPPED id="); serial_dec(id,1);
+        serial_write(" frames="); serial_dec(frames,1);
+        serial_write("\n");
+        return;
+    }
     fp_pool *pool=frame_seed_pool();
     for(uint64_t at=0;at<r->bytes;) {
         const unsigned k=r->bytes-at<96?(unsigned)(r->bytes-at):96;

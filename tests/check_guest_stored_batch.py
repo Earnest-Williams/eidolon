@@ -53,7 +53,8 @@ def fixtures(directory):
 
 def cli(args, manifest, sector):
     return [sys.executable, "tools/check_guest_stored_batch.py", str(manifest),
-            "--machine", args.machine, "--build-dir", str(args.build_dir.resolve()), "--sector", str(sector)]
+            "--machine", args.machine, "--build-dir", str(args.build_dir.resolve()), "--sector", str(sector),
+            "--replay"]
 
 
 def cross_image_run(args, manifest, expected):
@@ -97,7 +98,7 @@ def main():
             observed = json.loads(output)
             if observed != expected:
                 raise RuntimeError(f"{sector}-byte sectors: expected {expected!r}, observed {observed!r}")
-            print(f"Q35 {sector}: console order and separate exit, fault, timeout and OOM receipts PASS", flush=True)
+            print(f"Q35 {sector}: console order and separate exit, fault, timeout and OOM receipts, each recorded and replayed exactly PASS", flush=True)
         cross_image_run(args, manifest, expected)
         refusal(args, manifest)
 

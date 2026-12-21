@@ -10,6 +10,10 @@ enum {
     GU_RESIDENT_CALLS_PER_PERIOD=1024,
     GU_RESIDENT_OUTPUT_PER_PERIOD=1024
 };
+/* Test builds only (EIDOLON_LAUNCH_TEST): a call that answers with the
+   time-stamp counter and that replay deliberately does not serve, so the
+   replay gate (R3) has a leak it must catch. */
+enum { GU_TEST_LEAK=99 };
 /* The period that renews a launch's call window and output share; the
    core pools' accounting period. */
 #define GU_LAUNCH_PERIOD_NS UINT64_C(100000000)

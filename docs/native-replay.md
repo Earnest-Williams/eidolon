@@ -3,12 +3,13 @@
 [Launch contract (M107)](native-launch-contract.md) · [Processes, threads and core pools](native-processes-and-core-pools.md) · [Discovery design](discovery-design.md) · [Future systems plan](future-systems-plan.md) · [Lub convergence plan](lub-convergence.md)
 
 **Status: plan, revision 2, decisions taken. R0, R1 and R2 are done (20
-December 2026).** L7 closed F1 to F4 and F6; the CPUID-faulting report,
-the invariant checker and the remaining audit items followed (see [the
-machine contract](#the-machine-contract-r0) and R0's entry under the
-milestones). R1 records a launch ([as built](#recording-as-built)) and
-R2 replays one thread ([as built](#replay-as-built)). Nothing from R3
-(the gate) on is implemented. Written on 7 December 2026; it replaces revision 1 of the
+December 2026), and R3 (21 December).** L7 closed F1 to F4 and F6; the
+CPUID-faulting report, the invariant checker and the remaining audit
+items followed (see [the machine contract](#the-machine-contract-r0) and
+R0's entry under the milestones). R1 records a launch ([as
+built](#recording-as-built)), R2 replays one thread ([as
+built](#replay-as-built)), and R3 records and replays every gate case
+([as built](#the-gate-as-built)). Nothing from R4 on is implemented. Written on 7 December 2026; it replaces revision 1 of the
 same date. Code facts were read at `main` `63fa409`, whose code is
 identical to `8d6c55f`. When it was written nothing in it had been run on
 Q35: every code fact came from reading the source, and R0 turns each one
@@ -295,8 +296,10 @@ written against the plan above. Where it differs:
   the program, goes short. At its limit a log writes a partial mark and
   stops taking entries. Logs are sealed with SHA-256 and kept in a ring
   of eight; four can be written at once. `recordings` lists them, each
-  launch receipt names its recording, and `recording ID` prints one in
-  hexadecimal. `tools/replay_log.py` decodes the format and rebuilds
+  launch receipt names its recording, `recording ID` prints one in
+  hexadecimal, and `recording drop ID` discards one and gives its frames
+  back (refused while a replay reads it). The recorder's image hash is not
+  counted by the segment-read fixture. `tools/replay_log.py` decodes the format and rebuilds
   every mailbox; it was written from the format description, not from
   the recorder.
 - **What the program can see.** Nothing changes in its registers,
@@ -359,9 +362,12 @@ ring; `replay --image /work/PATH ID` is the comparison mode, and
   replay environment's. `GU_VM_QUERY` and `GU_EXIT` run for real and are
   compared. Counter reads are served from their entries.
 - **Ends.** A call the original ended inside ends the replay with the
-  logged reason, in the logged final state. An outside end (a timeout, a
-  console `end`) stops the replay at the next call after the log ends;
-  R9 makes that exact. At the end the reason, detail, status, page-fault
+  logged reason, in the logged final state. An end from outside the
+  program (`timeout`, `ended-by-console`, `storage-error`,
+  `out-of-memory` at first touch, `core-offline`) stops the replay at the
+  original's last logged call, and the report adds `end=outside`: every
+  call up to the end is checked, the point of the end is not. R9 makes
+  that exact. An end the program caused (a trap) must still be reached. At the end the reason, detail, status, page-fault
   address and the main thread's final registers and vector state are
   compared. A first-touch `out-of-memory` the original did not meet is
   reported as the environment, as is a partial log.
@@ -374,9 +380,12 @@ ring; `replay --image /work/PATH ID` is the comparison mode, and
   inputs in order, and compares output bytes, the other calls' arguments,
   and the end's reason and status.
 - **F7.** A replay renews the request and output budgets at every
-  replayed call and never waits for a period. A launch's rate waits
+  replayed call and never waits for a period. A managed launch's CPU
+  budget is not renewed: it is the whole run's, not a per-input slice. A launch's rate waits
   (see [the launch contract](native-launch-contract.md)) change only its
   timing, and that is not recorded.
+- **No receipt.** A replay is not a run for effect: it takes no launch
+  receipt, and its end line says `replay=1` in place of `receipt=`.
 - **One replay at a time**, on the boot processor. Threads and child
   trees replay in R6 and R7; until then a recording that started them is
   served, not re-created, and is not promised to match.
@@ -393,6 +402,55 @@ fails the gate. It runs on 1, 2 and 4 virtual CPUs. One fixture reads a
 source deliberately left open in a test build, and the gate must catch it;
 that proves the detector works. From here on, a leak this plan missed
 shows up as a red gate, not as a surprise during debugging.
+
+### The gate as built
+
+`tools/replay_gate.py`, used by the Q35 launch gate
+(`check_guest_launch.py --replay`) and the J3 runner
+(`check_guest_stored_batch.py --replay`; J3's own gate always passes it).
+`make check-guest-replay-gate` runs the launch gate on
+`guest-native-launch` and `guest-native-source` at one virtual CPU and
+on the SMP-probe kernel at 1, 2 and 4, then J3 (workflow
+`r3-replay-gate.yml`).
+
+- **Every case that ends** is launched with `--record`, replayed in exact
+  mode, and must report `result=matched` with as many entries as were
+  recorded. Its log is then discarded with `recording drop ID`, which
+  gives the frames back, so the gate's own frame and receipt accounting
+  is unchanged. A case that ends with a draft is replayed once the draft
+  is settled: no launch starts while a draft is held.
+- **Not replayed yet**, and counted in the gate's report: launches
+  granted `threads` or `spawn` (R6, R7), and a log that went partial.
+- **Known leaks** must diverge, and the gate fails when one stops
+  diverging so that its entry can go. There is one: `which-cpu` under
+  `--ap` or `--pool` reads `cpuid` leaf 1, whose local APIC ID differs
+  between the application processor it ran on and the boot core that
+  replays it (F8, closed by R4).
+- **The deliberate leak.** Test builds (`EIDOLON_LAUNCH_TEST`) answer
+  call 99 (`GU_TEST_LEAK`) with the time-stamp counter, and replay
+  deliberately performs it again instead of serving it. The `leak`
+  fixture prints the answer, and the gate requires its replay to
+  diverge.
+- **Not covered:** J4 (S3 conformance) and J6 (Lub M1) run kernels built
+  at a pinned Eidolon revision that predates recording; their programs
+  join the gate when the pin moves past R3.
+
+What the gate found, and what was fixed for it:
+
+- the recorder's and replay's image hash read the image through the
+  launch's own reader, so the segment-read fixture failed the hash
+  instead of the load and the recorded launch ran normally (the fixture
+  no longer counts those reads);
+- replay renewed a managed launch's whole CPU budget down to one
+  per-input slice, so a replay that worked for longer after its last call
+  ran out (`timeout` after 3 s of a 60 s budget);
+- a foreground launch on a kernel without application-processor
+  execution had 1.44 s of CPU unless it read input, whatever its
+  `--time`; the slice is now renewed until the deadline (see the
+  [launch contract](native-launch-contract.md));
+- replays took launch receipts, crowding the originals out of the ring;
+- with recording, an AP slice can end one fast call sooner, so the
+  launch gate's AP-local count is relaxed under the gate.
 
 ## The virtual CPU profile and the guard (R4)
 
@@ -608,7 +666,10 @@ one; replay opens no granted file either way).
 
 **R3. The gate (S, 30–60 h).** *Done when* every stored-program gate case
 records and replays on 1, 2 and 4 virtual CPUs, and the deliberate-leak
-fixture fails the gate.
+fixture fails the gate. *Done 21 December 2026*
+([as built](#the-gate-as-built)), with these exceptions named in the
+gate's report: thread and child-tree cases (R6, R7), the `cpuid` leak on
+application processors (R4), and the pinned-kernel corpora (J4, J6).
 
 **R4. Virtual profile and guard (M–L, 100–200 h).** Breakpoint behaviour
 tested first. *Done when:*

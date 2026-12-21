@@ -46,7 +46,7 @@ typedef struct {
     rec_range pre[REC_RANGES], out[REC_RANGES];
 } rp_entry;
 typedef struct {
-    unsigned active, compare, diverged, ended, environment, partial, have_end, end_open;
+    unsigned active, compare, diverged, ended, environment, partial, have_end, end_open, outside;
     unsigned pending; /* a forced or checked call performed for real, awaiting resume */
     uint64_t pending_rax;
     const rec_log *log;
@@ -131,6 +131,8 @@ static const rp_payload *rp_find(const uint8_t *digest) {
 /* Move to the next entry, indexing payloads on the way. 1: rp.next holds
    an entry; 0: the log has ended (end record read) or is partial or bad. */
 static int rp_advance(void) {
+    /* Nothing after a partial mark is read: the log ends there. */
+    if(rp.partial) return 0;
     int ok=1;
     while(ok && rp.at<rp.log->bytes) {
         uint8_t tag=0;
@@ -315,7 +317,13 @@ static int rp_consume(gu_mail *presented) {
     return 1;
 }
 static void rp_renew(gu_sandbox *s) {
-    s->cpu_ticks=WORKER_TICKS; s->call_count=0; s->output_budget=GU_CONSOLE_BYTES;
+    /* A managed launch's cpu_ticks is its whole time budget, not a
+       per-input slice (worker_begin): renewing it would cut it short. */
+#ifdef EIDOLON_AP_EXEC
+    if(!s->launch.managed)
+#endif
+        s->cpu_ticks=WORKER_TICKS;
+    s->call_count=0; s->output_budget=GU_CONSOLE_BYTES;
 }
 /* A call trapped in a replayed launch. RP_PERFORM: let the dispatcher run
    it (forced or checked); otherwise the dispatcher's return value. */
@@ -352,6 +360,15 @@ static int replay_call(gu_sandbox *s,gu_thread *t) {
         for(uint32_t i=0;same && i<n;i++) same=rp.scratch.q.bytes[i]==original->q.bytes[i];
         if(!same) return rp_diverge_value(s,"output");
     }
+#if EIDOLON_LAUNCH_TEST
+    if(op==GU_TEST_LEAK) {
+        /* Left open on purpose: performed again, its answer neither served
+           nor checked. The gate must catch what follows. */
+        (void)rp_consume(original);
+        rp.next.kind=0;
+        return RP_PERFORM;
+    }
+#endif
     if(rp_forced(op) || op==GU_VM_QUERY) {
         const uint64_t want=rp.next.mask&1?rp.next.values[0]:op;
         if(rp_forced(op) && !want) {
@@ -390,23 +407,48 @@ static int replay_counter(gu_sandbox *s,gu_thread *t) {
     rp.next.kind=0;
     return 1;
 }
-/* Before the resume after a call performed for real. 0 ends the launch. */
-static int replay_resume(gu_sandbox *s,gu_thread *t) {
-    if(!rp.active || rp.sandbox!=s || !rp.pending) return 1;
-    rp.pending=0;
-    if(t->regs.rax==rp.pending_rax) return 1;
-    if(!t->regs.rax) {
-        /* Done in the log, impossible here: the environment's failure. */
-        rp.environment=1;
-        serial_write("EIDOLON_REPLAY_ENVIRONMENT reason=performed-call-refused entry=");
-        serial_dec(rp.entries,1); serial_write("\n");
-        fault(s,"replay-environment");
-        return 0;
-    }
-    t->regs.rax=rp.pending_rax;
+/* An end from outside the program after its last call, not one it
+   caused: the deadline, the console, the machine (storage, memory, a
+   core). */
+static int rp_outside(void) {
+    if(!rp.have_end || rp.end_open) return 0;
+    static const char *const outside[]={"timeout","ended-by-console","storage-error","out-of-memory","core-offline"};
+    for(unsigned i=0;i<sizeof(outside)/sizeof(outside[0]);i++) if(equals(rp.end_reason,outside[i])) return 1;
+    return 0;
+}
+/* The log is used up and the original was stopped from outside: stop
+   here, at its last logged call. Until R9 places such an end exactly,
+   what is checked is every call up to it; the report says end=outside.
+   1 if it ended the replay. */
+static int rp_stop_outside(gu_sandbox *s,gu_thread *t) {
+    if(rp.diverged || rp.ended || rp.environment || rp.next.kind) return 0;
+    if(rp_advance() || !rp_outside()) return 0;
+    rp.outside=1;
+    rp_end_inside(s,t && !t->mail_index?t:0);
     return 1;
 }
+/* Before every resume: the result of a call performed for real, and an
+   outside end once the log is used up. 0 ends the launch. */
+static int replay_resume(gu_sandbox *s,gu_thread *t) {
+    if(!rp.active || rp.sandbox!=s) return 1;
+    if(rp.pending) {
+        rp.pending=0;
+        if(t->regs.rax!=rp.pending_rax) {
+            if(!t->regs.rax) {
+                /* Done in the log, impossible here: the environment's failure. */
+                rp.environment=1;
+                serial_write("EIDOLON_REPLAY_ENVIRONMENT reason=performed-call-refused entry=");
+                serial_dec(rp.entries,1); serial_write("\n");
+                fault(s,"replay-environment");
+                return 0;
+            }
+            t->regs.rax=rp.pending_rax;
+        }
+    }
+    return !rp_stop_outside(s,t);
+}
 static int replay_active(const gu_sandbox *s) { return rp.active && rp.sandbox==s; }
+static int replay_uses(const rec_log *r) { return rp.active && rp.log==r; }
 
 /* "replay [--image /work/PATH] [--memory BYTES] ID": check the log and
    what it names, then start it through the ordinary launch path. */
@@ -516,12 +558,16 @@ static int replay_admit(gu_sandbox *s) {
     tw_sha h;
     uint8_t chunk[512], got[32];
     tw_sha_begin(&h);
-    for(uint64_t at=0;at<s->launch.size;) {
+    int readable=1;
+    REC_QUIET(1);
+    for(uint64_t at=0;at<s->launch.size && readable;) {
         const size_t n=s->launch.size-at<sizeof(chunk)?(size_t)(s->launch.size-at):sizeof(chunk);
-        if(!s->launch.read(s->launch.ctx,at,chunk,n)) return 0;
-        tw_sha_update(&h,chunk,n);
+        readable=s->launch.read(s->launch.ctx,at,chunk,n);
+        if(readable) tw_sha_update(&h,chunk,n);
         at+=n;
     }
+    REC_QUIET(0);
+    if(!readable) return 0;
     tw_sha_end(&h,got);
     for(unsigned i=0;i<32;i++) if(got[i]!=rp.image[i]) return 0;
     return 1;
@@ -576,7 +622,7 @@ static void replay_finish(gu_sandbox *s,const char *reason) {
                 serial_write("EIDOLON_REPLAY_DIVERGED what=end expected="); serial_write(rp.end_reason);
                 serial_write("/"); serial_write(want); serial_write(" got="); serial_write(reason);
                 serial_write("/"); serial_write(detail); serial_write("\n");
-            } else if(!rp.compare && rp.main) {
+            } else if(!rp.compare && rp.main && !rp.outside) {
                 const gu_thread *t=rp.main;
                 const uint64_t *a=(const uint64_t *)&rp.end_frame, *b=(const uint64_t *)&t->regs;
                 for(unsigned i=0;i<22 && matched;i++)
@@ -598,6 +644,7 @@ static void replay_finish(gu_sandbox *s,const char *reason) {
     serial_write(" entries="); serial_dec(rp.entries,1);
     serial_write(" result=");
     serial_write(matched?"matched":rp.environment?"environment":"diverged");
+    if(rp.outside) serial_write(" end=outside");
     serial_write("\n");
     clear(&rp,sizeof(rp));
 }

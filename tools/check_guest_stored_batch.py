@@ -27,16 +27,20 @@ COMPLETE = re.compile(
 )
 END_FIELDS = re.compile(
     rb"status=(\d+) reason=([a-z-]+)(?: detail=[^\s]+)?"
-    rb"(?: maps-denied=(\d+))? generation=([0-9a-f]{4}) receipt=(\d+)"
+    rb"(?: maps-denied=(\d+))?(?: throttled=\d+)? generation=([0-9a-f]{4}) receipt=(\d+)"
 )
 RECEIPT = re.compile(
     rb"(?m)^EIDOLON_LAUNCH_RECEIPT serial=(\d+) status=(\d+) reason=([a-z-]+)"
-    rb"(?: maps-denied=(\d+))? generation=([0-9a-f]{4})\r\n"
+    rb"(?: maps-denied=(\d+))?(?: throttled=\d+)? generation=([0-9a-f]{4})(?: recording=\d+)?\r\n"
 )
 WORKER_END = re.compile(
     rb"(?m)^EIDOLON_GUEST_(?:EXIT no sealed draft|REVOKED [^\r\n]+)\r\n"
-    rb"(?:EIDOLON_(?:BACKING_RELEASE|(?:IMAGE|STACK|CONTROL)_FRAMES_RELEASE) [^\r\n]+\r\n)*\Z"
+    rb"(?:EIDOLON_(?:BACKING_RELEASE|(?:IMAGE|STACK|CONTROL)_FRAMES_RELEASE) [^\r\n]+\r\n)*"
+    rb"(?:EIDOLON_RECORDING id=[^\r\n]+\r\n)?\Z"
 )
+RECORDING = re.compile(rb"EIDOLON_RECORDING id=(\d+) receipt=(\d+) entries=(\d+) [^\r\n]* partial=([01]) ")
+REPLAY_END = re.compile(rb"EIDOLON_REPLAY_END recording=(\d+) mode=exact entries=(\d+) "
+                        rb"result=(matched|diverged|environment)( end=outside)?")
 
 
 @dataclass(frozen=True)
@@ -92,8 +96,29 @@ def read_completed(serial, case):
             serial.log.extend(data)
 
 
-def run_case(serial, case, path, input_path, expected_serial):
-    command = f"run --time {case.time_ms} --memory {case.memory_bytes} --grant file:{input_path} {path}"
+def replay_case(serial, case, transcript):
+    """The replay gate (R3): the recorded run replays exactly, then its log
+    is dropped. A run stopped from outside replays to its last call."""
+    recorded = RECORDING.search(transcript)
+    if recorded is None or recorded.group(4) != b"0":
+        raise RuntimeError(f"{case.name}: no complete recording: {transcript[-1000:]!r}")
+    ident = recorded.group(1).decode("ascii")
+    serial.vm.stdin.write(f"replay {ident}".encode("ascii") + b"\r")
+    serial.vm.stdin.flush()
+    replayed, kind, fields = read_completed(serial, Case(case.name, case.elf, case.input, 60000, 0))
+    end = REPLAY_END.search(replayed)
+    if (kind != b"END" or end is None or end.group(3) != b"matched" or
+            end.group(2) != recorded.group(3) or b" replay=1" not in fields):
+        raise RuntimeError(f"{case.name}: did not replay exactly: {replayed[-2000:]!r} {fields!r}")
+    dropped = serial.command(f"recording drop {ident}", TOP)
+    if f"EIDOLON_RECORDING_DROPPED id={ident} ".encode("ascii") not in dropped:
+        raise RuntimeError(f"{case.name}: recording drop {ident}: {dropped!r}")
+    return end.group(4) is not None
+
+
+def run_case(serial, case, path, input_path, expected_serial, replay=False):
+    record = "--record " if replay else ""
+    command = f"run {record}--time {case.time_ms} --memory {case.memory_bytes} --grant file:{input_path} {path}"
     serial.vm.stdin.write(command.encode("ascii") + b"\r")
     serial.vm.stdin.flush()
     transcript, kind, fields = read_completed(serial, case)
@@ -102,7 +127,8 @@ def run_case(serial, case, path, input_path, expected_serial):
     end = END_FIELDS.fullmatch(fields)
     begin = re.match(
         rb"EIDOLON_LAUNCH_BEGIN path=" + re.escape(path.encode("ascii")) +
-        rb" argc=1 pages=\d+ caps=2 generation=([0-9a-f]{4})\r\n", transcript
+        rb" argc=1 pages=\d+ caps=2 generation=([0-9a-f]{4})\r\n"
+        rb"(?:EIDOLON_RECORDING_BEGIN [^\r\n]+\r\n)?", transcript
     )
     if end is None or begin is None:
         raise RuntimeError(f"{case.name}: malformed launch transcript: {transcript[-1000:]!r} {fields!r}")
@@ -116,6 +142,8 @@ def run_case(serial, case, path, input_path, expected_serial):
     worker_end = WORKER_END.search(console)
     if worker_end is None:
         raise RuntimeError(f"{case.name}: missing resident termination line: {console[-1000:]!r}")
+    if replay:
+        replay_case(serial, case, transcript)
     return {
         "name": case.name,
         "console": console[:worker_end.start()].replace(b"\r\n", b"\n").decode("ascii"),
@@ -184,7 +212,7 @@ def run_batch(args, cases, image_for=current_image):
             with boot(args, code, variables, root / "vm", disk, args.sector, label) as serial:
                 serial.command("launch receipts", TOP, b"EIDOLON_LAUNCH_RECEIPTS none")
                 for number, (case, elf, data) in enumerate(launches, 1):
-                    results.append(run_case(serial, case, elf, data, number))
+                    results.append(run_case(serial, case, elf, data, number, getattr(args, "replay", False)))
             with disk.open("rb") as f:
                 if file_digest(f, "sha256").digest() != original:
                     raise RuntimeError(f"{label}: read-only runs changed the state image")
@@ -198,6 +226,8 @@ def main():
     parser.add_argument("--build-dir", required=True, type=Path)
     parser.add_argument("--sector", required=True, type=int, choices=(512, 4096))
     parser.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
+    parser.add_argument("--replay", action="store_true",
+                        help="record each case and replay it exactly (the R3 gate); needs a kernel with replay")
     args = parser.parse_args()
     args.log_tag = re.sub(r"[^a-zA-Z0-9_-]", "_", args.manifest.stem)[:40]
     args.selector = IMAGE

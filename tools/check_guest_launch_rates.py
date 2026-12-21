@@ -16,7 +16,9 @@ the source kernel, where launches run in the foreground:
   how often the launch waited (throttled=N), and the time taken is at
   least what the rate allows;
 - a launch waiting for a period still ends at its deadline, and `end ID`
-  ends a waiting job.
+  ends a waiting job;
+- a launch with no input computes until its deadline: a foreground
+  launch's CPU slice is renewed, not ended, while time remains.
 """
 import argparse
 import os
@@ -60,6 +62,19 @@ def check(s, where: str) -> None:
     require(out.count(b"." * 63) >= 1600, f"{where}: output was dropped")
     print(f"launch rates ({where}): 100 KiB of output with no input, more than one 72 KiB share, "
           f"is all written (waited {waits} times) PASS", flush=True)
+    # CPU is bounded by --time, not by a slice that only input renews.
+    at = len(s.log)
+    began = time.monotonic()
+    s.command(f"run --time 4000 {PROGRAM} spin", TOP)
+    if b"EIDOLON_LAUNCH_END" not in s.log[at:]:
+        slow_wait(s, b"EIDOLON_LAUNCH_END", 60)
+    out = finished(s, at)
+    took = time.monotonic() - began
+    m = END.search(out)
+    require(m is not None and m.group(2) == b"timeout" and took >= 3.5,
+            f"{where}: spin with --time 4000 ended after {took:.1f} s: {out[-600:]!r}")
+    print(f"launch rates ({where}): a launch with no input computes until its deadline "
+          f"({took:.1f} s for --time 4000) PASS", flush=True)
     s.command("set launch.calls_per_period 100", TOP, b"\n")
     s.command("set launch.output_per_period 16384", TOP, b"\n")
     try:
