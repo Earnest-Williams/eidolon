@@ -453,14 +453,17 @@ What the gate found, and what was fixed for it:
 - replays took launch receipts, crowding the originals out of the ring;
 - with recording, an AP slice can end one fast call sooner, so the
   launch gate's AP-local count is relaxed under the gate;
-- on QEMU 10 the thread-state digest of memory-heavy runs on two virtual
-  CPUs sometimes differed. FXSAVE and XSAVE leave parts of the save area
-  unwritten (bytes 416 to 511, and any component whose in-use bit is
-  clear), so stale bytes could enter the digest; the digest and the end
-  comparison now use a canonical form, in which a clear component reads
-  as its initial state and the unwritten bytes and the header are zero.
-  This is reasoned from the instruction set, not reproduced: QEMU 8.2
-  does not show it.
+- on QEMU 10 (CI), now and then the register digest of a call differed:
+  an interrupt just before an `int $0x80` left RF, the resume flag, set
+  in the call's frame (`rflags` 0x10246 against 0x246). No instruction the
+  program runs can read RF, so the digest and the end comparison leave it
+  out. QEMU 8.2 does not show it;
+- for the same reason of equal states hashing equal, the vector state is
+  hashed in canonical form: FXSAVE and XSAVE leave bytes 416 to 511 and
+  any component whose in-use bit is clear unwritten, so a save area can
+  hold stale bytes. A clear component reads as its initial state, and the
+  unwritten bytes and the header are zero. This one is reasoned from the
+  instruction set; no run has shown it.
 
 ## The virtual CPU profile and the guard (R4)
 

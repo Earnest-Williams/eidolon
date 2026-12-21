@@ -643,7 +643,7 @@ static void replay_finish(gu_sandbox *s,const char *reason) {
                 const gu_thread *t=rp.main;
                 const uint64_t *a=(const uint64_t *)&rp.end_frame, *b=(const uint64_t *)&t->regs;
                 for(unsigned i=0;i<22 && matched;i++)
-                    if(a[i]!=b[i]) {
+                    if((i==19?(a[i]^b[i])&~(uint64_t)REC_FLAGS_RF:a[i]!=b[i])) { /* 19: flags, RF aside */
                         matched=0;
                         serial_write("EIDOLON_REPLAY_DIVERGED what=end-registers field="); serial_dec(i,1);
                         serial_write("\n");

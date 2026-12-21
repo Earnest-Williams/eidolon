@@ -40,7 +40,7 @@
              (open is 1 when the main thread ended inside a call; the call
              follows in the same form as an entry's)
    Digests are the first 16 bytes of SHA-256. A state digest is two: the
-   frame (vector and error code zeroed) with FS base and selectors, then
+   frame (vector and error code zeroed, RF clear) with FS base and selectors, then
    the vector state in canonical form (rec_fx_canonical); a mail digest
    covers the whole presented mailbox. */
 #ifdef EIDOLON_LAUNCH_RESIDENT
@@ -57,7 +57,7 @@ static int launch_decimal(const char *,unsigned,uint64_t *);
 static efs_rc sandbox_settings_read(const char *,settings *,size_t *);
 #endif
 enum { REC_SLOTS=8, REC_WORK=4, REC_FRAMES_MAX=4096, REC_SEEN=512,
-       REC_END_RESERVE=4096, REC_DIGEST=16, REC_STATE=32, REC_THREADS=GU_EXTRA_THREADS+1, REC_RANGES=64 };
+       REC_END_RESERVE=4096, REC_DIGEST=16, REC_STATE=32, REC_FLAGS_RF=1u<<16, REC_THREADS=GU_EXTRA_THREADS+1, REC_RANGES=64 };
 enum { REC_FREE, REC_ACTIVE, REC_SEALED };
 enum { REC_KIND_CALL=1, REC_KIND_COUNTER=2 };
 typedef struct { uint16_t off,len; uint8_t digest[REC_DIGEST]; } rec_range;
@@ -195,6 +195,10 @@ static void rec_state_digest(const gu_thread *t,uint8_t out[REC_STATE]) {
     clear(&st,sizeof(st));
     bytes(&st.f,&t->regs,sizeof(st.f));
     st.f.vec=0; st.f.error=0;
+    /* RF (the resume flag) is not the program's: an interrupt can leave it
+       set in the frame of the call that follows, and no instruction the
+       program runs can read it (pushf clears it). */
+    st.f.flags&=~REC_FLAGS_RF;
     st.fs_base=t->fs_base;
     st.sel[0]=t->ds; st.sel[1]=t->es; st.sel[2]=t->fs; st.sel[3]=t->gs;
     rec_digest(&st,sizeof(st),out);
