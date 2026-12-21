@@ -140,6 +140,17 @@ def ended(s, command, status, reason, expected=()):
     return out
 
 
+def overlapped(s, command, status, reason, expected=()):
+    """Two threads on two cores ran at the same time. Under emulation the
+    overlap is opportunistic (the gate's two machines share the host's
+    cores), so up to three runs may show it; each run must pass the rest."""
+    for attempt in range(3):
+        out = ended(s, command, status, reason, expected)
+        if b"parallel-threads=1" in out:
+            return out
+    require(False, f"{command}: threads never ran in parallel in three runs: {out!r}")
+
+
 def drafted(s, command, status, expected=()):
     """Run a launch that ends normally with a sealed draft for the controller."""
     command, original = GATE.command(s, command) if GATE else (command, None)
@@ -644,14 +655,12 @@ def exercise(args, code, variables, sector):
                                 b"borrowed=" not in out, f"live dedicated move not verified: {out!r}")
                     if args.smp >= 4:
                         s.command("pool dedicated 1 6 isolated", TOP, b"EIDOLON_POOL_CHANGED dedicated")
-                        ended(s, "run --pool 1 --grant threads,clock,file:/work/data.txt --memory 147456 "
-                              "--time 4000 /work/bin/launch-safe.elf thread-test", 2, "exit",
-                              (b"THREAD SHARED MEMORY MAILBOX SLOTS BUDGET OK", b"parallel-threads=1",
-                               b"ap-mask=06"))
-                        ended(s, "run --pool 1 --grant threads --memory 262144 --time 4000 "
-                              "/work/bin/launch-safe.elf thread-unmap", 0, "fault",
-                              (b"THREAD READERS LIVE", b"EIDOLON_GUEST_REVOKED fault=0e",
-                               b"parallel-threads=1"))
+                        overlapped(s, "run --pool 1 --grant threads,clock,file:/work/data.txt --memory 147456 "
+                                   "--time 4000 /work/bin/launch-safe.elf thread-test", 2, "exit",
+                                   (b"THREAD SHARED MEMORY MAILBOX SLOTS BUDGET OK", b"ap-mask=06"))
+                        overlapped(s, "run --pool 1 --grant threads --memory 262144 --time 4000 "
+                                   "/work/bin/launch-safe.elf thread-unmap", 0, "fault",
+                                   (b"THREAD READERS LIVE", b"EIDOLON_GUEST_REVOKED fault=0e"))
                         require(frame_totals(s) == baseline, "a live unmap left address-space leases")
 
                     if args.smp >= 4:
