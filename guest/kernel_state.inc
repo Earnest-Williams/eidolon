@@ -365,7 +365,7 @@ typedef struct {
 #ifdef EIDOLON_LAUNCH_RESIDENT
     /* The open record of a recorded launch (kernel_record.inc). */
     struct frame rec_regs;
-    uint8_t rec_state[16], rec_mail[16];
+    uint8_t rec_state[32], rec_mail[16]; /* REC_STATE, REC_DIGEST */
     uint64_t rec_stamp;
     unsigned rec_open;
 #endif

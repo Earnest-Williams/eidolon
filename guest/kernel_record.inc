@@ -30,7 +30,7 @@
      payload 'P' digest[16] len32 bytes           (before its first use)
      entry   'E' call  mask32 { value64 per set bit of struct frame } changes
              where call = stamp64 thread8 kind8(1 call, 2 counter read)
-             op64 rdi64 rsi64 rdx64 state_digest[16] mail_digest[16]
+             op64 rdi64 rsi64 rdx64 state_digest[32] mail_digest[16]
              presented-changes, and changes = n16 { off16 len16 digest[16] }
              (a counter read has no mailbox: both change lists are empty)
      partial 'X' stamp64 entries64               (entries stop here)
@@ -39,9 +39,10 @@
              thread8 frame[176] fx[832] fs_base64 ds16 es16 fs16 gs16
              (open is 1 when the main thread ended inside a call; the call
              follows in the same form as an entry's)
-   Digests are the first 16 bytes of SHA-256. A state digest covers the
-   frame (vector and error code zeroed), the vector state, FS base and
-   selectors; a mail digest covers the whole presented mailbox. */
+   Digests are the first 16 bytes of SHA-256. A state digest is two: the
+   frame (vector and error code zeroed) with FS base and selectors, then
+   the vector state in canonical form (rec_fx_canonical); a mail digest
+   covers the whole presented mailbox. */
 #ifdef EIDOLON_LAUNCH_RESIDENT
 #include "kernel_revision.h"
 #include "../src/hash.h"
@@ -56,7 +57,7 @@ static int launch_decimal(const char *,unsigned,uint64_t *);
 static efs_rc sandbox_settings_read(const char *,settings *,size_t *);
 #endif
 enum { REC_SLOTS=8, REC_WORK=4, REC_FRAMES_MAX=4096, REC_SEEN=512,
-       REC_END_RESERVE=4096, REC_DIGEST=16, REC_THREADS=GU_EXTRA_THREADS+1, REC_RANGES=64 };
+       REC_END_RESERVE=4096, REC_DIGEST=16, REC_STATE=32, REC_THREADS=GU_EXTRA_THREADS+1, REC_RANGES=64 };
 enum { REC_FREE, REC_ACTIVE, REC_SEALED };
 enum { REC_KIND_CALL=1, REC_KIND_COUNTER=2 };
 typedef struct { uint16_t off,len; uint8_t digest[REC_DIGEST]; } rec_range;
@@ -182,21 +183,24 @@ static void rec_fx_canonical(uint8_t fx[GU_FX_BYTES]) {
     if(!(in_use&4)) clear(fx+576,256); /* the upper halves of YMM0-15 */
     clear(fx+512,64);
 }
-static void rec_state_digest(const gu_thread *t,uint8_t out[REC_DIGEST]) {
+/* Two digests, so a divergence can say which differs: the registers
+   (with FS base and selectors), then the vector state. */
+static void rec_state_digest(const gu_thread *t,uint8_t out[REC_STATE]) {
     struct {
         struct frame f;
-        uint8_t fx[GU_FX_BYTES];
         uint64_t fs_base;
         uint16_t sel[4];
     } st;
+    uint8_t fx[GU_FX_BYTES];
     clear(&st,sizeof(st));
     bytes(&st.f,&t->regs,sizeof(st.f));
     st.f.vec=0; st.f.error=0;
-    bytes(st.fx,t->fx,GU_FX_BYTES);
-    rec_fx_canonical(st.fx);
     st.fs_base=t->fs_base;
     st.sel[0]=t->ds; st.sel[1]=t->es; st.sel[2]=t->fs; st.sel[3]=t->gs;
     rec_digest(&st,sizeof(st),out);
+    bytes(fx,t->fx,GU_FX_BYTES);
+    rec_fx_canonical(fx);
+    rec_digest(fx,GU_FX_BYTES,out+REC_DIGEST);
 }
 static void rec_cpuid(unsigned leaf,unsigned out[4]) {
     __asm__ volatile("cpuid":"=a"(out[0]),"=b"(out[1]),"=c"(out[2]),"=d"(out[3]):"a"(leaf),"c"(0));
@@ -320,7 +324,7 @@ static void rec_call(rec_log *r,const gu_thread *t,unsigned kind,const rec_range
     if(kind==REC_KIND_COUNTER) op=t->regs.rip-t->rec_regs.rip==3?0x0f01f9:0x0f31;
     rec_u64(r,t->rec_stamp); rec_u8(r,t->mail_index); rec_u8(r,kind);
     rec_u64(r,op); rec_u64(r,t->rec_regs.rdi); rec_u64(r,t->rec_regs.rsi); rec_u64(r,t->rec_regs.rdx);
-    (void)rec_raw(r,t->rec_state,REC_DIGEST); (void)rec_raw(r,t->rec_mail,REC_DIGEST);
+    (void)rec_raw(r,t->rec_state,REC_STATE); (void)rec_raw(r,t->rec_mail,REC_DIGEST);
     rec_ranges(r,pre,npre);
 }
 static void record_close(gu_sandbox *s,gu_thread *t) {

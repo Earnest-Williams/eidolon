@@ -42,7 +42,7 @@ typedef struct {
     uint64_t stamp, op, args[3], values[22];
     unsigned thread, kind, npre, nout;
     uint32_t mask;
-    uint8_t state[REC_DIGEST], mail[REC_DIGEST];
+    uint8_t state[REC_STATE], mail[REC_DIGEST];
     rec_range pre[REC_RANGES], out[REC_RANGES];
 } rp_entry;
 typedef struct {
@@ -106,7 +106,7 @@ static void rp_call(rp_entry *e,int *ok) {
     e->stamp=rp_u(8,ok); e->thread=(unsigned)rp_u(1,ok); e->kind=(unsigned)rp_u(1,ok);
     e->op=rp_u(8,ok);
     for(unsigned i=0;i<3;i++) e->args[i]=rp_u(8,ok);
-    rp_take(e->state,REC_DIGEST,ok); rp_take(e->mail,REC_DIGEST,ok);
+    rp_take(e->state,REC_STATE,ok); rp_take(e->mail,REC_DIGEST,ok);
     rp_changes(e->pre,&e->npre,ok);
     e->mask=0; e->nout=0;
 }
@@ -219,6 +219,21 @@ static int rp_diverge_value(gu_sandbox *s,const char *what) {
     fault(s,"replay-diverged");
     return 0;
 }
+static const char *rp_state_differs(const uint8_t *got,const uint8_t *want) {
+    for(unsigned k=0;k<REC_DIGEST;k++) if(got[k]!=want[k]) return "registers";
+    for(unsigned k=REC_DIGEST;k<REC_STATE;k++) if(got[k]!=want[k]) return "vector-state";
+    return 0;
+}
+/* A state divergence, with the replay's own registers: the log holds only
+   the original's digests. */
+static int rp_diverge_state(gu_sandbox *s,const gu_thread *t,const char *what) {
+    serial_write("EIDOLON_REPLAY_STATE");
+    const uint64_t *f=(const uint64_t *)&t->regs;
+    for(unsigned i=0;i<sizeof(struct frame)/8;i++) { serial_write(" "); serial_hex_width(f[i],16); }
+    serial_write(" fs_base="); serial_hex_width(t->fs_base,16);
+    serial_write("\n");
+    return rp_diverge_value(s,what);
+}
 static int rp_apply(const rec_range *x,unsigned n,gu_mail *m) {
     uint8_t *p=(uint8_t *)m;
     for(unsigned i=0;i<n;i++) {
@@ -271,9 +286,10 @@ static int rp_open_call(gu_sandbox *s,gu_thread *t,uint64_t op,unsigned kind) {
     bytes(&rp.next,&rp.end_call,sizeof(rp.next));
     if(rp.end_call.kind!=kind || rp.end_call.op!=op) return rp_diverge(s,"operation",rp.end_call.op,op);
     if(!rp.compare) {
-        uint8_t st[REC_DIGEST];
+        uint8_t st[REC_STATE];
         rec_state_digest(t,st);
-        for(unsigned k=0;k<REC_DIGEST;k++) if(st[k]!=rp.end_call.state[k]) return rp_diverge_value(s,"registers");
+        const char *what=rp_state_differs(st,rp.end_call.state);
+        if(what) return rp_diverge_state(s,t,what);
     }
     rp.end_open=0;
     rp.next.kind=0;
@@ -296,9 +312,10 @@ static int rp_check_call(gu_sandbox *s,gu_thread *t,unsigned kind) {
     if(kind==REC_KIND_CALL &&
        (rp.next.args[0]!=regs->rdi || rp.next.args[1]!=regs->rsi || rp.next.args[2]!=regs->rdx))
         return rp_diverge_value(s,"arguments");
-    uint8_t st[REC_DIGEST];
+    uint8_t st[REC_STATE];
     rec_state_digest(t,st);
-    for(unsigned k=0;k<REC_DIGEST;k++) if(st[k]!=rp.next.state[k]) return rp_diverge_value(s,"registers");
+    const char *what=rp_state_differs(st,rp.next.state);
+    if(what) return rp_diverge_state(s,t,what);
     return 1;
 }
 static void rp_registers(gu_thread *t) {

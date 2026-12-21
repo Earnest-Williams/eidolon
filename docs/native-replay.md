@@ -276,9 +276,10 @@ written against the plan above. Where it differs:
   presented. Each changed run is a payload stored once by digest. The
   replay-calls fixture's 81 entries take 13 KiB.
 - **Register changes** are a mask over the trap frame and the new values.
-  Entries also carry a digest of the whole thread state at entry
-  (registers, vector state, FS base, selectors) and of the presented
-  mailbox.
+  Entries also carry two digests of the thread state at entry, one of
+  the registers (with FS base and selectors) and one of the vector state
+  in canonical form, and a digest of the presented mailbox. A replay that
+  differs says which, and prints its own registers.
 - **The header** has the format (`EIDREC01`), the kernel revision (the
   commit, from `$(OUT)/kernel_revision.h`), the image's SHA-256, the
   mailbox size, the arguments, budgets, granted set and capability
@@ -352,7 +353,8 @@ ring; `replay --image /work/PATH ID` is the comparison mode, and
   its own budgets (the longest launch time, and the largest launch memory
   or `--memory`). A replay is never recorded.
 - **Each call** reaches `worker_step` through the real trap path. Exact
-  mode checks the operation, the arguments, the thread-state digest and
+  mode checks the operation, the arguments, the thread-state digests (the
+  registers, and the vector state, reported apart) and
   the presented mailbox's digest against the next entry, then acts by
   class (the table in [Native calls](#native-calls)). Served calls get the
   logged register changes and the logged mailbox changes, applied to the
