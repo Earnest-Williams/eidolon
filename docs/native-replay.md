@@ -450,7 +450,15 @@ What the gate found, and what was fixed for it:
   [launch contract](native-launch-contract.md));
 - replays took launch receipts, crowding the originals out of the ring;
 - with recording, an AP slice can end one fast call sooner, so the
-  launch gate's AP-local count is relaxed under the gate.
+  launch gate's AP-local count is relaxed under the gate;
+- on QEMU 10 the thread-state digest of memory-heavy runs on two virtual
+  CPUs sometimes differed. FXSAVE and XSAVE leave parts of the save area
+  unwritten (bytes 416 to 511, and any component whose in-use bit is
+  clear), so stale bytes could enter the digest; the digest and the end
+  comparison now use a canonical form, in which a clear component reads
+  as its initial state and the unwritten bytes and the header are zero.
+  This is reasoned from the instruction set, not reproduced: QEMU 8.2
+  does not show it.
 
 ## The virtual CPU profile and the guard (R4)
 

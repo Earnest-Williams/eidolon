@@ -161,6 +161,27 @@ static void rec_ranges(rec_log *r,const rec_range *x,unsigned n) {
     rec_u16(r,n);
     for(unsigned i=0;i<n;i++) { rec_u16(r,x[i].off); rec_u16(r,x[i].len); (void)rec_raw(r,x[i].digest,REC_DIGEST); }
 }
+/* The vector state as the program sees it. FXSAVE never writes bytes
+   416-511 or anything past 512, and XSAVE leaves a component whose in-use
+   bit is clear unwritten, so those bytes are whatever an earlier save left
+   there (a slice on another core, an earlier state). Equal states must
+   hash equal: a clear component reads as its initial state, and the
+   header (whose in-use bits xgetbv(1) would show, not yet virtualized)
+   and the unwritten bytes are zero. */
+static void rec_fx_canonical(uint8_t fx[GU_FX_BYTES]) {
+    clear(fx+416,96);
+    if(!gu_xsave_on) { clear(fx+512,GU_FX_BYTES-512); return; }
+    uint64_t in_use;
+    bytes(&in_use,fx+512,8);
+    if(!(in_use&1)) {
+        /* x87 initial state: FCW 0x037f, every other field and ST0-7 zero. */
+        clear(fx,24); fx[0]=0x7f; fx[1]=0x03;
+        clear(fx+32,128);
+    }
+    if(!(in_use&2)) clear(fx+160,256); /* XMM0-15 */
+    if(!(in_use&4)) clear(fx+576,256); /* the upper halves of YMM0-15 */
+    clear(fx+512,64);
+}
 static void rec_state_digest(const gu_thread *t,uint8_t out[REC_DIGEST]) {
     struct {
         struct frame f;
@@ -172,6 +193,7 @@ static void rec_state_digest(const gu_thread *t,uint8_t out[REC_DIGEST]) {
     bytes(&st.f,&t->regs,sizeof(st.f));
     st.f.vec=0; st.f.error=0;
     bytes(st.fx,t->fx,GU_FX_BYTES);
+    rec_fx_canonical(st.fx);
     st.fs_base=t->fs_base;
     st.sel[0]=t->ds; st.sel[1]=t->es; st.sel[2]=t->fs; st.sel[3]=t->gs;
     rec_digest(&st,sizeof(st),out);

@@ -631,8 +631,11 @@ static void replay_finish(gu_sandbox *s,const char *reason) {
                         serial_write("EIDOLON_REPLAY_DIVERGED what=end-registers field="); serial_dec(i,1);
                         serial_write("\n");
                     }
+                static uint8_t want_fx[GU_FX_BYTES], got_fx[GU_FX_BYTES];
+                bytes(want_fx,rp.end_fx,GU_FX_BYTES); rec_fx_canonical(want_fx);
+                bytes(got_fx,t->fx,GU_FX_BYTES); rec_fx_canonical(got_fx);
                 for(unsigned i=0;i<GU_FX_BYTES && matched;i++)
-                    if(rp.end_fx[i]!=t->fx[i]) {
+                    if(want_fx[i]!=got_fx[i]) {
                         matched=0;
                         serial_write("EIDOLON_REPLAY_DIVERGED what=end-vector-state\n");
                     }
