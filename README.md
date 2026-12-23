@@ -105,6 +105,8 @@ only. The gaps per subsystem are in the [project status](PROJECT-STATUS.md).
 
 - [Project status](PROJECT-STATUS.md): the current system map and the
   milestone log.
+- [Workbench barriers](docs/workbench.md): what stands between these images
+  and a system you can use for real work, and the proposed sequence.
 - Current design: [architecture](docs/current-architecture.md),
   [storage](docs/current-storage.md), [storage contract](docs/storage-contract.md),
   [runtime](docs/current-runtime.md), [hardware](docs/current-hardware.md),

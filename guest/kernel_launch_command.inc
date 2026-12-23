@@ -30,7 +30,7 @@ static void run_launch(const char *cmd,int detach
     const char *p=cmd;
     int have_path=0;
     unsigned record_flag=0; /* replay R1: 1 --record, 2 --no-record */
-    unsigned step_all=0; /* replay R4.4: --step */
+    unsigned cpu_mode=GU_MEDIATE_VIRTUAL, cpu_flag=0; /* replay R4.4: --cpu */
 #ifdef EIDOLON_AP_EXEC
     unsigned ap_slot=0,child_ap=0,pool=0;
     unsigned resident=0,time_given=0,cpu_ms=0,keep=0;
@@ -42,11 +42,6 @@ static void run_launch(const char *cmd,int detach
         while(*at && *at!=' ') ++at;
         const unsigned n=(unsigned)(at-p);
         if(!have_path && n>2 && p[0]=='-' && p[1]=='-') {
-            if(launch_is(p,n,"--step")) {
-                step_all=1;
-                p=at;
-                continue;
-            }
             if(launch_is(p,n,"--record") || launch_is(p,n,"--no-record")) {
                 const unsigned flag=launch_is(p,n,"--record")?1:2;
                 if(record_flag && record_flag!=flag) { launch_refused("invalid-option"); return; }
@@ -158,6 +153,14 @@ static void run_launch(const char *cmd,int detach
                 bytes(profile,value,vn); profile[vn]=0;
                 if(!settings_sandbox_name_valid(profile)) { launch_refused("invalid-profile"); return; }
 #endif
+            } else if(launch_is(p,n,"--cpu")) {
+                /* Replay R4.4: the CPU the program sees (runtime.h). */
+                if(cpu_flag) { launch_refused("invalid-option"); return; }
+                if(launch_is(value,vn,"native")) cpu_mode=GU_MEDIATE_NATIVE;
+                else if(launch_is(value,vn,"virtual")) cpu_mode=GU_MEDIATE_VIRTUAL;
+                else if(launch_is(value,vn,"exact")) cpu_mode=GU_MEDIATE_EXACT;
+                else { launch_refused("invalid-option"); return; }
+                cpu_flag=1;
             } else if(launch_is(p,n,"--time") || launch_is(p,n,"--memory")) {
                 uint64_t parsed=0;
                 const uint64_t limit=launch_is(p,n,"--time")?GU_LAUNCH_TIME_MAX_MS:
@@ -210,6 +213,15 @@ static void run_launch(const char *cmd,int detach
             record=setting_for_sandbox(&gk_settings,&layer,SET_REPLAY_RECORD,0)!=0;
     }
 #endif
+    /* R4.4: a recording promises the virtual CPU. Asked for together with
+       the native CPU, the launch is refused; a recording that only a
+       setting turned on is dropped, and the launch says so. */
+    if(record && cpu_mode==GU_MEDIATE_NATIVE) {
+        if(record_flag==1 || (rp.active)) { launch_refused("record-needs-virtual-cpu"); return; }
+        serial_write("EIDOLON_RECORDING_REFUSED reason=cpu-native\n");
+        record=0;
+    }
+    if(rp.active && cpu_mode==GU_MEDIATE_NATIVE) { launch_refused("record-needs-virtual-cpu"); return; }
 #ifdef EIDOLON_HOST_TOOLS
     if(tool_kind && (!detach || !resident || ap_slot || child_ap || pool ||
                     (granted&(GU_CAP_SPAWN|GU_CAP_THREADS)))) {
@@ -488,9 +500,10 @@ static void run_launch(const char *cmd,int detach
     s->launch.args=argv;
     s->launch.argc=argc;
     s->launch.time_ms=time_ms;
-    /* R4.4: a recorded launch steps an overflow image; --step steps a
-       guarded one too (and a replay, in replay_mediation). */
-    s->launch.step_mode=step_all?GU_STEP_ALL:record?GU_STEP_OVERFLOW:GU_STEP_NONE;
+    /* R4.4: a recorded launch runs exact (a replay too, in
+       replay_mediation); one that asked for the native CPU is not
+       recorded, and says so (launch_cpu_check, below). */
+    s->launch.cpu_mode=record && cpu_mode!=GU_MEDIATE_NATIVE?GU_MEDIATE_EXACT:cpu_mode;
 #ifdef EIDOLON_AP_EXEC
     if(resident) s->launch.time_ms=0;
 #endif
@@ -583,6 +596,8 @@ static void run_launch(const char *cmd,int detach
                      guard->klass==GU_GUARD_OVERFLOW?" guard=overflow":" guard=clean");
         serial_write(" guard-starts=");
         serial_dec(guard->count,1);
+        serial_write(s->launch.cpu_mode==GU_MEDIATE_NATIVE?" cpu=native":
+                     s->launch.cpu_mode==GU_MEDIATE_EXACT?" cpu=exact":" cpu=virtual");
     }
     serial_write("\n");
     KLOG_END();

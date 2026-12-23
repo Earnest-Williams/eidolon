@@ -126,6 +126,61 @@ __attribute__((unused)) static unsigned cpuid_faulting(void) {
 #ifdef EIDOLON_RT_DEMAND
 static void vcpu_build_native(void);
 #endif
+/* Replay R4.4: boot probes. Which mediated instruction classes this CPU
+   really executes, found by executing each once in ring 0 (the outcome
+   does not depend on the ring for these): CPUID's feature bits say what a
+   CPU advertises, not what it runs (QEMU's TCG runs rdpid whatever CPUID
+   says, and runs C7 F8 as a mov). guest_enter.S resumes a probe's fault. */
+uint64_t gu_probe_rip, gu_probe_resume, gu_probe_vector;
+enum { PROBE_RAN=0x100 };
+#define PROBE(bytes,setup,clobber) ({ \
+    uint64_t probe_out; \
+    gu_probe_vector=PROBE_RAN; \
+    __asm__ volatile(setup \
+        "leaq 1f(%%rip),%%r11\n movq %%r11,gu_probe_rip(%%rip)\n" \
+        "leaq 2f(%%rip),%%r11\n movq %%r11,gu_probe_resume(%%rip)\n" \
+        "1: .byte " bytes "\n" \
+        "2: movq $0,gu_probe_rip(%%rip)\n" \
+        :"=a"(probe_out)::"r11","rcx","rdx","memory","cc" clobber); \
+    (void)probe_out; gu_probe_vector; })
+/* The classes the scan must keep: those whose instruction runs here and
+   reads something that can vary (GU_SCAN_). A class whose instruction
+   faults, or (xbegin) runs as a plain mov, is left to the CPU. */
+static unsigned machine_probe_classes(uint64_t cr4) {
+    unsigned scan=0;
+    if(PROBE("0x0f,0xc7,0xf0","",)!=6) scan|=GU_SCAN_RDRAND;            /* rdrand %eax */
+    if(PROBE("0x0f,0xc7,0xf8","",)!=6) scan|=GU_SCAN_RDSEED;            /* rdseed %eax */
+    if(PROBE("0xf3,0x0f,0xc7,0xf8","",)!=6) scan|=GU_SCAN_RDSEED;       /* rdpid %rax */
+    if(cr4&CR4_OSXSAVE) {
+        /* xgetbv(0) reads the contract's XCR0; index 1 (XINUSE) varies. */
+        if(PROBE("0x0f,0x01,0xd0","movl $1,%%ecx\n",)==PROBE_RAN) scan|=GU_SCAN_XGETBV;
+    }
+    {
+        /* xbegin with a fallback of the next instruction: #UD where the CPU
+           has no RTM. A CPU that starts a transaction leaves eax alone (or
+           writes an abort status), so eax 0 after it means C7 F8 ran as
+           mov $0,%eax, which reads nothing. */
+        uint64_t eax=0;
+        gu_probe_vector=PROBE_RAN;
+        __asm__ volatile("movl $0x5a5a5a5a,%%eax\n"
+            "leaq 1f(%%rip),%%r11\n movq %%r11,gu_probe_rip(%%rip)\n"
+            "leaq 2f(%%rip),%%r11\n movq %%r11,gu_probe_resume(%%rip)\n"
+            "1: .byte 0xc7,0xf8,0,0,0,0\n"
+            "2: movq $0,gu_probe_rip(%%rip)\n"
+            :"=a"(eax)::"r11","memory","cc");
+        if(gu_probe_vector==PROBE_RAN && eax!=0) scan|=GU_SCAN_XBEGIN;
+        /* A transaction a CPU started here ends at the next I/O, which
+           aborts it back to 2: with the state of the xbegin. */
+    }
+    return scan;
+}
+/* Replay R4.4: a launch in the native CPU mode runs with CPUID faulting
+   off on its core, so it reads the CPU itself; on otherwise. One MSR
+   write each way per resume, only for such launches. */
+__attribute__((unused)) static void cpuid_fault_set(int on) {
+    if(!cpuid_fault_msr) return;
+    set_msr(cpuid_fault_msr,(msr(cpuid_fault_msr)&~cpuid_fault_bit)|(on?cpuid_fault_bit:0));
+}
 /* Replay R4.3: the demand-paged native kernels make ring-3 cpuid fault
    where the CPU offers it, and answer it from the virtual profile
    (kernel_instruction_policy.inc). Intel: MSR_MISC_FEATURES_ENABLES bit 0;
@@ -272,6 +327,22 @@ static int platform(void) {
     struct table gd={sizeof(gdt)-1,(uintptr_t)gdt},id={sizeof(idt)-1,(uintptr_t)idt};
     gu_install(&gd,&id);
     gu_boot_apic_id=features(1,0,1)>>24;
+#ifdef EIDOLON_RT_DEMAND
+    {
+        /* R4.4: the classes this machine needs scanned: cpuid unless it
+           faults, and what the boot probes find runs. The probes need this
+           IDT: a probe's fault resumes through .Lkernel_fault. */
+        const unsigned scan=(gu_rt_cpuid_faults?0:GU_SCAN_CPUID)
+            |machine_probe_classes(machine_target.cr4);
+        gu_rt_scan_classes=scan;
+        static const char *const names[]={"cpuid","xgetbv","rdrand","rdseed","xbegin"};
+        serial_write("EIDOLON_MACHINE_SCAN scan=");
+        if(!scan) serial_write("none");
+        for(unsigned k=0,first=1;k<5;k++)
+            if(scan&(1u<<k)) { if(!first) serial_write(","); serial_write(names[k]); first=0; }
+        serial_write("\n");
+    }
+#endif
 #ifdef EIDOLON_AP_EXEC
     gate(0xf2,ap_work_wake,0);
     gate(IRQ_AP_PREEMPT,gu_irq_ap_preempt,0);

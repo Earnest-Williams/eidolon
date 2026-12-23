@@ -113,7 +113,7 @@ exactly as it did. Two guarantees, kept apart:
 | F5 | **Calls complete in five places.** The dispatcher; the application-processor fast path for `GU_CLOCK` and `GU_VM_QUERY`, which never reaches the dispatcher; child-wait completion; virtual line and key delivery; and key-wait expiry. All but the fast path meet at the copy-out on resume. The R0 invariant checker hooks the one place all five resume (`worker_enter`) and checks each kind. | `worker_ap_local` (`guest/kernel_ap_execution.inc`), `process_ready` (`guest/kernel_process_scheduler.inc`), `background_input` (`guest/kernel_background_commands.inc`), `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
 | F6 | **Closed (L7).** `GU_THREAD_START` returned a system-wide serial, so its result depended on other sandboxes. It now counts within the sandbox. | `process_thread_start` in `guest/kernel_process_threads.inc` |
 | F7 | Request and output budgets are enforced inside handlers. A replay that skips handlers must not enforce them. (Launch budgets are now per-period rates that make a launch wait rather than end; a replay is exempt from the wait.) | `worker_step` (`guest/kernel_worker_dispatch.inc`) and `worker_hardware_step` (`guest/kernel_worker_slice.inc`) |
-| F8 | **Closed for images with at most four starts (R4, first version).** The vendored C++ runtime contains real `rdrand` (1), `rdseed` (4) and `cpuid` (15) in `std::random_device`; `libgcc.a` has 13 `cpuid` and one `xgetbv`. A program that links them has more starts than four, is classified `overflow` and runs unguarded until the second version. | `vendor/native-cxx-gcc14/` |
+| F8 | **Closed (R4.4).** The vendored C++ runtime contains real `rdrand` (1), `rdseed` (4) and `cpuid` (15) in `std::random_device`; `libgcc.a` has 13 `cpuid` and one `xgetbv`. Every start is now mediated whatever the count, in every CPU mode but `native`: by CPUID faulting, the debug registers or page stepping ([CPU modes](#cpu-modes)). | `vendor/native-cxx-gcc14/` |
 
 `GU_VM_READONLY` and `GU_VM_TLS` are handled only on the Linux personality
 path (`worker_step` in `guest/kernel_worker_dispatch.inc`); a stored launch gets zero from both.
@@ -562,7 +562,7 @@ changed the scan's input and added a mechanism, and nothing else:
 | --- | --- | --- |
 | Discovery | Which instruction starts an image contains, and its class | the scan |
 | Policy | What each instruction is given: an answer, an invalid end, or a run | `ins_mediate` |
-| Mechanism | How an instruction is made to stop before it runs | CPUID faulting for `cpuid` where offered (R4.3); debug registers for guarded images; page stepping for overflow images, `--step` and replays (R4.4) |
+| Mechanism | How an instruction is made to stop before it runs | Chosen per launch by its CPU mode ([CPU modes](#cpu-modes)): CPUID faulting for `cpuid` where offered (R4.3); debug registers where they cover a whole page's starts (virtual mode only); page stepping for the rest, and for everything in exact mode, recordings and replays (R4.4) |
 | Guarantee | What a recording of the run can promise | the recording header |
 
 - **The scan** reads every byte of every executable page of a stored
@@ -662,10 +662,11 @@ the trap flag.
 
 - **Which pages.** The scan marks every page that holds a start, and the
   page holding the opcode when an instruction starts on one page and ends
-  on the next. An image is stepped when it is overflow and the launch is
-  recorded, when it has starts and the launch says `--step`, and in every
-  replay (`replay_mediation`). The launch's `step_mode` carries this, and
-  children inherit it. A stepped image maps its marked pages without
+  on the next. Which pages are stepped is the CPU mode's choice
+  ([CPU modes](#cpu-modes)): in exact mode (every recording and replay)
+  every page with a start, in virtual mode those the debug registers do
+  not cover. The launch's `cpu_mode` carries this, and children inherit
+  it. A stepped image maps its marked pages without
   execute permission. Classification is a conservative filter: an
   unmarked executable page holds no candidate byte pattern at any offset,
   so it needs no decoding, and over-marking costs only time.
@@ -756,23 +757,12 @@ the trap flag.
   registers and recorded stepped gives the same entries, call by call; the
   gate compares them. Only the header's informational mediation byte and
   its guarantee differ.
-- **Cost, and what unrecorded launches do.** A stepped page costs a trap
-  per instruction, so a hot loop on a marked page is slow.
-  - The native script runner, a 1.2 MiB image with 63 starts, stepped
-    too slowly to start a conversation within its test's ten seconds
-    (CI, 23 December).
-  - So an unrecorded launch of an overflow image runs unmediated, as
-    before R4.4.
-  - Guarded images keep the debug registers unless launched with
-    `--step`.
-  - Recordings of overflow images and all replays step, since they need
-    the exact mechanism.
-
-  So a recorded and an unrecorded run of an overflow image can see
-  different answers: the virtual profile when recorded, the CPU's own
-  when not. A faster exact mechanism for large images would remove the
-  difference. Options are per-page debug-register rotation (conditional,
-  like the guard) and VMX or SVM exits. That choice is open.
+- **Cost.** A stepped page costs a trap per instruction run on it, so a
+  hot loop on a marked page is slow. Measurements and where the cost
+  comes from are in [the mediation study](cpu-mediation-study.md). Since
+  the [CPU modes](#cpu-modes), an unrecorded launch is no longer left
+  unmediated to avoid this cost: it runs in virtual mode, which uses the
+  cheapest mechanism per page, or in native mode when asked.
 - **Tested** (`check-guest-guard`, TCG, max, Haswell and Nehalem):
   - `cpuid` answered on a stepped page, after an emulated `iretq`, across
     two stepped pages, and entered from a clean page by a straddling
@@ -791,10 +781,21 @@ the trap flag.
   - code is not writable and data not executable;
   - `step-unsealed` never appears;
   - with four vCPUs, two threads that wait for each other run at once in
-    a clean image and never in a stepped one, which still finishes.
+    a clean image and never in a stepped one, which still finishes;
+  - `iret-form`: an `iretq` to ring 3 with a null SS (which the CPU
+    refuses) invalidates the recording and its #GP ends the program;
+  - `emulation-fallback`: a `pushfq` whose eight bytes straddle a stack
+    page boundary runs natively and invalidates the recording;
+  - `unsealed`, by fault injection: the `guest-native-smp-inject` kernel
+    (`-DEIDOLON_STEP_INJECT_UNSEALED`, tests only) loses the revoke of
+    the first stepped instruction that leaves the stepped pages. The
+    recording is invalidated, `step-unsealed=1` is counted, and the page
+    is sealed again (`gu_rt_step_reseal`), so both `cpuid`s that follow
+    are still answered by stepping. Without the reseal the second ran
+    natively; the gate was run against that build and failed.
 
-  Not tested: the `unsealed`, `iret-form` and `emulation-fallback` paths,
-  which no fixture reaches, and stepping on a machine where cpuid faults.
+  Every invalidated recording's replay reports `log-invalidated`.
+  Not tested: stepping on a machine where cpuid faults (KVM, not yet run).
 
 ### The debug-register guard and exactness
 
@@ -803,14 +804,71 @@ Reviewed for R4.4. The guard alone cannot claim exactness. A ring-3
 (measured on TCG: that `cpuid` runs natively). The architecture also
 allows a breakpoint after a load of SS to be lost (TCG traps it).
 Neither can be closed without decoding every instruction. So a recording
-of a guarded image made with the debug registers stays `conditional`,
-and says so in its header and on every line that reports it. For an
-exact recording the image must be stepped (`--step`) or clean, or have
-only `cpuid` on a machine where it faults. Replays step every image with
-starts, so a replay never depends on the guard. A clean image is exact
+made with the debug registers would be `conditional`. Since the
+[CPU modes](#cpu-modes), every recording runs in exact mode, which never
+uses the debug registers: recordings are exact or invalidated, never
+conditional. Replays run exact too, so a replay never depends on the
+guard. The debug registers remain a mechanism of the virtual mode,
+where an unrecorded program that suppresses its own breakpoint sees the
+CPU's answer: a program can opt out of the contract that way, and the
+mode says so. A clean image is exact
 with or without the guard. That rests on two facts: the scan reads every
 executable byte at load, and no executable byte can change afterwards
 (above).
+
+### CPU modes
+
+R4.4, 23 December 2026. Recording observes a run; it must not change the
+machine the program sees. So the CPU a program sees is set by the
+launch's CPU mode, never by whether it is recorded or by how many starts
+its image has:
+
+```
+run [--cpu virtual|exact|native] PATH ...
+```
+
+| Mode | What the program sees | Mechanisms | Recorded |
+| --- | --- | --- | --- |
+| `virtual` (the default) | The virtual profile and the inventory's answers, unless the program suppresses its own breakpoint (RF, or after a load of SS) on a page the debug registers cover | Per class and page, the cheapest that holds: CPUID faulting for `cpuid` where on; the debug registers for whole pages, fewest starts first, while four slots last; stepping for the rest | Runs exact instead |
+| `exact` | The virtual profile and the inventory's answers, with no way out short of invalidation | CPUID faulting where on, stepping for every other start | Yes |
+| `native` | The CPU's own answers: `cpuid` is not mediated, CPUID faulting is turned off for its slices, `rdrand` and the rest run as the CPU runs them | None | Refused: `record-needs-virtual-cpu`, or `EIDOLON_RECORDING_REFUSED reason=cpu-native` for a recording the settings asked for |
+
+- **One contract.** `virtual` and `exact` present the same profile; the
+  gate runs one program in the default, virtual, exact and recorded
+  launches and requires identical output. A program sees the native CPU
+  only when its launch says `--cpu native`, and `EIDOLON_LAUNCH_BEGIN`
+  reports the mode (`cpu=`) every time.
+- **Guarantees asked for are honoured or refused.** A recording always
+  runs exact. A recording that asks for the native CPU is refused, not
+  downgraded. Exact mode has no size threshold: an image with many starts
+  is slower, not less mediated.
+- **Children** inherit their parent's mode.
+- **Replays** run exact (`replay_mediation`).
+
+### Scan classes from boot probes
+
+R4.4. The scan marks only the instruction classes this machine actually
+executes. CPUID's feature bits cannot decide that: QEMU's TCG runs
+`rdpid` whatever CPUID says, and runs `xbegin`'s encoding (C7 F8) as
+`mov $imm32,%eax` because it has no XBEGIN decoder. So at boot, after the
+kernel's IDT is installed, the kernel executes each candidate once in
+ring 0 (`machine_probe_classes`, `guest/kernel_platform.inc`) and
+recovers from the fault it may raise (`gu_probe_rip`, `.Lkernel_fault`
+in `guest/guest_enter.S`):
+
+- `rdrand`, `rdseed`, `rdpid`: kept when the instruction does not #UD
+  (`rdpid` shares `rdseed`'s class bit);
+- `xgetbv` with index 1: kept when it runs (index 0 needs no mediation
+  of its own: it returns the contract's XCR0);
+- `xbegin`: kept when it runs and does not leave EAX as a `mov` would;
+- `cpuid`: kept unless CPUID faulting is on.
+
+`EIDOLON_MACHINE_SCAN scan=...` reports the result (TCG: Haswell
+`cpuid,rdrand,rdseed`, max `cpuid,xgetbv,rdrand,rdseed`, Nehalem
+`cpuid`). An unkept class is left to the CPU, which faults on it (the
+program ends `invalid-instruction`, as when mediated) or, for TCG's
+`xbegin`, runs a deterministic `mov`. `tools/guard_scan.py --classes`
+reproduces the kernel's scan for the gate.
 
 ### The virtual profile as a contract
 
@@ -882,9 +940,8 @@ from messages printed during the run.
 | Image | Runs | Recorded | Guarantee |
 | --- | --- | --- | --- |
 | Clean: no instruction from the inventory's mediated rows | Yes | Yes | Exact, under the plan's other rules |
-| Guarded: at most four starts, under debug registers | Yes | Yes | Conditional: exact unless the program suppressed a breakpoint (RF, or after a load of SS) |
-| Guarded, run with `--step` | Yes | Yes | Exact, under the plan's other rules (R4.4) |
-| Overflow: more starts than the debug registers cover | Yes: stepped when recorded, with `--step` or in a replay; otherwise unmediated (see "Cost" under [page stepping](#page-stepping-as-built)) | Yes, stepped (R4.4) | Exact, under the plan's other rules |
+| Any image with starts | Yes, in every mode | Yes, in exact mode: CPUID faulting where on, stepping for every other start | Exact, under the plan's other rules (R4.4) |
+| Any image, `--cpu native` | Yes, with the CPU's own answers | Refused (`record-needs-virtual-cpu`) | None |
 | `cpuid` only, where it faults (R4.3) | Yes | Yes | Exact, under the plan's other rules |
 | Any, after the run did something its mediation cannot promise ([page stepping](#page-stepping-as-built)) | Yes, unchanged | Up to that point: the log is marked (`'V'`) and its entries stop | `guarantee=invalidated invalidated=REASON`; a replay reproduces the run to the mark and reports `log-invalidated` |
 
@@ -904,7 +961,7 @@ with the policy version.
 
 | Category | Instructions | Policy | Mechanism | Status |
 | --- | --- | --- | --- | --- |
-| Processor identity | `cpuid` | Virtual profile | CPUID faulting where offered (R4.3); otherwise debug registers (guarded images, R4.1) or page stepping (overflow images, or `--step`, R4.4) | Mediated in every stored image |
+| Processor identity | `cpuid` | Virtual profile | CPUID faulting where offered (R4.3); otherwise debug registers (virtual mode, R4.1) or page stepping (R4.4) | Mediated in every stored image, except in native mode |
 | Processor state | `xgetbv` | XCR0 from the profile for index 0; any other index ends the program (the profile offers no XGETBV1) | Debug registers or page stepping | Mediated in every stored image (R4.2, R4.4) |
 | | `xsave`, `xrstor`, `fxsave`, `fxrstor` | The component set XCR0 enables | None needed | Deterministic for the program's own state |
 | | `xsaveopt`, `xsavec`, `xsaves`, `xgetbv(1)` | Absent from the profile: their results depend on hardware tracking of state in use | `xgetbv(1)`: invalid, by either mechanism; the others none yet: not scan candidates | Open for `xsaveopt` and `xsavec`, which run where the CPU has them; R4.5 (`xsaves` faults in ring 3) |

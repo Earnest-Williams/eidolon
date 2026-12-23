@@ -112,9 +112,10 @@ static unsigned ins_mediate(gu_sandbox *sandbox,uint64_t cr3,struct frame *r,uns
 }
 /* Replay R4.4: page stepping.
 
-   An image is stepped when it has starts and the debug registers cannot
-   cover them all (overflow), or when the launch asks (run --step). Every
-   page holding a start is mapped without execute permission
+   Which pages are stepped is the launch's CPU mode's choice
+   (guard_mechanism, runtime.c): every page with a start in exact mode
+   (recordings and replays), the pages the debug registers do not cover
+   in virtual mode, none in native mode. Every stepped page holding a start is mapped without execute permission
    (runtime.c); every other executable page holds no candidate byte
    pattern at any offset, so the scan is a conservative filter, not the
    boundary: what is mediated is decided by decoding the instruction the
@@ -282,6 +283,22 @@ static unsigned step_next(gu_sandbox *s,gu_thread *t,uint64_t cr3) {
     r->flags|=FLAGS_TF;
     return STEP_RUN;
 }
+#ifdef EIDOLON_LAUNCH_RESIDENT
+/* Where stepping spends: a count per page, keeping the busiest eight
+   (an approximation once more than eight pages are stepped). */
+static void step_count(gu_sandbox *s,uint64_t rip) {
+    launch_state *l=&s->launch;
+    const uint64_t page=rip&~(uint64_t)(PAGE-1);
+    ++l->stepped;
+    unsigned least=0;
+    for(unsigned i=0;i<8;i++) {
+        if(l->step_pages[i].page==page && l->step_pages[i].count) { ++l->step_pages[i].count; return; }
+        if(l->step_pages[i].count<l->step_pages[least].count) least=i;
+    }
+    l->step_pages[least].page=page;
+    l->step_pages[least].count=1;
+}
+#endif
 /* After gu_resume returns for a thread that was stepping, or that may
    have entered a stepped page. 1 to resume again at once (an ordinary
    instruction completed, or the thread just entered stepping). */
@@ -291,16 +308,38 @@ static int step_after(gu_sandbox *s,gu_thread *t,uint64_t cr2) {
     const int ran=t->stepping && t->step_ran;
     t->step_ran=0;
     if(ran) {
-        for(unsigned i=0;i<t->step_granted_n;i++) (void)gu_rt_step_grant(a,t->step_granted[i],0);
+#if defined(EIDOLON_STEP_INJECT_UNSEALED) && defined(EIDOLON_LAUNCH_RESIDENT)
+        /* Fault injection (tests only): the first time in a launch that a
+           stepped instruction leaves the stepped pages, its page's revoke
+           is lost, as a kernel bug might lose it: nothing later in that
+           stepping run would seal it again, so the sealed check below must
+           catch it and seal it. */
+        unsigned from=0;
+        if(!s->launch.step_injected && t->step_granted_n && !gu_rt_step_page(a,r->rip)) {
+            s->launch.step_injected=1;
+            from=1;
+        }
+#else
+        const unsigned from=0;
+#endif
+        for(unsigned i=from;i<t->step_granted_n;i++) (void)gu_rt_step_grant(a,t->step_granted[i],0);
         t->step_granted_n=0;
         r->flags=(r->flags&~(uint64_t)FLAGS_TF)|t->step_tf;
     }
     if(a->guard.stepped && !gu_rt_step_sealed(a)) {
+        /* A stepped page left executable would run its instructions
+           unmediated: the recording can no longer promise anything, and
+           the pages are sealed again so the program still sees the
+           virtual CPU. */
         STEP_INVALIDATE(s,"unsealed");
+        gu_rt_step_reseal(a);
 #ifdef EIDOLON_LAUNCH_RESIDENT
         ++s->launch.step_unsealed;
 #endif
     }
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    if(ran) step_count(s,t->step_rip);
+#endif
     if(ran && r->vec==1 && (t->guard_dr6&(UINT64_C(1)<<14))) {
         if(t->step_native) {
             /* An instruction stepping emulates ran natively and completed. */

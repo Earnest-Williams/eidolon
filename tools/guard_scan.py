@@ -60,7 +60,14 @@ def executable_pages(image: bytes) -> list[tuple[int, bytes]]:
     return pages
 
 
-def scan(image: bytes, cpuid_faults: bool = False) -> Scan:
+CLASSES: tuple[str, ...] = ("cpuid", "xgetbv", "rdrand", "rdseed", "xbegin")
+
+
+def scan(
+    image: bytes, cpuid_faults: bool = False, classes: frozenset[str] = frozenset(CLASSES)
+) -> Scan:
+    """classes: the instruction classes this machine needs scanned (the
+    EIDOLON_MACHINE_SCAN line), as guest/runtime.c's gu_rt_scan_classes."""
     starts: set[int] = set()
     pages = executable_pages(image)
     runs: list[tuple[int, bytearray]] = []
@@ -74,16 +81,20 @@ def scan(image: bytes, cpuid_faults: bool = False) -> Scan:
         for i in range(n - 1):
             first = -1
             if code[i] == 0x0F and code[i + 1] == 0xA2:
-                if not cpuid_faults:
+                if not cpuid_faults and "cpuid" in classes:
                     first = i
             elif code[i] == 0x0F and code[i + 1] == 0xC7 and i + 2 < n:
                 modrm = code[i + 2]
-                if modrm >> 6 == 3 and (modrm >> 3) & 7 in (6, 7):
+                reg = (modrm >> 3) & 7
+                if modrm >> 6 == 3 and (
+                    (reg == 6 and "rdrand" in classes) or (reg == 7 and "rdseed" in classes)
+                ):
                     first = i
             elif code[i] == 0xC7 and code[i + 1] == 0xF8:
-                first = i
+                if "xbegin" in classes:
+                    first = i
             if first < 0 and code[i] == 0x0F and code[i + 1] == 0x01 and i + 2 < n:
-                if code[i + 2] == 0xD0:
+                if code[i + 2] == 0xD0 and "xgetbv" in classes:
                     first = i
             if first < 0:
                 continue
@@ -99,9 +110,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("images", type=Path, nargs="+")
     parser.add_argument("--cpuid-faults", action="store_true", help="ring-3 cpuid faults")
+    parser.add_argument(
+        "--classes", default=",".join(CLASSES), help="classes to scan (EIDOLON_MACHINE_SCAN's scan=)"
+    )
     args = parser.parse_args()
     for path in args.images:
-        result = scan(path.read_bytes(), args.cpuid_faults)
+        chosen = frozenset(c for c in args.classes.split(",") if c and c != "none")
+        result = scan(path.read_bytes(), args.cpuid_faults, chosen)
         shown = " ".join(f"{s:x}" for s in result.starts[:8])
         print(f"{path}: {result.kind} starts={len(result.starts)} {shown}")
 

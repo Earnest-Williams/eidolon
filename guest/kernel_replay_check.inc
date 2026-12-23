@@ -170,9 +170,9 @@ static void replay_report(void) {
    other code meets them. DR6 is read on the same core. */
 static int guard_load(const gu_sandbox *s) {
     const gu_address_space *a=&s->address_space;
-    if(a->guard.klass!=GU_GUARD_GUARDED || a->guard.stepped) return 0;
+    if(!a->guard.dr_count) return 0;
     uint64_t dr7=0;
-    for(unsigned i=0;i<a->guard.count;i++) dr7|=UINT64_C(1)<<(2*i);
+    for(unsigned i=0;i<a->guard.dr_count;i++) dr7|=UINT64_C(1)<<(2*i);
     const uint64_t d0=a->guard.start[0],d1=a->guard.start[1],d2=a->guard.start[2],d3=a->guard.start[3];
     __asm__ volatile("mov %0,%%db0; mov %1,%%db1; mov %2,%%db2; mov %3,%%db3"
                      ::"r"(d0),"r"(d1),"r"(d2),"r"(d3));
@@ -215,7 +215,14 @@ static void worker_enter(gu_sandbox *s,gu_thread *t,uint64_t cr3,int ap) {
             t->step_ran=how==STEP_RUN;
         }
         const int guarded=GUARD_LOAD(s);
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        const int native=gu_rt_cpuid_faults && s->launch.cpu_mode==GU_MEDIATE_NATIVE;
+#else
+        const int native=0;
+#endif
+        if(native) cpuid_fault_set(0);
         gu_resume(t,cr3);
+        if(native) cpuid_fault_set(1);
         GUARD_UNLOAD(t,guarded);
         uint64_t cr2=0;
         if(t->regs.vec==14) __asm__ volatile("mov %%cr2,%0":"=r"(cr2));

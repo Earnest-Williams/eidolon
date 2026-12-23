@@ -217,6 +217,23 @@ ERR gu_df, 8
     addq $16,%rsp
     iretq
 .Lkernel_fault:
+    /* A boot probe (replay R4.4, kernel_platform.inc): a fault at the rip
+       in gu_probe_rip resumes at gu_probe_resume with its vector in
+       gu_probe_vector. Anything else is a real kernel fault. */
+    pushq %rax
+    movq gu_probe_rip(%rip),%rax
+    testq %rax,%rax
+    jz 1f
+    cmpq %rax,24(%rsp)
+    jne 1f
+    movq 8(%rsp),%rax
+    movq %rax,gu_probe_vector(%rip)
+    movq gu_probe_resume(%rip),%rax
+    movq %rax,24(%rsp)
+    movq $0,gu_probe_rip(%rip)
+    popq %rax
+    jmp .Lkernel_return
+1:  popq %rax
     /* A kernel fault: save the same frame a worker exit records, move to
        a stack of its own and write a crash dump. gu_crash never returns. */
     pushq %r15

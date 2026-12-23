@@ -799,8 +799,8 @@ $(OUT)/host/check_vcpu_profile: tests/check_vcpu_profile.c guest/kernel_vcpu_pro
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_vcpu_profile.c src/trial_hash.c -o "$@"
 check-vcpu-profile-host: $(OUT)/host/check_vcpu_profile
 	$(OUT)/host/check_vcpu_profile
-check-guest-guard: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(GUARD_FIXTURES) $(OUT)/guest/launch-user.elf
-	$(PYTHON) tools/check_guest_guard.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+check-guest-guard: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest-native-smp-inject/BOOTX64.EFI $(GUARD_FIXTURES) $(OUT)/guest/launch-user.elf
+	$(PYTHON) tools/check_guest_guard.py --machine "$(MACHINE)" --build-dir "$(OUT)" --inject
 # Replay R4.3: the guard-only kernel, then the default one, compared. On a
 # machine that offers CPUID faulting: make check-guest-guard-both
 # GUARD_ACCEL=kvm GUARD_CPU=host (docs/native-replay.md, "Native validation").
@@ -1173,6 +1173,9 @@ $(eval $(call build_native_broker,guest-model-resident,0,-DEIDOLON_NATIVE_BROKER
 # Replay R4.3: the SMP probe kernel with cpuid left to the debug registers
 # even where it can fault, to compare the two ways on one machine.
 $(eval $(call build_native_broker,guest-native-smp-guard,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_CPUID_TRAP_GUARD=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
+# Replay R4.4 fault injection (tests only): a stepped page's revoke is lost
+# once per launch, so the sealed check's invalidation and reseal run.
+$(eval $(call build_native_broker,guest-native-smp-inject,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_STEP_INJECT_UNSEALED=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 # Replay R0's invariant checker: the SMP probe kernel, checking every call.
 $(eval $(call build_native_broker,guest-native-replay-check,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_REPLAY_CHECK=1,guest/kernel_replay_check.inc guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 $(eval $(call build_native_broker,guest-native-smp-stall,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_AP_EXEC_TEST=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
