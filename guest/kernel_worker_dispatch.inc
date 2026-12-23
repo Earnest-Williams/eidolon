@@ -122,6 +122,14 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
         if(hit==MED_PASS) regs->flags|=UINT64_C(1)<<16;
         return WORKER_RESUME;
     }
+    if(thread->cpuid_stop) {
+        /* Replay R4.3: cpuid faulted; the same policy answers it. */
+        thread->cpuid_stop=0;
+        const unsigned hit=ins_mediate(sandbox,worker_cr3,regs,MECH_FAULT);
+        call_refund(sandbox);
+        if(hit!=MED_ANSWERED) { fault(sandbox,"invalid-instruction"); return 0; }
+        return WORKER_RESUME;
+    }
 #endif
     if(regs->vec==13 && !regs->error) {
         const unsigned length=counter_instruction(sandbox,worker_cr3,regs->rip);

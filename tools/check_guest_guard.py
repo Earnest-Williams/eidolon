@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Replay R4: the guard and the virtual CPU profile (docs/native-replay.md).
+"""Replay R4: the guard, CPUID faulting and the virtual CPU profile
+(docs/native-replay.md).
 
-On QEMU Q35 under TCG, for the max, Haswell and Nehalem CPU models, with two
-vCPUs on the multiprocessor image:
+On QEMU Q35, for each CPU model, with two vCPUs on the multiprocessor
+image. Each boot reports cpuid_trap=fault where ring-3 cpuid faults (R4.3)
+and cpuid_trap=guard where the debug registers carry it; under TCG it is
+always guard, since TCG offers no CPUID faulting.
 
 - each fixture image is classified as tools/guard_scan.py classifies it
-  (clean, guarded or overflow, and how many starts);
-- cpuid in a guarded image is answered from the virtual profile, which is
-  the CPU's own answer through the masks below, identical on the boot
-  processor and an application processor; an overflow image runs cpuid
-  natively;
-- a cpuid start hidden inside a mov's immediate is not trapped when the mov
-  runs and is trapped when a jump lands on it;
+  (clean, guarded or overflow, and how many starts), leaving cpuid out
+  where it faults;
+- cpuid is answered from the virtual profile, which is the CPU's own
+  answer through the masks below, identical on the boot processor and an
+  application processor; where the guard overflows, cpuid runs natively;
+- a cpuid start hidden inside a mov's immediate is not caught when the mov
+  runs and is caught when a jump lands on it;
 - rdrand, rdseed, xbegin and rdpid end the program as invalid instructions,
   whatever the CPU model offers;
 - the launch fixture's which-cpu reads APIC ID 0 on an application processor;
@@ -19,12 +22,21 @@ vCPUs on the multiprocessor image:
   family only with the XCR0 that enables them; leaf 0xD reports that XCR0),
   and xgetbv(0) answers that XCR0 while xgetbv(1) ends the program;
 - the boot reports the profile's id, and a recording carries the whole
-  profile, its id and its guarantee: exact for a clean image, conditional
-  for a guarded one; an overflow image runs but is not recorded;
+  profile, its id, its guarantee and its mediation: exact for a clean
+  image, conditional for a guarded one; an overflow image runs but is not
+  recorded; where cpuid faults, five cpuids are a clean image and recorded
+  exactly, and neither way to suppress a breakpoint lets cpuid through;
 - a recorded run replays exactly, from the recorded profile.
+
+With --both it boots the guard-only kernel first (EIDOLON_CPUID_TRAP_GUARD,
+where cpuid always goes through the debug registers) and then the default
+one, and requires the same profile id and answers from both: on a machine
+that offers CPUID faulting (--accel kvm --cpu host, or hardware) that is
+the two mechanisms compared; under TCG both boots use the guard.
 """
 
 import argparse
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
@@ -41,6 +53,7 @@ from check_guest_worker import TOP, boot  # noqa: E402
 from check_trial import require  # noqa: E402
 from guard_scan import scan  # noqa: E402
 from mkefs import build_image  # noqa: E402
+from replay_log import MEDIATION_FAULT, MEDIATION_GUARD  # noqa: E402
 
 FIXTURES = {
     "/work/bin/cpuid.elf": "guard-cpuid.elf",
@@ -49,12 +62,18 @@ FIXTURES = {
     "/work/bin/overflow.elf": "guard-overflow.elf",
     "/work/bin/launch.elf": "launch-user.elf",
     "/work/bin/clean.elf": "guard-clean.elf",
+    "/work/bin/manyrand.elf": "guard-manyrand.elf",
 }
 PROFILE = re.compile(
     rb"EIDOLON_VCPU_PROFILE kind=native-derived format=01 policy=01 leaves=([0-9a-f]{2}) "
     rb"id=([0-9a-f]{32})\r?\n"
 )
-CONTRACT = re.compile(rb"EIDOLON_MACHINE_CONTRACT cr0=[0-9a-f]+ cr4=([0-9a-f]+) xcr0=([0-9a-f]+) ")
+CONTRACT = re.compile(
+    rb"EIDOLON_MACHINE_CONTRACT cr0=[0-9a-f]+ cr4=([0-9a-f]+) xcr0=([0-9a-f]+) efer=[0-9a-f]+ "
+    rb"cpuid_fault=(0|1|unknown) cpuid_trap=(fault|guard)\r?\n"
+)
+DEFAULT = "guest-native-smp-probe"
+GUARD_ONLY = "guest-native-smp-guard"
 OSXSAVE = 1 << 18
 BEGIN = re.compile(
     rb"EIDOLON_LAUNCH_BEGIN path=(\S+) [^\r\n]* guard=(clean|guarded|overflow) "
@@ -135,13 +154,13 @@ def run(s: Any, command: str, *markers: bytes) -> bytes:
     return bytes(s.log[at:])
 
 
-def classes(s: Any, images: dict[str, bytes]) -> None:
+def classes(s: Any, images: dict[str, bytes], faults: bool) -> None:
     for path, image in images.items():
         out = run(s, f"run {path}")
         m = BEGIN.search(out)
         if m is None or m.group(1).decode() != path:
             raise RuntimeError(f"{path}: {out[-800:]!r}")
-        oracle = scan(image)
+        oracle = scan(image, faults)
         count = min(len(oracle.starts), 5)
         require(
             (m.group(2).decode(), int(m.group(3))) == (oracle.kind, count),
@@ -149,17 +168,65 @@ def classes(s: Any, images: dict[str, bytes]) -> None:
         )
 
 
-def profile(args: argparse.Namespace, code: Path, variables: Path, cpu: str) -> None:
+@dataclass(frozen=True)
+class Boot:
+    """What one boot showed: its trap, the CPU's own leaves when a program
+    could read them, the virtual leaves and the profile's id."""
+
+    trap: str
+    native: Leaves | None
+    virtual: Leaves
+    profile_id: bytes
+
+
+def check_recording(
+    s: Any, label: str, command: str, faults: bool, klass: int, booted: re.Match[bytes]
+) -> Any:
+    """Record command, check its header and replay it exactly; the log."""
+    out = run(s, command, b"GUARD DONE")
+    guarded = klass == 1
+    guarantee = b"conditional" if guarded else b"exact"
+    begin = re.search(
+        rb"EIDOLON_RECORDING_BEGIN [^\r\n]* guarantee=(\w+) profile=([0-9a-f]{32})", out
+    )
+    require(
+        begin is not None and begin.groups() == (guarantee, booted.group(2)),
+        f"{label}: recording begin {out[-800:]!r}",
+    )
+    _, log = fetch(s, out)
+    h = log.header
+    mediation = (MEDIATION_GUARD if guarded else 0) | (MEDIATION_FAULT if faults else 0)
+    want = (klass, 2 if guarded else 1, mediation, 4 if guarded else 0)
+    got = (h.guard, h.guarantee, h.mediation, h.guard_starts)
+    require(got == want, f"{label}: header (guard, guarantee, mediation, starts) {got} != {want}")
+    ident, entries = recorded(out)
+    replayed = exact(s, ident, entries, label)
+    require(
+        b"guarantee=" + guarantee + b" profile=" + booted.group(2) in replayed,
+        f"{label}: replay begin {replayed[-1500:]!r}",
+    )
+    return log
+
+
+def profile(
+    args: argparse.Namespace,
+    code: Path,
+    variables: Path,
+    cpu: str,
+    image: str,
+    native_from: Leaves | None,
+) -> Boot:
     ns = argparse.Namespace(
         **vars(args),
         cpu=cpu,
         smp=2,
         memory=512,
-        image="guest-native-smp-probe",
-        selector="guest-native-smp-probe",
+        image=image,
+        selector=image,
         fixtures=False,
     )
     images = {p: (args.build_dir / "guest" / f).read_bytes() for p, f in FIXTURES.items()}
+    label = f"{cpu} {image}"
     with tempfile.TemporaryDirectory(prefix="eidolon-r4-") as tmp:
         root = Path(tmp)
         disk = root / "state.raw"
@@ -169,30 +236,44 @@ def profile(args: argparse.Namespace, code: Path, variables: Path, cpu: str) -> 
             booted = PROFILE.search(boot_log)
             contract = CONTRACT.search(boot_log)
             require(
-                booted is not None and contract is not None, f"{cpu}: no profile or contract line"
+                booted is not None and contract is not None, f"{label}: no profile or contract line"
             )
             assert booted is not None and contract is not None
             cr4, xcr0 = int(contract.group(1), 16), int(contract.group(2), 16)
-            classes(s, images)
+            offered, trap = contract.group(3), contract.group(4).decode()
+            faults = trap == "fault"
+            require(not faults or offered == b"1", f"{label}: cpuid faults where it is not offered")
+            require(
+                faults == (offered == b"1" and image == DEFAULT),
+                f"{label}: cpuid_trap={trap} with cpuid_fault={offered.decode()}",
+            )
+            classes(s, images, faults)
 
-            native = leaves(run(s, "run /work/bin/overflow.elf cpuid", b"GUARD DONE"))
+            # Five cpuids: overflow for the guard, so cpuid runs natively; under
+            # faulting the image is clean and the fault answers it.
+            over = leaves(run(s, "run /work/bin/overflow.elf cpuid", b"GUARD DONE"))
             boot_core = run(s, "run /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
             virtual = leaves(boot_core)
-            want = expected(native, cr4, xcr0)
-            require(virtual == want, f"{cpu}: profile {virtual} != {want}")
-            require(native[1][1] >> 24 == 0, f"{cpu}: the boot processor's APIC ID")
+            native = native_from if faults else over
+            if faults:
+                require(over == virtual, f"{label}: the fault and the profile differ")
+            if native is not None:
+                want = expected(native, cr4, xcr0)
+                require(virtual == want, f"{label}: profile {virtual} != {want}")
+            if not faults:
+                require(over[1][1] >> 24 == 0, f"{label}: the boot processor's APIC ID")
             ap = run(s, "run --ap 1 /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
             require(
                 leaves(ap) == virtual and b"EIDOLON_NATIVE_AP_EXEC slot=01" in ap,
-                f"{cpu}: the profile differs on an application processor {ap[-1500:]!r}",
+                f"{label}: the profile differs on an application processor {ap[-1500:]!r}",
             )
             vendor = re.search(rb"GUARD CPUID vendor=(.{12})\r?\n", boot_core)
-            require(vendor is not None, f"{cpu}: no vendor")
+            require(vendor is not None, f"{label}: no vendor")
             assert vendor is not None
             require(
                 b"GUARD HIDDEN MOV 00c3a20f" in boot_core
                 and b"GUARD HIDDEN JUMP vendor=" + vendor.group(1) in boot_core,
-                f"{cpu}: the hidden start {boot_core[-800:]!r}",
+                f"{label}: the hidden start {boot_core[-800:]!r}",
             )
 
             for path, mode in (
@@ -205,91 +286,103 @@ def profile(args: argparse.Namespace, code: Path, variables: Path, cpu: str) -> 
                 require(
                     b"reason=fault detail=invalid-instruction" in out
                     and re.search(rb"GUARD [A-Z]+ RAN [0-9a-f]", out) is None,
-                    f"{cpu} {mode}: {out[-800:]!r}",
+                    f"{label} {mode}: {out[-800:]!r}",
                 )
 
             # A program can suppress its own breakpoint (docs/native-replay.md,
-            # "What the guard does not promise"); record what this CPU model does.
+            # "What the guard does not promise"), not a fault. Under TCG the
+            # result is fixed; elsewhere it is reported.
             out = run(s, "run --ap 1 /work/bin/cpuid.elf rf-escape ss-escape", b"GUARD DONE")
             escapes = dict(re.findall(rb"GUARD ESCAPE (rf|ss)-escape (trapped|escaped)", out))
-            require(set(escapes) == {b"rf", b"ss"}, f"{cpu}: escape probes {out[-800:]!r}")
-            require(
-                escapes == ESCAPES,
-                f"{cpu}: escapes {escapes!r}, expected {ESCAPES!r}; update the plan's TCG results",
-            )
+            require(set(escapes) == {b"rf", b"ss"}, f"{label}: escape probes {out[-800:]!r}")
+            if faults:
+                require(
+                    escapes == {b"rf": b"trapped", b"ss": b"trapped"},
+                    f"{label}: a faulting cpuid escaped {escapes!r}",
+                )
+            elif args.accel == "tcg":
+                require(
+                    escapes == ESCAPES,
+                    f"{label}: escapes {escapes!r}, expected {ESCAPES!r}; update the plan",
+                )
+            shown = " ".join(f"{k.decode()}={v.decode()}" for k, v in sorted(escapes.items()))
+            print(f"R4 {label}: cpuid_trap={trap}; escapes {shown}", flush=True)
 
             # XCR0 as the profile promises; any other index is absent.
             out = run(s, "run /work/bin/rand.elf xgetbv0 xgetbv1")
             got = re.search(rb"GUARD XGETBV0 ([0-9a-f]{16})\r?\n", out)
             require(
                 (got is not None and int(got.group(1), 16) == xcr0) == bool(cr4 & OSXSAVE),
-                f"{cpu}: xgetbv(0) {out[-800:]!r}",
+                f"{label}: xgetbv(0) {out[-800:]!r}",
             )
             require(
                 b"detail=invalid-instruction" in out and b"GUARD XGETBV1 RAN 0" not in out,
-                f"{cpu}: xgetbv(1) {out[-800:]!r}",
+                f"{label}: xgetbv(1) {out[-800:]!r}",
             )
 
-            # An overflow image runs, but unrecorded.
-            out = run(s, "run --record /work/bin/overflow.elf cpuid", b"GUARD DONE")
-            require(
-                b"EIDOLON_RECORDING_REFUSED reason=guard-overflow" in out
-                and b"EIDOLON_RECORDING_BEGIN" not in out
-                and b"reason=exit" in out,
-                f"{cpu}: overflow recording {out[-800:]!r}",
-            )
+            # An overflow image runs, but unrecorded: five rdrands are overflow
+            # either way; five cpuids only for the guard.
+            refused = [("/work/bin/manyrand.elf", "")]
+            if not faults:
+                refused.append(("/work/bin/overflow.elf", " cpuid"))
+            for path, mode in refused:
+                out = run(s, f"run --record {path}{mode}", b"GUARD DONE")
+                require(
+                    b"EIDOLON_RECORDING_REFUSED reason=guard-overflow" in out
+                    and b"EIDOLON_RECORDING_BEGIN" not in out
+                    and b"reason=exit" in out,
+                    f"{label}: overflow recording of {path} {out[-800:]!r}",
+                )
 
             out = run(s, "run --ap 1 /work/bin/launch.elf which-cpu", b"LAUNCH LOCAL APIC")
             require(
                 b"LAUNCH LOCAL APIC 0\r" in out and b"EIDOLON_NATIVE_AP_EXEC slot=01" in out,
-                f"{cpu}: which-cpu on an application processor {out[-800:]!r}",
+                f"{label}: which-cpu on an application processor {out[-800:]!r}",
             )
 
-            out = run(s, "run --record /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
-            begin = re.search(
-                rb"EIDOLON_RECORDING_BEGIN [^\r\n]* guarantee=(\w+) profile=([0-9a-f]{32})", out
+            klass = 0 if faults else 1
+            log = check_recording(
+                s,
+                f"{label} cpuid",
+                "run --record /work/bin/cpuid.elf cpuid hidden",
+                faults,
+                klass,
+                booted,
             )
-            require(
-                begin is not None and begin.groups() == (b"conditional", booted.group(2)),
-                f"{cpu}: recording begin {out[-800:]!r}",
-            )
-            _, log = fetch(s, out)
             h = log.header
-            require(
-                h.guard == 1 and h.guarantee == 2 and h.mediation == 1 and h.guard_starts == 4,
-                f"{cpu}: header guard={h.guard} guarantee={h.guarantee} mediation={h.mediation} "
-                f"starts={h.guard_starts}",
-            )
             require(
                 h.profile_id[:16].hex().encode() == booted.group(2)
                 and h.profile is not None
                 and len(h.profile.leaves) == int(booted.group(1), 16)
                 and (h.profile.xcr0, h.profile.cr4) == (xcr0, cr4)
                 and all(h.profile.answer(k, 0) == v for k, v in virtual.items()),
-                f"{cpu}: recorded profile {h.profile}",
+                f"{label}: recorded profile {h.profile}",
             )
-            ident, entries = recorded(out)
-            replayed = exact(s, ident, entries, f"{cpu} guarded cpuid")
-            require(
-                b"guarantee=conditional profile=" + booted.group(2) in replayed,
-                f"{cpu}: replay begin {replayed[-1500:]!r}",
+            if faults:
+                # R4.3's point: five cpuids need no debug register, so the
+                # image is recorded exactly.
+                check_recording(
+                    s,
+                    f"{label} five cpuids",
+                    "run --record /work/bin/overflow.elf cpuid",
+                    faults,
+                    0,
+                    booted,
+                )
+            check_recording(
+                s, f"{label} clean", "run --record /work/bin/clean.elf", faults, 0, booted
             )
-
-            out = run(s, "run --record /work/bin/clean.elf")
-            require(b"guarantee=exact" in out, f"{cpu}: clean recording {out[-800:]!r}")
-            _, log = fetch(s, out)
-            require(log.header.guarantee == 1 and log.header.mediation == 0, f"{cpu}: clean header")
-            ident, entries = recorded(out)
-            exact(s, ident, entries, f"{cpu} clean image")
     print(
-        f"R4 {cpu}: classes match the independent scan; cpuid answers the virtual "
-        "profile on both cores and natively when overflowed; the hidden start traps only "
-        "when reached; rdrand, rdseed, xbegin, rdpid end invalid; which-cpu reads 0; a "
-        "guarded run replays exactly; the profile is consistent with XCR0, carried whole in "
-        "the recording with its id and guarantee, and served in replay; overflow is not "
-        "recorded PASS",
+        f"R4 {label} (cpuid_trap={trap}): classes match the independent scan; cpuid "
+        "answers the virtual profile on both cores; the hidden start is caught only when "
+        "reached; rdrand, rdseed, xbegin, rdpid end invalid; which-cpu reads 0; the "
+        "profile is consistent with XCR0, carried whole in each recording with its id, "
+        "guarantee and mediation, and served in replay; overflow is not recorded"
+        + ("" if native is not None else "; the CPU's own leaves were not compared")
+        + " PASS",
         flush=True,
     )
+    return Boot(trap, native, virtual, booted.group(2))
 
 
 def main() -> None:
@@ -297,13 +390,35 @@ def main() -> None:
     p.add_argument("--machine", required=True)
     p.add_argument("--build-dir", type=Path, required=True)
     p.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
-    p.add_argument("--cpu", action="append", choices=("max", "Haswell", "Nehalem"))
+    p.add_argument("--cpu", action="append", choices=("max", "Haswell", "Nehalem", "host"))
+    p.add_argument("--accel", default="tcg", choices=("tcg", "kvm"))
+    p.add_argument(
+        "--both",
+        action="store_true",
+        help="boot the guard-only kernel first, then the default one, and compare",
+    )
     args = p.parse_args()
     cpus = args.cpu or ["max", "Haswell", "Nehalem"]
-    del args.cpu
+    both = args.both
+    del args.cpu, args.both
     code, variables = firmware()
     for cpu in cpus:
-        profile(args, code, variables, cpu)
+        if not both:
+            profile(args, code, variables, cpu, DEFAULT, None)
+            continue
+        guard = profile(args, code, variables, cpu, GUARD_ONLY, None)
+        default = profile(args, code, variables, cpu, DEFAULT, guard.native)
+        require(
+            guard.trap == "guard"
+            and default.virtual == guard.virtual
+            and default.profile_id == guard.profile_id,
+            f"{cpu}: the two ways differ: ids {guard.profile_id!r} {default.profile_id!r}",
+        )
+        print(
+            f"R4.3 {cpu}: cpuid_trap=guard and cpuid_trap={default.trap} give the same "
+            f"profile {default.profile_id.decode()} and the same answers PASS",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

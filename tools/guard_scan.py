@@ -9,6 +9,9 @@ is scanned, file bytes and zero fill alike, in load order; bytes carry
 across a page boundary only to the next page in memory. The image is clean
 with no starts, guarded with at most four, and overflow otherwise. This is
 the rule of guard_page in guest/runtime.c, written separately.
+
+Where ring-3 cpuid faults (replay R4.3, --cpuid-faults) cpuid is not a
+candidate, since the fault catches it wherever it is.
 """
 
 import argparse
@@ -57,7 +60,7 @@ def executable_pages(image: bytes) -> list[tuple[int, bytes]]:
     return pages
 
 
-def scan(image: bytes) -> Scan:
+def scan(image: bytes, cpuid_faults: bool = False) -> Scan:
     starts: set[int] = set()
     pages = executable_pages(image)
     runs: list[tuple[int, bytearray]] = []
@@ -71,7 +74,8 @@ def scan(image: bytes) -> Scan:
         for i in range(n - 1):
             first = -1
             if code[i] == 0x0F and code[i + 1] == 0xA2:
-                first = i
+                if not cpuid_faults:
+                    first = i
             elif code[i] == 0x0F and code[i + 1] == 0xC7 and i + 2 < n:
                 modrm = code[i + 2]
                 if modrm >> 6 == 3 and (modrm >> 3) & 7 in (6, 7):
@@ -94,9 +98,10 @@ def scan(image: bytes) -> Scan:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("images", type=Path, nargs="+")
+    parser.add_argument("--cpuid-faults", action="store_true", help="ring-3 cpuid faults")
     args = parser.parse_args()
     for path in args.images:
-        result = scan(path.read_bytes())
+        result = scan(path.read_bytes(), args.cpuid_faults)
         shown = " ".join(f"{s:x}" for s in result.starts[:8])
         print(f"{path}: {result.kind} starts={len(result.starts)} {shown}")
 

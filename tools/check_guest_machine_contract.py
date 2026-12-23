@@ -67,7 +67,8 @@ def profile(args, code, variables, cpu, smp, want_umip, want_xsave, want_avx):
         disk.write_bytes(build_image(192, {PROGRAM: program}, stable_ids=True))
         with boot(args, code, variables, root / "vm", disk, 512, f"l7-{cpu}-{smp}") as s:
             m = re.search(rb"EIDOLON_MACHINE_CONTRACT cr0=([0-9a-f]+) cr4=([0-9a-f]+) "
-                          rb"xcr0=([0-9a-f]+) efer=([0-9a-f]+) cpuid_fault=(0|1|unknown)\r?\n", s.log)
+                          rb"xcr0=([0-9a-f]+) efer=([0-9a-f]+) cpuid_fault=(0|1|unknown)"
+                          rb"(?: cpuid_trap=(?:fault|guard))?\r?\n", s.log)
             require(m is not None, f"{cpu}: no contract line")
             cr0, cr4, xcr0, efer = (int(x, 16) for x in m.groups()[:4])
             print(f"L7 {cpu} smp={smp}: CPUID faulting {m.group(5).decode()}", flush=True)

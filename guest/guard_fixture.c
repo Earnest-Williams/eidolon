@@ -80,6 +80,9 @@ _Noreturn void en_entry(uint64_t record) {
         if(same(arg,"rdrand")) { say("GUARD RDRAND RAN "); hex(guard_rdrand()); say("\n"); }
         if(same(arg,"rdseed")) { say("GUARD RDSEED RAN "); hex(guard_rdseed()); say("\n"); }
 #endif
+#if GUARD_SET == 6
+        if(same(arg,"rdrand")) { say("GUARD RDRAND RAN "); hex(guard_rdrand()); say("\n"); }
+#endif
 #if GUARD_SET == 3
         if(same(arg,"xbegin")) { say("GUARD XBEGIN RAN "); hex(guard_xbegin()); say("\n"); }
         if(same(arg,"rdpid")) { say("GUARD RDPID RAN "); hex((uint32_t)guard_rdpid()); say("\n"); }

@@ -79,6 +79,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #include "kernel_sandbox_lifecycle.inc"
 #include "kernel_worker_storage.inc"
 #include "kernel_worker_start.inc"
+#include "kernel_instruction_policy.inc"
 #include "kernel_record.inc"
 #include "kernel_replay.inc"
 #include "kernel_replay_check.inc"
@@ -89,7 +90,6 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #ifdef EIDOLON_CONVERSATION
 #include "conversation.inc"
 #endif
-#include "kernel_instruction_policy.inc"
 #include "kernel_worker_dispatch.inc"
 #include "kernel_worker_release.inc"
 #include "kernel_package_commands.inc"

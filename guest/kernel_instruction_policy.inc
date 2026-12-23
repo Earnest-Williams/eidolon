@@ -8,7 +8,10 @@
    ins_mediate with its own name:
 
    - MECH_GUARD: a debug-register breakpoint at a start the scan found.
-   - (R4.3: CPUID faulting, where the CPU offers it.)
+   - MECH_FAULT: CPUID faulting (R4.3), where the CPU offers it: a #GP
+     with error code 0 at a cpuid, wherever the cpuid is. ins_cpuid_stop
+     tells such a #GP from the others when the thread stops, before the
+     recorder sees it, so it is never logged as a counter read.
 
    The policy is the same whichever mechanism stopped it. The decoder
    reads legacy and REX prefixes, then the opcode. rdtsc and rdtscp are
@@ -19,7 +22,7 @@
 enum { INS_NONE, INS_CPUID, INS_XGETBV, INS_RDTSC, INS_RDTSCP, INS_RDRAND, INS_RDSEED,
        INS_RDPID, INS_XBEGIN };
 enum { MED_ANSWERED, MED_INVALID, MED_PASS };
-enum { MECH_GUARD=1 };
+enum { MECH_GUARD=1, MECH_FAULT=2 };
 enum { INS_BYTES=15 };
 typedef struct { unsigned kind, length, locked, rep; } ins_decoded;
 
@@ -56,6 +59,13 @@ static unsigned ins_fetch(gu_sandbox *sandbox,uint64_t cr3,uint64_t rip,uint8_t 
     for(unsigned i=0;i<n;i++) b[i]=at[i];
     __asm__ volatile("mov %0,%%cr3"::"r"(kernel):"memory");
     return n;
+}
+/* 1 if this stop is ring-3 cpuid faulting: a #GP with error code 0 at a
+   cpuid, on a machine where cpuid faults. */
+static int ins_cpuid_stop(gu_sandbox *sandbox,uint64_t cr3,const struct frame *r) {
+    if(!gu_rt_cpuid_faults || r->vec!=13 || r->error) return 0;
+    uint8_t b[INS_BYTES];
+    return ins_decode(b,ins_fetch(sandbox,cr3,r->rip,b)).kind==INS_CPUID;
 }
 /* The policy: answered (rip advanced), invalid (the program ends as on a
    CPU without the instruction), or pass (run it once, with RF set). */

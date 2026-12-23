@@ -12,8 +12,12 @@ built](#replay-as-built)), and R3 records and replays every gate case
 ([as built](#the-gate-as-built)). R4.1, the guard for images with at most
 four starts and the virtual CPU profile, and R4.2, the profile as a
 versioned contract, recording eligibility and the instruction inventory,
-are built (23 December; [as built](#the-guard-as-built)); R4.3 to R4.5 and
-everything from R5 on are not. Written on 7 December 2026; it replaces revision 1 of the
+are built (23 December; [as built](#the-guard-as-built)). R4.3, CPUID
+faulting with the guard as fallback, is built ([as
+built](#cpuid-faulting-as-built)), but only its fallback has run: TCG
+offers no CPUID faulting, so the faulting path waits for
+[native validation](#native-validation). R4.4, R4.5 and everything from R5
+on are not. Written on 7 December 2026; it replaces revision 1 of the
 same date. Code facts were read at `main` `63fa409`, whose code is
 identical to `8d6c55f`. When it was written nothing in it had been run on
 Q35: every code fact came from reading the source, and R0 turns each one
@@ -134,9 +138,9 @@ the default class is the safe one:
 | `rdpmc` | `CR4.PCE` clear | Yes: faults on every core (R0) |
 | `sgdt`, `sidt`, `sldt`, `str`, `smsw` | `CR4.UMIP` where the CPU has it. Without it, a recording is pinned to one core and the header says so. | Yes, if the CPU model enables it |
 | Segment-register loads | Selectors saved and restored per thread (F2) | Yes |
-| `cpuid` | The guard (R4): trapped and answered from a virtual profile. CPUID faulting where the CPU offers it. | Guard: yes for images with at most four starts (R4, first version; TCG at max, Haswell and Nehalem). Faulting: QEMU's TCG offers none on any profile the gates use (`max`, Haswell, Nehalem; R0, 20 December 2026), so the guard is the only route there. Each boot reports it as `cpuid_fault=` on the contract line. |
+| `cpuid` | Answered from a virtual profile (R4): CPUID faulting where the CPU offers it (R4.3), otherwise the guard. | Guard: yes for images with at most four starts (R4.1; TCG at max, Haswell and Nehalem). Faulting: QEMU's TCG offers none on any profile the gates use (`max`, Haswell, Nehalem; R0, 20 December 2026), so the guard is the only route there. Each boot reports `cpuid_fault=` (offered) and `cpuid_trap=` (used) on the contract line. |
 | `rdrand`, `rdseed`, `rdpid`, `xbegin` | Absent from the virtual profile, so correct programs never run them. The guard turns an attempt into an invalid-instruction end. | As the guard: yes, even where the CPU model has them (max) |
-| `xgetbv` | Runs since L7 (J7 needs AVX). `XCR0` is the same fixed set on every core and part of the contract; XSAVE saves and restores every enabled component on every switch, so a thread's state never depends on another's. `XINUSE` (`xgetbv` with `ecx=1`) is not yet virtualized. | Yes |
+| `xgetbv` | Runs since L7 (J7 needs AVX). `XCR0` is the same fixed set on every core and part of the contract; XSAVE saves and restores every enabled component on every switch, so a thread's state never depends on another's. Since R4.2 the policy answers `xgetbv(0)` with the profile's XCR0 and ends the program on any other index, so `XINUSE` (`ecx=1`) is never read. | Yes |
 | Approximate floating point, undefined flags, FXSAVE detail | The CPU profile | Profile differs from hardware |
 
 **The CPU profile** is: vendor, family, model and stepping; the hypervisor
@@ -173,6 +177,8 @@ with and without UMIP, XSAVE and AVX. The line also reports
 Intel's `MSR_PLATFORM_INFO` bit 31, read only from Nehalem on and, under a
 hypervisor, only under KVM or TCG (an MSR another hypervisor lacks would
 be a ring-0 #GP). QEMU's TCG reports 0 on every profile the gates use.
+The demand-paged native kernels then add `cpuid_trap=fault` where they
+turned it on and `cpuid_trap=guard` where they did not (R4.3).
 
 - **Selectors (F2).** `DS`, `ES`, `FS` and `GS` selectors join the saved
   thread state. They must be saved and restored, not reset: a reset on
@@ -546,13 +552,14 @@ check-guest-guard` (workflow `r4-guard.yml`: max, Haswell and Nehalem at
 2 vCPUs).
 
 R4.2 separates four things, so that each later mechanism (CPUID faulting
-in R4.3, general mediation in R4.4) changes only its own layer:
+in R4.3, general mediation in R4.4) changes only its own layer; R4.3
+changed the scan's input and added a mechanism, and nothing else:
 
 | Layer | What it decides | Where |
 | --- | --- | --- |
 | Discovery | Which instruction starts an image contains, and its class | the scan |
 | Policy | What each instruction is given: an answer, an invalid end, or a run | `ins_mediate` |
-| Mechanism | How an instruction is made to stop before it runs | debug registers now; CPUID faulting next |
+| Mechanism | How an instruction is made to stop before it runs | CPUID faulting for `cpuid` where offered (R4.3); debug registers for the rest, and for `cpuid` elsewhere |
 | Guarantee | What a recording of the run can promise | the recording header |
 
 - **The scan** reads every byte of every executable page of a stored
@@ -587,6 +594,47 @@ in R4.3, general mediation in R4.4) changes only its own layer:
   pins both TCG results, so a change in QEMU shows up as a failure; they
   say nothing about KVM or hardware (see
   [native validation](#native-validation)).
+
+### CPUID faulting as built
+
+R4.3, 23 December 2026. Code: `machine_boot` and `machine_apply` in
+`guest/kernel_platform.inc`, `ins_cpuid_stop` and `ins_mediate` in
+`guest/kernel_instruction_policy.inc`, the `cpuid_stop` branch of
+`worker_step`. Gate: `make check-guest-guard-both` (on TCG in CI, Haswell).
+
+- **Turning it on.** Where `cpuid_fault=1` (Intel's
+  `MSR_PLATFORM_INFO` bit 31; AMD's `CpuidUserDis` in CPUID), the
+  demand-paged native kernels set `MSR_MISC_FEATURES_ENABLES` bit 0
+  (Intel) or `HWCR` bit 35 (AMD) on the boot processor and on every
+  application processor that runs a program, as part of the machine
+  contract: written from the same target and read back, so a core that
+  does not show it refuses work like any other contract mismatch. A
+  build with `EIDOLON_CPUID_TRAP_GUARD` (image `guest-native-smp-guard`)
+  leaves it off, so the guard carries `cpuid` even where it could fault.
+- **What it covers.** Every ring-3 `cpuid`, wherever it is: in code the
+  scan read, in code a program wrote, or after an RF `iretq` or a load
+  of SS, since a fault cannot be suppressed the way a breakpoint can. So
+  the scan leaves `cpuid` out of the starts (`gu_rt_cpuid_faults`;
+  `tools/guard_scan.py --cpuid-faults`), and an image whose only such
+  instructions are `cpuid` is clean, recorded with an exact guarantee.
+  The guard fixture with five `cpuid`s, overflow for the guard, is the
+  example. Ring-3 code outside a sandbox (the codec job, the broker)
+  faults on `cpuid` too; none of it uses `cpuid`.
+- **The path.** A #GP with error code 0 at a `cpuid` is marked when the
+  thread stops (`ins_cpuid_stop`), before the recorder sees the stop, so
+  it is not logged as a counter read; `worker_step` then gives it to the
+  same policy as a breakpoint (`MECH_FAULT`), which answers it from the
+  profile the launch runs under. As with the guard, an answer is an
+  instruction, not a call, and is not written to a recording.
+- **The header** sets mediation bit 2 when the run's machine had CPUID
+  faulting on (bit 1: the image was guarded). Replay works out the class again on its own
+  machine: an image that is overflow there is refused (`guard-overflow`).
+  That cannot happen yet: recordings do not outlive a boot until R5, and
+  one boot has one mechanism.
+- **What has run.** Under TCG only the fallback: both kernels use the
+  guard there, and `--both` requires them to give the same profile id and
+  the same answers. The faulting path has been compiled and reasoned
+  about, not run.
 
 ### The virtual profile as a contract
 
@@ -660,11 +708,11 @@ from messages printed during the run.
 | Clean: no instruction from the inventory's mediated rows | Yes | Yes | Exact, under the plan's other rules |
 | Guarded: at most four starts, under debug registers | Yes | Yes | Conditional: exact unless the program suppressed a breakpoint (RF, or after a load of SS) |
 | Overflow: more starts than the mechanism covers | Yes | No: `EIDOLON_RECORDING_REFUSED reason=guard-overflow` | None |
-| Fully mediated (R4.3 for `cpuid`, R4.4 for the rest) | Yes | Yes | Exact, under the plan's other rules |
+| Fully mediated: `cpuid` only, where it faults (R4.3); the rest R4.4 | Yes | Yes | Exact, under the plan's other rules |
 
-The header (format 2) also names the mediation (1: debug registers) and
-the number of starts it needs, the minimum the replaying machine must
-provide. The R3 gate counts overflow launches as not replayed
+The header (format 2) also names the mediation (bits: 1 the debug
+registers, 2 CPUID faulting) and the number of starts the guard needs,
+the minimum the replaying machine must provide. The R3 gate counts overflow launches as not replayed
 (`guard overflow (R4.4)`).
 
 ### The instruction inventory
@@ -675,7 +723,7 @@ with the policy version.
 
 | Category | Instructions | Policy | Mechanism | Status |
 | --- | --- | --- | --- | --- |
-| Processor identity | `cpuid` | Virtual profile | Debug registers (R4.1); CPUID faulting where offered (R4.3) | Mediated in guarded images |
+| Processor identity | `cpuid` | Virtual profile | CPUID faulting where offered (R4.3); debug registers otherwise (R4.1) | Mediated everywhere where it faults; in guarded images otherwise |
 | Processor state | `xgetbv` | XCR0 from the profile for index 0; any other index ends the program (the profile offers no XGETBV1) | Debug registers | Mediated in guarded images (R4.2) |
 | | `xsave`, `xrstor`, `fxsave`, `fxrstor` | The component set XCR0 enables | None needed | Deterministic for the program's own state |
 | | `xsaveopt`, `xsavec`, `xsaves`, `xgetbv(1)` | Absent from the profile: their results depend on hardware tracking of state in use | `xgetbv(1)`: debug registers (invalid); the others none yet | Open for `xsaveopt` and `xsavec`, which run where the CPU has them; R4.4 (`xsaves` faults in ring 3) |
@@ -701,6 +749,21 @@ after a load of SS, the profile on every core, CPUID faulting where the
 CPU offers it, and an exact replay of each fixture. Until then the
 recordings' guarantees hold for the TCG models the gate runs, and the
 plan says so wherever it states one.
+
+The run for R4.3, on a Linux host with KVM:
+
+```
+make check-guest-guard-both GUARD_ACCEL=kvm GUARD_CPU=host
+```
+
+It boots the guard-only kernel, then the default one, and requires the
+same profile id and the same answers from both; it fails if the default
+kernel does not report `cpuid_trap=fault` where `cpuid_fault=1`. Two
+limits on what it proves. KVM makes every guest `cpuid` exit and
+emulates CPUID faulting itself, so a pass shows the kernel's side, not a
+CPU's; that needs a boot on hardware. And on an AMD host the guest sees
+`CpuidUserDis` only if KVM passes it on; the contract line says which.
+Off TCG the escape results are reported, not pinned.
 
 ## Durable recordings (R5)
 
@@ -881,7 +944,9 @@ this order (Earnest's review, 23 December 2026):
   with no debug register spent on `cpuid`, and keep the debug registers
   where it is absent (TCG has none, so the gate must also exercise the
   fallback). *Done when* the same fixtures pass both ways on a machine
-  that offers it.
+  that offers it. Built 23 December ([as built](#cpuid-faulting-as-built));
+  the fallback passes under TCG; the "done when" needs the KVM or
+  hardware run above.
 - **R4.4, general mediation.** Remove the four-start limit without
   weakening any guarantee. The mechanism is to be reviewed before it is
   built, especially if it rewrites executable code. *Done when* the

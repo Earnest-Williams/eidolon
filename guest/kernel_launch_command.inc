@@ -547,6 +547,12 @@ static void run_launch(const char *cmd,int detach
         launch_refused(guarded==GU_ELF_IO?"storage-error":"invalid-elf");
         return;
     }
+    if(replay_overflow(s)) {
+        (void)launch_release_files(s);
+        (void)efs_lease_close(&fs,lease);
+        launch_refused("guard-overflow");
+        return;
+    }
     s->launch.deadline_ns=now_ns+interval_ns;
     s->launch.cpu_left_ns=interval_ns;
 #ifdef EIDOLON_AP_EXEC

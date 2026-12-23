@@ -41,8 +41,13 @@ class Header:
     profile: "Profile | None" = None
     profile_id: bytes = b""
     guarantee: int = 0
-    mediation: int = 0
+    mediation: int = 0  # bits: MEDIATION_GUARD, MEDIATION_FAULT
     guard_starts: int = 0
+
+
+# A header's mediation bits (R4.3): the debug-register guard, CPUID faulting.
+MEDIATION_GUARD = 1
+MEDIATION_FAULT = 2
 
 
 @dataclass

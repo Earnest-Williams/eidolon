@@ -32,9 +32,15 @@ jobs:
       - name: The profile's masks, encoding, id and satisfiability rule (host)
         run: make OUT=out-guard check-vcpu-profile-host
       - name: Build the kernel and the fixtures
-        run: make -j4 OUT=out-guard out-guard/guest-native-smp-probe/BOOTX64.EFI out-guard/guest/guard-cpuid.elf out-guard/guest/guard-rand.elf out-guard/guest/guard-tsx.elf out-guard/guest/guard-overflow.elf out-guard/guest/guard-clean.elf out-guard/guest/launch-user.elf
+        run: make -j4 OUT=out-guard out-guard/guest-native-smp-probe/BOOTX64.EFI out-guard/guest/guard-cpuid.elf out-guard/guest/guard-rand.elf out-guard/guest/guard-tsx.elf out-guard/guest/guard-overflow.elf out-guard/guest/guard-clean.elf out-guard/guest/guard-manyrand.elf out-guard/guest-native-smp-guard/BOOTX64.EFI out-guard/guest/launch-user.elf
       - name: Classes, the virtual profile on both cores, the hidden start, invalid ends, escapes and replay
+        if: matrix.cpu != 'Haswell'
         run: python3 tools/check_guest_guard.py --machine pc-q35-7.2 --build-dir out-guard --cpu ${{ matrix.cpu }}
+      # TCG has no CPUID faulting, so both kernels use the guard here; this
+      # keeps the guard-only kernel and the comparison working for KVM and hardware.
+      - name: The same, on the guard-only kernel and the default one, compared
+        if: matrix.cpu == 'Haswell'
+        run: python3 tools/check_guest_guard.py --machine pc-q35-7.2 --build-dir out-guard --cpu Haswell --both
       - name: Upload serial transcript
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4

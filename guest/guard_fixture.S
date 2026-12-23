@@ -1,7 +1,8 @@
 /* Replay R4's guard fixtures: each instruction that reads the machine in
    a function of its own, so the scan finds exactly the starts listed.
    GUARD_SET selects one image: 1 cpuid, 2 xgetbv, rdrand and rdseed, 3 xbegin
-   and rdpid, 4 five cpuids (over the guard's four), 5 none (clean). No alignment
+   and rdpid, 4 five cpuids (over the guard's four), 5 none (clean), 6 five
+   rdrands (over the guard's four whether or not cpuid faults). No alignment
    padding: a byte before a candidate is the previous function's ret. */
 .text
 #if GUARD_SET == 1 || GUARD_SET == 4
@@ -129,5 +130,20 @@ guard_more:
     cpuid
     ret
     cpuid
+    ret
+#endif
+#if GUARD_SET == 6
+/* uint32_t guard_rdrand(void), then four more starts. */
+.globl guard_rdrand
+guard_rdrand:
+    rdrand %eax
+    ret
+    rdrand %eax
+    ret
+    rdrand %eax
+    ret
+    rdrand %eax
+    ret
+    rdrand %eax
     ret
 #endif
