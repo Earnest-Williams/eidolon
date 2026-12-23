@@ -48,12 +48,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from check_boot import firmware  # noqa: E402
 from check_guest_record import fetch  # noqa: E402
-from check_guest_replay import exact, recorded  # noqa: E402
+from check_guest_replay import exact, recorded, replay  # noqa: E402
 from check_guest_worker import TOP, boot  # noqa: E402
 from check_trial import require  # noqa: E402
 from guard_scan import scan  # noqa: E402
 from mkefs import build_image  # noqa: E402
-from replay_log import MEDIATION_FAULT, MEDIATION_GUARD  # noqa: E402
+from replay_log import MEDIATION_FAULT, MEDIATION_GUARD, MEDIATION_STEP  # noqa: E402
 
 FIXTURES = {
     "/work/bin/cpuid.elf": "guard-cpuid.elf",
@@ -63,7 +63,11 @@ FIXTURES = {
     "/work/bin/launch.elf": "launch-user.elf",
     "/work/bin/clean.elf": "guard-clean.elf",
     "/work/bin/manyrand.elf": "guard-manyrand.elf",
+    "/work/bin/step.elf": "guard-step.elf",
 }
+NATIVE = re.compile(
+    rb"EIDOLON_VCPU_NATIVE ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{8})"
+)
 PROFILE = re.compile(
     rb"EIDOLON_VCPU_PROFILE kind=native-derived format=01 policy=01 leaves=([0-9a-f]{2}) "
     rb"id=([0-9a-f]{32})\r?\n"
@@ -187,18 +191,22 @@ class Boot:
     could read them, the virtual leaves and the profile's id."""
 
     trap: str
-    native: Leaves | None
+    native: Leaves
     virtual: Leaves
     profile_id: bytes
 
 
 def check_recording(
-    s: Any, label: str, command: str, faults: bool, klass: int, booted: re.Match[bytes]
+    s: Any,
+    label: str,
+    command: str,
+    booted: re.Match[bytes],
+    want: tuple[int, str, int, int],
 ) -> Any:
-    """Record command, check its header and replay it exactly; the log."""
+    """Record command, check its header against want (class, guarantee,
+    mediation bits, starts) and replay it exactly; the log."""
     out = run(s, command, b"GUARD DONE")
-    guarded = klass == 1
-    guarantee = b"conditional" if guarded else b"exact"
+    guarantee = want[1].encode()
     begin = re.search(
         rb"EIDOLON_RECORDING_BEGIN [^\r\n]* guarantee=(\w+) profile=([0-9a-f]{32})", out
     )
@@ -208,10 +216,13 @@ def check_recording(
     )
     _, log = fetch(s, out)
     h = log.header
-    mediation = (MEDIATION_GUARD if guarded else 0) | (MEDIATION_FAULT if faults else 0)
-    want = (klass, 2 if guarded else 1, mediation, 4 if guarded else 0)
-    got = (h.guard, h.guarantee, h.mediation, h.guard_starts)
-    require(got == want, f"{label}: header (guard, guarantee, mediation, starts) {got} != {want}")
+    got = (
+        h.guard,
+        {1: "exact", 2: "conditional"}.get(h.guarantee, "?"),
+        h.mediation,
+        h.guard_starts,
+    )
+    require(got == want, f"{label}: header (class, guarantee, mediation, starts) {got} != {want}")
     ident, entries = recorded(out)
     replayed = exact(s, ident, entries, label)
     require(
@@ -221,13 +232,114 @@ def check_recording(
     return log
 
 
+def entries_of(log: Any) -> list[tuple[object, ...]]:
+    """A log's entries without stamps: what the program saw, call by call."""
+    return [
+        (
+            e.thread,
+            e.kind,
+            e.op,
+            e.args,
+            e.state_digest,
+            e.mail_digest,
+            tuple(e.presented),
+            tuple(sorted(e.changed.items())),
+            tuple(e.ranges),
+        )
+        for e in log.entries
+    ]
+
+
+def native_leaves(boot_log: bytes) -> Leaves:
+    found: Leaves = {}
+    for m in NATIVE.finditer(boot_log):
+        a, b, c, d = (int(x, 16) for x in m.groups()[1:])
+        found[int(m.group(1), 16)] = (a, b, c, d)
+    require(len(found) == 8, f"expected eight native leaves {boot_log[-1500:]!r}")
+    return found
+
+
+def stepping(
+    s: Any, label: str, faults: bool, booted: re.Match[bytes], vendor: bytes, virtual: Leaves
+) -> None:
+    """Replay R4.4's invariants, on the stepping fixture (overflow either way)."""
+    ebx = f"{virtual[0][1]:08x}".encode()
+    out = run(
+        s, "run --step /work/bin/step.elf cpuid pushf popf iret split straddle", b"GUARD DONE"
+    )
+    for line in (
+        b"GUARD STEP CPUID " + ebx,  # answered on a stepped page
+        b"GUARD STEP PUSHF stepped=00000247 clean=00000247",  # TF never shows
+        b"GUARD STEP POPF 00000ad7 00000202",  # popf as the CPU does it
+        b"GUARD STEP IRET " + ebx,  # still mediated after an iretq
+        b"GUARD STEP SPLIT " + ebx,  # a cpuid across two stepped pages
+        b"GUARD STEP STRADDLE 1122334455667788",  # into a stepped page from a clean one
+    ):
+        require(line in out, f"{label}: stepping: no {line!r} in {out[-1500:]!r}")
+    require(mediated(out) == {"step": 3}, f"{label}: stepping mediated {mediated(out)}")
+    check_recording(
+        s,
+        f"{label} stepped fixture",
+        "run --record /work/bin/step.elf cpuid pushf popf iret split straddle",
+        booted,
+        (2, "exact", (MEDIATION_FAULT if faults else 0) | MEDIATION_STEP, 5),
+    )
+    for mode in ("movss-nop", "movss-reg"):
+        out = run(s, f"run --record /work/bin/step.elf {mode}", b"GUARD DONE")
+        require(
+            re.search(rb"EIDOLON_RECORDING id=\d+ [^\r\n]* guarantee=exact\r?\n", out) is not None,
+            f"{label}: {mode} invalidated {out[-800:]!r}",
+        )
+    # A register load of SS is emulated, so the cpuid after it is answered.
+    require(b"GUARD STEP MOVSS REG " + ebx in out, f"{label}: movss-reg {out[-800:]!r}")
+    for mode, why, ending in (
+        ("movss-cpuid", b"mov-ss-shadow", b"reason=exit"),
+        ("tf", b"program-trap-flag", b"reason=fault detail=trap"),
+    ):
+        out = run(s, f"run --record /work/bin/step.elf {mode}")
+        require(
+            b"guarantee=invalidated invalidated=" + why in out and ending in out,
+            f"{label}: {mode} {out[-800:]!r}",
+        )
+        ident = re.search(rb"EIDOLON_RECORDING id=(\d+) ", out)
+        assert ident is not None
+        _, replay_out = replay(s, ident.group(1).decode())
+        require(
+            b"EIDOLON_REPLAY_ENVIRONMENT reason=log-invalidated" in replay_out
+            and b"EIDOLON_REPLAY_MATCHED" not in replay_out,
+            f"{label}: {mode}: an invalidated recording replayed as exact {replay_out[-800:]!r}",
+        )
+    # Executable memory is fixed: code is never writable, data never executable.
+    out = run(s, "run /work/bin/step.elf write-text")
+    require(
+        re.search(rb"EIDOLON_GUEST_REVOKED fault=0e error=0007 ", out) is not None
+        and b"TEXT WRITTEN" not in out,
+        f"{label}: code was writable {out[-800:]!r}",
+    )
+    out = run(s, "run --memory 65536 /work/bin/step.elf exec-data")
+    require(
+        re.search(rb"EIDOLON_GUEST_REVOKED fault=0e error=0015 rip=0000000060800000", out)
+        is not None
+        and b"DATA RAN" not in out,
+        f"{label}: mapped memory was executable {out[-800:]!r}",
+    )
+    print(
+        f"R4.4 {label}: stepping answers on stepped pages, after iretq, across pages and "
+        "into them; pushf never shows TF and popf matches the CPU; recordings are exact "
+        "and replay; a cpuid in a load of SS's shadow and a program's own TF invalidate "
+        "the recording, and its replay claims nothing after the mark; code is never "
+        "writable and data never executable; no stepped page was ever executable at a stop "
+        "PASS",
+        flush=True,
+    )
+
+
 def profile(
     args: argparse.Namespace,
     code: Path,
     variables: Path,
     cpu: str,
     image: str,
-    native_from: Leaves | None,
 ) -> Boot:
     ns = argparse.Namespace(
         **vars(args),
@@ -270,15 +382,24 @@ def profile(
                 )
             classes(s, images, faults)
 
-            # Five cpuids: overflow for the guard, so cpuid runs natively; under
-            # faulting the image is clean and the fault answers it.
+            # The CPU's own leaves, from the boot (no program can read them:
+            # every start is mediated).
+            native = native_leaves(boot_log)
+            require(native[1][1] >> 24 == 0, f"{label}: the boot processor's APIC ID")
+            # Five cpuids: overflow for the guard, so unrecorded it runs
+            # unmediated; under faulting the image is clean and the fault
+            # answers it.
             over_out = run(s, "run /work/bin/overflow.elf cpuid", b"GUARD DONE")
             over = leaves(over_out)
             boot_core = run(s, "run /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
             virtual = leaves(boot_core)
-            # Which path answered: under faulting only the fault, and it
-            # also answers the five cpuids; under the guard only the guard,
-            # and nothing answers the five (they run natively).
+            want = expected(native, cr4, xcr0)
+            require(virtual == want, f"{label}: profile {virtual} != {want}")
+            require(
+                over == (virtual if faults else native),
+                f"{label}: the five cpuids {over} (faulting: {faults})",
+            )
+            # Which path answered, and only it.
             answered_by = "fault" if faults else "guard"
             counts = mediated(boot_core)
             require(
@@ -291,14 +412,6 @@ def profile(
                 and (not faults or over_counts["fault"] > 0),
                 f"{label}: overflow.elf mediated {over_counts}",
             )
-            native = native_from if faults else over
-            if faults:
-                require(over == virtual, f"{label}: the fault and the profile differ")
-            if native is not None:
-                want = expected(native, cr4, xcr0)
-                require(virtual == want, f"{label}: profile {virtual} != {want}")
-            if not faults:
-                require(over[1][1] >> 24 == 0, f"{label}: the boot processor's APIC ID")
             ap = run(s, "run --ap 1 /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
             require(
                 leaves(ap) == virtual and b"EIDOLON_NATIVE_AP_EXEC slot=01" in ap,
@@ -318,17 +431,18 @@ def profile(
                 ("/work/bin/rand.elf", "rdseed"),
                 ("/work/bin/tsx.elf", "xbegin"),
                 ("/work/bin/tsx.elf", "rdpid"),
+                ("--step /work/bin/manyrand.elf", "rdrand"),
             ):
                 out = run(s, f"run {path} {mode}")
                 require(
                     b"reason=fault detail=invalid-instruction" in out
                     and re.search(rb"GUARD [A-Z]+ RAN [0-9a-f]", out) is None,
-                    f"{label} {mode}: {out[-800:]!r}",
+                    f"{label} {path} {mode}: {out[-800:]!r}",
                 )
 
             # A program can suppress its own breakpoint (docs/native-replay.md,
-            # "What the guard does not promise"), not a fault. Under TCG the
-            # result is fixed; elsewhere it is reported.
+            # "What the guard does not promise"), not a fault or a step. Under
+            # TCG the guard's result is fixed; elsewhere it is reported.
             out = run(s, "run --ap 1 /work/bin/cpuid.elf rf-escape ss-escape", b"GUARD DONE")
             escapes = dict(re.findall(rb"GUARD ESCAPE (rf|ss)-escape (trapped|escaped)", out))
             require(set(escapes) == {b"rf", b"ss"}, f"{label}: escape probes {out[-800:]!r}")
@@ -343,9 +457,16 @@ def profile(
                     f"{label}: escapes {escapes!r}, expected {ESCAPES!r}; update the plan",
                 )
             shown = " ".join(f"{k.decode()}={v.decode()}" for k, v in sorted(escapes.items()))
+            out = run(s, "run --step --ap 1 /work/bin/cpuid.elf rf-escape ss-escape", b"GUARD DONE")
+            stepped = dict(re.findall(rb"GUARD ESCAPE (rf|ss)-escape (trapped|escaped)", out))
+            require(
+                stepped == {b"rf": b"trapped", b"ss": b"trapped"},
+                f"{label}: a stepped cpuid escaped {stepped!r} {out[-800:]!r}",
+            )
             print(
-                f"R4 {label}: cpuid_trap={trap}; cpuid.elf mediated-{answered_by}={counts[answered_by]}; "
-                f"escapes {shown}",
+                f"R4 {label}: cpuid_trap={trap}; cpuid.elf "
+                f"mediated-{answered_by}={counts[answered_by]}; escapes {shown}, stepped "
+                "rf=trapped ss=trapped",
                 flush=True,
             )
 
@@ -361,34 +482,25 @@ def profile(
                 f"{label}: xgetbv(1) {out[-800:]!r}",
             )
 
-            # An overflow image runs, but unrecorded: five rdrands are overflow
-            # either way; five cpuids only for the guard.
-            refused = [("/work/bin/manyrand.elf", "")]
-            if not faults:
-                refused.append(("/work/bin/overflow.elf", " cpuid"))
-            for path, mode in refused:
-                out = run(s, f"run --record {path}{mode}", b"GUARD DONE")
-                require(
-                    b"EIDOLON_RECORDING_REFUSED reason=guard-overflow" in out
-                    and b"EIDOLON_RECORDING_BEGIN" not in out
-                    and b"reason=exit" in out,
-                    f"{label}: overflow recording of {path} {out[-800:]!r}",
-                )
-
             out = run(s, "run --ap 1 /work/bin/launch.elf which-cpu", b"LAUNCH LOCAL APIC")
             require(
                 b"LAUNCH LOCAL APIC 0\r" in out and b"EIDOLON_NATIVE_AP_EXEC slot=01" in out,
                 f"{label}: which-cpu on an application processor {out[-800:]!r}",
             )
 
-            klass = 0 if faults else 1
+            fault_bit = MEDIATION_FAULT if faults else 0
+            cpuid_class = 0 if faults else 1
             log = check_recording(
                 s,
                 f"{label} cpuid",
                 "run --record /work/bin/cpuid.elf cpuid hidden",
-                faults,
-                klass,
                 booted,
+                (
+                    cpuid_class,
+                    "exact" if faults else "conditional",
+                    fault_bit | (0 if faults else MEDIATION_GUARD),
+                    0 if faults else 4,
+                ),
             )
             h = log.header
             require(
@@ -399,31 +511,109 @@ def profile(
                 and all(h.profile.answer(k, 0) == v for k, v in virtual.items()),
                 f"{label}: recorded profile {h.profile}",
             )
-            if faults:
-                # R4.3's point: five cpuids need no debug register, so the
-                # image is recorded exactly.
-                check_recording(
-                    s,
-                    f"{label} five cpuids",
-                    "run --record /work/bin/overflow.elf cpuid",
-                    faults,
-                    0,
-                    booted,
-                )
-            check_recording(
-                s, f"{label} clean", "run --record /work/bin/clean.elf", faults, 0, booted
+            # The same program, stepped: an exact recording with the same
+            # entries as the guard's. The mechanism is not in what is logged.
+            stepped_log = check_recording(
+                s,
+                f"{label} cpuid stepped",
+                "run --record --step /work/bin/cpuid.elf cpuid hidden",
+                booted,
+                (
+                    cpuid_class,
+                    "exact",
+                    fault_bit | (0 if faults else MEDIATION_STEP),
+                    0 if faults else 4,
+                ),
             )
+            require(
+                entries_of(stepped_log) == entries_of(log),
+                f"{label}: the guard's and stepping's recordings differ",
+            )
+            # Overflow images are recorded exactly: stepped, or (five
+            # cpuids where cpuid faults) clean.
+            check_recording(
+                s,
+                f"{label} five cpuids",
+                "run --record /work/bin/overflow.elf cpuid",
+                booted,
+                (0, "exact", fault_bit, 0) if faults else (2, "exact", MEDIATION_STEP, 5),
+            )
+            check_recording(
+                s,
+                f"{label} five rdrands",
+                "run --record /work/bin/manyrand.elf",
+                booted,
+                (2, "exact", fault_bit | MEDIATION_STEP, 5),
+            )
+            check_recording(
+                s,
+                f"{label} clean",
+                "run --record /work/bin/clean.elf",
+                booted,
+                (0, "exact", fault_bit, 0),
+            )
+            stepping(s, label, faults, booted, vendor.group(1), virtual)
+            require(b"step-unsealed=" not in s.log, f"{label}: a stepped page was executable")
     print(
         f"R4 {label} (cpuid_trap={trap}): classes match the independent scan; cpuid "
         "answers the virtual profile on both cores; the hidden start is caught only when "
         "reached; rdrand, rdseed, xbegin, rdpid end invalid; which-cpu reads 0; the "
         "profile is consistent with XCR0, carried whole in each recording with its id, "
-        "guarantee and mediation, and served in replay; overflow is not recorded"
-        + ("" if native is not None else "; the CPU's own leaves were not compared")
-        + " PASS",
+        "guarantee and mediation, and served in replay; overflow images are stepped and "
+        "recorded exactly; the guard's and stepping's recordings match PASS",
         flush=True,
     )
     return Boot(trap, native, virtual, booted.group(2))
+
+
+def concurrency(args: argparse.Namespace, code: Path, variables: Path, cpu: str) -> None:
+    """R4.4's restriction: a stepped sandbox runs one thread at a time. Two
+    threads that wait for each other run at once in a clean image (within
+    three tries) and never in a stepped one (five), which still finishes
+    with the same answer."""
+    ns = argparse.Namespace(
+        **vars(args), cpu=cpu, smp=4, memory=512, image=DEFAULT, selector=DEFAULT, fixtures=False
+    )
+    images = {p: (args.build_dir / "guest" / f).read_bytes() for p, f in FIXTURES.items()}
+    with tempfile.TemporaryDirectory(prefix="eidolon-r44-") as tmp:
+        root = Path(tmp)
+        disk = root / "state.raw"
+        disk.write_bytes(build_image(192, images, stable_ids=True))
+        with boot(ns, code, variables, root / "vm", disk, 512, f"r44-{cpu}") as s:
+            s.command("pool dedicated 1 6 isolated", TOP, b"EIDOLON_POOL_CHANGED dedicated")
+            command = "run --pool 1 --grant threads --time 20000 {}/work/bin/{} threads"
+            answers: set[bytes] = set()
+            for attempt in range(3):
+                out = run(s, command.format("", "clean.elf"), b"GUARD DONE")
+                answer = re.search(rb"GUARD THREADS ([0-9a-f]{8} [0-9a-f]{8})", out)
+                require(answer is not None, f"{cpu}: clean threads {out[-800:]!r}")
+                assert answer is not None
+                answers.add(answer.group(1))
+                if b"parallel-threads=1" in out:
+                    break
+            else:
+                require(False, f"{cpu}: clean threads never ran at once in three tries")
+            for attempt in range(5):
+                out = run(s, command.format("--step ", "step.elf"), b"GUARD DONE")
+                answer = re.search(rb"GUARD THREADS ([0-9a-f]{8} [0-9a-f]{8})", out)
+                require(
+                    answer is not None and b"reason=exit" in out and b"mediated-step=" in out,
+                    f"{cpu}: stepped threads {out[-800:]!r}",
+                )
+                assert answer is not None
+                answers.add(answer.group(1))
+                require(
+                    b"parallel-threads=1" not in out,
+                    f"{cpu}: a stepped sandbox ran two threads at once",
+                )
+            require(len(answers) == 1, f"{cpu}: the threads' answers differ {answers!r}")
+            require(b"step-unsealed=" not in s.log, f"{cpu}: a stepped page was executable")
+    print(
+        f"R4.4 {cpu} smp=4: two threads ran at once in a clean image and never in a stepped "
+        "one, which finished with the same answer; no stepped page was executable at a stop "
+        "PASS",
+        flush=True,
+    )
 
 
 def main() -> None:
@@ -449,11 +639,13 @@ def main() -> None:
     del args.cpu, args.both
     code, variables = firmware()
     for cpu in cpus:
+        if cpu in ("Haswell", "host"):
+            concurrency(args, code, variables, cpu)
         if not both:
-            profile(args, code, variables, cpu, DEFAULT, None)
+            profile(args, code, variables, cpu, DEFAULT)
             continue
-        guard = profile(args, code, variables, cpu, GUARD_ONLY, None)
-        default = profile(args, code, variables, cpu, DEFAULT, guard.native)
+        guard = profile(args, code, variables, cpu, GUARD_ONLY)
+        default = profile(args, code, variables, cpu, DEFAULT)
         require(
             guard.trap == "guard"
             and default.virtual == guard.virtual

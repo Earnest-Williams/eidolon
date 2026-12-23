@@ -2,7 +2,8 @@
    a function of its own, so the scan finds exactly the starts listed.
    GUARD_SET selects one image: 1 cpuid, 2 xgetbv, rdrand and rdseed, 3 xbegin
    and rdpid, 4 five cpuids (over the guard's four), 5 none (clean), 6 five
-   rdrands (over the guard's four whether or not cpuid faults). No alignment
+   rdrands (over the guard's four whether or not cpuid faults), 7 page
+   stepping (R4.4: laid out by page, below). No alignment
    padding: a byte before a candidate is the previous function's ret. */
 .text
 #if GUARD_SET == 1 || GUARD_SET == 4
@@ -147,3 +148,151 @@ guard_rdrand:
     rdrand %eax
     ret
 #endif
+#if GUARD_SET == 7
+/* Replay R4.4's stepping fixture, laid out by page in .text.step:
+
+   page E (clean): step_pushf_clean, then at E+4090 step_straddle, a
+       10-byte movabs that ends in page C;
+   page C (stepped): the instructions stepping must handle, a cpuid in
+       step_cpuid, an rdrand that is never run (so the page is stepped
+       where cpuid faults too), and at C+4095 the first byte of a cpuid
+       that ends on page D;
+   page D (stepped): that cpuid's second byte, and another rdrand never run.
+
+   Every function that runs cpuid saves rbx. */
+.section .text.step,"ax",@progbits
+.balign 4096
+step_page_e:
+/* uint64_t step_pushf_clean(void): flags after xor and stc, natively. */
+.globl step_pushf_clean
+step_pushf_clean:
+    xorl %eax,%eax
+    stc
+    pushfq
+    popq %rax
+    ret
+    .fill step_page_e+4090-., 1, 0xcc
+/* uint64_t step_straddle(void): begins on page E and ends on page C. */
+.globl step_straddle
+step_straddle:
+    movabsq $0x1122334455667788,%rax
+    ret
+/* uint64_t step_pushf(void): the same, on a stepped page. */
+.globl step_pushf
+step_pushf:
+    xorl %eax,%eax
+    stc
+    pushfq
+    popq %rax
+    ret
+/* uint64_t step_popf(uint64_t flags): popf, then the flags pushf sees. */
+.globl step_popf
+step_popf:
+    pushq %rdi
+    popfq
+    pushfq
+    popq %rax
+    ret
+/* uint32_t step_cpuid(uint32_t leaf): ebx of cpuid(leaf). */
+.globl step_cpuid
+step_cpuid:
+    pushq %rbx
+    movl %edi,%eax
+    xorl %ecx,%ecx
+    cpuid
+    movl %ebx,%eax
+    popq %rbx
+    ret
+/* uint32_t step_iret(void): iretq to the next instruction, then ebx of
+   cpuid(0): still mediated after the return. */
+.globl step_iret
+step_iret:
+    pushq %rbx
+    movq %rsp,%rax
+    movl %ss,%ecx
+    pushq %rcx
+    pushq %rax
+    pushfq
+    movl %cs,%ecx
+    pushq %rcx
+    leaq 1f(%rip),%rcx
+    pushq %rcx
+    iretq
+1:  xorl %eax,%eax
+    xorl %ecx,%ecx
+    cpuid
+    movl %ebx,%eax
+    popq %rbx
+    ret
+/* void step_movss_cpuid(void): cpuid in the shadow of a load of SS from
+   memory, which stepping does not emulate. */
+.globl step_movss_cpuid
+step_movss_cpuid:
+    pushq %rbx
+    movl %ss,%eax
+    pushq %rax
+    movw (%rsp),%ss
+    cpuid
+    popq %rax
+    popq %rbx
+    ret
+/* uint32_t step_movss_reg(void): the same from a register, which stepping
+   emulates: ebx of cpuid(0), answered. */
+.globl step_movss_reg
+step_movss_reg:
+    pushq %rbx
+    movl %ss,%r9d
+    xorl %eax,%eax
+    xorl %ecx,%ecx
+    movl %r9d,%ss
+    cpuid
+    movl %ebx,%eax
+    popq %rbx
+    ret
+/* void step_movss_nop(void): the same load of SS, with nothing after. */
+.globl step_movss_nop
+step_movss_nop:
+    movl %ss,%eax
+    movl %eax,%ss
+    nop
+    ret
+/* void step_tf(void): the program sets TF itself. */
+.globl step_tf
+step_tf:
+    pushfq
+    orq $0x100,(%rsp)
+    popfq
+    nop
+    nop
+    ret
+/* Never run: keep page C stepped, and the image overflow, where cpuid
+   faults. */
+step_never_c:
+    rdrand %eax
+    ret
+    rdrand %eax
+    ret
+    rdrand %eax
+    ret
+    rdrand %eax
+    ret
+/* uint32_t step_split(void): ebx of cpuid(0), the cpuid across C and D. */
+.globl step_split
+step_split:
+    pushq %rbx
+    xorl %eax,%eax
+    xorl %ecx,%ecx
+    jmp step_split_at
+    .fill step_page_e+8191-., 1, 0xcc
+step_split_at:
+    .byte 0x0f
+    .byte 0xa2
+    movl %ebx,%eax
+    popq %rbx
+    ret
+step_never_d:
+    rdrand %eax
+    ret
+.text
+#endif
+

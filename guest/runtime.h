@@ -61,12 +61,25 @@ typedef struct {
     gu_image_start image;
 } gu_event;
 /* Replay R4. A stored image is clean (no instruction that reads the
-   machine), guarded (at most GU_GUARD_SLOTS starts, each covered by a
-   debug-register breakpoint) or overflow (more; it runs unguarded). */
-enum { GU_GUARD_CLEAN, GU_GUARD_GUARDED, GU_GUARD_OVERFLOW, GU_GUARD_SLOTS=4 };
+   machine), guarded (at most GU_GUARD_SLOTS starts) or overflow (more).
+   That is discovery. The mechanism is separate: a guarded image's starts
+   can be debug-register breakpoints; any image with starts can instead be
+   stepped (R4.4): every page holding a start is mapped without execute
+   permission, and a thread that fetches from one is stepped through it,
+   one decoded instruction at a time. pages marks those pages, by
+   (address - window base) / 4096; stepped is 1 when they are so mapped. */
+enum { GU_GUARD_CLEAN, GU_GUARD_GUARDED, GU_GUARD_OVERFLOW, GU_GUARD_SLOTS=4,
+       GU_GUARD_PAGE_WORDS=GU_RT_IMAGE_MAX/4096/64 };
+/* gu_address_space.step_request: which images are stepped. NONE runs an
+   overflow image unmediated (an unrecorded launch: stepping a large image
+   costs a trap per instruction on its marked pages); OVERFLOW steps it (a
+   recorded launch); ALL steps a guarded image too (run --step, replay). */
+enum { GU_STEP_NONE, GU_STEP_OVERFLOW, GU_STEP_ALL };
 typedef struct {
     unsigned klass, count; /* count stops at GU_GUARD_SLOTS+1 */
     uint64_t start[GU_GUARD_SLOTS];
+    uint64_t pages[GU_GUARD_PAGE_WORDS];
+    unsigned stepped;
 } gu_guard;
 #ifdef EIDOLON_RT_DEMAND
 #include "frame_pool.h"
@@ -91,6 +104,8 @@ typedef struct {
     uint32_t spans_touched;
     /* Replay R4: the stored image's instruction starts that need the guard. */
     gu_guard guard;
+    /* Replay R4.4: a GU_STEP_ value, set before preparing. */
+    unsigned step_request;
 } gu_address_space;
 #define GU_RT_PARAMS gu_address_space *space,
 #else
@@ -124,6 +139,21 @@ gu_elf_check gu_rt_guard_read(gu_elf_read,void *,size_t,gu_guard *);
 /* Replay R4.3: set once at boot when ring-3 cpuid faults; the scan then
    leaves cpuid out of the starts the debug registers must cover. */
 extern unsigned gu_rt_cpuid_faults;
+#ifdef EIDOLON_RT_DEMAND
+/* Replay R4.4. 1 if v is on a page holding a start, mapped without
+   execute permission because the image is stepped. */
+int gu_rt_step_page(const gu_address_space *,uint64_t v);
+/* Grant or take back execute permission on a stepped page; 1 if v is one. */
+int gu_rt_step_grant(gu_address_space *,uint64_t v,int on);
+/* 1 if every stepped page is mapped without execute permission. */
+int gu_rt_step_sealed(const gu_address_space *);
+/* The kernel's view of n bytes at v, which must lie on one page, mapped
+   for the user (and writable if w); 0 if not. Code pages count as
+   executable whether or not they are stepped. */
+uint8_t *gu_rt_user_bytes(gu_address_space *,uint64_t v,uint64_t n,int w);
+/* gu_rt_span for code: GU_PERM_EXEC counts stepped pages as executable. */
+int gu_rt_code_span(gu_address_space *,uint64_t v,uint64_t n);
+#endif
 #endif
 int gu_rt_pages(GU_RT_PARAMS unsigned,uint64_t,uint64_t);
 #ifdef EIDOLON_RT_DEMAND

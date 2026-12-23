@@ -506,6 +506,11 @@ static int guard_prefix(uint8_t b) {
            b==0x67 || b==0xf0 || b==0xf2 || b==0xf3 || (b>=0x40 && b<=0x4f);
 }
 static void guard_add(gu_guard *guard,uint64_t at) {
+    /* R4.4: the page holding the start, for stepping. */
+    if(at>=ELF_BASE && at-ELF_BASE<ELF_MAX) {
+        const uint64_t k=(at-ELF_BASE)/PAGE;
+        guard->pages[k/64]|=UINT64_C(1)<<(k%64);
+    }
     for(unsigned i=0;i<guard->count && i<GU_GUARD_SLOTS;i++)
         if(guard->start[i]==at) return;
     if(guard->count<GU_GUARD_SLOTS) guard->start[guard->count]=at;
@@ -516,6 +521,12 @@ static uint8_t guard_back(const guard_scan *g,unsigned back) {
     return g->hist[(g->at+GUARD_HISTORY-back)%GUARD_HISTORY];
 }
 static void guard_candidate(gu_guard *space,const guard_scan *g,uint64_t here,unsigned first) {
+    /* The opcode's own page too: an instruction can start on one page and
+       end on the next. */
+    if(here>=ELF_BASE && here-ELF_BASE<ELF_MAX) {
+        const uint64_t k=(here-ELF_BASE)/PAGE;
+        space->pages[k/64]|=UINT64_C(1)<<(k%64);
+    }
     guard_add(space,here-first);
     for(unsigned k=first+1;k<g->n && k-first<GUARD_LONGEST && guard_prefix(guard_back(g,k));k++)
         guard_add(space,here-k);
@@ -555,7 +566,7 @@ static int segment_read(gu_elf_read reader,void *ctx,const gu_load *l,uint64_t a
 gu_elf_check gu_rt_guard_read(gu_elf_read reader,void *ctx,size_t size,gu_guard *out) {
     static _Alignas(PAGE) uint8_t page[PAGE]; /* one launch at a time, on the boot processor */
     gu_elf plan;
-    *out=(gu_guard){GU_GUARD_CLEAN,0,{0}};
+    *out=(gu_guard){.klass=GU_GUARD_CLEAN};
     if(size>GU_RT_STATIC_ELF_FILE_MAX) return GU_ELF_INVALID;
     const gu_elf_check rc=plan_image(reader,ctx,size,&plan,1,GU_RT_WINDOW_END);
     if(rc!=GU_ELF_OK) return rc;
@@ -627,7 +638,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
             leaf_install(space,ELF_BASE+((uint64_t)i<<21),pool,space->image_leases[eager_at+n++]);
     int read_failed=0;
     guard_scan guard={0,0,0,{0}};
-    space->guard=(gu_guard){GU_GUARD_CLEAN,0,{0}};
+    space->guard=(gu_guard){.klass=GU_GUARD_CLEAN};
 #else
 #ifdef EIDOLON_RT_REF
     gu_zero_bytes(image,sizeof(image));
@@ -693,6 +704,21 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
     }
     space->reserved_pages=statics;
     guard_finish(&space->guard);
+    /* R4.4: step the image, by mapping each page that holds a start
+       without execute permission. Only those pages run stepped; every
+       other executable page holds no candidate byte pattern at any
+       offset. */
+    if((space->guard.klass==GU_GUARD_OVERFLOW && space->step_request>=GU_STEP_OVERFLOW) ||
+       (space->guard.klass==GU_GUARD_GUARDED && space->step_request==GU_STEP_ALL)) {
+        space->guard.stepped=1;
+        for(unsigned w=0;w<GU_GUARD_PAGE_WORDS;w++)
+            for(uint64_t bits=space->guard.pages[w];bits;bits&=bits-1) {
+                const uint64_t q=ELF_BASE+((uint64_t)w*64+(unsigned)__builtin_ctzll(bits))*PAGE;
+                uint64_t *e=slot(RT_SPACE q);
+                if(!e || !(*e&P)) eidolon_park(); /* every scanned page is mapped */
+                *e|=NX;
+            }
+    }
 #endif
     *start=plan.start;
     return GU_PREPARE_OK;
@@ -833,6 +859,43 @@ unsigned gu_rt_fault(gu_address_space *space,uint64_t addr,uint64_t error) {
     ++space->live_pages;
     if(space->peak_pages<space->live_pages) space->peak_pages=space->live_pages;
     return GU_RT_FAULT_RETRY;
+}
+#endif
+#ifdef EIDOLON_RT_DEMAND
+/* Replay R4.4: stepping's view of the page tables. */
+int gu_rt_step_page(const gu_address_space *space,uint64_t v) {
+    if(!space->guard.stepped || v<ELF_BASE || v-ELF_BASE>=ELF_MAX) return 0;
+    const uint64_t k=(v-ELF_BASE)/PAGE;
+    return (int)((space->guard.pages[k/64]>>(k%64))&1);
+}
+int gu_rt_step_grant(gu_address_space *space,uint64_t v,int on) {
+    if(!gu_rt_step_page(space,v)) return 0;
+    uint64_t *e=slot(RT_SPACE v);
+    if(!e || !(*e&P)) eidolon_park();
+    /* No TLB flush is needed: every entry to ring 3 and every return
+       from it writes CR3, and this kernel does not use PCID. */
+    *e=on?*e&~NX:*e|NX;
+    return 1;
+}
+int gu_rt_step_sealed(const gu_address_space *space) {
+    if(!space->guard.stepped) return 1;
+    for(unsigned w=0;w<GU_GUARD_PAGE_WORDS;w++)
+        for(uint64_t bits=space->guard.pages[w];bits;bits&=bits-1) {
+            const uint64_t q=ELF_BASE+((uint64_t)w*64+(unsigned)__builtin_ctzll(bits))*PAGE;
+            const uint64_t *e=slot((gu_address_space *)space,q);
+            if(!e || !(*e&NX)) return 0;
+        }
+    return 1;
+}
+uint8_t *gu_rt_user_bytes(gu_address_space *space,uint64_t v,uint64_t n,int w) {
+    if(!n || n>PAGE-(v&(PAGE-1))) return 0;
+    return user(RT_SPACE v,w,0);
+}
+int gu_rt_code_span(gu_address_space *space,uint64_t v,uint64_t n) {
+    if(!n || v>UINT64_MAX-n) return 0;
+    for(uint64_t q=v&~(uint64_t)(PAGE-1);q<v+n;q+=PAGE)
+        if(!user(RT_SPACE q,0,!gu_rt_step_page(space,q))) return 0;
+    return 1;
 }
 #endif
 int gu_rt_pages(GU_RT_PARAMS unsigned op,uint64_t addr,uint64_t n) {

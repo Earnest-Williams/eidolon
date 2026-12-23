@@ -45,6 +45,7 @@ BUILD: tuple[str, ...] = (
     "guest/guard-overflow.elf",
     "guest/guard-clean.elf",
     "guest/guard-manyrand.elf",
+    "guest/guard-step.elf",
     "guest/launch-user.elf",
 )
 CONTRACT: re.Pattern[str] = re.compile(r"EIDOLON_MACHINE_CONTRACT [^\r\n]*")

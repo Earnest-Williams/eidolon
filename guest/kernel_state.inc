@@ -118,6 +118,10 @@ typedef struct {
     /* Instructions the policy answered or ended, by mechanism (index
        MECH_*): how a test knows which path ran (R4.3). */
     unsigned mediated[4];
+    /* Stops of a stepped image where a stepped page was executable. */
+    unsigned step_unsealed;
+    /* Replay R4.4: which images this launch steps (a GU_STEP_ value). */
+    unsigned step_mode;
     /* R4.2: what cpuid answers it; null is the boot's native-derived profile. */
     const struct vcpu_profile *profile;
 } launch_state;
@@ -356,6 +360,12 @@ typedef struct {
     uint64_t guard_dr6;
     /* The last stop was ring-3 cpuid faulting (replay R4.3). */
     unsigned cpuid_stop;
+    /* Replay R4.4, page stepping (kernel_instruction_policy.inc): the
+       thread is stepping; the instruction step_before let run (step_ran,
+       at step_rip, with the program's TF step_tf); the pages granted for
+       it; one to emulate (step_kind) or to run natively (step_native). */
+    unsigned stepping, step_ran, step_tf, step_kind, step_native, step_granted_n;
+    uint64_t step_rip, step_granted[3];
 #ifdef EIDOLON_AP_EXEC
     worker_slice ap_result;
     unsigned ap_ready, input_op;

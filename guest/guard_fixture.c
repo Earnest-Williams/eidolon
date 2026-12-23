@@ -9,6 +9,9 @@ void guard_rf_escape(uint32_t out[4]), guard_ss_escape(uint32_t out[4]);
 uint32_t guard_rdrand(void), guard_rdseed(void), guard_xbegin(void);
 uint64_t guard_xgetbv(uint32_t index);
 uint64_t guard_rdpid(void);
+uint64_t step_pushf(void), step_pushf_clean(void), step_popf(uint64_t), step_straddle(void);
+uint32_t step_cpuid(uint32_t), step_iret(void), step_split(void), step_movss_reg(void);
+void step_movss_cpuid(void), step_movss_nop(void), step_tf(void);
 
 static void say(const char *s) {
     unsigned n=0;
@@ -42,6 +45,32 @@ static void leaves(void) {
         for(unsigned k=0;k<4;k++) { say(" "); hex(r[k]); }
         say("\n");
     }
+}
+#endif
+#if GUARD_SET == 5 || GUARD_SET == 7
+/* R4.4: two threads that work at once where they can. */
+static uint32_t thread_result[2];
+static uint32_t thread_work(uint32_t i) {
+#if GUARD_SET == 7
+    return step_cpuid(0)+i; /* on a stepped page */
+#else
+    return 0x756e6547u+i;
+#endif
+}
+static uint32_t thread_started;
+static void thread_body(uint64_t i) {
+    /* Both at once where the kernel lets them: each waits for the other. */
+    __atomic_add_fetch(&thread_started,1u,__ATOMIC_ACQ_REL);
+    while(__atomic_load_n(&thread_started,__ATOMIC_ACQUIRE)<2) __asm__ volatile("pause");
+    uint32_t x=0;
+    for(unsigned k=0;k<400;k++) x=thread_work((uint32_t)i)^(x>>1);
+    __atomic_store_n(&thread_result[i],x|1u,__ATOMIC_RELEASE);
+}
+static void threads(void) {
+    if(!en_thread_start(thread_body,0) || !en_thread_start(thread_body,1)) { say("GUARD THREADS REFUSED\n"); return; }
+    while(!__atomic_load_n(&thread_result[0],__ATOMIC_ACQUIRE) ||
+          !__atomic_load_n(&thread_result[1],__ATOMIC_ACQUIRE)) __asm__ volatile("pause");
+    say("GUARD THREADS "); hex(thread_result[0]); say(" "); hex(thread_result[1]); say("\n");
 }
 #endif
 _Noreturn void en_entry(uint64_t record) {
@@ -82,6 +111,41 @@ _Noreturn void en_entry(uint64_t record) {
 #endif
 #if GUARD_SET == 6
         if(same(arg,"rdrand")) { say("GUARD RDRAND RAN "); hex(guard_rdrand()); say("\n"); }
+#endif
+#if GUARD_SET == 5 || GUARD_SET == 7
+        if(same(arg,"threads")) threads();
+#endif
+#if GUARD_SET == 7
+        if(same(arg,"cpuid")) { say("GUARD STEP CPUID "); hex(step_cpuid(0)); say("\n"); }
+        if(same(arg,"pushf")) {
+            say("GUARD STEP PUSHF stepped="); hex((uint32_t)step_pushf());
+            say(" clean="); hex((uint32_t)step_pushf_clean()); say("\n");
+        }
+        if(same(arg,"popf")) {
+            say("GUARD STEP POPF "); hex((uint32_t)step_popf(0x8d5)); say(" "); hex((uint32_t)step_popf(0x202));
+            say("\n");
+        }
+        if(same(arg,"iret")) { say("GUARD STEP IRET "); hex(step_iret()); say("\n"); }
+        if(same(arg,"split")) { say("GUARD STEP SPLIT "); hex(step_split()); say("\n"); }
+        if(same(arg,"straddle")) {
+            const uint64_t v=step_straddle();
+            say("GUARD STEP STRADDLE "); hex((uint32_t)(v>>32)); hex((uint32_t)v); say("\n");
+        }
+        if(same(arg,"movss-nop")) { step_movss_nop(); say("GUARD STEP MOVSS NOP\n"); }
+        if(same(arg,"movss-cpuid")) { step_movss_cpuid(); say("GUARD STEP MOVSS CPUID\n"); }
+        if(same(arg,"movss-reg")) { say("GUARD STEP MOVSS REG "); hex(step_movss_reg()); say("\n"); }
+        if(same(arg,"tf")) { step_tf(); say("GUARD STEP TF RAN ON\n"); }
+        if(same(arg,"write-text")) {
+            /* Code is never writable: this ends the program (#PF). */
+            *(volatile uint8_t *)(uintptr_t)&step_cpuid=0xc3;
+            say("GUARD STEP TEXT WRITTEN\n");
+        }
+        if(same(arg,"exec-data")) {
+            /* Mapped memory is never executable: this ends it too. */
+            uint8_t *p=en_map(GU_ANON_LOW,4096);
+            if(!p) say("GUARD STEP MAP REFUSED\n");
+            else { p[0]=0xc3; ((void (*)(void))(uintptr_t)p)(); say("GUARD STEP DATA RAN\n"); }
+        }
 #endif
 #if GUARD_SET == 3
         if(same(arg,"xbegin")) { say("GUARD XBEGIN RAN "); hex(guard_xbegin()); say("\n"); }

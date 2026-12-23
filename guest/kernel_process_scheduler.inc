@@ -164,6 +164,7 @@ static uint64_t process_spawn(gu_sandbox *parent,const gu_spawn_request *request
     l->root=p->root;
     l->calls_rate=p->calls_rate;
     l->output_rate=p->output_rate;
+    l->step_mode=p->step_mode;
 #ifdef EIDOLON_AP_EXEC
     l->ap_slot=l->child_ap=p->child_ap;
     l->detached=p->detached;

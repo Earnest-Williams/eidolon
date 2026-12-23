@@ -28,7 +28,8 @@
              hypervisor[12] cr0 cr4 xcr0 efer(64 each) cpuid_fault8 guard8
              ap_slot8 profile_len16 profile[profile_len] profile_id[32]
              guarantee8(1 exact, 2 conditional) mediation8(bits: 1 the
-             debug-register guard, 2 CPUID faulting) guard_starts8
+             debug-register guard, 2 CPUID faulting, 4 page stepping;
+             informational: a replay chooses its own) guard_starts8
              (cpuid_fault8: offered; whether it was used is mediation bit 2)
              (profile: the canonical encoding in kernel_vcpu_profile.inc)
      payload 'P' digest[16] len32 bytes           (before its first use)
@@ -38,6 +39,8 @@
              presented-changes, and changes = n16 { off16 len16 digest[16] }
              (a counter read has no mailbox: both change lists are empty)
      partial 'X' stamp64 entries64               (entries stop here)
+     invalid 'V' stamp64 entries64 reason(len8)  (R4.4; entries stop here:
+             the run left what its mediation promises)
      end     'Z' reason(len8) detail(len8) status64 fault_address64
              open8 [open call]
              thread8 frame[176] fx[832] fs_base64 ds16 es16 fs16 gs16
@@ -64,7 +67,7 @@ static efs_rc sandbox_settings_read(const char *,settings *,size_t *);
    machine except through calls and mediated instructions. Conditional: the
    guard covers every start, but a program can suppress a breakpoint (RF),
    so its replay is exact unless it did. */
-enum { REC_EXACT=1, REC_CONDITIONAL=2, REC_MEDIATION_GUARD=1, REC_MEDIATION_FAULT=2 };
+enum { REC_EXACT=1, REC_CONDITIONAL=2, REC_MEDIATION_GUARD=1, REC_MEDIATION_FAULT=2, REC_MEDIATION_STEP=4 };
 enum { REC_SLOTS=8, REC_WORK=4, REC_FRAMES_MAX=4096, REC_SEEN=512,
        REC_END_RESERVE=4096, REC_DIGEST=16, REC_STATE=32, REC_FLAGS_RF=1u<<16, REC_THREADS=GU_EXTRA_THREADS+1, REC_RANGES=64 };
 enum { REC_FREE, REC_ACTIVE, REC_SEALED };
@@ -77,6 +80,7 @@ typedef struct {
 } rec_work;
 typedef struct {
     unsigned state, partial, frames, nseen, lock, work, guarantee;
+    const char *invalid; /* R4.4: why the guarantee no longer holds, or null */
     uint64_t id, receipt, bytes, limit, entries;
     unsigned frame[REC_FRAMES_MAX];
     uint8_t *page;
@@ -221,14 +225,14 @@ static void rec_cpuid(unsigned leaf,unsigned out[4]) {
 
 /* Called once the launch is set up and before its first resume. A log
    that cannot start leaves the launch unrecorded: never refused (rule 1). */
+/* R4.4: whether the launch's image is stepped (runtime.c decides the same
+   from the mapped pages; both read the same pinned bytes). */
+static int launch_stepped(const gu_sandbox *s) {
+    return (s->launch.guard.klass==GU_GUARD_OVERFLOW && s->launch.step_mode>=GU_STEP_OVERFLOW) ||
+           (s->launch.guard.klass==GU_GUARD_GUARDED && s->launch.step_mode==GU_STEP_ALL);
+}
 static void record_begin(gu_sandbox *s,const char *path) {
     s->launch.record=0;
-    /* R4.2: a recording states what it guarantees. An image the guard cannot
-       cover runs, but unrecorded: no log claims a replay it cannot give. */
-    if(s->launch.guard.klass==GU_GUARD_OVERFLOW) {
-        serial_write("EIDOLON_RECORDING_REFUSED reason=guard-overflow\n");
-        return;
-    }
     unsigned work=REC_WORK;
     for(unsigned i=0;i<REC_WORK;i++) if(!rec_works[i].used) { work=i; break; }
     if(work==REC_WORK) { serial_write("EIDOLON_RECORDING_UNAVAILABLE reason=all-logs-active\n"); return; }
@@ -311,11 +315,15 @@ static void record_begin(gu_sandbox *s,const char *path) {
         uint8_t encoded[VCPU_BYTES_MAX];
         const unsigned n=vcpu_encode(p,encoded);
         rec_u16(r,n); (void)rec_raw(r,encoded,n); (void)rec_raw(r,p->digest,32);
-        r->guarantee=s->launch.guard.klass==GU_GUARD_GUARDED?REC_CONDITIONAL:REC_EXACT;
+        /* R4.4: the debug registers alone are conditional (a program can
+           suppress a breakpoint); stepping and faulting are exact. */
+        const int stepped=launch_stepped(s);
+        const int guard=s->launch.guard.klass==GU_GUARD_GUARDED && !stepped;
+        r->guarantee=guard?REC_CONDITIONAL:REC_EXACT;
         rec_u8(r,r->guarantee);
-        rec_u8(r,(s->launch.guard.klass==GU_GUARD_GUARDED?REC_MEDIATION_GUARD:0)|
-                 (gu_rt_cpuid_faults?REC_MEDIATION_FAULT:0));
-        rec_u8(r,s->launch.guard.klass==GU_GUARD_GUARDED?s->launch.guard.count:0);
+        rec_u8(r,(guard?REC_MEDIATION_GUARD:0)|(gu_rt_cpuid_faults?REC_MEDIATION_FAULT:0)|
+                 (stepped?REC_MEDIATION_STEP:0));
+        rec_u8(r,s->launch.guard.klass==GU_GUARD_CLEAN?0:s->launch.guard.count);
     }
     serial_write("EIDOLON_RECORDING_BEGIN id="); serial_dec(r->id,1);
     serial_write(" limit="); serial_dec(r->limit,1);
@@ -369,7 +377,7 @@ static void record_close(gu_sandbox *s,gu_thread *t) {
     rec_work *w=&rec_works[r->work-1];
     const unsigned me=t->mail_index;
     rec_lock(r);
-    if(r->partial) { rec_unlock(r); return; }
+    if(r->partial || r->invalid) { rec_unlock(r); return; }
     /* Room for the worst entry (two whole mailboxes) and the end. */
     if(r->bytes+3*sizeof(gu_mail)+2*REC_RANGES*21+512+REC_END_RESERVE>r->limit) {
         r->partial=1;
@@ -396,6 +404,25 @@ static void record_close(gu_sandbox *s,gu_thread *t) {
     rec_ranges(r,out,nout);
     ++r->entries;
     rec_unlock(r);
+}
+/* R4.4: the run left what its mediation can promise. The log says where
+   (an 'V' mark, like a partial one) and why; entries stop there, so a
+   replay reproduces the run up to the mark and claims nothing after it.
+   The run carries on unchanged. */
+__attribute__((unused)) static void record_invalidate(gu_sandbox *s,const char *why) {
+    rec_log *r=rec_of(s);
+    if(!r || r->state!=REC_ACTIVE) return;
+    rec_lock(r);
+    if(!r->invalid && !r->partial) {
+        r->invalid=why;
+        rec_u8(r,'V'); rec_u64(r,rec_stamp); rec_u64(r,r->entries); rec_text(r,why);
+    }
+    rec_unlock(r);
+}
+static void record_guarantee_write(const rec_log *r) {
+    if(r->invalid) {
+        serial_write(" guarantee=invalidated invalidated="); serial_write(r->invalid);
+    } else serial_write(r->guarantee==REC_CONDITIONAL?" guarantee=conditional":" guarantee=exact");
 }
 /* The end: why the launch ended, the call it ended in if any, and the
    main thread's final state. Then seal, report and keep the log. */
@@ -433,7 +460,7 @@ static uint64_t record_end(gu_sandbox *s,const char *reason,uint64_t receipt) {
     serial_write(" frames="); serial_dec(r->frames,1);
     serial_write(" partial="); serial_dec(r->partial,1);
     serial_write(" sha256="); record_hex(r->digest,32);
-    serial_write(r->guarantee==REC_CONDITIONAL?" guarantee=conditional":" guarantee=exact");
+    record_guarantee_write(r);
     serial_write("\n");
     return r->id;
 }
@@ -451,7 +478,7 @@ static void recordings_command(void) {
             serial_write(" frames="); serial_dec(r->frames,1);
             serial_write(" partial="); serial_dec(r->partial,1);
             serial_write(" sha256="); record_hex(r->digest,32);
-            serial_write(r->guarantee==REC_CONDITIONAL?" guarantee=conditional":" guarantee=exact");
+            record_guarantee_write(r);
             serial_write("\n");
         }
     if(!any) serial_write("EIDOLON_RECORDINGS none\n");

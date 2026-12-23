@@ -16,7 +16,9 @@ are built (23 December; [as built](#the-guard-as-built)). R4.3, CPUID
 faulting with the guard as fallback, is **implemented but not validated**
 ([as built](#cpuid-faulting-as-built)): only its fallback has run, since
 TCG offers no CPUID faulting. It stays so until a KVM run of `make
-validate-kvm` passes ([hardware testing](hardware-testing.md)). R4.4, R4.5 and everything from R5
+validate-kvm` passes ([hardware testing](hardware-testing.md)). R4.4, page
+stepping (general mediation without the four-start limit), is built with
+the restrictions [as built](#page-stepping-as-built) states. R4.5 and everything from R5
 on are not. Written on 7 December 2026; it replaces revision 1 of the
 same date. Code facts were read at `main` `63fa409`, whose code is
 identical to `8d6c55f`. When it was written nothing in it had been run on
@@ -534,7 +536,8 @@ and the instruction after a load of `SS` may also escape (R4's first task
 is to test both on TCG, KVM and hardware). Such a program gains no
 authority. It can only make its own recording diverge, and replay reports
 that. The header records `guarded`, never `clean`, so a reader knows which
-guarantee a recording carries.
+guarantee a recording carries. Page stepping (R4.4) closes both escapes;
+see [the review](#the-debug-register-guard-and-exactness).
 
 **Future executable memory.** Any later call that makes memory executable
 (a JIT for Lub is a design goal) must freeze the bytes, scan them and
@@ -559,7 +562,7 @@ changed the scan's input and added a mechanism, and nothing else:
 | --- | --- | --- |
 | Discovery | Which instruction starts an image contains, and its class | the scan |
 | Policy | What each instruction is given: an answer, an invalid end, or a run | `ins_mediate` |
-| Mechanism | How an instruction is made to stop before it runs | CPUID faulting for `cpuid` where offered (R4.3); debug registers for the rest, and for `cpuid` elsewhere |
+| Mechanism | How an instruction is made to stop before it runs | CPUID faulting for `cpuid` where offered (R4.3); debug registers for guarded images; page stepping for overflow images, `--step` and replays (R4.4) |
 | Guarantee | What a recording of the run can promise | the recording header |
 
 - **The scan** reads every byte of every executable page of a stored
@@ -644,6 +647,171 @@ R4.3, 23 December 2026. Code: `machine_boot` and `machine_apply` in
   the same answers. The faulting path has been compiled and reasoned
   about, not run. **Status: implemented, not validated.**
 
+### Page stepping as built
+
+R4.4, 23 December 2026. Code: `guard_add`, `guard_candidate` and the end
+of `prepare_image` in `guest/runtime.c` (which pages are stepped);
+`gu_rt_step_*` and `gu_rt_user_bytes` there; `step_before`, `step_after`
+and `step_service` in `guest/kernel_instruction_policy.inc`; the loop in
+`worker_enter` (`guest/kernel_replay_check.inc`); the one-thread rule in
+`worker_hardware_step`. Gate: `make check-guest-guard`; fixture
+`guard-step.elf` (`GUARD_SET` 7).
+
+No executable byte is ever changed. Stepping uses the page tables and
+the trap flag.
+
+- **Which pages.** The scan marks every page that holds a start, and the
+  page holding the opcode when an instruction starts on one page and ends
+  on the next. An image is stepped when it is overflow and the launch is
+  recorded, when it has starts and the launch says `--step`, and in every
+  replay (`replay_mediation`). The launch's `step_mode` carries this, and
+  children inherit it. A stepped image maps its marked pages without
+  execute permission. Classification is a conservative filter: an
+  unmarked executable page holds no candidate byte pattern at any offset,
+  so it needs no decoding, and over-marking costs only time.
+  What is mediated is decided by decoding the instruction a thread is
+  about to run, wherever it starts, including hidden starts.
+- **Entry and each instruction.** A fetch from a marked page faults
+  (present, user, instruction fetch). From then on, before every resume,
+  the kernel decodes up to 15 bytes at rip (across pages, counting marked
+  pages as code). If none of them is on a marked page, the thread leaves
+  stepping and runs natively. Mediated instructions go to the common
+  policy (`ins_mediate`, `MECH_STEP`). `pushf`, `popf` and `iret` are
+  emulated. Anything else runs alone: execute permission on its marked
+  pages, TF set, one instruction, then the single-step trap takes the
+  permission back. Ordinary instructions are stepped inside
+  `worker_enter` without returning to the scheduler.
+- **The common interface.** Every mechanism stops an instruction before it
+  runs and calls `ins_mediate(sandbox, cr3, frame, mechanism)`. The
+  policy, the profile and the recording do not depend on which mechanism
+  did it: debug registers, CPUID faulting, stepping, or a future VMX or
+  SVM exit, which would be one more `MECH_` name. `EIDOLON_LAUNCH_END`
+  counts each (`mediated-guard=`, `mediated-fault=`, `mediated-step=`).
+- **Processor-state transparency.** TF is ours only inside `gu_resume`.
+  The saved flags always hold the program's own TF, so no call, report,
+  recording entry or emulated `pushf` sees ours. `pushf`, `popf` and
+  `iret` are the instructions that read or write TF.
+  - `pushf` pushes the program's flags without RF.
+  - `popf` keeps the CPU's ring-3 rules: IF and IOPL cannot change, RF is
+    cleared.
+  - `iret` is emulated for a 64-bit return to the program's own CS and SS
+    at canonical addresses. Any other form runs natively, stepped, and
+    invalidates the recording.
+
+  If the stack cannot be read or written, the kernel first asks the
+  demand pager. If that fails, the instruction runs natively, where it
+  faults as it would anyway. If it completes instead, the recording is
+  invalidated (`emulation-fallback`).
+- **Cross-page instructions.** An instruction may start on an unmarked
+  page and end on a marked one: the fetch of its tail faults, so stepping
+  starts with rip on the unmarked page. An instruction on a marked page
+  may end on the next page; execute permission is granted on every marked
+  page its 15 bytes touch.
+- **Executable aliases and mapping changes: restricted by construction.**
+  Executable memory is the image's executable segments and nothing
+  else, mapped once at load:
+  - the loader refuses a segment that is both writable and executable;
+  - every map call creates writable, non-executable pages;
+  - the read-only call accepts only non-executable pages;
+  - unmapping is confined to the anonymous range;
+  - image frames are mapped once.
+
+  So no executable byte can change and none can be reached through a
+  writable alias. The gate checks both directions: writing code faults,
+  and executing mapped data faults. Executable memory a program creates
+  (a JIT) is future work under the rule in "Future executable memory"
+  above.
+- **Exception delivery.** Faults on a stepped instruction (a demand page
+  fault, a counter read) are handled as without stepping, and the
+  instruction is decoded again before it is retried. A fault the program
+  ends on is reported with the program's flags. The native personality
+  delivers no exceptions to the program, so there is no signal frame to
+  clean.
+- **Multicore: one thread at a time.** Execute permission is granted in
+  page tables all of a sandbox's threads share. So a stepped sandbox never
+  runs two threads at once: `worker_hardware_step` waits while any
+  application processor holds a slice of it. Its threads still run, on
+  any core, one after another.
+  - Grant and take-back happen in kernel mode on the core that runs the
+    thread. Every entry to and exit from ring 3 writes CR3, and PCID is
+    off, so no core carries a translation across them.
+  - Invariant, checked at every stop of a stepped sandbox: every marked
+    page is non-executable (`gu_rt_step_sealed`). A breach invalidates
+    the recording (`unsealed`) and is counted as `step-unsealed=N`.
+- **What stepping cannot promise, never silently.** These invalidate the
+  recording: the log gets a `'V'` mark, entries stop there, and the seal
+  line says `guarantee=invalidated invalidated=REASON`. The run itself
+  carries on unchanged.
+  - `mov-ss-shadow`: a load of SS delays the single-step trap past the
+    next instruction. A register load of the selector SS already holds is
+    emulated instead: nothing a program can see changes, and no shadow is
+    left. For any other load, the instruction after it is decoded too. If
+    it is one stepping must not run, both run natively. QEMU 8.2's TCG
+    traps inside the shadow anyway; QEMU 10's does not, which is how CI
+    found that the register case needed emulating.
+  - `program-trap-flag`: a program sets TF itself.
+  - `iret-form`: an `iret` other than the one emulated.
+  - `emulation-fallback`, and `unsealed`.
+- **Mechanism independence.** A guarded image recorded with the debug
+  registers and recorded stepped gives the same entries, call by call; the
+  gate compares them. Only the header's informational mediation byte and
+  its guarantee differ.
+- **Cost, and what unrecorded launches do.** A stepped page costs a trap
+  per instruction, so a hot loop on a marked page is slow.
+  - The native script runner, a 1.2 MiB image with 63 starts, stepped
+    too slowly to start a conversation within its test's ten seconds
+    (CI, 23 December).
+  - So an unrecorded launch of an overflow image runs unmediated, as
+    before R4.4.
+  - Guarded images keep the debug registers unless launched with
+    `--step`.
+  - Recordings of overflow images and all replays step, since they need
+    the exact mechanism.
+
+  So a recorded and an unrecorded run of an overflow image can see
+  different answers: the virtual profile when recorded, the CPU's own
+  when not. A faster exact mechanism for large images would remove the
+  difference. Options are per-page debug-register rotation (conditional,
+  like the guard) and VMX or SVM exits. That choice is open.
+- **Tested** (`check-guest-guard`, TCG, max, Haswell and Nehalem):
+  - `cpuid` answered on a stepped page, after an emulated `iretq`, across
+    two stepped pages, and entered from a clean page by a straddling
+    instruction;
+  - `pushf` gives the same flags stepped and native (`0x247`), and `popf`
+    keeps the CPU's rules;
+  - the RF and SS escapes both trapped when stepped, while the guard
+    still lets RF through;
+  - `rdrand` in an overflow image now ends as invalid;
+  - overflow and stepping-fixture recordings are exact and replay;
+  - the guard's and stepping's recordings match;
+  - a register load of SS followed by `cpuid` is answered (emulated, no
+    shadow), while a load of SS from memory followed by `cpuid` and a
+    program's own TF invalidate (`mov-ss-shadow`, `program-trap-flag`),
+    and their replays report `log-invalidated`;
+  - code is not writable and data not executable;
+  - `step-unsealed` never appears;
+  - with four vCPUs, two threads that wait for each other run at once in
+    a clean image and never in a stepped one, which still finishes.
+
+  Not tested: the `unsealed`, `iret-form` and `emulation-fallback` paths,
+  which no fixture reaches, and stepping on a machine where cpuid faults.
+
+### The debug-register guard and exactness
+
+Reviewed for R4.4. The guard alone cannot claim exactness. A ring-3
+`iretq` that sets RF suppresses the breakpoint on the next instruction
+(measured on TCG: that `cpuid` runs natively). The architecture also
+allows a breakpoint after a load of SS to be lost (TCG traps it).
+Neither can be closed without decoding every instruction. So a recording
+of a guarded image made with the debug registers stays `conditional`,
+and says so in its header and on every line that reports it. For an
+exact recording the image must be stepped (`--step`) or clean, or have
+only `cpuid` on a machine where it faults. Replays step every image with
+starts, so a replay never depends on the guard. A clean image is exact
+with or without the guard. That rests on two facts: the scan reads every
+executable byte at load, and no executable byte can change afterwards
+(above).
+
 ### The virtual profile as a contract
 
 The profile is what `cpuid` answers a stored launch, with the
@@ -715,13 +883,18 @@ from messages printed during the run.
 | --- | --- | --- | --- |
 | Clean: no instruction from the inventory's mediated rows | Yes | Yes | Exact, under the plan's other rules |
 | Guarded: at most four starts, under debug registers | Yes | Yes | Conditional: exact unless the program suppressed a breakpoint (RF, or after a load of SS) |
-| Overflow: more starts than the mechanism covers | Yes | No: `EIDOLON_RECORDING_REFUSED reason=guard-overflow` | None |
-| Fully mediated: `cpuid` only, where it faults (R4.3); the rest R4.4 | Yes | Yes | Exact, under the plan's other rules |
+| Guarded, run with `--step` | Yes | Yes | Exact, under the plan's other rules (R4.4) |
+| Overflow: more starts than the debug registers cover | Yes: stepped when recorded, with `--step` or in a replay; otherwise unmediated (see "Cost" under [page stepping](#page-stepping-as-built)) | Yes, stepped (R4.4) | Exact, under the plan's other rules |
+| `cpuid` only, where it faults (R4.3) | Yes | Yes | Exact, under the plan's other rules |
+| Any, after the run did something its mediation cannot promise ([page stepping](#page-stepping-as-built)) | Yes, unchanged | Up to that point: the log is marked (`'V'`) and its entries stop | `guarantee=invalidated invalidated=REASON`; a replay reproduces the run to the mark and reports `log-invalidated` |
 
 The header (format 2) also names the mediation (bits: 1 the debug
-registers, 2 CPUID faulting) and the number of starts the guard needs,
-the minimum the replaying machine must provide. The R3 gate counts overflow launches as not replayed
-(`guard overflow (R4.4)`).
+registers, 2 CPUID faulting, 4 page stepping) and the number of starts.
+The mediation byte is informational: a replay chooses its own (CPUID
+faulting where on, stepping for every other start), and nothing in an
+entry depends on which mechanism answered, so a recording made under one
+replays under another ([mechanism independence](#page-stepping-as-built)).
+No image is refused a recording any more.
 
 ### The instruction inventory
 
@@ -731,22 +904,23 @@ with the policy version.
 
 | Category | Instructions | Policy | Mechanism | Status |
 | --- | --- | --- | --- | --- |
-| Processor identity | `cpuid` | Virtual profile | CPUID faulting where offered (R4.3); debug registers otherwise (R4.1) | Mediated everywhere where it faults; in guarded images otherwise |
-| Processor state | `xgetbv` | XCR0 from the profile for index 0; any other index ends the program (the profile offers no XGETBV1) | Debug registers | Mediated in guarded images (R4.2) |
+| Processor identity | `cpuid` | Virtual profile | CPUID faulting where offered (R4.3); otherwise debug registers (guarded images, R4.1) or page stepping (overflow images, or `--step`, R4.4) | Mediated in every stored image |
+| Processor state | `xgetbv` | XCR0 from the profile for index 0; any other index ends the program (the profile offers no XGETBV1) | Debug registers or page stepping | Mediated in every stored image (R4.2, R4.4) |
 | | `xsave`, `xrstor`, `fxsave`, `fxrstor` | The component set XCR0 enables | None needed | Deterministic for the program's own state |
-| | `xsaveopt`, `xsavec`, `xsaves`, `xgetbv(1)` | Absent from the profile: their results depend on hardware tracking of state in use | `xgetbv(1)`: debug registers (invalid); the others none yet | Open for `xsaveopt` and `xsavec`, which run where the CPU has them; R4.4 (`xsaves` faults in ring 3) |
+| | `xsaveopt`, `xsavec`, `xsaves`, `xgetbv(1)` | Absent from the profile: their results depend on hardware tracking of state in use | `xgetbv(1)`: invalid, by either mechanism; the others none yet: not scan candidates | Open for `xsaveopt` and `xsavec`, which run where the CPU has them; R4.5 (`xsaves` faults in ring 3) |
 | Time | `rdtsc`, `rdtscp` | Monotonic nanoseconds with the `clock` grant, a count of readings without; logged in a recording | CR4.TSD (#GP), `counter_instruction` | Mediated (L7) |
 | | `rdpru` | Invalid | CR4.TSD | Faults (L7) |
-| Entropy | `rdrand`, `rdseed` | Invalid; randomness comes from `GU_RANDOM` | Debug registers | Mediated in guarded images |
-| CPU identity | `rdpid` | Invalid | Debug registers | Mediated in guarded images |
+| Entropy | `rdrand`, `rdseed` | Invalid; randomness comes from `GU_RANDOM` | Debug registers or page stepping | Mediated in every stored image |
+| CPU identity | `rdpid` | Invalid | Debug registers or page stepping | Mediated in every stored image |
 | | `rdtscp`'s TSC_AUX | Zero | CR4.TSD | Mediated (L7) |
 | | `sgdt`, `sidt`, `sldt`, `str`, `smsw` | Fault | CR4.UMIP | Only where the CPU has UMIP (F3); otherwise they run and can reveal the core: open |
 | Performance counters | `rdpmc` | Fault | CR4.PCE clear | Faults on every core (R0) |
-| Transactional execution | `xbegin` | Invalid | Debug registers | Mediated in guarded images; `xend`, `xabort` and `xtest` without a transaction behave as on a CPU without TSX only where the CPU lacks TSX |
+| Transactional execution | `xbegin` | Invalid | Debug registers or page stepping | Mediated in every stored image; `xend`, `xabort` and `xtest` without a transaction behave as on a CPU without TSX only where the CPU lacks TSX |
 | Segment bases | `rdfsbase` and family | Fault | CR4.FSGSBASE clear | Faults (L7) |
-| Waiting | `umonitor`, `umwait`, `tpause` | Absent from the profile | None yet | Open: not mediated; R4.4 |
+| Waiting | `umonitor`, `umwait`, `tpause` | Absent from the profile | None yet: not scan candidates | Open: not mediated; R4.5 |
 | Protection keys | `rdpkru`, `wrpkru` | Fault | CR4.PKE clear | Faults |
 | Fast system calls | `syscall`, `sysenter` | Fault | EFER.SCE clear, SYSENTER_CS zero | Faults |
+| Trap flag | `pushf`, `popf`, `iret` on a stepped page | As the CPU: the program's own TF, never stepping's | Emulated by page stepping | Mediated (R4.4); a program that sets TF itself invalidates its recording |
 
 ### Native validation
 
@@ -959,6 +1133,10 @@ this order (Earnest's review, 23 December 2026):
   weakening any guarantee. The mechanism is to be reviewed before it is
   built, especially if it rewrites executable code. *Done when* the
   overflow fixture is recorded with an exact guarantee and replays.
+  Earnest chose page stepping (23 December), without code rewriting.
+  Built the same day ([as built](#page-stepping-as-built)): the overflow
+  fixtures are recorded exactly and replay, under TCG; the faulting
+  machine's side of the gate has not run (see R4.3).
 - **R4.5, compatibility and validation.** The C++ `std::random_device`
   fixture records and replays; executable mappings follow the rule below;
   multicore migration; [native validation](#native-validation) on KVM and

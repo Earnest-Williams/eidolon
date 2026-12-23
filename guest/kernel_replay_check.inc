@@ -170,7 +170,7 @@ static void replay_report(void) {
    other code meets them. DR6 is read on the same core. */
 static int guard_load(const gu_sandbox *s) {
     const gu_address_space *a=&s->address_space;
-    if(a->guard.klass!=GU_GUARD_GUARDED) return 0;
+    if(a->guard.klass!=GU_GUARD_GUARDED || a->guard.stepped) return 0;
     uint64_t dr7=0;
     for(unsigned i=0;i<a->guard.count;i++) dr7|=UINT64_C(1)<<(2*i);
     const uint64_t d0=a->guard.start[0],d1=a->guard.start[1],d2=a->guard.start[2],d3=a->guard.start[3];
@@ -190,6 +190,7 @@ static void guard_unload(gu_thread *t,int loaded) {
 #define GUARD_LOAD(s) guard_load(s)
 #define GUARD_UNLOAD(t,loaded) guard_unload((t),(loaded))
 #define CPUID_STOP(s,t,cr3) ((t)->cpuid_stop=ins_cpuid_stop((s),(cr3),&(t)->regs))
+#define STEPPING 1
 #else
 #define GUARD_LOAD(s) 0
 #define GUARD_UNLOAD(t,loaded) ((void)(loaded))
@@ -200,9 +201,31 @@ static void worker_enter(gu_sandbox *s,gu_thread *t,uint64_t cr3,int ap) {
     replay_close(s,t,cr3,ap);
 #endif
     RECORD_CLOSE(s,t);
+#ifdef STEPPING
+    /* Replay R4.4: a stepping thread runs one instruction per resume, and
+       ordinary ones are stepped here, without leaving this loop. */
+    for(;;) {
+        if(t->stepping) {
+            const unsigned how=step_before(s,t,cr3);
+            if(how==STEP_SERVICE) {
+                /* Not run: worker_step answers or emulates it. */
+                t->regs.vec=STEP_VEC; t->regs.error=0; t->guard_dr6=0;
+                break;
+            }
+            t->step_ran=how==STEP_RUN;
+        }
+        const int guarded=GUARD_LOAD(s);
+        gu_resume(t,cr3);
+        GUARD_UNLOAD(t,guarded);
+        uint64_t cr2=0;
+        if(t->regs.vec==14) __asm__ volatile("mov %%cr2,%0":"=r"(cr2));
+        if(!step_after(s,t,cr2)) break;
+    }
+#else
     const int guarded=GUARD_LOAD(s);
     gu_resume(t,cr3);
     GUARD_UNLOAD(t,guarded);
+#endif
     CPUID_STOP(s,t,cr3);
     RECORD_OPEN(s,t);
 #ifdef EIDOLON_REPLAY_CHECK
