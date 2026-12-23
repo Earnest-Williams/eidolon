@@ -113,6 +113,7 @@ typedef struct {
        share is made and repaid from the next period (output_debt). */
     uint64_t window_epoch, throttled;
     unsigned calls_rate, output_rate, output_debt, window_wait;
+    gu_guard guard; /* replay R4: the image's class, from its file */
 } launch_state;
 #endif
 typedef struct {
@@ -345,6 +346,8 @@ typedef struct {
 #ifdef EIDOLON_RT_DEMAND
     gu_mail *mail_snapshot;
     unsigned mail_pending, mail_index;
+    /* DR6 as a debug exception left it (replay R4's guard). */
+    uint64_t guard_dr6;
 #ifdef EIDOLON_AP_EXEC
     worker_slice ap_result;
     unsigned ap_ready, input_op;
@@ -411,5 +414,5 @@ _Static_assert(GU_STACK+GU_RUNTIME_STACK+PAGE<=GU_PERSONALITY_CODE &&
 #endif
 void gu_install(const struct table *,const struct table *);
 void gu_resume(gu_thread *,uint64_t cr3);
-void gu_gp(void),gu_pf(void),gu_ud(void),gu_default(void),gu_othererr(void),gu_sys(void),gu_irq(void),gu_spurious(void),
+void gu_gp(void),gu_pf(void),gu_ud(void),gu_db(void),gu_default(void),gu_othererr(void),gu_sys(void),gu_irq(void),gu_spurious(void),
      gu_irq_keyboard(void),gu_irq_serial(void),gu_irq_nvme(void),gu_irq_hpet(void);

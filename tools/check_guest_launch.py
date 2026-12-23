@@ -541,7 +541,8 @@ def exercise(args, code, variables, sector):
                 else:
                     ap = args.smp - 1
                     ended(s, f"run --ap {ap} /work/bin/launch-safe.elf which-cpu", 2, "exit",
-                          (f"LAUNCH LOCAL APIC {ap}".encode(), b"EIDOLON_NATIVE_AP_EXEC"))
+                          # The virtual profile (R4) names no core; the kernel's line does.
+                          (b"LAUNCH LOCAL APIC 0\r", b"EIDOLON_NATIVE_AP_EXEC slot=%02x" % ap))
                     out = ended(s, "run --ap 1 --grant clock /work/bin/launch-safe.elf local-calls",
                                 2, "exit", (b"LAUNCH LOCAL FAST CALLS OK",))
                     local = re.search(rb"ap-local-calls=(\d+)", out)
@@ -639,7 +640,7 @@ def exercise(args, code, variables, sector):
                     s.command("pool dedicated 1 1", TOP, b"EIDOLON_POOL_REFUSED")
                     s.command("pool dedicated 1 2 isolated", TOP, b"EIDOLON_POOL_CHANGED dedicated")
                     out = ended(s, "run --pool 1 /work/bin/launch-safe.elf which-cpu", 2, "exit",
-                                (b"LAUNCH LOCAL APIC 1", b"ap-mask=02"))
+                                (b"LAUNCH LOCAL APIC 0\r", b"ap-mask=02"))
                     require(b"borrowed=" not in out, f"isolated job borrowed: {out!r}")
                     if args.smp >= 4:
                         out = s.command("start --pool 1 --time 5000 /work/bin/launch-safe.elf spin", TOP)
@@ -666,7 +667,8 @@ def exercise(args, code, variables, sector):
                     if args.smp >= 4:
                         ended(s, "run --pool 1 --grant spawn,file:/work/bin/launch-safe.elf "
                               "--memory 4194304 --time 4000 /work/bin/launch-safe.elf subpool", 2, "exit",
-                              (b"SUBPOOL CHILD APIC 2", b"SUBPOOL EXCESS REFUSED CHILD EXIT OK"))
+                              (b"SUBPOOL CHILD APIC 0\r", b"EIDOLON_NATIVE_AP_EXEC slot=02 child",
+                               b"SUBPOOL EXCESS REFUSED CHILD EXIT OK"))
                     s.command("pool drop 1", TOP, b"EIDOLON_POOL_CHANGED drop")
                     s.command("pool shared 2", TOP, b"EIDOLON_POOL_CHANGED shared")
                     s.command("pool quota 2 500 fixed", TOP, b"EIDOLON_POOL_CHANGED quota")
@@ -707,7 +709,7 @@ def exercise(args, code, variables, sector):
                         if b"EIDOLON_POOL_BORROW slot=02" not in s.log[offset:]:
                             s.wait(b"EIDOLON_POOL_BORROW slot=02")
                         out = ended(s, "run --pool 2 --time 1000 /work/bin/launch-safe.elf which-cpu", 2,
-                                    "exit", (b"LAUNCH LOCAL APIC 2", b"ap-mask=04"))
+                                    "exit", (b"LAUNCH LOCAL APIC 0\r", b"ap-mask=04"))
                         require(b"borrowed=" not in out, "the owner ran outside its reclaimed core")
                         observed_loan = False
                         for ident in borrowers:

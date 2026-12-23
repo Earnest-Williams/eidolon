@@ -164,12 +164,43 @@ static void replay_report(void) {
 /* Every resume of a ring-3 thread, on any core, passes here: the
    invariant checker (test kernel) and the recorder (R1) observe each
    call from both sides of it. */
+#ifdef EIDOLON_RT_DEMAND
+/* Replay R4: the guard's instruction breakpoints are this sandbox's,
+   loaded on whichever core runs it and cleared when it leaves, so no
+   other code meets them. DR6 is read on the same core. */
+static int guard_load(const gu_sandbox *s) {
+    const gu_address_space *a=&s->address_space;
+    if(a->guard.klass!=GU_GUARD_GUARDED) return 0;
+    uint64_t dr7=0;
+    for(unsigned i=0;i<a->guard.count;i++) dr7|=UINT64_C(1)<<(2*i);
+    const uint64_t d0=a->guard.start[0],d1=a->guard.start[1],d2=a->guard.start[2],d3=a->guard.start[3];
+    __asm__ volatile("mov %0,%%db0; mov %1,%%db1; mov %2,%%db2; mov %3,%%db3"
+                     ::"r"(d0),"r"(d1),"r"(d2),"r"(d3));
+    __asm__ volatile("mov %0,%%db7"::"r"(dr7));
+    return 1;
+}
+static void guard_unload(gu_thread *t,int loaded) {
+    if(!loaded && t->regs.vec!=1) return;
+    uint64_t dr6=0;
+    if(t->regs.vec==1) __asm__ volatile("mov %%db6,%0":"=r"(dr6));
+    t->guard_dr6=dr6;
+    const uint64_t zero=0,clear6=UINT64_C(0xffff0ff0);
+    __asm__ volatile("mov %0,%%db7; mov %1,%%db6"::"r"(zero),"r"(clear6));
+}
+#define GUARD_LOAD(s) guard_load(s)
+#define GUARD_UNLOAD(t,loaded) guard_unload((t),(loaded))
+#else
+#define GUARD_LOAD(s) 0
+#define GUARD_UNLOAD(t,loaded) ((void)(loaded))
+#endif
 static void worker_enter(gu_sandbox *s,gu_thread *t,uint64_t cr3,int ap) {
 #ifdef EIDOLON_REPLAY_CHECK
     replay_close(s,t,cr3,ap);
 #endif
     RECORD_CLOSE(s,t);
+    const int guarded=GUARD_LOAD(s);
     gu_resume(t,cr3);
+    GUARD_UNLOAD(t,guarded);
     RECORD_OPEN(s,t);
 #ifdef EIDOLON_REPLAY_CHECK
     replay_open(s,t,cr3);

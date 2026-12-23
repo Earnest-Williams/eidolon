@@ -249,10 +249,9 @@ static _Noreturn void child_main(const gu_startup *startup) {
            en_spawn(&forbidden)) en_exit(26);
     }
     if(en_cap(startup,GU_CAP_CONSOLE,&unused)) {
-        const unsigned cpu=local_apic();
-        if(cpu==2) say("SUBPOOL CHILD APIC 2\n");
-        else if(cpu==1) say("SUBPOOL CHILD APIC 1\n");
-        else say("SUBPOOL CHILD UNEXPECTED CPU\n");
+        /* The virtual profile (replay R4) names no core: this reads 0 on
+           every core, and the kernel's AP line says where the child ran. */
+        say("SUBPOOL CHILD APIC "); number(local_apic()); say("\n");
     }
     en_exit(23);
 }

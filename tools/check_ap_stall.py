@@ -40,7 +40,8 @@ with tempfile.TemporaryDirectory(prefix="eid-ap-stall-") as tmp:
         out = s.command("run --ap 2 /work/bin/test.elf which-cpu", TOP)
         if b"EIDOLON_LAUNCH_END" not in out:
             out += s.wait(b"EIDOLON_LAUNCH_END") + s.wait(b"\r\n")
-        require(b"LAUNCH LOCAL APIC 2" in out and b"reason=exit" in out, repr(out))
+        require(b"LAUNCH LOCAL APIC 0\r" in out and b"EIDOLON_NATIVE_AP_EXEC slot=02" in out and
+                b"reason=exit" in out, repr(out))
         require(frame_totals(s) == after, "a healthy AP consumed the quarantined backing")
         # Losing a child AP must also keep the allocator's charged ancestor
         # records intact when its otherwise healthy parent ends.
@@ -56,6 +57,7 @@ with tempfile.TemporaryDirectory(prefix="eid-ap-stall-") as tmp:
         out = s.command("run --ap 3 /work/bin/test.elf which-cpu", TOP)
         if b"EIDOLON_LAUNCH_END" not in out:
             out += s.wait(b"EIDOLON_LAUNCH_END") + s.wait(b"\r\n")
-        require(b"LAUNCH LOCAL APIC 3" in out and b"reason=exit" in out, repr(out))
+        require(b"LAUNCH LOCAL APIC 0\r" in out and b"EIDOLON_NATIVE_AP_EXEC slot=03" in out and
+                b"reason=exit" in out, repr(out))
         s.command("generation", TOP, b"generation 0001")
 print("Q35 stalled AP: console and peer alive, backing quarantined, core remains offline PASS")

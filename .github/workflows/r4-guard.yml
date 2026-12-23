@@ -1,0 +1,43 @@
+name: R4 replay guard
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: Guard and virtual CPU profile (${{ matrix.cpu }}, 2 vCPUs)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [max, Haswell, Nehalem]
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build the kernel and the fixtures
+        run: make -j4 OUT=out-guard out-guard/guest-native-smp-probe/BOOTX64.EFI out-guard/guest/guard-cpuid.elf out-guard/guest/guard-rand.elf out-guard/guest/guard-tsx.elf out-guard/guest/guard-overflow.elf out-guard/guest/launch-user.elf
+      - name: Classes, the virtual profile on both cores, the hidden start, invalid ends, escapes and replay
+        run: python3 tools/check_guest_guard.py --machine pc-q35-7.2 --build-dir out-guard --cpu ${{ matrix.cpu }}
+      - name: Upload serial transcript
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: r4-guard-${{ matrix.cpu }}
+          path: out-guard/serial
+          if-no-files-found: ignore
+          retention-days: 14

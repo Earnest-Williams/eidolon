@@ -31,10 +31,9 @@ LAUNCH = re.compile(r"^(run|start)( |$)")
 UNREPLAYED_GRANTS = ("threads", "spawn")
 # Leaks the plan already names, closed by a later milestone. Such a case
 # must diverge; when it stops diverging, its entry here must go.
-KNOWN = (
-    (re.compile(r" --(?:ap|pool) \S+ (?:\S+ )*/work/bin/launch-safe\.elf which-cpu$"),
-     "cpuid leaf 1 carries the local APIC ID, and replay runs on the boot core (F8, R4)"),
-)
+# (R4 closed the first, which-cpu on an application processor: cpuid is
+# answered from the virtual profile, which names no core.)
+KNOWN: tuple = ()
 
 
 def output_divergence(m, out: bytes, ident: int, entries: int, entry: int) -> str | None:

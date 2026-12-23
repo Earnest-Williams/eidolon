@@ -200,7 +200,10 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
         }
         if(!sandbox->launch.ap_reported++) {
             worker_line_end(sandbox);
-            serial_write("EIDOLON_NATIVE_AP_EXEC slot="); serial_hex_width(slot,2); serial_write("\n");
+            serial_write("EIDOLON_NATIVE_AP_EXEC slot="); serial_hex_width(slot,2);
+            /* A child says so: a program cannot name its core (replay R4). */
+            if(sandbox->launch.root && sandbox->launch.root!=sandbox) serial_write(" child");
+            serial_write("\n");
         }
         return WORKER_SUBMITTED;
     }
