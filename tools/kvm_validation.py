@@ -102,6 +102,22 @@ def commit() -> str:
     return head + ("-dirty" if dirty else "")
 
 
+GUEST_MARKER: re.Pattern[str] = re.compile(r"EIDOLON_[A-Z0-9_]+[^\\\r\n']*")
+
+
+def failure(text: str, lines: list[str]) -> str:
+    """The guest's own account of a failure where it gave one (its last
+    markers, from the serial text the checker quotes), not QEMU's last
+    warning."""
+    markers: list[str] = GUEST_MARKER.findall(text)
+    probe: list[str] = [m for m in markers if m.startswith("EIDOLON_BROKER_PROBE_FAIL")]
+    if probe:
+        return probe[-1]
+    if markers and "missing serial" in text:
+        return "guest stopped after: " + " | ".join(markers[-3:])
+    return lines[-1] if lines else "no output"
+
+
 def run_model(
     cpu: str, build_dir: Path, machine: str, qemu: str, log: Path, timeout: int
 ) -> dict[str, object]:
@@ -144,7 +160,7 @@ def run_model(
         "passed": passed,
         "seconds": round(dt.datetime.now().timestamp() - started, 1),
         "summary": summary,
-        "failure": None if passed else (lines[-1] if lines else "no output"),
+        "failure": None if passed else failure(text, lines),
         "log": str(log),
     }
 
