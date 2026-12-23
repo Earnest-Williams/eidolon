@@ -12,20 +12,24 @@ always guard, since TCG offers no CPUID faulting.
   where it faults;
 - cpuid is answered from the virtual profile, which is the CPU's own
   answer through the masks below, identical on the boot processor and an
-  application processor; where the guard overflows, cpuid runs natively;
+  application processor, in the default (virtual), exact and recorded
+  modes alike, and natively only with --cpu native (never recorded);
 - a cpuid start hidden inside a mov's immediate is not caught when the mov
   runs and is caught when a jump lands on it;
-- rdrand, rdseed, xbegin and rdpid end the program as invalid instructions,
-  whatever the CPU model offers;
+- rdrand, rdseed, xbegin and rdpid end the program as invalid instructions
+  where the boot probes find the CPU runs them, and otherwise get the
+  CPU's own outcome (EIDOLON_MACHINE_SCAN);
 - the launch fixture's which-cpu reads APIC ID 0 on an application processor;
 - the profile is consistent with the machine contract (XSAVE and the AVX
   family only with the XCR0 that enables them; leaf 0xD reports that XCR0),
   and xgetbv(0) answers that XCR0 while xgetbv(1) ends the program;
 - the boot reports the profile's id, and a recording carries the whole
-  profile, its id, its guarantee and its mediation: exact for a clean
-  image, conditional for a guarded one; an overflow image runs but is not
-  recorded; where cpuid faults, five cpuids are a clean image and recorded
-  exactly, and neither way to suppress a breakpoint lets cpuid through;
+  profile, its id, its guarantee and its mediation: every recording runs
+  in exact mode (faulting and stepping) and is exact unless invalidated;
+  where cpuid faults, five cpuids are a clean image, and neither way to
+  suppress a breakpoint lets cpuid through;
+- stepping's invariants and its invalidation paths (with --inject, the
+  unsealed path by fault injection);
 - a recorded run replays exactly, from the recorded profile.
 
 With --both it boots the guard-only kernel first (EIDOLON_CPUID_TRAP_GUARD,

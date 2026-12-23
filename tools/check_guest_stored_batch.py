@@ -127,7 +127,7 @@ def run_case(serial, case, path, input_path, expected_serial, replay=False):
     end = END_FIELDS.fullmatch(fields)
     begin = re.match(
         rb"EIDOLON_LAUNCH_BEGIN path=" + re.escape(path.encode("ascii")) +
-        rb" argc=1 pages=\d+ caps=2 generation=([0-9a-f]{4})(?: guard=\w+ guard-starts=\d+)?\r\n"
+        rb" argc=1 pages=\d+ caps=2 generation=([0-9a-f]{4})(?: guard=\w+ guard-starts=\d+)?(?: cpu=\w+)?\r\n"
         rb"(?:EIDOLON_RECORDING_BEGIN [^\r\n]+\r\n)?", transcript
     )
     if end is None or begin is None:
