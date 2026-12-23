@@ -45,9 +45,11 @@ class Header:
     guard_starts: int = 0
 
 
-# A header's mediation bits (R4.3): the debug-register guard, CPUID faulting.
+# A header's mediation bits: the debug-register guard, CPUID faulting (R4.3),
+# page stepping (R4.4). Informational: a replay chooses its own.
 MEDIATION_GUARD = 1
 MEDIATION_FAULT = 2
+MEDIATION_STEP = 4
 
 
 @dataclass
@@ -123,6 +125,7 @@ class Log:
     payloads: dict = field(default_factory=dict)
     entries: list = field(default_factory=list)
     partial_at: tuple | None = None
+    invalidated: str | None = None
     end: End | None = None
 
 
@@ -197,6 +200,10 @@ def decode(data: bytes) -> Log:
             log.entries.append(e)
         elif tag == b"X":
             log.partial_at = (r.u(8), r.u(8))
+        elif tag == b"V":
+            # R4.4: the run left what its mediation promises; entries stop.
+            log.partial_at = (r.u(8), r.u(8))
+            log.invalidated = r.text()
         elif tag == b"Z":
             reason, detail, status, address = r.text(), r.text(), r.u(8), r.u(8)
             open_call = call(r) if r.u(1) else None

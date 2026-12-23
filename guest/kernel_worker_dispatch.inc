@@ -114,7 +114,13 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
 #endif
     if(!sandbox->cpu_ticks) { sandbox->cpu_ticks=1; return WORKER_RESUME; }
 #ifdef EIDOLON_RT_DEMAND
-    if(regs->vec==1 && (thread->guard_dr6&0xf) && sandbox->address_space.guard.klass==GU_GUARD_GUARDED) {
+    if(regs->vec==STEP_VEC) {
+        /* Replay R4.4: stepping stopped before an instruction it does not run. */
+        call_refund(sandbox);
+        return step_service(sandbox,thread,worker_cr3)?WORKER_RESUME:0;
+    }
+    if(regs->vec==1 && (thread->guard_dr6&0xf) && sandbox->address_space.guard.klass==GU_GUARD_GUARDED &&
+       !sandbox->address_space.guard.stepped) {
         /* Replay R4: the guard stopped an instruction the scan found. */
         const unsigned hit=ins_mediate(sandbox,worker_cr3,regs,MECH_GUARD);
         call_refund(sandbox); /* an instruction, not a request */

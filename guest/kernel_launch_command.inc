@@ -30,6 +30,7 @@ static void run_launch(const char *cmd,int detach
     const char *p=cmd;
     int have_path=0;
     unsigned record_flag=0; /* replay R1: 1 --record, 2 --no-record */
+    unsigned step_all=0; /* replay R4.4: --step */
 #ifdef EIDOLON_AP_EXEC
     unsigned ap_slot=0,child_ap=0,pool=0;
     unsigned resident=0,time_given=0,cpu_ms=0,keep=0;
@@ -41,6 +42,11 @@ static void run_launch(const char *cmd,int detach
         while(*at && *at!=' ') ++at;
         const unsigned n=(unsigned)(at-p);
         if(!have_path && n>2 && p[0]=='-' && p[1]=='-') {
+            if(launch_is(p,n,"--step")) {
+                step_all=1;
+                p=at;
+                continue;
+            }
             if(launch_is(p,n,"--record") || launch_is(p,n,"--no-record")) {
                 const unsigned flag=launch_is(p,n,"--record")?1:2;
                 if(record_flag && record_flag!=flag) { launch_refused("invalid-option"); return; }
@@ -482,6 +488,7 @@ static void run_launch(const char *cmd,int detach
     s->launch.args=argv;
     s->launch.argc=argc;
     s->launch.time_ms=time_ms;
+    s->launch.step_all=step_all;
 #ifdef EIDOLON_AP_EXEC
     if(resident) s->launch.time_ms=0;
 #endif
@@ -547,12 +554,7 @@ static void run_launch(const char *cmd,int detach
         launch_refused(guarded==GU_ELF_IO?"storage-error":"invalid-elf");
         return;
     }
-    if(replay_overflow(s)) {
-        (void)launch_release_files(s);
-        (void)efs_lease_close(&fs,lease);
-        launch_refused("guard-overflow");
-        return;
-    }
+    replay_mediation(s);
     s->launch.deadline_ns=now_ns+interval_ns;
     s->launch.cpu_left_ns=interval_ns;
 #ifdef EIDOLON_AP_EXEC

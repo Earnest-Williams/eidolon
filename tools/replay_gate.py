@@ -85,10 +85,6 @@ class Gate:
     def after(self, s, out: bytes, original, deferred: bool = False) -> None:
         if original is None:
             return
-        if b"EIDOLON_RECORDING_REFUSED reason=guard-overflow" in out:
-            # R4.2: an image the guard cannot cover runs unrecorded.
-            self.skip("guard overflow (R4.4)")
-            return
         m = RECORDING.search(out)
         require(m is not None, f"replay gate: {original}: recorded launch left no recording {out[-1500:]!r}")
         pending = (int(m.group(1)), int(m.group(3)), m.group(6) == b"1", original)

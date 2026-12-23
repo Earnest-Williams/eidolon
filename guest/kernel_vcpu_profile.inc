@@ -133,6 +133,14 @@ static void vcpu_build_native(void) {
     serial_write(" id=");
     for(unsigned i=0;i<16;i++) serial_hex_width(p->digest[i],2);
     serial_write("\n");
+    /* R4.4: the CPU's own answers for the leaves the gate compares, since
+       no program can read them any more (every start is mediated). */
+    static const uint32_t shown[]={0,1,7,0xd,0x80000000u,0x80000001u,0x40000000u,0xb};
+    for(unsigned i=0;i<sizeof(shown)/sizeof(shown[0]);i++) {
+        serial_write("EIDOLON_VCPU_NATIVE "); serial_hex_width(shown[i],8);
+        for(unsigned k=0;k<4;k++) { serial_write(" "); serial_hex_width(features(shown[i],0,k),8); }
+        serial_write("\n");
+    }
 }
 /* Leaves 7 and 0xD are indexed by subleaf; the others ignore ECX. Every
    leaf and subleaf the profile does not list reads as zeros. */

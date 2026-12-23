@@ -62,6 +62,13 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
         }
         return WORKER_RESUME;
     }
+#if defined(EIDOLON_RT_DEMAND) && defined(EIDOLON_AP_EXEC)
+    /* Replay R4.4: a stepped sandbox runs one thread at a time, since
+       stepping grants execute permission in page tables all its threads
+       share. The boot processor runs one worker at a time; so wait while
+       any application processor holds a slice of this sandbox. */
+    if(sandbox->address_space.guard.stepped && worker_ap_thread(sandbox,0)) return WORKER_PENDING;
+#endif
     if((slot || pool) && sandbox->launch.reserved_ticks &&
        (!sandbox->launch.cpu_left_ns || sandbox->launch.reserved_ticks>=sandbox->cpu_ticks))
         return WORKER_PENDING;

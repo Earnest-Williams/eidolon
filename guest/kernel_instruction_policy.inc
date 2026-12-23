@@ -12,6 +12,14 @@
      with error code 0 at a cpuid, wherever the cpuid is. ins_cpuid_stop
      tells such a #GP from the others when the thread stops, before the
      recorder sees it, so it is never logged as a counter read.
+   - MECH_STEP: page stepping (R4.4), below: the instruction was decoded
+     at the thread's rip, before it ran, on a page that holds a start.
+
+   A future mechanism (VMX or SVM exits) is one more name: it stops an
+   instruction before it runs and calls ins_mediate. Nothing in the policy,
+   the profile or a recording depends on which name it is, apart from the
+   counts on EIDOLON_LAUNCH_END and the header's informational mediation
+   byte.
 
    The policy is the same whichever mechanism stopped it. The decoder
    reads legacy and REX prefixes, then the opcode. rdtsc and rdtscp are
@@ -22,7 +30,7 @@
 enum { INS_NONE, INS_CPUID, INS_XGETBV, INS_RDTSC, INS_RDTSCP, INS_RDRAND, INS_RDSEED,
        INS_RDPID, INS_XBEGIN };
 enum { MED_ANSWERED, MED_INVALID, MED_PASS };
-enum { MECH_GUARD=1, MECH_FAULT=2 };
+enum { MECH_GUARD=1, MECH_FAULT=2, MECH_STEP=3 };
 enum { INS_BYTES=15 };
 typedef struct { unsigned kind, length, locked, rep; } ins_decoded;
 
@@ -52,7 +60,7 @@ static ins_decoded ins_decode(const uint8_t *b,unsigned n) {
 static unsigned ins_fetch(gu_sandbox *sandbox,uint64_t cr3,uint64_t rip,uint8_t b[INS_BYTES]) {
     const uint64_t left=PAGE-(rip&(PAGE-1));
     unsigned n=left<INS_BYTES?(unsigned)left:INS_BYTES;
-    if(n<INS_BYTES && gu_rt_span(&sandbox->address_space,rip+n,INS_BYTES-n,GU_PERM_EXEC)) n=INS_BYTES;
+    if(n<INS_BYTES && gu_rt_code_span(&sandbox->address_space,rip+n,INS_BYTES-n)) n=INS_BYTES;
     uint64_t kernel;
     __asm__ volatile("mov %%cr3,%0; mov %1,%%cr3":"=&r"(kernel):"r"(cr3):"memory");
     const volatile uint8_t *at=(const volatile uint8_t *)(uintptr_t)rip;
@@ -101,5 +109,241 @@ static unsigned ins_mediate(gu_sandbox *sandbox,uint64_t cr3,struct frame *r,uns
     (void)mechanism;
 #endif
     return result;
+}
+/* Replay R4.4: page stepping.
+
+   An image is stepped when it has starts and the debug registers cannot
+   cover them all (overflow), or when the launch asks (run --step). Every
+   page holding a start is mapped without execute permission
+   (runtime.c); every other executable page holds no candidate byte
+   pattern at any offset, so the scan is a conservative filter, not the
+   boundary: what is mediated is decided by decoding the instruction the
+   thread is about to run.
+
+   - Entry. A thread that fetches from a stepped page takes a #PF
+     (present, user, instruction fetch). step_after marks it stepping;
+     no instruction on that page has run.
+   - Each instruction. Before every resume of a stepping thread,
+     step_before decodes the instruction at rip, up to 15 bytes, across
+     pages. If none of those bytes is on a stepped page the thread leaves
+     stepping and runs natively. A mediated instruction (the policy's
+     list), pushf, popf and iret are never run: the thread stops without
+     resuming (STEP_SERVICE) and worker_step answers or emulates it. Any
+     other instruction runs alone: execute permission is granted on its
+     stepped pages, TF is set, and after the single-step trap step_after
+     takes the permission back. One instruction, so permission on a page
+     never lets a second one run.
+   - Transparency. TF is set only inside gu_resume; outside it the saved
+     flags hold the program's own TF, so no call, recording, report or
+     emulated pushf ever sees ours. pushf, popf and iret are the
+     instructions that read or write TF, and they are emulated.
+   - mov to SS delays the single-step trap past the next instruction. So
+     the instruction after it is decoded too: if it is one stepping must
+     not run, the recording is invalidated (mov-ss-shadow) and both run.
+   - What stepping does not handle invalidates the recording, never
+     silently: a program that sets TF itself (program-trap-flag), an iret
+     form other than a 64-bit return to the program's own selectors
+     (iret-form), and an emulation that could not read or write the stack
+     but whose instruction then completed (emulation-fallback).
+   - Concurrency. Execute permission lives in page tables every thread of
+     the sandbox shares, so a stepped sandbox runs one thread at a time,
+     on any core (worker_hardware_step). Grant and take-back happen in
+     kernel mode on the core that runs the thread; every entry to and
+     exit from ring 3 writes CR3, and PCID is off, so no core keeps a
+     translation across them.
+   - Invariant, checked at every stop of a stepped sandbox: every stepped
+     page is mapped without execute permission (gu_rt_step_sealed). A
+     breach invalidates the recording (unsealed) and is counted on
+     EIDOLON_LAUNCH_END (step-unsealed=N). */
+enum { STEP_KIND_OTHER, STEP_KIND_MEDIATED, STEP_KIND_PUSHF, STEP_KIND_POPF, STEP_KIND_IRET,
+       STEP_KIND_MOVSS };
+enum { STEP_RUN, STEP_NATIVE, STEP_SERVICE };
+enum { STEP_VEC=0x100, FLAGS_TF=1u<<8, FLAGS_RF=1u<<16 };
+#ifdef EIDOLON_LAUNCH_RESIDENT
+static void record_invalidate(gu_sandbox *,const char *);
+#define STEP_INVALIDATE(s,why) record_invalidate((s),(why))
+#else
+#define STEP_INVALIDATE(s,why) ((void)(s),(void)(why))
+#endif
+typedef struct { unsigned kind, length, opsize, rexw, modrm_reg, modrm_mod; } step_decoded;
+/* The length of a ModRM operand from b[0] (the ModRM byte); 0 if short. */
+static unsigned step_modrm_length(const uint8_t *b,unsigned n) {
+    if(!n) return 0;
+    const unsigned mod=b[0]>>6, rm=b[0]&7;
+    unsigned len=1;
+    if(mod!=3 && rm==4) {
+        if(n<2) return 0;
+        ++len;
+        if(mod==0 && (b[1]&7)==5) len+=4;
+    }
+    if(mod==1) len+=1;
+    else if(mod==2) len+=4;
+    else if(mod==0 && rm==5) len+=4;
+    return len<=n?len:0;
+}
+static step_decoded step_decode(const uint8_t *b,unsigned n) {
+    step_decoded d={STEP_KIND_OTHER,0,0,0,0,0};
+    const ins_decoded m=ins_decode(b,n);
+    if(m.kind!=INS_NONE && m.kind!=INS_RDTSC && m.kind!=INS_RDTSCP) {
+        d.kind=STEP_KIND_MEDIATED; d.length=m.length;
+        return d;
+    }
+    unsigned i=0;
+    while(i<n && ins_prefix(b[i])) {
+        d.opsize|=b[i]==0x66;
+        /* REX counts only right before the opcode. */
+        d.rexw=b[i]>=0x40 && b[i]<=0x4f?(b[i]>>3)&1:0;
+        ++i;
+    }
+    if(i>=n) return d;
+    if(b[i]==0x9c) { d.kind=STEP_KIND_PUSHF; d.length=i+1; }
+    else if(b[i]==0x9d) { d.kind=STEP_KIND_POPF; d.length=i+1; }
+    else if(b[i]==0xcf) { d.kind=STEP_KIND_IRET; d.length=i+1; }
+    else if(b[i]==0x8e && i+1<n && ((b[i+1]>>3)&7)==2) {
+        const unsigned m_len=step_modrm_length(b+i+1,n-i-1);
+        if(m_len) {
+            d.kind=STEP_KIND_MOVSS; d.length=i+1+m_len;
+            d.modrm_reg=b[i+1]&7; d.modrm_mod=b[i+1]>>6;
+        }
+    }
+    return d;
+}
+/* Whether any of the n bytes at v is on a stepped page. */
+static int step_touches(const gu_address_space *a,uint64_t v,unsigned n) {
+    return n && (gu_rt_step_page(a,v) || gu_rt_step_page(a,v+n-1));
+}
+/* Grant execute permission on the stepped pages of n bytes at v. */
+static void step_grant(gu_address_space *a,gu_thread *t,uint64_t v,unsigned n) {
+    for(uint64_t q=v&~(uint64_t)(PAGE-1);q<v+n;q+=PAGE)
+        if(t->step_granted_n<sizeof(t->step_granted)/sizeof(t->step_granted[0]) && gu_rt_step_grant(a,q,1))
+            t->step_granted[t->step_granted_n++]=q;
+}
+/* Before resuming a stepping thread. */
+static unsigned step_before(gu_sandbox *s,gu_thread *t,uint64_t cr3) {
+    gu_address_space *a=&s->address_space;
+    struct frame *r=&t->regs;
+    uint8_t b[2*INS_BYTES];
+    /* rip has not been fetched yet: if it is not code, the fetch faults
+       natively, as it would anyway. */
+    if(!gu_rt_code_span(a,r->rip,1)) { t->stepping=0; return STEP_NATIVE; }
+    const unsigned n=ins_fetch(s,cr3,r->rip,b);
+    if(!step_touches(a,r->rip,n)) { t->stepping=0; return STEP_NATIVE; }
+    if(r->flags&FLAGS_TF) STEP_INVALIDATE(s,"program-trap-flag");
+    const step_decoded d=step_decode(b,n);
+    if(d.kind==STEP_KIND_MEDIATED || d.kind==STEP_KIND_PUSHF || d.kind==STEP_KIND_POPF ||
+       d.kind==STEP_KIND_IRET) {
+        if(!t->step_native) {
+            t->step_kind=d.kind;
+            return STEP_SERVICE;
+        }
+    }
+    unsigned window=n;
+    if(d.kind==STEP_KIND_MOVSS && d.length<n) {
+        /* The trap comes after the next instruction: decode it too. */
+        uint8_t c[INS_BYTES];
+        const unsigned m=ins_fetch(s,cr3,r->rip+d.length,c);
+        const step_decoded next=step_decode(c,m);
+        if(next.kind!=STEP_KIND_OTHER) STEP_INVALIDATE(s,"mov-ss-shadow");
+        window=d.length+m;
+    }
+    t->step_granted_n=0;
+    step_grant(a,t,r->rip,window);
+    t->step_tf=(unsigned)(r->flags&FLAGS_TF);
+    t->step_rip=r->rip;
+    r->flags|=FLAGS_TF;
+    return STEP_RUN;
+}
+/* After gu_resume returns for a thread that was stepping, or that may
+   have entered a stepped page. 1 to resume again at once (an ordinary
+   instruction completed, or the thread just entered stepping). */
+static int step_after(gu_sandbox *s,gu_thread *t,uint64_t cr2) {
+    gu_address_space *a=&s->address_space;
+    struct frame *r=&t->regs;
+    const int ran=t->stepping && t->step_ran;
+    t->step_ran=0;
+    if(ran) {
+        for(unsigned i=0;i<t->step_granted_n;i++) (void)gu_rt_step_grant(a,t->step_granted[i],0);
+        t->step_granted_n=0;
+        r->flags=(r->flags&~(uint64_t)FLAGS_TF)|t->step_tf;
+    }
+    if(a->guard.stepped && !gu_rt_step_sealed(a)) {
+        STEP_INVALIDATE(s,"unsealed");
+#ifdef EIDOLON_LAUNCH_RESIDENT
+        ++s->launch.step_unsealed;
+#endif
+    }
+    if(ran && r->vec==1 && (t->guard_dr6&(UINT64_C(1)<<14))) {
+        if(t->step_native) {
+            /* An instruction stepping emulates ran natively and completed. */
+            t->step_native=0;
+            if(r->rip!=t->step_rip) STEP_INVALIDATE(s,"emulation-fallback");
+        }
+        return !t->step_tf; /* the program's own TF: its trap is its own */
+    }
+    if(!t->stepping && r->vec==14 && (r->error&0x15)==0x15 && !(r->error&2) &&
+       gu_rt_step_page(a,cr2)) {
+        t->stepping=1;
+        return 1;
+    }
+    return 0;
+}
+/* worker_step's part: answer or emulate what step_before would not run.
+   1 to resume, 0 when the program ended (fault called). */
+static int step_service(gu_sandbox *s,gu_thread *t,uint64_t cr3) {
+    gu_address_space *a=&s->address_space;
+    struct frame *r=&t->regs;
+    const unsigned kind=t->step_kind;
+    t->step_kind=0;
+    r->vec=0;
+    if(kind==STEP_KIND_MEDIATED) {
+        const unsigned hit=ins_mediate(s,cr3,r,MECH_STEP);
+        if(hit==MED_INVALID) { fault(s,"invalid-instruction"); return 0; }
+        return 1;
+    }
+    uint8_t b[INS_BYTES];
+    const step_decoded d=step_decode(b,ins_fetch(s,cr3,r->rip,b));
+    const unsigned width=d.opsize?2:8;
+    const uint64_t keep=UINT64_C(0x244dd5); /* CF PF AF ZF SF TF DF OF NT AC ID */
+    if(d.kind==STEP_KIND_PUSHF) {
+        uint8_t *at=gu_rt_user_bytes(a,r->rsp-width,width,1);
+        if(!at && gu_rt_fault(a,r->rsp-width,6)==GU_RT_FAULT_RETRY) at=gu_rt_user_bytes(a,r->rsp-width,width,1);
+        if(!at) { t->step_native=1; return 1; }
+        const uint64_t image=r->flags&~(uint64_t)(FLAGS_RF|(UINT64_C(1)<<17));
+        bytes(at,&image,width);
+        r->rsp-=width; r->rip+=d.length;
+        return 1;
+    }
+    if(d.kind==STEP_KIND_POPF) {
+        const uint8_t *at=gu_rt_user_bytes(a,r->rsp,width,0);
+        if(!at && gu_rt_fault(a,r->rsp,4)==GU_RT_FAULT_RETRY) at=gu_rt_user_bytes(a,r->rsp,width,0);
+        if(!at) { t->step_native=1; return 1; }
+        uint64_t value=0;
+        bytes(&value,at,width);
+        const uint64_t mask=width==2?keep&0xffff:keep;
+        r->flags=((r->flags&~mask)|(value&mask)|2)&~(uint64_t)FLAGS_RF;
+        r->rsp+=width; r->rip+=d.length;
+        if(r->flags&FLAGS_TF) STEP_INVALIDATE(s,"program-trap-flag");
+        return 1;
+    }
+    if(d.kind==STEP_KIND_IRET) {
+        const uint8_t *at=d.rexw && !d.opsize?gu_rt_user_bytes(a,r->rsp,40,0):0;
+        uint64_t f[5]={0};
+        if(at) bytes(f,at,sizeof(f));
+        /* A return the CPU would refuse (#GP) is left to the CPU. */
+        const int canonical=f[0]<UINT64_C(0x800000000000) && f[3]<UINT64_C(0x800000000000);
+        if(!at || f[1]!=r->cs || f[4]!=r->ss || !canonical) {
+            /* Run it as it is, stepped; whatever it does is outside the
+               recording's promise. */
+            STEP_INVALIDATE(s,"iret-form");
+            t->step_native=1;
+            return 1;
+        }
+        r->rip=f[0];
+        r->flags=((r->flags&~keep)|(f[2]&keep)|2)&~(uint64_t)FLAGS_RF;
+        r->rsp=f[3];
+        if(r->flags&FLAGS_TF) STEP_INVALIDATE(s,"program-trap-flag");
+        return 1;
+    }
+    return 1; /* decoded differently now (the code cannot change): run it */
 }
 #endif

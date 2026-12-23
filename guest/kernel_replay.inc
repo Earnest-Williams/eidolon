@@ -46,7 +46,7 @@ typedef struct {
     rec_range pre[REC_RANGES], out[REC_RANGES];
 } rp_entry;
 typedef struct {
-    unsigned active, compare, diverged, ended, environment, partial, have_end, end_open, outside, guarantee;
+    unsigned active, compare, diverged, ended, environment, partial, invalidated, have_end, end_open, outside, guarantee;
     vcpu_profile profile; /* R4.2: the recorded profile */
     unsigned pending; /* a forced or checked call performed for real, awaiting resume */
     uint64_t pending_rax;
@@ -153,6 +153,14 @@ static int rp_advance(void) {
         } else if(tag=='X') {
             (void)rp_u(8,&ok); (void)rp_u(8,&ok);
             rp.partial=1;
+            return 0;
+        } else if(tag=='V') {
+            /* R4.4: the original left what its mediation promises here;
+               the replay goes no further than a partial log's would. */
+            char why[32];
+            (void)rp_u(8,&ok); (void)rp_u(8,&ok);
+            rp_text(why,sizeof(why),&ok);
+            rp.partial=rp.invalidated=1;
             return 0;
         } else if(tag=='Z') {
             rp_text(rp.end_reason,sizeof(rp.end_reason),&ok);
@@ -279,7 +287,7 @@ static int rp_open_call(gu_sandbox *s,gu_thread *t,uint64_t op,unsigned kind) {
         }
         rp.environment=1;
         serial_write("EIDOLON_REPLAY_ENVIRONMENT reason=");
-        serial_write(rp.partial?"log-partial":"log-unreadable");
+        serial_write(rp.invalidated?"log-invalidated":rp.partial?"log-partial":"log-unreadable");
         serial_write("\n");
         fault(s,"replay-log-ends");
         return 0;
@@ -619,15 +627,13 @@ static void replay_setup(gu_sandbox *s) {
     bytes(s->launch.caps,rp.caps,sizeof(rp.caps[0])*rp.ncaps);
     s->launch.managed=(rp.granted&(GU_CAP_SPAWN|GU_CAP_THREADS))!=0 || s->launch.managed;
 }
-/* Replay R4.3: a recording is never of an overflow image (record_begin),
-   but one can be overflow here: recorded where cpuid faults and replayed
-   where it does not, or a different image in compare mode. This machine
-   cannot mediate it, so the replay is refused (and detached, so that
-   replay_command clears it). 1 if refused. */
-static int replay_overflow(gu_sandbox *s) {
-    if(!replay_active(s) || s->launch.guard.klass!=GU_GUARD_OVERFLOW) return 0;
-    rp.sandbox=0;
-    return 1;
+/* Replay R4.4: a replay mediates with what is exact on this machine:
+   CPUID faulting where it is on, and stepping for every other start, so
+   that a guarded image replays stepped even if it was recorded with the
+   debug registers. The answers are the same either way (one policy, the
+   recorded profile). */
+static void replay_mediation(gu_sandbox *s) {
+    if(replay_active(s)) s->launch.step_all=1;
 }
 /* Replay's own budgets (rule 4): the longest launch time, and the largest
    memory unless --memory names the replay's environment. The program is
@@ -654,7 +660,8 @@ static void replay_finish(gu_sandbox *s,const char *reason) {
             rp.diverged=1;
         } else if(!rp.have_end) {
             rp.environment=1;
-            serial_write("EIDOLON_REPLAY_ENVIRONMENT reason=log-partial\n");
+            serial_write(rp.invalidated?"EIDOLON_REPLAY_ENVIRONMENT reason=log-invalidated\n":
+                                        "EIDOLON_REPLAY_ENVIRONMENT reason=log-partial\n");
         } else {
             const char *detail=s->launch.reason?s->launch.reason:"";
             const char *want=rp.end_detail;

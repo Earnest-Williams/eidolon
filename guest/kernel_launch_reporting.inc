@@ -101,6 +101,9 @@ static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
     static const char *const mechanism_names[]={0," mediated-guard="," mediated-fault="," mediated-step="};
     for(unsigned m=1;m<sizeof(mechanism_names)/sizeof(mechanism_names[0]);m++)
         if(sandbox->launch.mediated[m]) { serial_write(mechanism_names[m]); serial_dec(sandbox->launch.mediated[m],1); }
+    if(sandbox->launch.step_unsealed) {
+        serial_write(" step-unsealed="); serial_dec(sandbox->launch.step_unsealed,1);
+    }
 #endif
     serial_write(" generation="); serial_hex_width(generation,4);
     if(replaying) serial_write(" replay=1");
@@ -131,7 +134,7 @@ static void launch_usage(void) {
 #ifdef EIDOLON_MODEL_LINK
     serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] [--model-wait SECONDS] /work/PATH [ARG...]\n");
 #else
-    serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] [--record|--no-record] /work/PATH [ARG...]\n");
+    serial_write("usage: run [--grant LIST] [--time MS] [--memory BYTES] [--record|--no-record] [--step] /work/PATH [ARG...]\n");
 #endif
 #ifdef EIDOLON_AP_EXEC
     serial_write("usage: start --resident [--keep] [--cpu-ms MS] [--grant LIST] [--memory BYTES] /work/PATH [ARG...]\n");

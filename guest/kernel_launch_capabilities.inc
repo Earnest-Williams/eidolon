@@ -309,6 +309,9 @@ static int resident_prepare(gu_sandbox *sandbox,gu_image_start *image) {
 #ifdef EIDOLON_LAUNCH_RESIDENT
     if(sandbox->launch.active) {
         const launch_state *l=&sandbox->launch;
+#ifdef EIDOLON_RT_DEMAND
+        sandbox->address_space.step_request=l->step_all?GU_STEP_ALL:GU_STEP_OVERFLOW;
+#endif
         return gu_rt_prepare_read(&sandbox->address_space,l->read,l->ctx,l->size,image,
                                   l->frame_parent,(unsigned)(l->memory_bytes/PAGE),0);
     }
