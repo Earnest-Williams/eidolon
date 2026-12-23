@@ -488,7 +488,9 @@ static void run_launch(const char *cmd,int detach
     s->launch.args=argv;
     s->launch.argc=argc;
     s->launch.time_ms=time_ms;
-    s->launch.step_all=step_all;
+    /* R4.4: a recorded launch steps an overflow image; --step steps a
+       guarded one too (and a replay, in replay_mediation). */
+    s->launch.step_mode=step_all?GU_STEP_ALL:record?GU_STEP_OVERFLOW:GU_STEP_NONE;
 #ifdef EIDOLON_AP_EXEC
     if(resident) s->launch.time_ms=0;
 #endif

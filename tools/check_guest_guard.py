@@ -264,7 +264,9 @@ def stepping(
 ) -> None:
     """Replay R4.4's invariants, on the stepping fixture (overflow either way)."""
     ebx = f"{virtual[0][1]:08x}".encode()
-    out = run(s, "run /work/bin/step.elf cpuid pushf popf iret split straddle", b"GUARD DONE")
+    out = run(
+        s, "run --step /work/bin/step.elf cpuid pushf popf iret split straddle", b"GUARD DONE"
+    )
     for line in (
         b"GUARD STEP CPUID " + ebx,  # answered on a stepped page
         b"GUARD STEP PUSHF stepped=00000247 clean=00000247",  # TF never shows
@@ -384,15 +386,19 @@ def profile(
             # every start is mediated).
             native = native_leaves(boot_log)
             require(native[1][1] >> 24 == 0, f"{label}: the boot processor's APIC ID")
-            # Five cpuids: overflow for the guard, so stepped (R4.4); under
-            # faulting the image is clean and the fault answers it.
+            # Five cpuids: overflow for the guard, so unrecorded it runs
+            # unmediated; under faulting the image is clean and the fault
+            # answers it.
             over_out = run(s, "run /work/bin/overflow.elf cpuid", b"GUARD DONE")
             over = leaves(over_out)
             boot_core = run(s, "run /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
             virtual = leaves(boot_core)
             want = expected(native, cr4, xcr0)
             require(virtual == want, f"{label}: profile {virtual} != {want}")
-            require(over == virtual, f"{label}: the five cpuids and the profile differ")
+            require(
+                over == (virtual if faults else native),
+                f"{label}: the five cpuids {over} (faulting: {faults})",
+            )
             # Which path answered, and only it.
             answered_by = "fault" if faults else "guard"
             counts = mediated(boot_core)
@@ -400,11 +406,11 @@ def profile(
                 counts.get(answered_by, 0) > 0 and set(counts) == {answered_by},
                 f"{label}: cpuid.elf mediated {counts}, expected only {answered_by}",
             )
-            over_by = "fault" if faults else "step"
             over_counts = mediated(over_out)
             require(
-                over_counts.get(over_by, 0) > 0 and set(over_counts) == {over_by},
-                f"{label}: overflow.elf mediated {over_counts}, expected only {over_by}",
+                over_counts == ({"fault": over_counts.get("fault", 0)} if faults else {})
+                and (not faults or over_counts["fault"] > 0),
+                f"{label}: overflow.elf mediated {over_counts}",
             )
             ap = run(s, "run --ap 1 /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
             require(
@@ -425,7 +431,7 @@ def profile(
                 ("/work/bin/rand.elf", "rdseed"),
                 ("/work/bin/tsx.elf", "xbegin"),
                 ("/work/bin/tsx.elf", "rdpid"),
-                ("/work/bin/manyrand.elf", "rdrand"),
+                ("--step /work/bin/manyrand.elf", "rdrand"),
             ):
                 out = run(s, f"run {path} {mode}")
                 require(
@@ -575,10 +581,10 @@ def concurrency(args: argparse.Namespace, code: Path, variables: Path, cpu: str)
         disk.write_bytes(build_image(192, images, stable_ids=True))
         with boot(ns, code, variables, root / "vm", disk, 512, f"r44-{cpu}") as s:
             s.command("pool dedicated 1 6 isolated", TOP, b"EIDOLON_POOL_CHANGED dedicated")
-            command = "run --pool 1 --grant threads --time 20000 /work/bin/{} threads"
+            command = "run --pool 1 --grant threads --time 20000 {}/work/bin/{} threads"
             answers: set[bytes] = set()
             for attempt in range(3):
-                out = run(s, command.format("clean.elf"), b"GUARD DONE")
+                out = run(s, command.format("", "clean.elf"), b"GUARD DONE")
                 answer = re.search(rb"GUARD THREADS ([0-9a-f]{8} [0-9a-f]{8})", out)
                 require(answer is not None, f"{cpu}: clean threads {out[-800:]!r}")
                 assert answer is not None
@@ -588,7 +594,7 @@ def concurrency(args: argparse.Namespace, code: Path, variables: Path, cpu: str)
             else:
                 require(False, f"{cpu}: clean threads never ran at once in three tries")
             for attempt in range(5):
-                out = run(s, command.format("step.elf"), b"GUARD DONE")
+                out = run(s, command.format("--step ", "step.elf"), b"GUARD DONE")
                 answer = re.search(rb"GUARD THREADS ([0-9a-f]{8} [0-9a-f]{8})", out)
                 require(
                     answer is not None and b"reason=exit" in out and b"mediated-step=" in out,

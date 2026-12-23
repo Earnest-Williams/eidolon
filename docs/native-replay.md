@@ -662,9 +662,10 @@ the trap flag.
 
 - **Which pages.** The scan marks every page that holds a start, and the
   page holding the opcode when an instruction starts on one page and ends
-  on the next. An image is stepped when it is overflow, or guarded and
-  launched with `--step`, and every replay steps every image with starts
-  (`replay_mediation`). A stepped image maps its marked pages without
+  on the next. An image is stepped when it is overflow and the launch is
+  recorded, when it has starts and the launch says `--step`, and in every
+  replay (`replay_mediation`). The launch's `step_mode` carries this, and
+  children inherit it. A stepped image maps its marked pages without
   execute permission. Classification is a conservative filter: an
   unmarked executable page holds no candidate byte pattern at any offset,
   so it needs no decoding, and over-marking costs only time.
@@ -755,10 +756,23 @@ the trap flag.
   registers and recorded stepped gives the same entries, call by call; the
   gate compares them. Only the header's informational mediation byte and
   its guarantee differ.
-- **Cost.** A stepped page costs a trap per instruction, so a hot loop on
-  a marked page is slow. That is why guarded images keep the debug
-  registers unless launched with `--step`, and why replays, which want
-  the exact mechanism, step.
+- **Cost, and what unrecorded launches do.** A stepped page costs a trap
+  per instruction, so a hot loop on a marked page is slow.
+  - The native script runner, a 1.2 MiB image with 63 starts, stepped
+    too slowly to start a conversation within its test's ten seconds
+    (CI, 23 December).
+  - So an unrecorded launch of an overflow image runs unmediated, as
+    before R4.4.
+  - Guarded images keep the debug registers unless launched with
+    `--step`.
+  - Recordings of overflow images and all replays step, since they need
+    the exact mechanism.
+
+  So a recorded and an unrecorded run of an overflow image can see
+  different answers: the virtual profile when recorded, the CPU's own
+  when not. A faster exact mechanism for large images would remove the
+  difference. Options are per-page debug-register rotation (conditional,
+  like the guard) and VMX or SVM exits. That choice is open.
 - **Tested** (`check-guest-guard`, TCG, max, Haswell and Nehalem):
   - `cpuid` answered on a stepped page, after an emulated `iretq`, across
     two stepped pages, and entered from a clean page by a straddling
@@ -870,7 +884,7 @@ from messages printed during the run.
 | Clean: no instruction from the inventory's mediated rows | Yes | Yes | Exact, under the plan's other rules |
 | Guarded: at most four starts, under debug registers | Yes | Yes | Conditional: exact unless the program suppressed a breakpoint (RF, or after a load of SS) |
 | Guarded, run with `--step` | Yes | Yes | Exact, under the plan's other rules (R4.4) |
-| Overflow: more starts than the debug registers cover | Yes, stepped (R4.4) | Yes | Exact, under the plan's other rules |
+| Overflow: more starts than the debug registers cover | Yes: stepped when recorded, with `--step` or in a replay; otherwise unmediated (see "Cost" under [page stepping](#page-stepping-as-built)) | Yes, stepped (R4.4) | Exact, under the plan's other rules |
 | `cpuid` only, where it faults (R4.3) | Yes | Yes | Exact, under the plan's other rules |
 | Any, after the run did something its mediation cannot promise ([page stepping](#page-stepping-as-built)) | Yes, unchanged | Up to that point: the log is marked (`'V'`) and its entries stop | `guarantee=invalidated invalidated=REASON`; a replay reproduces the run to the mark and reports `log-invalidated` |
 

@@ -633,7 +633,7 @@ static void replay_setup(gu_sandbox *s) {
    debug registers. The answers are the same either way (one policy, the
    recorded profile). */
 static void replay_mediation(gu_sandbox *s) {
-    if(replay_active(s)) s->launch.step_all=1;
+    if(replay_active(s)) s->launch.step_mode=GU_STEP_ALL;
 }
 /* Replay's own budgets (rule 4): the longest launch time, and the largest
    memory unless --memory names the replay's environment. The program is

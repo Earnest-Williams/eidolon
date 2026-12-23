@@ -120,8 +120,8 @@ typedef struct {
     unsigned mediated[4];
     /* Stops of a stepped image where a stepped page was executable. */
     unsigned step_unsealed;
-    /* run --step: step a guarded image too (GU_STEP_ALL). */
-    unsigned step_all;
+    /* Replay R4.4: which images this launch steps (a GU_STEP_ value). */
+    unsigned step_mode;
     /* R4.2: what cpuid answers it; null is the boot's native-derived profile. */
     const struct vcpu_profile *profile;
 } launch_state;

@@ -708,7 +708,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
        without execute permission. Only those pages run stepped; every
        other executable page holds no candidate byte pattern at any
        offset. */
-    if(space->guard.klass==GU_GUARD_OVERFLOW ||
+    if((space->guard.klass==GU_GUARD_OVERFLOW && space->step_request>=GU_STEP_OVERFLOW) ||
        (space->guard.klass==GU_GUARD_GUARDED && space->step_request==GU_STEP_ALL)) {
         space->guard.stepped=1;
         for(unsigned w=0;w<GU_GUARD_PAGE_WORDS;w++)

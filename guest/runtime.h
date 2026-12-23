@@ -70,8 +70,11 @@ typedef struct {
    (address - window base) / 4096; stepped is 1 when they are so mapped. */
 enum { GU_GUARD_CLEAN, GU_GUARD_GUARDED, GU_GUARD_OVERFLOW, GU_GUARD_SLOTS=4,
        GU_GUARD_PAGE_WORDS=GU_RT_IMAGE_MAX/4096/64 };
-/* gu_address_space.step_request: which images are stepped. */
-enum { GU_STEP_OVERFLOW, GU_STEP_ALL };
+/* gu_address_space.step_request: which images are stepped. NONE runs an
+   overflow image unmediated (an unrecorded launch: stepping a large image
+   costs a trap per instruction on its marked pages); OVERFLOW steps it (a
+   recorded launch); ALL steps a guarded image too (run --step, replay). */
+enum { GU_STEP_NONE, GU_STEP_OVERFLOW, GU_STEP_ALL };
 typedef struct {
     unsigned klass, count; /* count stops at GU_GUARD_SLOTS+1 */
     uint64_t start[GU_GUARD_SLOTS];
@@ -101,7 +104,7 @@ typedef struct {
     uint32_t spans_touched;
     /* Replay R4: the stored image's instruction starts that need the guard. */
     gu_guard guard;
-    /* Replay R4.4: GU_STEP_OVERFLOW or GU_STEP_ALL, set before preparing. */
+    /* Replay R4.4: a GU_STEP_ value, set before preparing. */
     unsigned step_request;
 } gu_address_space;
 #define GU_RT_PARAMS gu_address_space *space,

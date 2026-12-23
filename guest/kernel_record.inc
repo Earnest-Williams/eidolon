@@ -228,8 +228,8 @@ static void rec_cpuid(unsigned leaf,unsigned out[4]) {
 /* R4.4: whether the launch's image is stepped (runtime.c decides the same
    from the mapped pages; both read the same pinned bytes). */
 static int launch_stepped(const gu_sandbox *s) {
-    return s->launch.guard.klass==GU_GUARD_OVERFLOW ||
-           (s->launch.guard.klass==GU_GUARD_GUARDED && s->launch.step_all);
+    return (s->launch.guard.klass==GU_GUARD_OVERFLOW && s->launch.step_mode>=GU_STEP_OVERFLOW) ||
+           (s->launch.guard.klass==GU_GUARD_GUARDED && s->launch.step_mode==GU_STEP_ALL);
 }
 static void record_begin(gu_sandbox *s,const char *path) {
     s->launch.record=0;
