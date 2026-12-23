@@ -132,6 +132,7 @@ static void vcpu_build_native(void);
    CPU advertises, not what it runs (QEMU's TCG runs rdpid whatever CPUID
    says, and runs C7 F8 as a mov). guest_enter.S resumes a probe's fault. */
 uint64_t gu_probe_rip, gu_probe_resume, gu_probe_vector;
+#ifdef EIDOLON_RT_DEMAND
 enum { PROBE_RAN=0x100 };
 #define PROBE(bytes,setup,clobber) ({ \
     uint64_t probe_out; \
@@ -174,6 +175,7 @@ static unsigned machine_probe_classes(uint64_t cr4) {
     }
     return scan;
 }
+#endif
 /* Replay R4.4: a launch in the native CPU mode runs with CPUID faulting
    off on its core, so it reads the CPU itself; on otherwise. One MSR
    write each way per resume, only for such launches. */
