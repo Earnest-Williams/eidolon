@@ -94,8 +94,12 @@ static unsigned ins_policy(gu_sandbox *sandbox,uint64_t cr3,struct frame *r) {
 }
 static unsigned ins_mediate(gu_sandbox *sandbox,uint64_t cr3,struct frame *r,unsigned mechanism) {
     const unsigned result=ins_policy(sandbox,cr3,r);
+#ifdef EIDOLON_LAUNCH_RESIDENT
     if(result!=MED_PASS && mechanism<sizeof(sandbox->launch.mediated)/sizeof(sandbox->launch.mediated[0]))
         ++sandbox->launch.mediated[mechanism];
+#else
+    (void)mechanism;
+#endif
     return result;
 }
 #endif
