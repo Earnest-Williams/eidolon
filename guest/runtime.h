@@ -60,6 +60,14 @@ typedef struct {
     uint64_t kind,value,next,clobber0,clobber1;
     gu_image_start image;
 } gu_event;
+/* Replay R4. A stored image is clean (no instruction that reads the
+   machine), guarded (at most GU_GUARD_SLOTS starts, each covered by a
+   debug-register breakpoint) or overflow (more; it runs unguarded). */
+enum { GU_GUARD_CLEAN, GU_GUARD_GUARDED, GU_GUARD_OVERFLOW, GU_GUARD_SLOTS=4 };
+typedef struct {
+    unsigned klass, count; /* count stops at GU_GUARD_SLOTS+1 */
+    uint64_t start[GU_GUARD_SLOTS];
+} gu_guard;
 #ifdef EIDOLON_RT_DEMAND
 #include "frame_pool.h"
 enum { GU_RT_LEAVES=(unsigned)((GU_RT_WINDOW_END-GU_RT_WINDOW_BASE)>>21),
@@ -81,6 +89,8 @@ typedef struct {
     unsigned live_pages, peak_pages, reserved_pages, demand;
     uint64_t virtual_pages[GU_RT_RESERVATION_WORDS];
     uint32_t spans_touched;
+    /* Replay R4: the stored image's instruction starts that need the guard. */
+    gu_guard guard;
 } gu_address_space;
 #define GU_RT_PARAMS gu_address_space *space,
 #else
@@ -108,6 +118,10 @@ typedef struct {
 } gu_startup_spec;
 uint64_t gu_rt_startup(GU_RT_PARAMS const gu_startup_spec *,gu_image_start *);
 int gu_rt_span(GU_RT_PARAMS uint64_t,uint64_t,unsigned);
+#ifdef EIDOLON_RT_DEMAND
+/* Replay R4: classify a stored image for the guard from its file. */
+gu_elf_check gu_rt_guard_read(gu_elf_read,void *,size_t,gu_guard *);
+#endif
 int gu_rt_pages(GU_RT_PARAMS unsigned,uint64_t,uint64_t);
 #ifdef EIDOLON_RT_DEMAND
 unsigned gu_rt_image_frames(gu_address_space *);

@@ -538,6 +538,15 @@ static void run_launch(const char *cmd,int detach
         launch_refused("time-budget-unavailable");
         return;
     }
+    REC_QUIET(1);
+    const gu_elf_check guarded=gu_rt_guard_read(s->launch.read,s->launch.ctx,s->launch.size,&s->launch.guard);
+    REC_QUIET(0);
+    if(guarded!=GU_ELF_OK) {
+        (void)launch_release_files(s);
+        (void)efs_lease_close(&fs,lease);
+        launch_refused(guarded==GU_ELF_IO?"storage-error":"invalid-elf");
+        return;
+    }
     s->launch.deadline_ns=now_ns+interval_ns;
     s->launch.cpu_left_ns=interval_ns;
 #ifdef EIDOLON_AP_EXEC
@@ -557,6 +566,14 @@ static void run_launch(const char *cmd,int detach
     serial_write(" pages="); serial_dec(layout.mapped_pages,1);
     serial_write(" caps="); serial_dec(s->launch.ncaps,1);
     serial_write(" generation="); serial_hex_width(generation,4);
+    {
+        /* Replay R4: the image's class, and the starts the guard covers. */
+        const gu_guard *guard=&s->launch.guard;
+        serial_write(guard->klass==GU_GUARD_GUARDED?" guard=guarded":
+                     guard->klass==GU_GUARD_OVERFLOW?" guard=overflow":" guard=clean");
+        serial_write(" guard-starts=");
+        serial_dec(guard->count,1);
+    }
     serial_write("\n");
     KLOG_END();
     if(record) record_begin(s,path);

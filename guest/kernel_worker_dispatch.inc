@@ -25,6 +25,106 @@ static unsigned counter_instruction(gu_sandbox *sandbox,uint64_t cr3,uint64_t ri
     if(three && b[0]==0x0f && b[1]==0x01 && b[2]==0xf9) return 3;
     return 0;
 }
+#ifdef EIDOLON_RT_DEMAND
+/* Replay R4: the guard. A breakpoint fires before an instruction runs,
+   and only where execution really begins. Decode from rip: cpuid is
+   answered from the virtual profile and skipped; rdrand, rdseed, rdpid
+   and xbegin end the program, as on a CPU that lacks them; anything else
+   (which the scan never marks) runs once with RF set. */
+enum { GUARD_PASS, GUARD_ANSWERED, GUARD_INVALID, GUARD_BYTES=15 };
+static int guard_is_prefix(uint8_t b) {
+    return b==0x26 || b==0x2e || b==0x36 || b==0x3e || b==0x64 || b==0x65 || b==0x66 ||
+           b==0x67 || b==0xf0 || b==0xf2 || b==0xf3 || (b>=0x40 && b<=0x4f);
+}
+static unsigned guard_fetch(gu_sandbox *sandbox,uint64_t cr3,uint64_t rip,uint8_t *b) {
+    /* The core fetched rip's page; the next needs the address space's word. */
+    const uint64_t left=PAGE-(rip&(PAGE-1));
+    unsigned n=left<GUARD_BYTES?(unsigned)left:GUARD_BYTES;
+    if(n<GUARD_BYTES && gu_rt_span(&sandbox->address_space,rip+n,GUARD_BYTES-n,GU_PERM_EXEC)) n=GUARD_BYTES;
+    uint64_t kernel;
+    __asm__ volatile("mov %%cr3,%0; mov %1,%%cr3":"=&r"(kernel):"r"(cr3):"memory");
+    const volatile uint8_t *at=(const volatile uint8_t *)(uintptr_t)rip;
+    for(unsigned i=0;i<n;i++) b[i]=at[i];
+    __asm__ volatile("mov %0,%%cr3"::"r"(kernel):"memory");
+    return n;
+}
+/* The virtual profile, answered to every stored launch: one table, built
+   once on the boot processor, with nothing that differs by core. The
+   vendor, signature and the features a program may use pass through from
+   the CPU; APIC and topology detail, rdrand, rdseed, rdpid, TSX, the
+   hypervisor bit, monitor/wait, performance counters and rdtscp do not.
+   Leaves not listed, and subleaves other than those shown, read as zeros.
+   docs/native-replay.md, "The virtual profile as built". */
+enum { GUARD_LEAF1_ECX=(1u<<0)|(1u<<1)|(1u<<9)|(1u<<12)|(1u<<13)|(1u<<19)|(1u<<20)|(1u<<22)|
+                       (1u<<23)|(1u<<25)|(1u<<26)|(1u<<27)|(1u<<28)|(1u<<29),
+       GUARD_LEAF1_EDX=(1u<<0)|(1u<<4)|(1u<<8)|(1u<<15)|(1u<<19)|(1u<<23)|(1u<<24)|(1u<<25)|(1u<<26),
+       GUARD_LEAF7_EBX=(1u<<3)|(1u<<5)|(1u<<8)|(1u<<9)|(1u<<19)|(1u<<29),
+       GUARD_EXT1_ECX=(1u<<0)|(1u<<5), GUARD_EXT1_EDX=(1u<<20)|(1u<<29),
+       GUARD_LEAVES=7 };
+static const uint32_t guard_leaf_ids[GUARD_LEAVES][2]={
+    {0,0},{1,0},{7,0},{0xd,0},{0xd,1},{0x80000000u,0},{0x80000001u,0}};
+static uint32_t guard_table[GUARD_LEAVES][4];
+static int guard_table_ready;
+static void guard_native(uint32_t leaf,uint32_t sub,uint32_t r[4]) {
+    __asm__ volatile("cpuid":"=a"(r[0]),"=b"(r[1]),"=c"(r[2]),"=d"(r[3]):"a"(leaf),"c"(sub));
+}
+static void guard_profile(void) {
+    uint32_t r[4];
+    guard_native(0,0,r);
+    const uint32_t top=r[0];
+    const uint32_t served=top>=0xd?0xd:top>=7?7:1;
+    guard_table[0][0]=served; guard_table[0][1]=r[1]; guard_table[0][2]=r[2]; guard_table[0][3]=r[3];
+    guard_native(1,0,r);
+    guard_table[1][0]=r[0];
+    guard_table[1][1]=(r[1]&0xff00u)|(1u<<16);
+    guard_table[1][2]=r[2]&GUARD_LEAF1_ECX;
+    guard_table[1][3]=r[3]&GUARD_LEAF1_EDX;
+    if(top>=7) { guard_native(7,0,r); guard_table[2][1]=r[1]&GUARD_LEAF7_EBX; }
+    if(top>=0xd && (guard_table[1][2]&(1u<<26))) {
+        guard_native(0xd,0,r);
+        for(unsigned k=0;k<4;k++) guard_table[3][k]=r[k];
+        guard_native(0xd,1,r);
+        guard_table[4][0]=r[0]&1u; /* XSAVEOPT */
+    }
+    guard_native(0x80000000u,0,r);
+    const uint32_t ext=r[0];
+    guard_table[5][0]=ext>=0x80000001u?0x80000001u:0x80000000u;
+    if(ext>=0x80000001u) {
+        guard_native(0x80000001u,0,r);
+        guard_table[6][2]=r[2]&GUARD_EXT1_ECX;
+        guard_table[6][3]=r[3]&GUARD_EXT1_EDX;
+    }
+    guard_table_ready=1;
+}
+static void guard_cpuid(struct frame *f) {
+    if(!guard_table_ready) guard_profile();
+    const uint32_t leaf=(uint32_t)f->rax, sub=(uint32_t)f->rcx;
+    uint32_t r[4]={0,0,0,0};
+    for(unsigned i=0;i<GUARD_LEAVES;i++) {
+        const int subleaves=guard_leaf_ids[i][0]==7 || guard_leaf_ids[i][0]==0xd;
+        if(guard_leaf_ids[i][0]==leaf && (!subleaves || guard_leaf_ids[i][1]==sub)) {
+            for(unsigned k=0;k<4;k++) r[k]=guard_table[i][k];
+            break;
+        }
+    }
+    f->rax=r[0]; f->rbx=r[1]; f->rcx=r[2]; f->rdx=r[3];
+}
+static unsigned guard_hit(gu_sandbox *sandbox,uint64_t cr3,struct frame *r) {
+    uint8_t b[GUARD_BYTES];
+    const unsigned n=guard_fetch(sandbox,cr3,r->rip,b);
+    unsigned i=0, locked=0;
+    while(i<n && guard_is_prefix(b[i])) locked|=b[i++]==0xf0;
+    if(i+1<n && b[i]==0x0f && b[i+1]==0xa2) {
+        if(locked) return GUARD_INVALID;
+        guard_cpuid(r);
+        r->rip+=i+2;
+        return GUARD_ANSWERED;
+    }
+    if(i+2<n && b[i]==0x0f && b[i+1]==0xc7 && b[i+2]>>6==3 && ((b[i+2]>>3)&7)>=6) return GUARD_INVALID;
+    if(i+1<n && b[i]==0xc7 && b[i+1]==0xf8) return GUARD_INVALID;
+    return GUARD_PASS;
+}
+#endif
 static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *health) {
     struct frame *regs=&thread->regs;
 #ifdef EIDOLON_RT_DEMAND
@@ -113,6 +213,15 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
     if(!resident)
 #endif
     if(!sandbox->cpu_ticks) { sandbox->cpu_ticks=1; return WORKER_RESUME; }
+#ifdef EIDOLON_RT_DEMAND
+    if(regs->vec==1 && (thread->guard_dr6&0xf) && sandbox->address_space.guard.klass==GU_GUARD_GUARDED) {
+        const unsigned hit=guard_hit(sandbox,worker_cr3,regs);
+        call_refund(sandbox); /* an instruction, not a request */
+        if(hit==GUARD_INVALID) { fault(sandbox,"invalid-instruction"); return 0; }
+        if(hit==GUARD_PASS) regs->flags|=UINT64_C(1)<<16;
+        return WORKER_RESUME;
+    }
+#endif
     if(regs->vec==13 && !regs->error) {
         const unsigned length=counter_instruction(sandbox,worker_cr3,regs->rip);
 #ifdef EIDOLON_LAUNCH_RESIDENT

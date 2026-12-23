@@ -283,7 +283,7 @@ static void record_begin(gu_sandbox *s,const char *path) {
     (void)rec_raw(r,&h[1],4); (void)rec_raw(r,&h[2],4); (void)rec_raw(r,&h[3],4);
     rec_u64(r,machine_target.cr0); rec_u64(r,machine_target.cr4);
     rec_u64(r,machine_target.xcr0); rec_u64(r,machine_target.efer);
-    rec_u8(r,cpuid_faulting()); rec_u8(r,0);
+    rec_u8(r,cpuid_faulting()); rec_u8(r,(uint8_t)s->launch.guard.klass);
 #ifdef EIDOLON_AP_EXEC
     rec_u8(r,s->launch.ap_slot);
 #else

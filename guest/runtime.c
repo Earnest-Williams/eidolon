@@ -489,9 +489,86 @@ void gu_rt_backing_reclaim(gu_address_space *space) {
     space->active_owner=0;
 }
 #endif
+#ifdef EIDOLON_RT_DEMAND
+/* Replay R4's scan. Every byte of every executable page is examined in
+   load order, carrying the last bytes across pages that follow each other
+   in memory. A candidate is cpuid (0F A2), rdrand, rdseed or rdpid
+   (0F C7 with a register operand and reg 6 or 7) or xbegin (C7 F8); its
+   starts are its first byte and every earlier prefix byte, up to an
+   instruction's 15 bytes. tools/guard_scan.py is the same rule in Python. */
+enum { GUARD_HISTORY=32, GUARD_LONGEST=15 };
+typedef struct { uint64_t last; unsigned n, at; uint8_t hist[GUARD_HISTORY]; } guard_scan;
+static int guard_prefix(uint8_t b) {
+    return b==0x26 || b==0x2e || b==0x36 || b==0x3e || b==0x64 || b==0x65 || b==0x66 ||
+           b==0x67 || b==0xf0 || b==0xf2 || b==0xf3 || (b>=0x40 && b<=0x4f);
+}
+static void guard_add(gu_guard *guard,uint64_t at) {
+    for(unsigned i=0;i<guard->count && i<GU_GUARD_SLOTS;i++)
+        if(guard->start[i]==at) return;
+    if(guard->count<GU_GUARD_SLOTS) guard->start[guard->count]=at;
+    if(guard->count<=GU_GUARD_SLOTS) ++guard->count;
+}
+/* back bytes before the current one, within this run of pages. */
+static uint8_t guard_back(const guard_scan *g,unsigned back) {
+    return g->hist[(g->at+GUARD_HISTORY-back)%GUARD_HISTORY];
+}
+static void guard_candidate(gu_guard *space,const guard_scan *g,uint64_t here,unsigned first) {
+    guard_add(space,here-first);
+    for(unsigned k=first+1;k<g->n && k-first<GUARD_LONGEST && guard_prefix(guard_back(g,k));k++)
+        guard_add(space,here-k);
+}
+static void guard_page(gu_guard *space,guard_scan *g,uint64_t q,const uint8_t *p) {
+    if(g->n && g->last+PAGE!=q) g->n=0;
+    g->last=q;
+    for(unsigned i=0;i<PAGE;i++) {
+        g->at=(g->at+1)%GUARD_HISTORY;
+        g->hist[g->at]=p[i];
+        if(g->n<GUARD_HISTORY) ++g->n;
+        const uint8_t b=p[i];
+        if(g->n>=2) {
+            const uint8_t a=guard_back(g,1);
+            if((a==0x0f && b==0xa2) || (a==0xc7 && b==0xf8)) guard_candidate(space,g,q+i,1);
+        }
+        if(g->n>=3 && guard_back(g,2)==0x0f && guard_back(g,1)==0xc7 && b>>6==3 && ((b>>3)&7)>=6)
+            guard_candidate(space,g,q+i,2);
+    }
+}
+static void guard_finish(gu_guard *guard) {
+    guard->klass=!guard->count?GU_GUARD_CLEAN:
+        guard->count<=GU_GUARD_SLOTS?GU_GUARD_GUARDED:GU_GUARD_OVERFLOW;
+}
+#endif
 static int segment_read(gu_elf_read reader,void *ctx,const gu_load *l,uint64_t at,void *out,size_t n) {
     return reader(ctx,l->offset+(at-l->address),out,n);
 }
+#ifdef EIDOLON_RT_DEMAND
+/* The same scan over a stored image's file, before anything is mapped:
+   what a launch reports and records. The scan of the mapped pages in
+   prepare_image is the one the guard uses; both read the same pinned
+   bytes in the same order. */
+gu_elf_check gu_rt_guard_read(gu_elf_read reader,void *ctx,size_t size,gu_guard *out) {
+    static _Alignas(PAGE) uint8_t page[PAGE]; /* one launch at a time, on the boot processor */
+    gu_elf plan;
+    *out=(gu_guard){GU_GUARD_CLEAN,0,{0}};
+    if(size>GU_RT_STATIC_ELF_FILE_MAX) return GU_ELF_INVALID;
+    const gu_elf_check rc=plan_image(reader,ctx,size,&plan,1,GU_RT_WINDOW_END);
+    if(rc!=GU_ELF_OK) return rc;
+    guard_scan scan={0,0,0,{0}};
+    for(unsigned i=0;i<plan.nload;i++) {
+        const gu_load *l=&plan.loads[i];
+        if(!(l->flags&1)) continue;
+        const uint64_t v=l->address, end=statics_start(l), file_end=v+l->file;
+        for(uint64_t q=v&~(uint64_t)(PAGE-1);q<end;q+=PAGE) {
+            gu_zero_bytes(page,PAGE);
+            const uint64_t from=q>v?q:v, to=q+PAGE<file_end?q+PAGE:file_end;
+            if(from<to && !segment_read(reader,ctx,l,from,page+(from-q),(size_t)(to-from))) return GU_ELF_IO;
+            guard_page(out,&scan,q,page);
+        }
+    }
+    guard_finish(out);
+    return GU_ELF_OK;
+}
+#endif
 #ifndef EIDOLON_RT_DEMAND
 static uint64_t *host_pd;
 #endif
@@ -543,6 +620,8 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
         if(eager&(1u<<i))
             leaf_install(space,ELF_BASE+((uint64_t)i<<21),pool,space->image_leases[eager_at+n++]);
     int read_failed=0;
+    guard_scan guard={0,0,0,{0}};
+    space->guard=(gu_guard){GU_GUARD_CLEAN,0,{0}};
 #else
 #ifdef EIDOLON_RT_REF
     gu_zero_bytes(image,sizeof(image));
@@ -565,6 +644,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
                              (size_t)(copy_end-copy_start)))
                 read_failed=1;
             space->image_virtual[space->image_pages++]=q;
+            if(stored && (l->flags&1)) guard_page(&space->guard,&guard,q,phys);
             map(RT_SPACE q,phys,(l->flags&2?RW:0)|(l->flags&1?0:NX));
         }
 #else
@@ -606,6 +686,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
         for(uint64_t q=statics_start(l);q<end;q+=PAGE) virtual_set(space,q,kind);
     }
     space->reserved_pages=statics;
+    guard_finish(&space->guard);
 #endif
     *start=plan.start;
     return GU_PREPARE_OK;

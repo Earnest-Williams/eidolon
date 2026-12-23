@@ -783,6 +783,20 @@ $(OUT)/guest/launch-statics.elf: guest/native_launch.c guest/native_user.c guest
 	$(CLANG) --target=x86_64-none-elf -c guest/native_jump.S -o $(@D)/statics-jump.o
 	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/statics-entry.o $(@D)/statics-runtime.o $(@D)/statics-jump.o -o "$@"
 
+# Replay R4: the guard's fixtures, one image per set of instructions
+# that read the machine (guest/guard_fixture.S).
+GUARD_FIXTURES := $(OUT)/guest/guard-cpuid.elf $(OUT)/guest/guard-rand.elf $(OUT)/guest/guard-tsx.elf $(OUT)/guest/guard-overflow.elf
+guard_set = $(if $(filter cpuid,$(1)),1,$(if $(filter rand,$(1)),2,$(if $(filter tsx,$(1)),3,4)))
+$(GUARD_FIXTURES): $(OUT)/guest/guard-%.elf: guest/guard_fixture.c guest/guard_fixture.S guest/native_user.c guest/native_user.h guest/native_user.ld $(GUEST_HEADERS) Makefile
+	mkdir -p $(@D)
+	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -DGUARD_SET=$(call guard_set,$*) -c guest/guard_fixture.c -o $(@D)/guard-$*-entry.o
+	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c guest/native_user.c -o $(@D)/guard-$*-runtime.o
+	$(CLANG) --target=x86_64-none-elf -DGUARD_SET=$(call guard_set,$*) -c guest/guard_fixture.S -o $(@D)/guard-$*-asm.o
+	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/guard-$*-entry.o $(@D)/guard-$*-runtime.o $(@D)/guard-$*-asm.o -o "$@"
+.PHONY: check-guest-guard
+check-guest-guard: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(GUARD_FIXTURES) $(OUT)/guest/launch-user.elf
+	$(PYTHON) tools/check_guest_guard.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+
 check-guest-launch: $(OUT)/guest-native-launch/BOOTX64.EFI $(OUT)/guest-native-source/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/guest/launch-statics.elf $(OUT)/host/check_native_launch
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_native_launch
 	$(PYTHON) tools/check_guest_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)"

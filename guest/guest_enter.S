@@ -112,6 +112,7 @@ NOERR gu_sys, 128
 NOERR gu_spurious, 255
 NOERR gu_default, 254
 NOERR gu_ud, 6
+NOERR gu_db, 1
 ERR gu_gp, 13
 ERR gu_pf, 14
 ERR gu_othererr, 253

@@ -207,7 +207,7 @@ static int platform(void) {
     for(unsigned i=0;i<256;i++) gate(i,gu_default,0);
     const unsigned errors[]={8,10,11,12,17,21,29,30};
     for(unsigned i=0;i<sizeof(errors)/sizeof(*errors);i++) gate(errors[i],gu_othererr,0);
-    gate(6,gu_ud,0); gate(13,gu_gp,0); gate(14,gu_pf,0);
+    gate(1,gu_db,0); gate(6,gu_ud,0); gate(13,gu_gp,0); gate(14,gu_pf,0);
     gate(64,gu_irq,0); gate(128,gu_sys,3); gate(255,gu_spurious,0);
     gate(IRQ_KEYBOARD,gu_irq_keyboard,0); gate(IRQ_SERIAL,gu_irq_serial,0);
     gate(IRQ_NVME,gu_irq_nvme,0); gate(IRQ_HPET,gu_irq_hpet,0);
