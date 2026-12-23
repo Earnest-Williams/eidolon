@@ -15,7 +15,13 @@ vCPUs on the multiprocessor image:
 - rdrand, rdseed, xbegin and rdpid end the program as invalid instructions,
   whatever the CPU model offers;
 - the launch fixture's which-cpu reads APIC ID 0 on an application processor;
-- a recorded cpuid run replays exactly, and its header says guarded.
+- the profile is consistent with the machine contract (XSAVE and the AVX
+  family only with the XCR0 that enables them; leaf 0xD reports that XCR0),
+  and xgetbv(0) answers that XCR0 while xgetbv(1) ends the program;
+- the boot reports the profile's id, and a recording carries the whole
+  profile, its id and its guarantee: exact for a clean image, conditional
+  for a guarded one; an overflow image runs but is not recorded;
+- a recorded run replays exactly, from the recorded profile.
 """
 
 import argparse
@@ -42,7 +48,14 @@ FIXTURES = {
     "/work/bin/tsx.elf": "guard-tsx.elf",
     "/work/bin/overflow.elf": "guard-overflow.elf",
     "/work/bin/launch.elf": "launch-user.elf",
+    "/work/bin/clean.elf": "guard-clean.elf",
 }
+PROFILE = re.compile(
+    rb"EIDOLON_VCPU_PROFILE kind=native-derived format=01 policy=01 leaves=([0-9a-f]{2}) "
+    rb"id=([0-9a-f]{32})\r?\n"
+)
+CONTRACT = re.compile(rb"EIDOLON_MACHINE_CONTRACT cr0=[0-9a-f]+ cr4=([0-9a-f]+) xcr0=([0-9a-f]+) ")
+OSXSAVE = 1 << 18
 BEGIN = re.compile(
     rb"EIDOLON_LAUNCH_BEGIN path=(\S+) [^\r\n]* guard=(clean|guarded|overflow) "
     rb"guard-starts=(\d+)\r?\n"
@@ -79,18 +92,28 @@ def leaves(out: bytes) -> Leaves:
     return found
 
 
-def expected(native: Leaves) -> Leaves:
-    """What the virtual profile answers, given the CPU's own leaves."""
+def expected(native: Leaves, cr4: int, xcr0: int) -> Leaves:
+    """What the virtual profile answers, given the CPU's own leaves and the
+    machine contract: XSAVE and OSXSAVE only with OSXSAVE in CR4, the AVX
+    family (AVX, FMA, F16C, AVX2) only when XCR0 enables SSE and AVX state,
+    and leaf 0xD subleaf 0 reporting exactly that XCR0."""
+    xsave, avx = bool(cr4 & OSXSAVE), xcr0 & 6 == 6
     top = native[0][0]
-    served = 0xD if top >= 0xD else 7 if top >= 7 else 1
+    served = 0xD if xsave and top >= 0xD else 7 if top >= 7 else 1
     want: Leaves = {k: (0, 0, 0, 0) for k in native}
     want[0] = (served, native[0][1], native[0][2], native[0][3])
     a, b, c, d = native[1]
-    want[1] = (a, (b & 0xFF00) | (1 << 16), c & LEAF1_ECX, d & LEAF1_EDX)
+    c &= LEAF1_ECX
+    if not xsave:
+        c &= ~bits(26, 27)
+    if not avx:
+        c &= ~bits(12, 28, 29)
+    want[1] = (a, (b & 0xFF00) | (1 << 16), c, d & LEAF1_EDX)
     if top >= 7:
-        want[7] = (0, native[7][1] & LEAF7_EBX, 0, 0)
-    if top >= 0xD and want[1][2] & (1 << 26):
-        want[0xD] = native[0xD]
+        want[7] = (0, native[7][1] & LEAF7_EBX & (~bits(5) if not avx else ~0), 0, 0)
+    if served >= 0xD:
+        size = native[0xD][1]
+        want[0xD] = (xcr0 & 0xFFFFFFFF, size, size, xcr0 >> 32)
     ext = native[0x80000000][0]
     want[0x80000000] = (0x80000001 if ext >= 0x80000001 else 0x80000000, 0, 0, 0)
     if ext >= 0x80000001:
@@ -142,12 +165,20 @@ def profile(args: argparse.Namespace, code: Path, variables: Path, cpu: str) -> 
         disk = root / "state.raw"
         disk.write_bytes(build_image(192, images, stable_ids=True))
         with boot(ns, code, variables, root / "vm", disk, 512, f"r4-{cpu}") as s:
+            boot_log = bytes(s.log)
+            booted = PROFILE.search(boot_log)
+            contract = CONTRACT.search(boot_log)
+            require(
+                booted is not None and contract is not None, f"{cpu}: no profile or contract line"
+            )
+            assert booted is not None and contract is not None
+            cr4, xcr0 = int(contract.group(1), 16), int(contract.group(2), 16)
             classes(s, images)
 
             native = leaves(run(s, "run /work/bin/overflow.elf cpuid", b"GUARD DONE"))
             boot_core = run(s, "run /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
             virtual = leaves(boot_core)
-            want = expected(native)
+            want = expected(native, cr4, xcr0)
             require(virtual == want, f"{cpu}: profile {virtual} != {want}")
             require(native[1][1] >> 24 == 0, f"{cpu}: the boot processor's APIC ID")
             ap = run(s, "run --ap 1 /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
@@ -187,6 +218,27 @@ def profile(args: argparse.Namespace, code: Path, variables: Path, cpu: str) -> 
                 f"{cpu}: escapes {escapes!r}, expected {ESCAPES!r}; update the plan's TCG results",
             )
 
+            # XCR0 as the profile promises; any other index is absent.
+            out = run(s, "run /work/bin/rand.elf xgetbv0 xgetbv1")
+            got = re.search(rb"GUARD XGETBV0 ([0-9a-f]{16})\r?\n", out)
+            require(
+                (got is not None and int(got.group(1), 16) == xcr0) == bool(cr4 & OSXSAVE),
+                f"{cpu}: xgetbv(0) {out[-800:]!r}",
+            )
+            require(
+                b"detail=invalid-instruction" in out and b"GUARD XGETBV1 RAN 0" not in out,
+                f"{cpu}: xgetbv(1) {out[-800:]!r}",
+            )
+
+            # An overflow image runs, but unrecorded.
+            out = run(s, "run --record /work/bin/overflow.elf cpuid", b"GUARD DONE")
+            require(
+                b"EIDOLON_RECORDING_REFUSED reason=guard-overflow" in out
+                and b"EIDOLON_RECORDING_BEGIN" not in out
+                and b"reason=exit" in out,
+                f"{cpu}: overflow recording {out[-800:]!r}",
+            )
+
             out = run(s, "run --ap 1 /work/bin/launch.elf which-cpu", b"LAUNCH LOCAL APIC")
             require(
                 b"LAUNCH LOCAL APIC 0\r" in out and b"EIDOLON_NATIVE_AP_EXEC slot=01" in out,
@@ -194,15 +246,48 @@ def profile(args: argparse.Namespace, code: Path, variables: Path, cpu: str) -> 
             )
 
             out = run(s, "run --record /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
+            begin = re.search(
+                rb"EIDOLON_RECORDING_BEGIN [^\r\n]* guarantee=(\w+) profile=([0-9a-f]{32})", out
+            )
+            require(
+                begin is not None and begin.groups() == (b"conditional", booted.group(2)),
+                f"{cpu}: recording begin {out[-800:]!r}",
+            )
             _, log = fetch(s, out)
-            require(log.header.guard == 1, f"{cpu}: header guard {log.header.guard}")
+            h = log.header
+            require(
+                h.guard == 1 and h.guarantee == 2 and h.mediation == 1 and h.guard_starts == 4,
+                f"{cpu}: header guard={h.guard} guarantee={h.guarantee} mediation={h.mediation} "
+                f"starts={h.guard_starts}",
+            )
+            require(
+                h.profile_id[:16].hex().encode() == booted.group(2)
+                and h.profile is not None
+                and len(h.profile.leaves) == int(booted.group(1), 16)
+                and (h.profile.xcr0, h.profile.cr4) == (xcr0, cr4)
+                and all(h.profile.answer(k, 0) == v for k, v in virtual.items()),
+                f"{cpu}: recorded profile {h.profile}",
+            )
             ident, entries = recorded(out)
-            exact(s, ident, entries, f"{cpu} guarded cpuid")
+            replayed = exact(s, ident, entries, f"{cpu} guarded cpuid")
+            require(
+                b"guarantee=conditional profile=" + booted.group(2) in replayed,
+                f"{cpu}: replay begin {replayed[-1500:]!r}",
+            )
+
+            out = run(s, "run --record /work/bin/clean.elf")
+            require(b"guarantee=exact" in out, f"{cpu}: clean recording {out[-800:]!r}")
+            _, log = fetch(s, out)
+            require(log.header.guarantee == 1 and log.header.mediation == 0, f"{cpu}: clean header")
+            ident, entries = recorded(out)
+            exact(s, ident, entries, f"{cpu} clean image")
     print(
         f"R4 {cpu}: classes match the independent scan; cpuid answers the virtual "
         "profile on both cores and natively when overflowed; the hidden start traps only "
         "when reached; rdrand, rdseed, xbegin, rdpid end invalid; which-cpu reads 0; a "
-        "guarded run replays exactly PASS",
+        "guarded run replays exactly; the profile is consistent with XCR0, carried whole in "
+        "the recording with its id and guarantee, and served in replay; overflow is not "
+        "recorded PASS",
         flush=True,
     )
 

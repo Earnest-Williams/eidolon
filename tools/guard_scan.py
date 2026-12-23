@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Classify a static ELF for the replay guard (R4), independently of the kernel.
 
-A candidate is a byte sequence that decodes as cpuid (0F A2), rdrand,
-rdseed or rdpid (0F C7 with a register ModRM and reg 6 or 7) or xbegin
-(C7 F8). Its instruction starts are its first byte and each earlier byte
+A candidate is a byte sequence that decodes as cpuid (0F A2), xgetbv
+(0F 01 D0), rdrand, rdseed or rdpid (0F C7 with a register ModRM and reg 6
+or 7) or xbegin (C7 F8). Its instruction starts are its first byte and each earlier byte
 for as long as those bytes are instruction prefixes. Every executable page
 is scanned, file bytes and zero fill alike, in load order; bytes carry
 across a page boundary only to the next page in memory. The image is clean
@@ -78,6 +78,9 @@ def scan(image: bytes) -> Scan:
                     first = i
             elif code[i] == 0xC7 and code[i + 1] == 0xF8:
                 first = i
+            if first < 0 and code[i] == 0x0F and code[i + 1] == 0x01 and i + 2 < n:
+                if code[i + 2] == 0xD0:
+                    first = i
             if first < 0:
                 continue
             starts.add(base + first)

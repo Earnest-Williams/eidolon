@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decode a replay recording (format 1, guest/kernel_record.inc).
+"""Decode a replay recording (format 2, guest/kernel_record.inc).
 
 Written from the format description, not from the recorder's code, so a
 test that decodes a log with it checks the recorder against the format.
@@ -38,6 +38,50 @@ class Header:
     cpuid_fault: int
     guard: int
     ap_slot: int
+    profile: "Profile | None" = None
+    profile_id: bytes = b""
+    guarantee: int = 0
+    mediation: int = 0
+    guard_starts: int = 0
+
+
+@dataclass
+class Profile:
+    """The virtual CPU profile (R4.2), from its canonical encoding."""
+
+    format: int
+    policy: int
+    kind: int
+    xcr0: int
+    cr4: int
+    leaves: dict
+
+    def answer(self, leaf: int, sub: int = 0) -> tuple:
+        key = (leaf, sub if leaf in (7, 0xD) else self.first_sub(leaf))
+        return self.leaves.get(key, (0, 0, 0, 0))
+
+    def first_sub(self, leaf: int) -> int:
+        subs = sorted(s for (l, s) in self.leaves if l == leaf)
+        return subs[0] if subs else 0
+
+
+def profile_id(encoded: bytes) -> bytes:
+    """The id covers the encoding with the kind byte zeroed."""
+    return hashlib.sha256(encoded[:8] + b"\0" + encoded[9:]).digest()
+
+
+def decode_profile(encoded: bytes) -> Profile:
+    if encoded[:4] != b"VCPU":
+        raise LogError("not a profile")
+    fmt, policy, kind = struct.unpack_from("<HHB", encoded, 4)
+    xcr0, cr4, n = struct.unpack_from("<QQH", encoded, 9)
+    if fmt != 1 or len(encoded) != 27 + 24 * n:
+        raise LogError("profile format")
+    leaves = {}
+    for i in range(n):
+        leaf, sub, a, b, c, d = struct.unpack_from("<6I", encoded, 27 + 24 * i)
+        leaves[(leaf, sub)] = (a, b, c, d)
+    return Profile(fmt, policy, kind, xcr0, cr4, leaves)
 
 
 @dataclass
@@ -109,8 +153,8 @@ def call(r: Reader) -> Entry:
 
 def decode(data: bytes) -> Log:
     r = Reader(data)
-    if r.take(1) != b"H" or r.take(8) != b"EIDREC01":
-        raise LogError("not a format 1 log")
+    if r.take(1) != b"H" or r.take(8) != b"EIDREC02":
+        raise LogError("not a format 2 log")
     revision = r.text()
     image = r.take(32)
     mailbox_bytes = r.u(4)
@@ -123,6 +167,12 @@ def decode(data: bytes) -> Log:
     cr0, cr4, xcr0, efer = (r.u(8) for _ in range(4))
     header = Header(revision, image, mailbox_bytes, argv, time_ms, memory, granted, caps, vendor, eax, hypervisor,
                     cr0, cr4, xcr0, efer, r.u(1), r.u(1), r.u(1))
+    encoded = r.take(r.u(2))
+    header.profile = decode_profile(encoded)
+    header.profile_id = r.take(32)
+    if profile_id(encoded) != header.profile_id:
+        raise LogError("profile id does not match its encoding")
+    header.guarantee, header.mediation, header.guard_starts = r.u(1), r.u(1), r.u(1)
     log = Log(header)
     while r.at < len(data):
         tag = r.take(1)

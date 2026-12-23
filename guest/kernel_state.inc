@@ -46,6 +46,7 @@ typedef struct {
 #endif
 #if defined(EIDOLON_GUEST_NATIVE) && defined(EIDOLON_LAUNCH) && defined(EIDOLON_RT_DEMAND)
 #define EIDOLON_LAUNCH_RESIDENT 1
+struct vcpu_profile;
 typedef struct {
     unsigned active;
 #ifdef EIDOLON_MODEL_LINK
@@ -114,6 +115,8 @@ typedef struct {
     uint64_t window_epoch, throttled;
     unsigned calls_rate, output_rate, output_debt, window_wait;
     gu_guard guard; /* replay R4: the image's class, from its file */
+    /* R4.2: what cpuid answers it; null is the boot's native-derived profile. */
+    const struct vcpu_profile *profile;
 } launch_state;
 #endif
 typedef struct {

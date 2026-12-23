@@ -785,8 +785,8 @@ $(OUT)/guest/launch-statics.elf: guest/native_launch.c guest/native_user.c guest
 
 # Replay R4: the guard's fixtures, one image per set of instructions
 # that read the machine (guest/guard_fixture.S).
-GUARD_FIXTURES := $(OUT)/guest/guard-cpuid.elf $(OUT)/guest/guard-rand.elf $(OUT)/guest/guard-tsx.elf $(OUT)/guest/guard-overflow.elf
-guard_set = $(if $(filter cpuid,$(1)),1,$(if $(filter rand,$(1)),2,$(if $(filter tsx,$(1)),3,4)))
+GUARD_FIXTURES := $(OUT)/guest/guard-cpuid.elf $(OUT)/guest/guard-rand.elf $(OUT)/guest/guard-tsx.elf $(OUT)/guest/guard-overflow.elf $(OUT)/guest/guard-clean.elf
+guard_set = $(if $(filter cpuid,$(1)),1,$(if $(filter rand,$(1)),2,$(if $(filter tsx,$(1)),3,$(if $(filter clean,$(1)),5,4))))
 $(GUARD_FIXTURES): $(OUT)/guest/guard-%.elf: guest/guard_fixture.c guest/guard_fixture.S guest/native_user.c guest/native_user.h guest/native_user.ld $(GUEST_HEADERS) Makefile
 	mkdir -p $(@D)
 	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -DGUARD_SET=$(call guard_set,$*) -c guest/guard_fixture.c -o $(@D)/guard-$*-entry.o

@@ -9,9 +9,10 @@ items followed (see [the machine contract](#the-machine-contract-r0) and
 R0's entry under the milestones). R1 records a launch ([as
 built](#recording-as-built)), R2 replays one thread ([as
 built](#replay-as-built)), and R3 records and replays every gate case
-([as built](#the-gate-as-built)). R4's first version, the guard for
-images with at most four starts and the virtual CPU profile, is built
-(23 December; [as built](#the-guard-as-built)); its second version and
+([as built](#the-gate-as-built)). R4.1, the guard for images with at most
+four starts and the virtual CPU profile, and R4.2, the profile as a
+versioned contract, recording eligibility and the instruction inventory,
+are built (23 December; [as built](#the-guard-as-built)); R4.3 to R4.5 and
 everything from R5 on are not. Written on 7 December 2026; it replaces revision 1 of the
 same date. Code facts were read at `main` `63fa409`, whose code is
 identical to `8d6c55f`. When it was written nothing in it had been run on
@@ -283,12 +284,14 @@ written against the plan above. Where it differs:
   the registers (with FS base and selectors) and one of the vector state
   in canonical form, and a digest of the presented mailbox. A replay that
   differs says which, and prints its own registers.
-- **The header** has the format (`EIDREC01`), the kernel revision (the
+- **The header** has the format (`EIDREC02`), the kernel revision (the
   commit, from `$(OUT)/kernel_revision.h`), the image's SHA-256, the
   mailbox size, the arguments, budgets, granted set and capability
   handles (the start-up record's contents), the CPU vendor, signature
   and hypervisor, the machine contract, CPUID faulting, the guard class
-  (0 clean, 1 guarded, 2 overflow; R4) and the application processor named.
+  (0 clean, 1 guarded, 2 overflow; R4) and the application processor
+  named; then (R4.2) the virtual profile whole with its id, the guarantee
+  (1 exact, 2 conditional), the mediation and the starts it covers.
 - **The end** has the reason and its detail, the status, the page-fault
   address of a trap end, the open call if any, and the main thread's
   registers and vector state. Other threads'
@@ -534,57 +537,44 @@ was scanned while it could no longer change.
 
 ### The guard as built
 
-First version, 23 December 2026. Code: `guard_page` and
-`gu_rt_guard_read` in `guest/runtime.c`, `guard_load` and `guard_unload`
-in `guest/kernel_replay_check.inc`, `guard_hit` and `guard_profile` in
-`guest/kernel_worker_dispatch.inc`. Gate: `make check-guest-guard`
-(workflow `r4-guard.yml`: max, Haswell and Nehalem at 2 vCPUs).
+R4.1, 23 December 2026, revised by R4.2 the same day. Code: `guard_page`
+and `gu_rt_guard_read` in `guest/runtime.c` (the scan), `guard_load` and
+`guard_unload` in `guest/kernel_replay_check.inc` (the debug-register
+mechanism), `guest/kernel_instruction_policy.inc` (the policy) and
+`guest/kernel_vcpu_profile.inc` (the profile). Gate: `make
+check-guest-guard` (workflow `r4-guard.yml`: max, Haswell and Nehalem at
+2 vCPUs).
+
+R4.2 separates four things, so that each later mechanism (CPUID faulting
+in R4.3, general mediation in R4.4) changes only its own layer:
+
+| Layer | What it decides | Where |
+| --- | --- | --- |
+| Discovery | Which instruction starts an image contains, and its class | the scan |
+| Policy | What each instruction is given: an answer, an invalid end, or a run | `ins_mediate` |
+| Mechanism | How an instruction is made to stop before it runs | debug registers now; CPUID faulting next |
+| Guarantee | What a recording of the run can promise | the recording header |
 
 - **The scan** reads every byte of every executable page of a stored
   image, in load order, carrying the last bytes into the next page only
-  when it follows in memory. It runs twice over the same pinned bytes:
-  from the file when the launch is admitted, for the
-  `EIDOLON_LAUNCH_BEGIN ... guard=CLASS guard-starts=N` line and the
-  recording header, and over the mapped pages, for the guard itself;
-  children spawned from a stored program are scanned the same way.
-  `tools/guard_scan.py` is the rule written again in Python, and the gate
-  requires both to agree for every fixture. `N` stops at 5.
-- **The guard** writes the starts to DR0–DR3 and enables them in DR7 on
-  every resume of a guarded sandbox, on whichever core runs it, and
-  clears DR7 and DR6 when it exits, so no other sandbox and no kernel code
-  meets them. A debug exception with a breakpoint bit set in DR6 is
-  decoded from `rip`: `cpuid` is answered and skipped, `rdrand`,
-  `rdseed`, `rdpid`, `xbegin` and a locked `cpuid` end the program with
-  `reason=fault detail=invalid-instruction`, and anything else runs once
-  with RF set. Single steps and `int1` end the program as before (now
-  reported as vector 01). The answer is an instruction, not a call: it
-  is neither counted against the call window nor written to a
-  recording, because replay computes the same answer.
-- **The virtual profile as built** departs from "one fixed table" in one
-  respect: it is built once per boot on the boot processor from that CPU's
-  own answers, so a program still sees the features it can use. Nothing
-  in it differs by core.
-  - Leaf 0: the highest leaf served (1, 7 or 0xD) and the CPU's vendor.
-  - Leaf 1: the signature; EBX keeps only the CLFLUSH line size and
-    reports one logical processor, APIC ID 0; ECX keeps SSE3, PCLMULQDQ,
-    SSSE3, FMA, CMPXCHG16B, SSE4.1, SSE4.2, MOVBE, POPCNT, AES, XSAVE,
-    OSXSAVE, AVX and F16C; EDX keeps FPU, TSC, CX8, CMOV, CLFSH, MMX,
-    FXSR, SSE and SSE2.
-  - Leaf 7, subleaf 0: EBX keeps BMI1, AVX2, BMI2, ERMS, ADX and SHA.
-  - Leaf 0xD, subleaves 0 and 1 (XSAVE): the CPU's subleaf 0 and the
-    XSAVEOPT bit of subleaf 1, when XSAVE is offered.
-  - 0x80000000: 0x80000001 at most. 0x80000001: ECX keeps LAHF and LZCNT,
-    EDX keeps NX and long mode.
-  - Every other leaf and subleaf, including 0xB, the hypervisor leaves
-    and every bit not listed (rdrand, rdseed, rdpid, TSX, monitor/wait,
-    performance counters, rdtscp, the hypervisor bit), reads as zeros.
-
-  The reason: XCR0 and CR4 already enable AVX state where the CPU has it,
-  and a profile that hid AVX would leave programs no honest way to find
-  it. Exact replay already requires the same vendor, signature and
-  machine contract, so the same CPU yields the same table. Where CPUID
-  faulting exists the same table is to be served without the guard; TCG
-  offers none, so that path is not built.
+  when it follows in memory. It finds `cpuid`, `xgetbv`, `rdrand`,
+  `rdseed`, `rdpid` and `xbegin`, and the prefix bytes that can start
+  them. It runs twice over the same pinned bytes: from the file when the
+  launch is admitted, for the `EIDOLON_LAUNCH_BEGIN ... guard=CLASS
+  guard-starts=N` line and the recording header, and over the mapped
+  pages, for the mechanism; children spawned from a stored program are
+  scanned the same way. `tools/guard_scan.py` is the rule written again
+  in Python, and the gate requires both to agree for every fixture. `N`
+  stops at 5.
+- **The debug-register mechanism** writes the starts to DR0–DR3 and
+  enables them in DR7 on every resume of a guarded sandbox, on whichever
+  core runs it, and clears DR7 and DR6 when it exits, so no other sandbox
+  and no kernel code meets them. A debug exception with a breakpoint bit
+  set in DR6 goes to the policy; anything the policy passes runs once with
+  RF set. Single steps and `int1` end the program as before (now reported
+  as vector 01). An answer is an instruction, not a call: it is neither
+  counted against the call window nor written to a recording, because
+  replay computes the same answer from the same profile.
 - **What a program sees.** The launch fixture's `which-cpu` reads APIC
   ID 0 on every core, and tests that checked placement through it now
   read the kernel's `EIDOLON_NATIVE_AP_EXEC slot=NN` line, which marks a
@@ -592,13 +582,125 @@ in `guest/kernel_replay_check.inc`, `guard_hit` and `guard_profile` in
 - **Escapes, measured on TCG** (QEMU 8.2; CI repeats it on QEMU 10). A
   ring-3 `iretq` that sets RF does suppress the breakpoint on the next
   instruction: that `cpuid` runs natively. An instruction after a load of
-  `SS` is still trapped. The gate pins both results, so a change in QEMU
-  shows up as a failure. KVM and hardware are not tested.
-- **Not done:** the second version (more than four starts), so the C++
-  `std::random_device` fixture is not yet recorded and replayed; refusing
-  to record an `overflow` image unless divergence is accepted, and pinning
-  it to one core (it is recorded, and its header says `overflow`); CPUID
-  faulting; and KVM and hardware.
+  `SS` is still trapped on TCG, but the architecture allows a breakpoint
+  there to be suppressed, so the guarantee assumes it can be. The gate
+  pins both TCG results, so a change in QEMU shows up as a failure; they
+  say nothing about KVM or hardware (see
+  [native validation](#native-validation)).
+
+### The virtual profile as a contract
+
+The profile is what `cpuid` answers a stored launch, with the
+architectural state it promises: the ring-3 CR4 bits and XCR0. It is an
+object of its own (`guest/kernel_vcpu_profile.inc`):
+
+- **Versions.** Profile format 1 and instruction policy 1. A change to the
+  encoding bumps the format; a change to what any instruction is given
+  (the masks below, or a row of the inventory) bumps the policy.
+- **Encoding and id.** A canonical little-endian encoding: `VCPU`,
+  format, policy, kind, XCR0, CR4, the number of leaves, then each leaf
+  and subleaf with its four registers, in ascending order. The id is the
+  SHA-256 of that encoding with the kind byte zeroed, so a recorded
+  profile keeps the id of the profile it was recorded from. Each boot
+  reports `EIDOLON_VCPU_PROFILE kind=native-derived format=01 policy=01
+  leaves=NN id=...` (the first 16 bytes of the id).
+- **Kinds.** *Native-derived*, the default: built once per boot on the
+  boot processor from that CPU's answers through the masks below, so a
+  program sees the features it can use, and nothing that differs by
+  core. *Recorded*: decoded from a recording, and what its replay answers
+  from. *Portable*, a defined baseline for running across machines, is
+  reserved and not built.
+- **Consistency with what Eidolon preserves.** XSAVE and OSXSAVE appear
+  only when the machine contract enables OSXSAVE. The AVX family (AVX,
+  FMA, F16C, AVX2) appears only when XCR0 enables both SSE and AVX state.
+  Leaf 0xD subleaf 0 reports exactly the contract's XCR0 (EAX, EDX) and
+  the save-area size for it (EBX and ECX), and `xgetbv(0)` returns that
+  XCR0. Every context switch saves and restores the same components
+  (`guest_enter.S`, XSAVE with that XCR0), so what a program is told it
+  has is what it keeps. A machine whose XSAVE area exceeds the kernel's
+  buffer gets FXSAVE only, and its profile then reports neither XSAVE nor
+  AVX.
+- **The masks** (policy 1):
+  - Leaf 0: the highest leaf served (1, 7 or 0xD) and the CPU's vendor.
+  - Leaf 1: the signature; EBX keeps only the CLFLUSH line size and
+    reports one logical processor, APIC ID 0; ECX keeps SSE3, PCLMULQDQ,
+    SSSE3, FMA, CMPXCHG16B, SSE4.1, SSE4.2, MOVBE, POPCNT, AES, XSAVE,
+    OSXSAVE, AVX and F16C (subject to the consistency rule); EDX keeps
+    FPU, TSC, CX8, CMOV, CLFSH, MMX, FXSR, SSE and SSE2.
+  - Leaf 7, subleaf 0: EBX keeps BMI1, AVX2, BMI2, ERMS, ADX and SHA.
+  - Leaf 0xD: subleaf 0 as above; subleaf 2 (the AVX component) when
+    AVX state is enabled; subleaf 1 reads as zeros, offering none of
+    XSAVEOPT, XSAVEC, XGETBV1 or XSAVES.
+  - 0x80000000: 0x80000001 at most. 0x80000001: ECX keeps LAHF and LZCNT,
+    EDX keeps NX and long mode.
+  - Every other leaf and subleaf, including 0xB, the hypervisor leaves
+    and every bit not listed (rdrand, rdseed, rdpid, TSX, monitor/wait,
+    performance counters, rdtscp, the hypervisor bit), reads as zeros.
+- **Replay.** A recording carries its profile whole, with its id. A replay
+  answers from the recorded profile, once this machine is shown to
+  satisfy it: the same format, policy, CR4 bits and XCR0; every feature
+  bit the recording offered (leaf 1 ECX and EDX, leaf 7 EBX, 0x80000001
+  ECX and EDX) is offered here; and every other value is the same.
+  Otherwise the replay is refused with `cpu-profile-unsatisfiable`. Vendor,
+  signature, hypervisor and the machine contract are still compared
+  separately, so a model alone never decides.
+
+Not advertising an instruction does not prevent it: every instruction the
+profile leaves out is also in the inventory below, with what stops it.
+
+### Recording eligibility
+
+A recording says what it guarantees, in its header and on
+`EIDOLON_RECORDING_BEGIN`, `EIDOLON_RECORDING` and `EIDOLON_REPLAY_BEGIN`
+(`guarantee=exact|conditional profile=ID`). A reader does not infer it
+from messages printed during the run.
+
+| Image | Runs | Recorded | Guarantee |
+| --- | --- | --- | --- |
+| Clean: no instruction from the inventory's mediated rows | Yes | Yes | Exact, under the plan's other rules |
+| Guarded: at most four starts, under debug registers | Yes | Yes | Conditional: exact unless the program suppressed a breakpoint (RF, or after a load of SS) |
+| Overflow: more starts than the mechanism covers | Yes | No: `EIDOLON_RECORDING_REFUSED reason=guard-overflow` | None |
+| Fully mediated (R4.3 for `cpuid`, R4.4 for the rest) | Yes | Yes | Exact, under the plan's other rules |
+
+The header (format 2) also names the mediation (1: debug registers) and
+the number of starts it needs, the minimum the replaying machine must
+provide. The R3 gate counts overflow launches as not replayed
+(`guard overflow (R4.4)`).
+
+### The instruction inventory
+
+The authoritative list of what a stored program can observe about the
+machine outside its calls, and what each is given. A row changes only
+with the policy version.
+
+| Category | Instructions | Policy | Mechanism | Status |
+| --- | --- | --- | --- | --- |
+| Processor identity | `cpuid` | Virtual profile | Debug registers (R4.1); CPUID faulting where offered (R4.3) | Mediated in guarded images |
+| Processor state | `xgetbv` | XCR0 from the profile for index 0; any other index ends the program (the profile offers no XGETBV1) | Debug registers | Mediated in guarded images (R4.2) |
+| | `xsave`, `xrstor`, `fxsave`, `fxrstor` | The component set XCR0 enables | None needed | Deterministic for the program's own state |
+| | `xsaveopt`, `xsavec`, `xsaves`, `xgetbv(1)` | Absent from the profile: their results depend on hardware tracking of state in use | `xgetbv(1)`: debug registers (invalid); the others none yet | Open for `xsaveopt` and `xsavec`, which run where the CPU has them; R4.4 (`xsaves` faults in ring 3) |
+| Time | `rdtsc`, `rdtscp` | Monotonic nanoseconds with the `clock` grant, a count of readings without; logged in a recording | CR4.TSD (#GP), `counter_instruction` | Mediated (L7) |
+| | `rdpru` | Invalid | CR4.TSD | Faults (L7) |
+| Entropy | `rdrand`, `rdseed` | Invalid; randomness comes from `GU_RANDOM` | Debug registers | Mediated in guarded images |
+| CPU identity | `rdpid` | Invalid | Debug registers | Mediated in guarded images |
+| | `rdtscp`'s TSC_AUX | Zero | CR4.TSD | Mediated (L7) |
+| | `sgdt`, `sidt`, `sldt`, `str`, `smsw` | Fault | CR4.UMIP | Only where the CPU has UMIP (F3); otherwise they run and can reveal the core: open |
+| Performance counters | `rdpmc` | Fault | CR4.PCE clear | Faults on every core (R0) |
+| Transactional execution | `xbegin` | Invalid | Debug registers | Mediated in guarded images; `xend`, `xabort` and `xtest` without a transaction behave as on a CPU without TSX only where the CPU lacks TSX |
+| Segment bases | `rdfsbase` and family | Fault | CR4.FSGSBASE clear | Faults (L7) |
+| Waiting | `umonitor`, `umwait`, `tpause` | Absent from the profile | None yet | Open: not mediated; R4.4 |
+| Protection keys | `rdpkru`, `wrpkru` | Fault | CR4.PKE clear | Faults |
+| Fast system calls | `syscall`, `sysenter` | Fault | EFER.SCE clear, SYSENTER_CS zero | Faults |
+
+### Native validation
+
+TCG results are evidence about TCG. Before any guarantee is claimed for
+KVM or hardware, each mechanism must be run there and its results
+recorded: breakpoint delivery at every start, suppression after RF and
+after a load of SS, the profile on every core, CPUID faulting where the
+CPU offers it, and an exact replay of each fixture. Until then the
+recordings' guarantees hold for the TCG models the gate runs, and the
+plan says so wherever it states one.
 
 ## Durable recordings (R5)
 
@@ -762,17 +864,32 @@ fixture fails the gate. *Done 21 December 2026*
 gate's report: thread and child-tree cases (R6, R7), the `cpuid` leak on
 application processors (R4), and the pinned-kernel corpora (J4, J6).
 
-**R4. Virtual profile and guard (M–L, 100–200 h).** Breakpoint behaviour
-tested first. *First version built 23 December: every item below except
-the C++ fixture, which needs the second version.* *Done when:*
-- fixtures using `cpuid`, `rdrand`, `rdseed`, `rdpid` and `xbegin` are
-  classified, trapped and answered as specified;
-- an instruction hidden inside another's bytes is trapped when jumped to,
-  and not when the enclosing instruction runs;
-- a C++ fixture using `std::random_device` from the vendored runtime
-  records and replays;
-- every existing gate program behaves the same with the guard on;
-- an image over the guard's capacity is classified `overflow`.
+**R4. Virtual profile and guard (M–L, 100–200 h),** in five steps, in
+this order (Earnest's review, 23 December 2026):
+- **R4.1, initial guard and profile.** *Done 23 December.* Fixtures using
+  `cpuid`, `rdrand`, `rdseed`, `rdpid` and `xbegin` are classified,
+  trapped and answered as specified; an instruction hidden inside
+  another's bytes is trapped when jumped to and not when the enclosing
+  instruction runs; existing gate programs behave the same with the guard
+  on (`which-cpu` aside, by design); an image over capacity is `overflow`.
+- **R4.2, profile and recording contract.** *Done 23 December.* The profile
+  is versioned, encoded and identified, consistent with XCR0 and XSAVE,
+  carried whole in each recording and served in its replay; recordings
+  state their guarantee and overflow images are not recorded; policy is
+  separate from mechanism; the inventory above is the one list.
+- **R4.3, CPUID faulting.** Detect it, serve the same profile through it
+  with no debug register spent on `cpuid`, and keep the debug registers
+  where it is absent (TCG has none, so the gate must also exercise the
+  fallback). *Done when* the same fixtures pass both ways on a machine
+  that offers it.
+- **R4.4, general mediation.** Remove the four-start limit without
+  weakening any guarantee. The mechanism is to be reviewed before it is
+  built, especially if it rewrites executable code. *Done when* the
+  overflow fixture is recorded with an exact guarantee and replays.
+- **R4.5, compatibility and validation.** The C++ `std::random_device`
+  fixture records and replays; executable mappings follow the rule below;
+  multicore migration; [native validation](#native-validation) on KVM and
+  hardware.
 
 **R5. Durable recordings (S–M, 40–100 h).** Needs durable launch receipts
 and execution identities. *Done when* a log recorded before a cold reboot
