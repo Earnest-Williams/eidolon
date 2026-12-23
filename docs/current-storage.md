@@ -1,6 +1,6 @@
 # Current storage: blocks, files, objects and recovery
 
-For current receipt and scope rules, see [M103 storage lineage](history/eidolonfs-lineage-m103.md).
+The guarantees (durability, exactly-once commits, receipts, scope, concurrency and crashes) are stated in the [storage contract](storage-contract.md). For the lineage mechanism, see [M103 storage lineage](history/eidolonfs-lineage-m103.md).
 
 [Project status](../PROJECT-STATUS.md) · [Runtime and broker](current-runtime.md)
 · [Next steps](current-roadmap.md)

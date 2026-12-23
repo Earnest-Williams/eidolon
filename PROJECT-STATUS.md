@@ -102,7 +102,7 @@ publication across broker loss.
 
 - [What Eidolon is for](docs/purpose.md)
 - [Architecture and failure boundaries](docs/current-architecture.md)
-- [Storage, NVMe, packages, and recovery](docs/current-storage.md)
+- [Storage, NVMe, packages, and recovery](docs/current-storage.md), and the [storage contract](docs/storage-contract.md)
 - [Native Luau, memory, and broker](docs/current-runtime.md)
 - [Hardware discovery, adaptation, and ports](docs/current-hardware.md)
 - [Building, testing, and reading the evidence](docs/current-verification.md)

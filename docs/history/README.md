@@ -4,6 +4,9 @@ Milestone and port notes are historical evidence, not current compatibility clai
 For current behavior, start with [project status](../../PROJECT-STATUS.md) or
 the [verification guide](../current-verification.md).
 
+The [bring-up guide](bring-up-guide.md) is the former top-level README:
+the base seed, the architecture seeds and the milestone notes up to M89.
+
 ## Milestones
 
 - [Eidolon RISC-V: from bit-serial RV32I to RV64 supervisor mode](riscv-m16.md)
