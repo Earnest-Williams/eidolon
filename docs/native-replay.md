@@ -742,8 +742,12 @@ the trap flag.
   line says `guarantee=invalidated invalidated=REASON`. The run itself
   carries on unchanged.
   - `mov-ss-shadow`: a load of SS delays the single-step trap past the
-    next instruction, so that instruction is decoded too. If it is one
-    stepping must not run, both run natively.
+    next instruction. A register load of the selector SS already holds is
+    emulated instead: nothing a program can see changes, and no shadow is
+    left. For any other load, the instruction after it is decoded too. If
+    it is one stepping must not run, both run natively. QEMU 8.2's TCG
+    traps inside the shadow anyway; QEMU 10's does not, which is how CI
+    found that the register case needed emulating.
   - `program-trap-flag`: a program sets TF itself.
   - `iret-form`: an `iret` other than the one emulated.
   - `emulation-fallback`, and `unsealed`.
@@ -766,8 +770,10 @@ the trap flag.
   - `rdrand` in an overflow image now ends as invalid;
   - overflow and stepping-fixture recordings are exact and replay;
   - the guard's and stepping's recordings match;
-  - `mov-ss-shadow` and `program-trap-flag` invalidate, and their replays
-    report `log-invalidated`;
+  - a register load of SS followed by `cpuid` is answered (emulated, no
+    shadow), while a load of SS from memory followed by `cpuid` and a
+    program's own TF invalidate (`mov-ss-shadow`, `program-trap-flag`),
+    and their replays report `log-invalidated`;
   - code is not writable and data not executable;
   - `step-unsealed` never appears;
   - with four vCPUs, two threads that wait for each other run at once in

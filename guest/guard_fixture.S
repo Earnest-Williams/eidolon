@@ -224,13 +224,29 @@ step_iret:
     movl %ebx,%eax
     popq %rbx
     ret
-/* void step_movss_cpuid(void): cpuid in the shadow of a load of SS. */
+/* void step_movss_cpuid(void): cpuid in the shadow of a load of SS from
+   memory, which stepping does not emulate. */
 .globl step_movss_cpuid
 step_movss_cpuid:
     pushq %rbx
     movl %ss,%eax
-    movl %eax,%ss
+    pushq %rax
+    movw (%rsp),%ss
     cpuid
+    popq %rax
+    popq %rbx
+    ret
+/* uint32_t step_movss_reg(void): the same from a register, which stepping
+   emulates: ebx of cpuid(0), answered. */
+.globl step_movss_reg
+step_movss_reg:
+    pushq %rbx
+    movl %ss,%r9d
+    xorl %eax,%eax
+    xorl %ecx,%ecx
+    movl %r9d,%ss
+    cpuid
+    movl %ebx,%eax
     popq %rbx
     ret
 /* void step_movss_nop(void): the same load of SS, with nothing after. */

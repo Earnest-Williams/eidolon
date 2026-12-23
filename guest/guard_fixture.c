@@ -10,7 +10,7 @@ uint32_t guard_rdrand(void), guard_rdseed(void), guard_xbegin(void);
 uint64_t guard_xgetbv(uint32_t index);
 uint64_t guard_rdpid(void);
 uint64_t step_pushf(void), step_pushf_clean(void), step_popf(uint64_t), step_straddle(void);
-uint32_t step_cpuid(uint32_t), step_iret(void), step_split(void);
+uint32_t step_cpuid(uint32_t), step_iret(void), step_split(void), step_movss_reg(void);
 void step_movss_cpuid(void), step_movss_nop(void), step_tf(void);
 
 static void say(const char *s) {
@@ -133,6 +133,7 @@ _Noreturn void en_entry(uint64_t record) {
         }
         if(same(arg,"movss-nop")) { step_movss_nop(); say("GUARD STEP MOVSS NOP\n"); }
         if(same(arg,"movss-cpuid")) { step_movss_cpuid(); say("GUARD STEP MOVSS CPUID\n"); }
+        if(same(arg,"movss-reg")) { say("GUARD STEP MOVSS REG "); hex(step_movss_reg()); say("\n"); }
         if(same(arg,"tf")) { step_tf(); say("GUARD STEP TF RAN ON\n"); }
         if(same(arg,"write-text")) {
             /* Code is never writable: this ends the program (#PF). */

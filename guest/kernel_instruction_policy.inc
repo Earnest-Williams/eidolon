@@ -137,9 +137,12 @@ static unsigned ins_mediate(gu_sandbox *sandbox,uint64_t cr3,struct frame *r,uns
      flags hold the program's own TF, so no call, recording, report or
      emulated pushf ever sees ours. pushf, popf and iret are the
      instructions that read or write TF, and they are emulated.
-   - mov to SS delays the single-step trap past the next instruction. So
-     the instruction after it is decoded too: if it is one stepping must
-     not run, the recording is invalidated (mov-ss-shadow) and both run.
+   - mov to SS delays the single-step trap past the next instruction. A
+     register load of the selector SS already holds is emulated (nothing
+     a program can see changes), so it leaves no shadow. For any other
+     load the instruction after it is decoded too: if it is one stepping
+     must not run, the recording is invalidated (mov-ss-shadow) and both
+     run.
    - What stepping does not handle invalidates the recording, never
      silently: a program that sets TF itself (program-trap-flag), an iret
      form other than a 64-bit return to the program's own selectors
@@ -157,7 +160,7 @@ static unsigned ins_mediate(gu_sandbox *sandbox,uint64_t cr3,struct frame *r,uns
      EIDOLON_LAUNCH_END (step-unsealed=N). */
 enum { STEP_KIND_OTHER, STEP_KIND_MEDIATED, STEP_KIND_PUSHF, STEP_KIND_POPF, STEP_KIND_IRET,
        STEP_KIND_MOVSS };
-enum { STEP_RUN, STEP_NATIVE, STEP_SERVICE };
+enum { STEP_RUN, STEP_NATIVE, STEP_SERVICE, STEP_AGAIN };
 enum { STEP_VEC=0x100, FLAGS_TF=1u<<8, FLAGS_RF=1u<<16 };
 #ifdef EIDOLON_LAUNCH_RESIDENT
 static void record_invalidate(gu_sandbox *,const char *);
@@ -165,7 +168,7 @@ static void record_invalidate(gu_sandbox *,const char *);
 #else
 #define STEP_INVALIDATE(s,why) ((void)(s),(void)(why))
 #endif
-typedef struct { unsigned kind, length, opsize, rexw, modrm_reg, modrm_mod; } step_decoded;
+typedef struct { unsigned kind, length, opsize, rexw, rexb, modrm_rm, modrm_mod; } step_decoded;
 /* The length of a ModRM operand from b[0] (the ModRM byte); 0 if short. */
 static unsigned step_modrm_length(const uint8_t *b,unsigned n) {
     if(!n) return 0;
@@ -182,7 +185,7 @@ static unsigned step_modrm_length(const uint8_t *b,unsigned n) {
     return len<=n?len:0;
 }
 static step_decoded step_decode(const uint8_t *b,unsigned n) {
-    step_decoded d={STEP_KIND_OTHER,0,0,0,0,0};
+    step_decoded d={STEP_KIND_OTHER,0,0,0,0,0,0};
     const ins_decoded m=ins_decode(b,n);
     if(m.kind!=INS_NONE && m.kind!=INS_RDTSC && m.kind!=INS_RDTSCP) {
         d.kind=STEP_KIND_MEDIATED; d.length=m.length;
@@ -193,6 +196,7 @@ static step_decoded step_decode(const uint8_t *b,unsigned n) {
         d.opsize|=b[i]==0x66;
         /* REX counts only right before the opcode. */
         d.rexw=b[i]>=0x40 && b[i]<=0x4f?(b[i]>>3)&1:0;
+        d.rexb=b[i]>=0x40 && b[i]<=0x4f?b[i]&1:0;
         ++i;
     }
     if(i>=n) return d;
@@ -203,7 +207,7 @@ static step_decoded step_decode(const uint8_t *b,unsigned n) {
         const unsigned m_len=step_modrm_length(b+i+1,n-i-1);
         if(m_len) {
             d.kind=STEP_KIND_MOVSS; d.length=i+1+m_len;
-            d.modrm_reg=b[i+1]&7; d.modrm_mod=b[i+1]>>6;
+            d.modrm_rm=(b[i+1]&7)|(d.rexb<<3); d.modrm_mod=b[i+1]>>6;
         }
     }
     return d;
@@ -218,8 +222,26 @@ static void step_grant(gu_address_space *a,gu_thread *t,uint64_t v,unsigned n) {
         if(t->step_granted_n<sizeof(t->step_granted)/sizeof(t->step_granted[0]) && gu_rt_step_grant(a,q,1))
             t->step_granted[t->step_granted_n++]=q;
 }
+/* A general register by its encoding (0 rax, 1 rcx, ... 15 r15). */
+static uint64_t step_register(const struct frame *r,unsigned n) {
+    switch(n&15) {
+    case 0: return r->rax; case 1: return r->rcx; case 2: return r->rdx; case 3: return r->rbx;
+    case 4: return r->rsp; case 5: return r->rbp; case 6: return r->rsi; case 7: return r->rdi;
+    case 8: return r->r8; case 9: return r->r9; case 10: return r->r10; case 11: return r->r11;
+    case 12: return r->r12; case 13: return r->r13; case 14: return r->r14; default: return r->r15;
+    }
+}
+static unsigned step_next(gu_sandbox *,gu_thread *,uint64_t);
 /* Before resuming a stepping thread. */
 static unsigned step_before(gu_sandbox *s,gu_thread *t,uint64_t cr3) {
+    for(;;) {
+        const unsigned how=step_next(s,t,cr3);
+        if(how!=STEP_AGAIN) return how;
+    }
+}
+/* One decision; STEP_AGAIN when a load of SS with the selector SS already
+   holds was emulated and the next instruction must be decided. */
+static unsigned step_next(gu_sandbox *s,gu_thread *t,uint64_t cr3) {
     gu_address_space *a=&s->address_space;
     struct frame *r=&t->regs;
     uint8_t b[2*INS_BYTES];
@@ -236,6 +258,13 @@ static unsigned step_before(gu_sandbox *s,gu_thread *t,uint64_t cr3) {
             t->step_kind=d.kind;
             return STEP_SERVICE;
         }
+    }
+    if(d.kind==STEP_KIND_MOVSS && d.modrm_mod==3 &&
+       (uint16_t)step_register(r,d.modrm_rm)==(uint16_t)r->ss) {
+        /* Reloading the selector SS holds changes nothing a program can
+           see, and emulating it leaves no shadow for the next one. */
+        r->rip+=d.length;
+        return STEP_AGAIN;
     }
     unsigned window=n;
     if(d.kind==STEP_KIND_MOVSS && d.length<n) {

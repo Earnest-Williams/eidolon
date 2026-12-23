@@ -282,11 +282,14 @@ def stepping(
         booted,
         (2, "exact", (MEDIATION_FAULT if faults else 0) | MEDIATION_STEP, 5),
     )
-    out = run(s, "run --record /work/bin/step.elf movss-nop", b"GUARD DONE")
-    require(
-        re.search(rb"EIDOLON_RECORDING id=\d+ [^\r\n]* guarantee=exact\r?\n", out) is not None,
-        f"{label}: a load of SS alone invalidated {out[-800:]!r}",
-    )
+    for mode in ("movss-nop", "movss-reg"):
+        out = run(s, f"run --record /work/bin/step.elf {mode}", b"GUARD DONE")
+        require(
+            re.search(rb"EIDOLON_RECORDING id=\d+ [^\r\n]* guarantee=exact\r?\n", out) is not None,
+            f"{label}: {mode} invalidated {out[-800:]!r}",
+        )
+    # A register load of SS is emulated, so the cpuid after it is answered.
+    require(b"GUARD STEP MOVSS REG " + ebx in out, f"{label}: movss-reg {out[-800:]!r}")
     for mode, why, ending in (
         ("movss-cpuid", b"mov-ss-shadow", b"reason=exit"),
         ("tf", b"program-trap-flag", b"reason=fault detail=trap"),
