@@ -785,15 +785,15 @@ $(OUT)/guest/launch-statics.elf: guest/native_launch.c guest/native_user.c guest
 
 # Replay R4: the guard's fixtures, one image per set of instructions
 # that read the machine (guest/guard_fixture.S).
-GUARD_FIXTURES := $(OUT)/guest/guard-cpuid.elf $(OUT)/guest/guard-rand.elf $(OUT)/guest/guard-tsx.elf $(OUT)/guest/guard-overflow.elf $(OUT)/guest/guard-clean.elf
-guard_set = $(if $(filter cpuid,$(1)),1,$(if $(filter rand,$(1)),2,$(if $(filter tsx,$(1)),3,$(if $(filter clean,$(1)),5,4))))
+GUARD_FIXTURES := $(OUT)/guest/guard-cpuid.elf $(OUT)/guest/guard-rand.elf $(OUT)/guest/guard-tsx.elf $(OUT)/guest/guard-overflow.elf $(OUT)/guest/guard-clean.elf $(OUT)/guest/guard-manyrand.elf
+guard_set = $(if $(filter cpuid,$(1)),1,$(if $(filter rand,$(1)),2,$(if $(filter tsx,$(1)),3,$(if $(filter clean,$(1)),5,$(if $(filter manyrand,$(1)),6,4)))))
 $(GUARD_FIXTURES): $(OUT)/guest/guard-%.elf: guest/guard_fixture.c guest/guard_fixture.S guest/native_user.c guest/native_user.h guest/native_user.ld $(GUEST_HEADERS) Makefile
 	mkdir -p $(@D)
 	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -DGUARD_SET=$(call guard_set,$*) -c guest/guard_fixture.c -o $(@D)/guard-$*-entry.o
 	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c guest/native_user.c -o $(@D)/guard-$*-runtime.o
 	$(CLANG) --target=x86_64-none-elf -DGUARD_SET=$(call guard_set,$*) -c guest/guard_fixture.S -o $(@D)/guard-$*-asm.o
 	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/guard-$*-entry.o $(@D)/guard-$*-runtime.o $(@D)/guard-$*-asm.o -o "$@"
-.PHONY: check-guest-guard check-vcpu-profile-host
+.PHONY: check-guest-guard check-guest-guard-both check-vcpu-profile-host
 $(OUT)/host/check_vcpu_profile: tests/check_vcpu_profile.c guest/kernel_vcpu_profile.inc src/trial_hash.c src/hash.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_vcpu_profile.c src/trial_hash.c -o "$@"
@@ -801,6 +801,13 @@ check-vcpu-profile-host: $(OUT)/host/check_vcpu_profile
 	$(OUT)/host/check_vcpu_profile
 check-guest-guard: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(GUARD_FIXTURES) $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_guard.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+# Replay R4.3: the guard-only kernel, then the default one, compared. On a
+# machine that offers CPUID faulting: make check-guest-guard-both
+# GUARD_ACCEL=kvm GUARD_CPU=host (docs/native-replay.md, "Native validation").
+GUARD_ACCEL ?= tcg
+GUARD_CPU ?= Haswell
+check-guest-guard-both: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest-native-smp-guard/BOOTX64.EFI $(GUARD_FIXTURES) $(OUT)/guest/launch-user.elf
+	$(PYTHON) tools/check_guest_guard.py --machine "$(MACHINE)" --build-dir "$(OUT)" --both --accel "$(GUARD_ACCEL)" --cpu "$(GUARD_CPU)"
 
 check-guest-launch: $(OUT)/guest-native-launch/BOOTX64.EFI $(OUT)/guest-native-source/BOOTX64.EFI $(OUT)/guest/launch-user.elf $(OUT)/guest/launch-statics.elf $(OUT)/host/check_native_launch
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/host/check_native_launch
@@ -1153,6 +1160,9 @@ $(OUT)/ap-exec/ap_trampoline.obj: src/ap_trampoline.S Makefile
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DEIDOLON_AP_EXEC=1 -c $< -o $@
 $(eval $(call build_native_broker,guest-native-smp-probe,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 $(eval $(call build_native_broker,guest-model-resident,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_MODEL_LINK=1 -DEIDOLON_CONVERSATION=1 -DEIDOLON_HOST_TOOLS=1 -DEIDOLON_RESTORE_POINTS=1,guest/tool_link.inc guest/conversation.inc guest/conversation.h guest/model_link.inc guest/model_link.h guest/model_wire.h guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
+# Replay R4.3: the SMP probe kernel with cpuid left to the debug registers
+# even where it can fault, to compare the two ways on one machine.
+$(eval $(call build_native_broker,guest-native-smp-guard,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_CPUID_TRAP_GUARD=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 # Replay R0's invariant checker: the SMP probe kernel, checking every call.
 $(eval $(call build_native_broker,guest-native-replay-check,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_REPLAY_CHECK=1,guest/kernel_replay_check.inc guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 $(eval $(call build_native_broker,guest-native-smp-stall,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_AP_EXEC_TEST=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))

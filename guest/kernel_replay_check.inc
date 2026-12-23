@@ -189,9 +189,11 @@ static void guard_unload(gu_thread *t,int loaded) {
 }
 #define GUARD_LOAD(s) guard_load(s)
 #define GUARD_UNLOAD(t,loaded) guard_unload((t),(loaded))
+#define CPUID_STOP(s,t,cr3) ((t)->cpuid_stop=ins_cpuid_stop((s),(cr3),&(t)->regs))
 #else
 #define GUARD_LOAD(s) 0
 #define GUARD_UNLOAD(t,loaded) ((void)(loaded))
+#define CPUID_STOP(s,t,cr3) ((void)0)
 #endif
 static void worker_enter(gu_sandbox *s,gu_thread *t,uint64_t cr3,int ap) {
 #ifdef EIDOLON_REPLAY_CHECK
@@ -201,6 +203,7 @@ static void worker_enter(gu_sandbox *s,gu_thread *t,uint64_t cr3,int ap) {
     const int guarded=GUARD_LOAD(s);
     gu_resume(t,cr3);
     GUARD_UNLOAD(t,guarded);
+    CPUID_STOP(s,t,cr3);
     RECORD_OPEN(s,t);
 #ifdef EIDOLON_REPLAY_CHECK
     replay_open(s,t,cr3);

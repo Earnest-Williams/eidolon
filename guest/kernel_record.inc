@@ -27,8 +27,9 @@
              granted64 ncaps32 { kind64 handle64 } vendor[12] cpuid1_eax32
              hypervisor[12] cr0 cr4 xcr0 efer(64 each) cpuid_fault8 guard8
              ap_slot8 profile_len16 profile[profile_len] profile_id[32]
-             guarantee8(1 exact, 2 conditional) mediation8(1 debug-register
-             guard) guard_starts8
+             guarantee8(1 exact, 2 conditional) mediation8(bits: 1 the
+             debug-register guard, 2 CPUID faulting) guard_starts8
+             (cpuid_fault8: offered; whether it was used is mediation bit 2)
              (profile: the canonical encoding in kernel_vcpu_profile.inc)
      payload 'P' digest[16] len32 bytes           (before its first use)
      entry   'E' call  mask32 { value64 per set bit of struct frame } changes
@@ -63,7 +64,7 @@ static efs_rc sandbox_settings_read(const char *,settings *,size_t *);
    machine except through calls and mediated instructions. Conditional: the
    guard covers every start, but a program can suppress a breakpoint (RF),
    so its replay is exact unless it did. */
-enum { REC_EXACT=1, REC_CONDITIONAL=2, REC_MEDIATION_GUARD=1 };
+enum { REC_EXACT=1, REC_CONDITIONAL=2, REC_MEDIATION_GUARD=1, REC_MEDIATION_FAULT=2 };
 enum { REC_SLOTS=8, REC_WORK=4, REC_FRAMES_MAX=4096, REC_SEEN=512,
        REC_END_RESERVE=4096, REC_DIGEST=16, REC_STATE=32, REC_FLAGS_RF=1u<<16, REC_THREADS=GU_EXTRA_THREADS+1, REC_RANGES=64 };
 enum { REC_FREE, REC_ACTIVE, REC_SEALED };
@@ -312,7 +313,8 @@ static void record_begin(gu_sandbox *s,const char *path) {
         rec_u16(r,n); (void)rec_raw(r,encoded,n); (void)rec_raw(r,p->digest,32);
         r->guarantee=s->launch.guard.klass==GU_GUARD_GUARDED?REC_CONDITIONAL:REC_EXACT;
         rec_u8(r,r->guarantee);
-        rec_u8(r,s->launch.guard.klass==GU_GUARD_GUARDED?REC_MEDIATION_GUARD:0);
+        rec_u8(r,(s->launch.guard.klass==GU_GUARD_GUARDED?REC_MEDIATION_GUARD:0)|
+                 (gu_rt_cpuid_faults?REC_MEDIATION_FAULT:0));
         rec_u8(r,s->launch.guard.klass==GU_GUARD_GUARDED?s->launch.guard.count:0);
     }
     serial_write("EIDOLON_RECORDING_BEGIN id="); serial_dec(r->id,1);
@@ -325,7 +327,7 @@ static void record_open(gu_sandbox *s,gu_thread *t) {
     rec_log *r=rec_of(s);
     if(!r || r->state!=REC_ACTIVE) return;
     const unsigned kind=t->regs.vec==128?REC_KIND_CALL:
-                        t->regs.vec==13 && !t->regs.error?REC_KIND_COUNTER:0;
+                        t->regs.vec==13 && !t->regs.error && !t->cpuid_stop?REC_KIND_COUNTER:0;
     if(!kind || t->mail_index>=REC_THREADS) return;
     rec_work *w=&rec_works[r->work-1];
     bytes(&t->rec_regs,&t->regs,sizeof(t->rec_regs));

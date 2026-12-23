@@ -351,6 +351,8 @@ typedef struct {
     unsigned mail_pending, mail_index;
     /* DR6 as a debug exception left it (replay R4's guard). */
     uint64_t guard_dr6;
+    /* The last stop was ring-3 cpuid faulting (replay R4.3). */
+    unsigned cpuid_stop;
 #ifdef EIDOLON_AP_EXEC
     worker_slice ap_result;
     unsigned ap_ready, input_op;

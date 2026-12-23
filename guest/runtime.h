@@ -121,6 +121,9 @@ int gu_rt_span(GU_RT_PARAMS uint64_t,uint64_t,unsigned);
 #ifdef EIDOLON_RT_DEMAND
 /* Replay R4: classify a stored image for the guard from its file. */
 gu_elf_check gu_rt_guard_read(gu_elf_read,void *,size_t,gu_guard *);
+/* Replay R4.3: set once at boot when ring-3 cpuid faults; the scan then
+   leaves cpuid out of the starts the debug registers must cover. */
+extern unsigned gu_rt_cpuid_faults;
 #endif
 int gu_rt_pages(GU_RT_PARAMS unsigned,uint64_t,uint64_t);
 #ifdef EIDOLON_RT_DEMAND

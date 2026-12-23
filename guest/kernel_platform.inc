@@ -38,8 +38,12 @@ enum { CR4_TSD=1u<<2, CR4_PCE=1u<<8, CR4_OSFXSR=1u<<9, CR4_OSXMMEXCPT=1u<<10, CR
 #define CR0_RING3 (CR0_MP|CR0_EM|CR0_TS|CR0_NE|CR0_AM)
 #define CR4_RING3 (CR4_TSD|CR4_PCE|CR4_OSFXSR|CR4_OSXMMEXCPT|CR4_UMIP|CR4_FSGSBASE|CR4_OSXSAVE|CR4_PKE|CR4_CET)
 #define EFER_RING3 (UINT64_C(1)|UINT64_C(1)<<11)
-typedef struct { uint64_t cr0, cr4, xcr0, efer; } machine_view;
+/* cpuid_fault: whether ring-3 cpuid faults (replay R4.3), where the CPU
+   offers it; cpuid_fault_msr and cpuid_fault_bit say how, 0 if it does not. */
+typedef struct { uint64_t cr0, cr4, xcr0, efer, cpuid_fault; } machine_view;
 static machine_view machine_target;
+static unsigned cpuid_fault_msr;
+static uint64_t cpuid_fault_bit;
 /* Read by guest_enter.S: threads' vector state is in XSAVE form. */
 unsigned gu_xsave_on;
 static uint64_t xgetbv0(void) {
@@ -51,7 +55,8 @@ static machine_view machine_read(void) {
     uint64_t cr0,cr4;
     __asm__ volatile("mov %%cr0,%0; mov %%cr4,%1":"=r"(cr0),"=r"(cr4));
     return (machine_view){cr0&CR0_RING3,cr4&CR4_RING3,(cr4&CR4_OSXSAVE)?xgetbv0():0,
-                          msr(0xc0000080)&EFER_RING3};
+                          msr(0xc0000080)&EFER_RING3,
+                          cpuid_fault_msr?(msr(cpuid_fault_msr)&cpuid_fault_bit)!=0:0};
 }
 /* Apply the target on this core; 1 if the core now shows exactly it. */
 static int machine_apply(const machine_view *want,machine_view *got) {
@@ -63,8 +68,11 @@ static int machine_apply(const machine_view *want,machine_view *got) {
     if(want->cr4&CR4_OSXSAVE)
         __asm__ volatile("xsetbv"::"c"(0),"a"((uint32_t)want->xcr0),"d"((uint32_t)(want->xcr0>>32)):"memory");
     set_msr(0xc0000080,(msr(0xc0000080)&~EFER_RING3)|want->efer);
+    if(cpuid_fault_msr)
+        set_msr(cpuid_fault_msr,(msr(cpuid_fault_msr)&~cpuid_fault_bit)|(want->cpuid_fault?cpuid_fault_bit:0));
     *got=machine_read();
-    return got->cr0==want->cr0 && got->cr4==want->cr4 && got->xcr0==want->xcr0 && got->efer==want->efer;
+    return got->cr0==want->cr0 && got->cr4==want->cr4 && got->xcr0==want->xcr0 && got->efer==want->efer &&
+           got->cpuid_fault==want->cpuid_fault;
 }
 /* Whether ring-3 cpuid can be made to fault (replay R0 reports it; R4
    decides whether to use it). AMD reports CpuidUserDis in CPUID. Intel
@@ -96,8 +104,24 @@ static unsigned cpuid_faulting(void) {
 #ifdef EIDOLON_RT_DEMAND
 static void vcpu_build_native(void);
 #endif
+/* Replay R4.3: the demand-paged native kernels make ring-3 cpuid fault
+   where the CPU offers it, and answer it from the virtual profile
+   (kernel_instruction_policy.inc). Intel: MSR_MISC_FEATURES_ENABLES bit 0;
+   AMD: HWCR bit 35 (CpuidUserDis). It is set on every core from the same
+   target and read back, like the rest of the contract. A build with
+   EIDOLON_CPUID_TRAP_GUARD leaves it off, so the debug registers carry
+   cpuid there too: that is how both ways are compared on one machine. */
 static int machine_boot(void) {
-    machine_view want={CR0_MP|CR0_NE,CR4_TSD|CR4_OSFXSR|CR4_OSXMMEXCPT,0,UINT64_C(1)<<11},got;
+    machine_view want={CR0_MP|CR0_NE,CR4_TSD|CR4_OSFXSR|CR4_OSXMMEXCPT,0,UINT64_C(1)<<11,0},got;
+    const unsigned fault=cpuid_faulting();
+    if(fault==1) {
+        const int amd=vendor_is(0,"AuthenticAMD") || vendor_is(0,"HygonGenuine");
+        cpuid_fault_msr=amd?0xc0010015u:0x140u;
+        cpuid_fault_bit=amd?UINT64_C(1)<<35:1;
+#if defined(EIDOLON_RT_DEMAND) && !defined(EIDOLON_CPUID_TRAP_GUARD)
+        want.cpuid_fault=1;
+#endif
+    }
     if(features(0,0,0)>=7 && (features(7,0,2)&(1u<<2))) want.cr4|=CR4_UMIP;
     const unsigned ecx=features(1,0,2);
     if(ecx&(1u<<26)) {
@@ -114,8 +138,12 @@ static int machine_boot(void) {
     serial_write(" cr4="); serial_hex(got.cr4);
     serial_write(" xcr0="); serial_hex(got.xcr0);
     serial_write(" efer="); serial_hex(got.efer);
-    unsigned fault=cpuid_faulting();
-    serial_write(" cpuid_fault="); serial_write(fault==1?"1":fault==0?"0":"unknown"); serial_write("\n");
+    serial_write(" cpuid_fault="); serial_write(fault==1?"1":fault==0?"0":"unknown");
+#ifdef EIDOLON_RT_DEMAND
+    gu_rt_cpuid_faults=got.cpuid_fault!=0;
+    serial_write(gu_rt_cpuid_faults?" cpuid_trap=fault":" cpuid_trap=guard");
+#endif
+    serial_write("\n");
 #ifdef EIDOLON_RT_DEMAND
     vcpu_build_native();
 #endif

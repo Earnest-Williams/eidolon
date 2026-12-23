@@ -619,6 +619,16 @@ static void replay_setup(gu_sandbox *s) {
     bytes(s->launch.caps,rp.caps,sizeof(rp.caps[0])*rp.ncaps);
     s->launch.managed=(rp.granted&(GU_CAP_SPAWN|GU_CAP_THREADS))!=0 || s->launch.managed;
 }
+/* Replay R4.3: a recording is never of an overflow image (record_begin),
+   but one can be overflow here: recorded where cpuid faults and replayed
+   where it does not, or a different image in compare mode. This machine
+   cannot mediate it, so the replay is refused (and detached, so that
+   replay_command clears it). 1 if refused. */
+static int replay_overflow(gu_sandbox *s) {
+    if(!replay_active(s) || s->launch.guard.klass!=GU_GUARD_OVERFLOW) return 0;
+    rp.sandbox=0;
+    return 1;
+}
 /* Replay's own budgets (rule 4): the longest launch time, and the largest
    memory unless --memory names the replay's environment. The program is
    still told the original's (replay_startup). */

@@ -495,8 +495,11 @@ void gu_rt_backing_reclaim(gu_address_space *space) {
    in memory. A candidate is cpuid (0F A2), xgetbv (0F 01 D0), rdrand, rdseed
    or rdpid (0F C7 with a register operand and reg 6 or 7) or xbegin (C7 F8); its
    starts are its first byte and every earlier prefix byte, up to an
-   instruction's 15 bytes. tools/guard_scan.py is the same rule in Python. */
+   instruction's 15 bytes. Where ring-3 cpuid faults (R4.3) cpuid is not a
+   candidate: the fault catches it wherever it is. tools/guard_scan.py is
+   the same rule in Python (--cpuid-faults). */
 enum { GUARD_HISTORY=32, GUARD_LONGEST=15 };
+unsigned gu_rt_cpuid_faults;
 typedef struct { uint64_t last; unsigned n, at; uint8_t hist[GUARD_HISTORY]; } guard_scan;
 static int guard_prefix(uint8_t b) {
     return b==0x26 || b==0x2e || b==0x36 || b==0x3e || b==0x64 || b==0x65 || b==0x66 ||
@@ -527,7 +530,8 @@ static void guard_page(gu_guard *space,guard_scan *g,uint64_t q,const uint8_t *p
         const uint8_t b=p[i];
         if(g->n>=2) {
             const uint8_t a=guard_back(g,1);
-            if((a==0x0f && b==0xa2) || (a==0xc7 && b==0xf8)) guard_candidate(space,g,q+i,1);
+            if((a==0x0f && b==0xa2 && !gu_rt_cpuid_faults) || (a==0xc7 && b==0xf8))
+                guard_candidate(space,g,q+i,1);
         }
         if(g->n>=3 && guard_back(g,2)==0x0f && guard_back(g,1)==0xc7 && b>>6==3 && ((b>>3)&7)>=6)
             guard_candidate(space,g,q+i,2);
