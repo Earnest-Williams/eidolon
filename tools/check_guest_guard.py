@@ -70,8 +70,21 @@ PROFILE = re.compile(
 )
 CONTRACT = re.compile(
     rb"EIDOLON_MACHINE_CONTRACT cr0=[0-9a-f]+ cr4=([0-9a-f]+) xcr0=([0-9a-f]+) efer=[0-9a-f]+ "
-    rb"cpuid_fault=(0|1|unknown) cpuid_trap=(fault|guard)\r?\n"
+    rb"cpuid_fault=(0|1|unknown)(?: cpuid_fault_via=(misc-features|hwcr))? "
+    rb"cpuid_trap=(fault|guard)\r?\n"
 )
+MEDIATED = re.compile(rb"EIDOLON_LAUNCH_END [^\r\n]*")
+
+
+def mediated(out: bytes) -> dict[str, int]:
+    """The last launch's mediation counts, by mechanism (R4.3)."""
+    ends = MEDIATED.findall(out)
+    require(bool(ends), f"no launch end {out[-800:]!r}")
+    return {
+        k.decode(): int(v) for k, v in re.findall(rb" mediated-(guard|fault|step)=(\d+)", ends[-1])
+    }
+
+
 DEFAULT = "guest-native-smp-probe"
 GUARD_ONLY = "guest-native-smp-guard"
 OSXSAVE = 1 << 18
@@ -240,20 +253,44 @@ def profile(
             )
             assert booted is not None and contract is not None
             cr4, xcr0 = int(contract.group(1), 16), int(contract.group(2), 16)
-            offered, trap = contract.group(3), contract.group(4).decode()
+            offered, via, trap = contract.group(3), contract.group(4), contract.group(5).decode()
             faults = trap == "fault"
             require(not faults or offered == b"1", f"{label}: cpuid faults where it is not offered")
             require(
                 faults == (offered == b"1" and image == DEFAULT),
                 f"{label}: cpuid_trap={trap} with cpuid_fault={offered.decode()}",
             )
+            require((via is not None) == (offered == b"1"), f"{label}: cpuid_fault_via={via!r}")
+            if args.require_fault and image == DEFAULT:
+                require(
+                    faults,
+                    f"{label}: cpuid_trap={trap} cpuid_fault={offered.decode()}: the faulting "
+                    "path is required and this machine did not turn it on; a guard pass "
+                    "does not count",
+                )
             classes(s, images, faults)
 
             # Five cpuids: overflow for the guard, so cpuid runs natively; under
             # faulting the image is clean and the fault answers it.
-            over = leaves(run(s, "run /work/bin/overflow.elf cpuid", b"GUARD DONE"))
+            over_out = run(s, "run /work/bin/overflow.elf cpuid", b"GUARD DONE")
+            over = leaves(over_out)
             boot_core = run(s, "run /work/bin/cpuid.elf cpuid hidden", b"GUARD DONE")
             virtual = leaves(boot_core)
+            # Which path answered: under faulting only the fault, and it
+            # also answers the five cpuids; under the guard only the guard,
+            # and nothing answers the five (they run natively).
+            answered_by = "fault" if faults else "guard"
+            counts = mediated(boot_core)
+            require(
+                counts.get(answered_by, 0) > 0 and set(counts) == {answered_by},
+                f"{label}: cpuid.elf mediated {counts}, expected only {answered_by}",
+            )
+            over_counts = mediated(over_out)
+            require(
+                over_counts == ({"fault": over_counts.get("fault", 0)} if faults else {})
+                and (not faults or over_counts["fault"] > 0),
+                f"{label}: overflow.elf mediated {over_counts}",
+            )
             native = native_from if faults else over
             if faults:
                 require(over == virtual, f"{label}: the fault and the profile differ")
@@ -306,7 +343,11 @@ def profile(
                     f"{label}: escapes {escapes!r}, expected {ESCAPES!r}; update the plan",
                 )
             shown = " ".join(f"{k.decode()}={v.decode()}" for k, v in sorted(escapes.items()))
-            print(f"R4 {label}: cpuid_trap={trap}; escapes {shown}", flush=True)
+            print(
+                f"R4 {label}: cpuid_trap={trap}; cpuid.elf mediated-{answered_by}={counts[answered_by]}; "
+                f"escapes {shown}",
+                flush=True,
+            )
 
             # XCR0 as the profile promises; any other index is absent.
             out = run(s, "run /work/bin/rand.elf xgetbv0 xgetbv1")
@@ -390,12 +431,17 @@ def main() -> None:
     p.add_argument("--machine", required=True)
     p.add_argument("--build-dir", type=Path, required=True)
     p.add_argument("--qemu", default=os.environ.get("QEMU", "qemu-system-x86_64"))
-    p.add_argument("--cpu", action="append", choices=("max", "Haswell", "Nehalem", "host"))
+    p.add_argument("--cpu", action="append", help="a QEMU CPU model; default max, Haswell, Nehalem")
     p.add_argument("--accel", default="tcg", choices=("tcg", "kvm"))
     p.add_argument(
         "--both",
         action="store_true",
         help="boot the guard-only kernel first, then the default one, and compare",
+    )
+    p.add_argument(
+        "--require-fault",
+        action="store_true",
+        help="fail unless the default kernel turned CPUID faulting on and it answered cpuid",
     )
     args = p.parse_args()
     cpus = args.cpu or ["max", "Haswell", "Nehalem"]

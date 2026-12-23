@@ -79,7 +79,15 @@ static int machine_apply(const machine_view *want,machine_view *got) {
    reports it in MSR_PLATFORM_INFO bit 31, which exists from Nehalem on;
    under a hypervisor it is read only where the MSR is known to be
    emulated (KVM, QEMU's TCG), since an unknown MSR is a #GP in ring 0.
-   0: not offered; 1: offered; 2: not known without that read. */
+   KVM emulates both kinds for any guest vendor (arch/x86/kvm/msrs.c):
+   MSR_PLATFORM_INFO reads with the CPUID-fault bit set and
+   MSR_MISC_FEATURES_ENABLES takes it, so under KVM the Intel kind is used
+   whatever the vendor when CpuidUserDis is not shown. That is what lets
+   an AMD host test it (R4.3, docs/hardware-testing.md).
+   0: not offered; 1: offered; 2: not known without that read. On 1,
+   *how is CPUID_FAULT_MISC (MSR_MISC_FEATURES_ENABLES bit 0) or
+   CPUID_FAULT_HWCR (HWCR bit 35). */
+enum { CPUID_FAULT_MISC=1, CPUID_FAULT_HWCR=2 };
 static unsigned vendor_is(unsigned leaf,const char *name) {
     unsigned b=features(leaf,0,1),d=features(leaf,0,3),c=features(leaf,0,2);
     const unsigned char *n=(const unsigned char *)name;
@@ -87,10 +95,18 @@ static unsigned vendor_is(unsigned leaf,const char *name) {
              w2=n[8]|n[9]<<8|n[10]<<16|(unsigned)n[11]<<24;
     return b==w0 && (leaf?c==w1:d==w1) && (leaf?d==w2:c==w2);
 }
-static unsigned cpuid_faulting(void) {
+static unsigned cpuid_faulting_how(unsigned *how) {
+    *how=0;
+    const int kvm=((features(1,0,2)>>31)&1) && features(0x40000000,0,0)>=0x40000000 &&
+                  vendor_is(0x40000000,"KVMKVMKVM\0\0\0");
     if(vendor_is(0,"AuthenticAMD") || vendor_is(0,"HygonGenuine")) {
-        if(features(0x80000000,0,0)<0x80000021) return 0;
-        return (features(0x80000021,0,0)>>17)&1;
+        if(features(0x80000000,0,0)>=0x80000021 && ((features(0x80000021,0,0)>>17)&1)) {
+            *how=CPUID_FAULT_HWCR;
+            return 1;
+        }
+        if(!kvm || !((msr(0xce)>>31)&1)) return 0;
+        *how=CPUID_FAULT_MISC;
+        return 1;
     }
     if(!vendor_is(0,"GenuineIntel")) return 0;
     unsigned sig=features(1,0,0),family=(sig>>8)&15,model=((sig>>4)&15)|((sig>>12)&0xf0);
@@ -99,7 +115,13 @@ static unsigned cpuid_faulting(void) {
         if(features(0x40000000,0,0)<0x40000000) return 2;
         if(!vendor_is(0x40000000,"KVMKVMKVM\0\0\0") && !vendor_is(0x40000000,"TCGTCGTCGTCG")) return 2;
     }
-    return (unsigned)(msr(0xce)>>31)&1;
+    const unsigned offered=(unsigned)(msr(0xce)>>31)&1;
+    if(offered) *how=CPUID_FAULT_MISC;
+    return offered;
+}
+__attribute__((unused)) static unsigned cpuid_faulting(void) {
+    unsigned how;
+    return cpuid_faulting_how(&how);
 }
 #ifdef EIDOLON_RT_DEMAND
 static void vcpu_build_native(void);
@@ -113,11 +135,11 @@ static void vcpu_build_native(void);
    cpuid there too: that is how both ways are compared on one machine. */
 static int machine_boot(void) {
     machine_view want={CR0_MP|CR0_NE,CR4_TSD|CR4_OSFXSR|CR4_OSXMMEXCPT,0,UINT64_C(1)<<11,0},got;
-    const unsigned fault=cpuid_faulting();
+    unsigned how;
+    const unsigned fault=cpuid_faulting_how(&how);
     if(fault==1) {
-        const int amd=vendor_is(0,"AuthenticAMD") || vendor_is(0,"HygonGenuine");
-        cpuid_fault_msr=amd?0xc0010015u:0x140u;
-        cpuid_fault_bit=amd?UINT64_C(1)<<35:1;
+        cpuid_fault_msr=how==CPUID_FAULT_HWCR?0xc0010015u:0x140u;
+        cpuid_fault_bit=how==CPUID_FAULT_HWCR?UINT64_C(1)<<35:1;
 #if defined(EIDOLON_RT_DEMAND) && !defined(EIDOLON_CPUID_TRAP_GUARD)
         want.cpuid_fault=1;
 #endif
@@ -139,6 +161,7 @@ static int machine_boot(void) {
     serial_write(" xcr0="); serial_hex(got.xcr0);
     serial_write(" efer="); serial_hex(got.efer);
     serial_write(" cpuid_fault="); serial_write(fault==1?"1":fault==0?"0":"unknown");
+    if(fault==1) serial_write(how==CPUID_FAULT_HWCR?" cpuid_fault_via=hwcr":" cpuid_fault_via=misc-features");
 #ifdef EIDOLON_RT_DEMAND
     gu_rt_cpuid_faults=got.cpuid_fault!=0;
     serial_write(gu_rt_cpuid_faults?" cpuid_trap=fault":" cpuid_trap=guard");

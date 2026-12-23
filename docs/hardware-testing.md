@@ -1,0 +1,137 @@
+# Testing off TCG: KVM validation and bare-metal validation
+
+[Native replay](native-replay.md#native-validation) · [Current hardware](current-hardware.md)
+
+Status, 23 December 2026: **planned**. The tools for KVM validation are
+built (`tools/kvm_validation.py`, `make check-guest-kvm-fault`,
+`make validate-kvm`); none of the runs below has been done. Replay R4.3
+(CPUID faulting) is implemented but not validated until one has.
+
+Results from QEMU's TCG are evidence about TCG. Eidolon needs two further
+kinds of evidence. They are kept apart: neither stands in for the other,
+and each report says which kind it is (`"kind": "kvm"` or
+`"kind": "bare-metal"`).
+
+| Kind | What runs Eidolon | What a pass shows | What it does not show |
+| --- | --- | --- | --- |
+| KVM | A KVM guest on a Linux host | The kernel's side under a real hypervisor: what it turns on, which path answers, that the paths agree, multicore under hardware timing | Anything a physical CPU does where KVM emulates it, such as CPUID faulting (KVM intercepts every guest `cpuid` and emulates the fault itself) |
+| Bare metal | Eidolon booted directly by the machine's UEFI | What the CPU itself does: its faulting, breakpoint suppression (RF, a load of SS), timing | Other CPUs |
+
+## KVM validation on the AMD machine
+
+An Intel host is not needed. KVM emulates both kinds of CPUID faulting for
+guests of any vendor (Linux, `arch/x86/kvm/msrs.c` and `cpuid.h`, read
+23 December 2026):
+
+- `MSR_PLATFORM_INFO` reads back with the CPUID-faulting bit set, and
+  `MSR_MISC_FEATURES_ENABLES` accepts bit 0 whenever that bit is set,
+  whatever the host's or the guest's vendor. KVM has done this since
+  Linux 4.12. QEMU leaves it on; a 2019 patch to turn it off was never
+  merged.
+- `HWCR` bit 35 (AMD's `CpuidUserDis`) is accepted only when the guest's
+  CPUID shows `GpOnUserCpuid` (Fn8000_0021 EAX bit 17), which KVM
+  emulates in recent kernels and QEMU may or may not pass on.
+- The fault itself is KVM's: KVM checks either bit before it emulates
+  `cpuid`.
+
+So the kernel uses the Intel kind under KVM even when the guest reports
+AuthenticAMD and lacks `CpuidUserDis` (`cpuid_faulting_how` in
+`guest/kernel_platform.inc`). The contract line names the kind:
+`cpuid_fault_via=misc-features` or `hwcr`.
+
+### Running it
+
+Prerequisites on Fedora: `qemu-system-x86`, `edk2-ovmf`, `clang`, `lld`,
+your user in group `kvm`, and the repository environment (`sdc -u`; the
+runner needs `orjson`). Then, from the repository root:
+
+```
+make validate-kvm
+```
+
+This builds the two kernels and the fixtures into `out-kvm/`, then for each
+CPU model (`host`, and `Haswell`, so a GenuineIntel guest is covered on any
+host) runs `tools/check_guest_guard.py --both --require-fault --accel kvm`:
+
+- the guard-only kernel, then the default one;
+- they must give the same profile id and the same answers;
+- the default kernel must report `cpuid_trap=fault`, and its `cpuid`
+  launches must have been answered by the fault (`mediated-fault=` on
+  `EIDOLON_LAUNCH_END`) and never by the guard.
+
+A run where faulting is not turned on, or where only the guard answered,
+fails. A pass by the guard is not a pass of R4.3.
+
+It writes `out-kvm/validation/<UTC time>/report.json` and one log per
+model. The report names the host CPU, kernel and distribution, QEMU, the
+firmware and the Eidolon commit (`-dirty` if the tree had changes). Keep
+passing reports as evidence under `docs/validation/kvm/`, and mark R4.3
+validated in [native-replay.md](native-replay.md) only from such a report.
+
+One model: `make check-guest-kvm-fault KVM_CPU=host`. The runner's
+options: `python3 tools/kvm_validation.py --help`.
+
+### Running it automatically
+
+Two ways. The first is recommended.
+
+1. **A user timer on the AMD machine** (`tools/hardware/`). A systemd user
+   timer runs `tools/hardware/kvm-validation-run.sh` nightly. That script
+   fetches `origin/main` into a worktree of its own, `~/eidolon-kvm`, so
+   your working tree is never touched, then runs `make validate-kvm`
+   there and keeps each report. Nothing outside the machine can trigger
+   it. It runs whatever has landed on main, and agents push to main, so
+   it gets the same trust as your checkout. To install:
+
+   ```
+   mkdir -p ~/.config/systemd/user
+   cp tools/hardware/eidolon-kvm-validation.{service,timer} ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now eidolon-kvm-validation.timer
+   loginctl enable-linger "$USER"   # runs while you are logged out
+   ```
+
+   Edit `ExecStart` in the service if the checkout is not `~/eidolon`.
+
+2. **A GitHub self-hosted runner.** CI could then run the strict target.
+   The repository is public, and GitHub advises against self-hosted
+   runners for public repositories: a pull request from a fork can run
+   code on the runner. If it is done anyway:
+   - run the runner as a dedicated user that is in `kvm` and nothing else,
+     or in a rootless container given only `--device /dev/kvm`;
+   - make it ephemeral;
+   - trigger the workflow only by `workflow_dispatch` and by pushes to
+     `main`, never by `pull_request`;
+   - require approval for workflows from outside collaborators.
+
+   Not set up; it needs your decision and your GitHub settings.
+
+## Bare-metal validation
+
+Separate from the above, and not built. It needs a boot that Eidolon owns,
+and a way to get its output back.
+
+- **The Supermicro X10DRi** is the easiest target. Its BMC gives serial
+  over LAN, which carries Eidolon's COM1 output, and `ipmitool chassis
+  bootdev` with a power cycle chooses the next boot. A runner there is
+  `ipmitool` plus the existing serial-console checks reading SOL instead
+  of a QEMU pipe. Its Xeons are Intel, so this tests Intel CPUID faulting
+  (`MSR_MISC_FEATURES_ENABLES`, from Ivy Bridge on) and the debug
+  registers on real silicon.
+- **The AMD machine** tests hardware CPUID faulting only if its CPU
+  reports `GpOnUserCpuid` (Fn8000_0021 EAX bit 17). Linux does not show
+  this in `/proc/cpuinfo`; `cpuid -1 -l 0x80000021` does, and so does
+  Eidolon's contract line (`cpuid_fault=1 cpuid_fault_via=hwcr`). It is
+  your desktop, and probably has no serial port, so a bare-metal run
+  there would mean:
+  - a one-shot boot of Eidolon (`efibootmgr --bootnext`);
+  - Eidolon writing its transcript to a partition, since there is no
+    serial port to read;
+  - a reboot back into Fedora, which collects it.
+
+  The second step needs a kernel feature that does not exist yet. Running
+  it unattended reboots your desktop.
+
+Recommended order: KVM on the AMD machine now; then the Supermicro over
+IPMI for the first bare-metal reports; then the AMD bare-metal boot if its
+CPU has `GpOnUserCpuid`.
