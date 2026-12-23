@@ -407,8 +407,8 @@ shows up as a red gate, not as a surprise during debugging.
 
 ### The gate as built
 
-`tools/replay_gate.py`, used by the Q35 launch gate
-(`check_guest_launch.py --replay`) and the J3 runner
+The Q35 launch gate uses `tools/replay_gate.py`
+(`check_guest_launch.py --replay`). J3 checks replays in its own runner
 (`check_guest_stored_batch.py --replay`; J3's own gate always passes it).
 `make check-guest-replay-gate` runs the launch gate on
 `guest-native-launch` and `guest-native-source` at one virtual CPU and
@@ -422,7 +422,9 @@ on the SMP-probe kernel at 1, 2 and 4, then J3 (workflow
   is unchanged. A case that ends with a draft is replayed once the draft
   is settled: no launch starts while a draft is held.
 - **Not replayed yet**, and counted in the gate's report: launches
-  granted `threads` or `spawn` (R6, R7), and a log that went partial.
+  granted `threads` or `spawn` (R6, R7), or marked `--no-record`.
+  A partial log is dropped without replay and fails R3. R1 and R2 test
+  deliberate truncation separately.
 - **Known leaks** must diverge, and the gate fails when one stops
   diverging so that its entry can go. There is one: `which-cpu` under
   `--ap` or `--pool` reads `cpuid` leaf 1, whose local APIC ID differs
@@ -433,6 +435,10 @@ on the SMP-probe kernel at 1, 2 and 4, then J3 (workflow
   deliberately performs it again instead of serving it. The `leak`
   fixture prints the answer, and the gate requires its replay to
   diverge.
+- Both leaks require an exact replay of the same recording. The first
+  difference must be in the registers or mailbox at the output call
+  (entry 23 for `which-cpu`, 24 for `leak`). A replay environment
+  failure cannot satisfy either check.
 - **Not covered:** J4 (S3 conformance) and J6 (Lub M1) run kernels built
   at a pinned Eidolon revision that predates recording; their programs
   join the gate when the pin moves past R3.
