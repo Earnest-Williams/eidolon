@@ -627,13 +627,12 @@ static void replay_setup(gu_sandbox *s) {
     bytes(s->launch.caps,rp.caps,sizeof(rp.caps[0])*rp.ncaps);
     s->launch.managed=(rp.granted&(GU_CAP_SPAWN|GU_CAP_THREADS))!=0 || s->launch.managed;
 }
-/* Replay R4.4: a replay mediates with what is exact on this machine:
-   CPUID faulting where it is on, and stepping for every other start, so
-   that a guarded image replays stepped even if it was recorded with the
-   debug registers. The answers are the same either way (one policy, the
-   recorded profile). */
+/* Replay R4.4: a replay runs in the exact CPU mode, as every recording
+   does: the machine's controls where they cover a class, stepping for
+   every other start. The answers are the policy's and the recorded
+   profile's, whatever the mechanism. */
 static void replay_mediation(gu_sandbox *s) {
-    if(replay_active(s)) s->launch.step_mode=GU_STEP_ALL;
+    if(replay_active(s)) s->launch.cpu_mode=GU_MEDIATE_EXACT;
 }
 /* Replay's own budgets (rule 4): the longest launch time, and the largest
    memory unless --memory names the replay's environment. The program is

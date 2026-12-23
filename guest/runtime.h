@@ -69,17 +69,28 @@ typedef struct {
    one decoded instruction at a time. pages marks those pages, by
    (address - window base) / 4096; stepped is 1 when they are so mapped. */
 enum { GU_GUARD_CLEAN, GU_GUARD_GUARDED, GU_GUARD_OVERFLOW, GU_GUARD_SLOTS=4,
-       GU_GUARD_PAGE_WORDS=GU_RT_IMAGE_MAX/4096/64 };
-/* gu_address_space.step_request: which images are stepped. NONE runs an
-   overflow image unmediated (an unrecorded launch: stepping a large image
-   costs a trap per instruction on its marked pages); OVERFLOW steps it (a
-   recorded launch); ALL steps a guarded image too (run --step, replay). */
-enum { GU_STEP_NONE, GU_STEP_OVERFLOW, GU_STEP_ALL };
+       GU_GUARD_PAGE_WORDS=GU_RT_IMAGE_MAX/4096/64, GU_GUARD_MAX=64 };
+/* gu_address_space.mediation, the launch's CPU mode (run --cpu):
+   - NATIVE: nothing is mediated; the program sees the CPU itself. Chosen
+     explicitly, reported, and never recorded.
+   - VIRTUAL, the default: the virtual profile, by the least expensive
+     mechanisms available: the machine's own controls, then debug
+     registers for up to four starts, the pages with fewest starts first,
+     then stepping for the pages left. A program that suppresses its own
+     breakpoint can escape a debug-register start, so this promises the
+     profile to programs that do not try to escape it, and no more.
+   - EXACT: the virtual profile by mechanisms a program cannot escape
+     (the machine's controls and stepping). Every recording and replay
+     runs exact. */
+enum { GU_MEDIATE_NATIVE, GU_MEDIATE_VIRTUAL, GU_MEDIATE_EXACT };
 typedef struct {
     unsigned klass, count; /* count stops at GU_GUARD_SLOTS+1 */
-    uint64_t start[GU_GUARD_SLOTS];
+    uint64_t start[GU_GUARD_SLOTS]; /* the debug registers' starts: dr_count of them */
     uint64_t pages[GU_GUARD_PAGE_WORDS];
-    unsigned stepped;
+    unsigned stepped, dr_count;
+    /* Every start, up to GU_GUARD_MAX (nall is GU_GUARD_MAX+1 past that). */
+    uint64_t all[GU_GUARD_MAX];
+    unsigned nall;
 } gu_guard;
 #ifdef EIDOLON_RT_DEMAND
 #include "frame_pool.h"
@@ -104,8 +115,8 @@ typedef struct {
     uint32_t spans_touched;
     /* Replay R4: the stored image's instruction starts that need the guard. */
     gu_guard guard;
-    /* Replay R4.4: a GU_STEP_ value, set before preparing. */
-    unsigned step_request;
+    /* Replay R4.4: a GU_MEDIATE_ value, set before preparing. */
+    unsigned mediation;
 } gu_address_space;
 #define GU_RT_PARAMS gu_address_space *space,
 #else
@@ -139,6 +150,14 @@ gu_elf_check gu_rt_guard_read(gu_elf_read,void *,size_t,gu_guard *);
 /* Replay R4.3: set once at boot when ring-3 cpuid faults; the scan then
    leaves cpuid out of the starts the debug registers must cover. */
 extern unsigned gu_rt_cpuid_faults;
+/* Replay R4.4: which instruction classes the scan looks for, set once at
+   boot from what this machine needs mediated (machine_boot): a class the
+   CPU lacks ends the program natively (#UD, reported as the policy
+   reports it), cpuid where it faults needs no scan, and xgetbv reads the
+   contract's XCR0 natively unless the CPU has XGETBV1. All by default. */
+enum { GU_SCAN_CPUID=1, GU_SCAN_XGETBV=2, GU_SCAN_RDRAND=4, GU_SCAN_RDSEED=8, GU_SCAN_XBEGIN=16,
+       GU_SCAN_ALL=31 };
+extern unsigned gu_rt_scan_classes;
 #ifdef EIDOLON_RT_DEMAND
 /* Replay R4.4. 1 if v is on a page holding a start, mapped without
    execute permission because the image is stepped. */
@@ -147,6 +166,7 @@ int gu_rt_step_page(const gu_address_space *,uint64_t v);
 int gu_rt_step_grant(gu_address_space *,uint64_t v,int on);
 /* 1 if every stepped page is mapped without execute permission. */
 int gu_rt_step_sealed(const gu_address_space *);
+void gu_rt_step_reseal(gu_address_space *);
 /* The kernel's view of n bytes at v, which must lie on one page, mapped
    for the user (and writable if w); 0 if not. Code pages count as
    executable whether or not they are stepped. */

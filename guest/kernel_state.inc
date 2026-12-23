@@ -118,10 +118,17 @@ typedef struct {
     /* Instructions the policy answered or ended, by mechanism (index
        MECH_*): how a test knows which path ran (R4.3). */
     unsigned mediated[4];
+    /* Replay R4.4: instructions stepped (run alone), and the pages that
+       took the most, for EIDOLON_STEP_PROFILE (where stepping costs). */
+    uint64_t stepped;
+    struct { uint64_t page, count; } step_pages[8];
     /* Stops of a stepped image where a stepped page was executable. */
     unsigned step_unsealed;
-    /* Replay R4.4: which images this launch steps (a GU_STEP_ value). */
-    unsigned step_mode;
+#ifdef EIDOLON_STEP_INJECT_UNSEALED
+    unsigned step_injected; /* fault injection: the lost revoke happened */
+#endif
+    /* Replay R4.4: the launch's CPU mode (a GU_MEDIATE_ value, run --cpu). */
+    unsigned cpu_mode;
     /* R4.2: what cpuid answers it; null is the boot's native-derived profile. */
     const struct vcpu_profile *profile;
 } launch_state;

@@ -265,6 +265,36 @@ step_tf:
     nop
     nop
     ret
+/* void step_iret_null_ss(void): iretq to ring 3 with a null SS, which the
+   CPU refuses (#GP). Stepping does not emulate a return it cannot show is
+   ordinary, so the recording is invalidated (iret-form) and the CPU's
+   fault ends the program. */
+.globl step_iret_null_ss
+step_iret_null_ss:
+    movq %rsp,%rax
+    pushq $0
+    pushq %rax
+    pushfq
+    movl %cs,%ecx
+    pushq %rcx
+    leaq 1f(%rip),%rcx
+    pushq %rcx
+    iretq
+1:  ret
+/* uint64_t step_pushf_straddle(void): pushfq whose 8 bytes straddle a
+   page boundary of the stack. Stepping cannot write the image in one piece
+   and runs it natively, so the CPU pushes TF too (emulation-fallback). */
+.globl step_pushf_straddle
+step_pushf_straddle:
+    movq %rsp,%r10
+    leaq -64(%rsp),%rax
+    andq $-4096,%rax
+    movq $0,-8(%rax)            /* fault in the page below */
+    leaq 4(%rax),%rsp
+    pushfq
+    popq %rax
+    movq %r10,%rsp
+    ret
 /* Never run: keep page C stepped, and the image overflow, where cpuid
    faults. */
 step_never_c:

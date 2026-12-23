@@ -114,13 +114,25 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
 #endif
     if(!sandbox->cpu_ticks) { sandbox->cpu_ticks=1; return WORKER_RESUME; }
 #ifdef EIDOLON_RT_DEMAND
+    if(regs->vec==6 || (regs->vec==13 && !regs->error && !thread->cpuid_stop)) {
+        /* R4.4: an instruction the scan leaves to the CPU because the CPU
+           lacks it ends the program as the policy would have ended it, so
+           the report (and a recording's end) does not depend on which:
+           #UD for an absent instruction, #GP for xgetbv with an index the
+           CPU does not have. */
+        uint8_t b[INS_BYTES];
+        const ins_decoded d=ins_decode(b,ins_fetch(sandbox,worker_cr3,regs->rip,b));
+        if(regs->vec==6?d.kind!=INS_NONE && d.kind!=INS_RDTSC && d.kind!=INS_RDTSCP:d.kind==INS_XGETBV) {
+            fault(sandbox,"invalid-instruction");
+            return 0;
+        }
+    }
     if(regs->vec==STEP_VEC) {
         /* Replay R4.4: stepping stopped before an instruction it does not run. */
         call_refund(sandbox);
         return step_service(sandbox,thread,worker_cr3)?WORKER_RESUME:0;
     }
-    if(regs->vec==1 && (thread->guard_dr6&0xf) && sandbox->address_space.guard.klass==GU_GUARD_GUARDED &&
-       !sandbox->address_space.guard.stepped) {
+    if(regs->vec==1 && (thread->guard_dr6&0xf) && sandbox->address_space.guard.dr_count) {
         /* Replay R4: the guard stopped an instruction the scan found. */
         const unsigned hit=ins_mediate(sandbox,worker_cr3,regs,MECH_GUARD);
         call_refund(sandbox); /* an instruction, not a request */

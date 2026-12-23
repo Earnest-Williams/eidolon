@@ -500,6 +500,7 @@ void gu_rt_backing_reclaim(gu_address_space *space) {
    the same rule in Python (--cpuid-faults). */
 enum { GUARD_HISTORY=32, GUARD_LONGEST=15 };
 unsigned gu_rt_cpuid_faults;
+unsigned gu_rt_scan_classes=GU_SCAN_ALL;
 typedef struct { uint64_t last; unsigned n, at; uint8_t hist[GUARD_HISTORY]; } guard_scan;
 static int guard_prefix(uint8_t b) {
     return b==0x26 || b==0x2e || b==0x36 || b==0x3e || b==0x64 || b==0x65 || b==0x66 ||
@@ -511,6 +512,11 @@ static void guard_add(gu_guard *guard,uint64_t at) {
         const uint64_t k=(at-ELF_BASE)/PAGE;
         guard->pages[k/64]|=UINT64_C(1)<<(k%64);
     }
+    for(unsigned i=0;i<guard->nall && i<GU_GUARD_MAX;i++)
+        if(guard->all[i]==at) goto listed;
+    if(guard->nall<GU_GUARD_MAX) guard->all[guard->nall++]=at;
+    else guard->nall=GU_GUARD_MAX+1;
+listed:
     for(unsigned i=0;i<guard->count && i<GU_GUARD_SLOTS;i++)
         if(guard->start[i]==at) return;
     if(guard->count<GU_GUARD_SLOTS) guard->start[guard->count]=at;
@@ -541,18 +547,80 @@ static void guard_page(gu_guard *space,guard_scan *g,uint64_t q,const uint8_t *p
         const uint8_t b=p[i];
         if(g->n>=2) {
             const uint8_t a=guard_back(g,1);
-            if((a==0x0f && b==0xa2 && !gu_rt_cpuid_faults) || (a==0xc7 && b==0xf8))
+            if((a==0x0f && b==0xa2 && (gu_rt_scan_classes&GU_SCAN_CPUID) && !gu_rt_cpuid_faults) ||
+               (a==0xc7 && b==0xf8 && (gu_rt_scan_classes&GU_SCAN_XBEGIN)))
                 guard_candidate(space,g,q+i,1);
         }
-        if(g->n>=3 && guard_back(g,2)==0x0f && guard_back(g,1)==0xc7 && b>>6==3 && ((b>>3)&7)>=6)
+        if(g->n>=3 && guard_back(g,2)==0x0f && guard_back(g,1)==0xc7 && b>>6==3 &&
+           (((b>>3)&7)==6?gu_rt_scan_classes&GU_SCAN_RDRAND:((b>>3)&7)==7?gu_rt_scan_classes&GU_SCAN_RDSEED:0))
             guard_candidate(space,g,q+i,2);
-        if(g->n>=3 && guard_back(g,2)==0x0f && guard_back(g,1)==0x01 && b==0xd0)
+        if(g->n>=3 && guard_back(g,2)==0x0f && guard_back(g,1)==0x01 && b==0xd0 &&
+           (gu_rt_scan_classes&GU_SCAN_XGETBV))
             guard_candidate(space,g,q+i,2);
     }
+}
+/* Without memset: this file links into images that do not provide it. */
+static void guard_reset(gu_guard *g) {
+    volatile uint8_t *p=(volatile uint8_t *)g;
+    for(size_t i=0;i<sizeof(*g);i++) p[i]=0;
+    g->klass=GU_GUARD_CLEAN;
 }
 static void guard_finish(gu_guard *guard) {
     guard->klass=!guard->count?GU_GUARD_CLEAN:
         guard->count<=GU_GUARD_SLOTS?GU_GUARD_GUARDED:GU_GUARD_OVERFLOW;
+}
+static void guard_mark(gu_guard *guard,uint64_t at) {
+    if(at<ELF_BASE || at-ELF_BASE>=ELF_MAX) return;
+    const uint64_t k=(at-ELF_BASE)/PAGE;
+    guard->pages[k/64]|=UINT64_C(1)<<(k%64);
+}
+/* R4.4: the mechanism for each start, by the launch's mode (runtime.h).
+   NATIVE uses none. EXACT steps every marked page. VIRTUAL gives the
+   debug registers whole pages, fewest starts first, while four slots
+   last, and steps the rest; with at most four starts that is the guard. */
+static void guard_mechanism(gu_address_space *space) {
+    gu_guard *g=&space->guard;
+    g->dr_count=0;
+    if(g->klass==GU_GUARD_CLEAN || space->mediation==GU_MEDIATE_NATIVE) {
+        for(unsigned w=0;w<GU_GUARD_PAGE_WORDS;w++) g->pages[w]=0;
+        return;
+    }
+    if(space->mediation==GU_MEDIATE_VIRTUAL && g->nall<=GU_GUARD_MAX) {
+        uint64_t covered=0; /* bit i: all[i] has a debug register */
+        for(;;) {
+            /* The uncovered page with fewest starts. */
+            uint64_t best=0; unsigned best_n=0;
+            for(unsigned i=0;i<g->nall;i++) {
+                if((covered>>i)&1) continue;
+                const uint64_t page=g->all[i]&~(uint64_t)(PAGE-1);
+                unsigned n=0;
+                for(unsigned j=0;j<g->nall;j++) n+=!((covered>>j)&1) && (g->all[j]&~(uint64_t)(PAGE-1))==page;
+                if(!best_n || n<best_n) { best=page; best_n=n; }
+            }
+            if(!best_n || g->dr_count+best_n>GU_GUARD_SLOTS) break;
+            for(unsigned i=0;i<g->nall;i++)
+                if(!((covered>>i)&1) && (g->all[i]&~(uint64_t)(PAGE-1))==best) {
+                    covered|=UINT64_C(1)<<i;
+                    g->start[g->dr_count++]=g->all[i];
+                }
+        }
+        /* Step what the debug registers do not cover: the page of each
+           start left, and the page its last byte could reach. */
+        for(unsigned w=0;w<GU_GUARD_PAGE_WORDS;w++) g->pages[w]=0;
+        for(unsigned i=0;i<g->nall;i++)
+            if(!((covered>>i)&1)) { guard_mark(g,g->all[i]); guard_mark(g,g->all[i]+GUARD_LONGEST-1); }
+    }
+    int any=0;
+    for(unsigned w=0;w<GU_GUARD_PAGE_WORDS;w++) any|=g->pages[w]!=0;
+    if(!any) return;
+    g->stepped=1;
+    for(unsigned w=0;w<GU_GUARD_PAGE_WORDS;w++)
+        for(uint64_t bits=g->pages[w];bits;bits&=bits-1) {
+            const uint64_t q=ELF_BASE+((uint64_t)w*64+(unsigned)__builtin_ctzll(bits))*PAGE;
+            uint64_t *e=slot(space,q);
+            if(!e || !(*e&P)) { g->pages[w]&=~(UINT64_C(1)<<((q-ELF_BASE)/PAGE%64)); continue; }
+            *e|=NX;
+        }
 }
 #endif
 static int segment_read(gu_elf_read reader,void *ctx,const gu_load *l,uint64_t at,void *out,size_t n) {
@@ -566,7 +634,7 @@ static int segment_read(gu_elf_read reader,void *ctx,const gu_load *l,uint64_t a
 gu_elf_check gu_rt_guard_read(gu_elf_read reader,void *ctx,size_t size,gu_guard *out) {
     static _Alignas(PAGE) uint8_t page[PAGE]; /* one launch at a time, on the boot processor */
     gu_elf plan;
-    *out=(gu_guard){.klass=GU_GUARD_CLEAN};
+    guard_reset(out);
     if(size>GU_RT_STATIC_ELF_FILE_MAX) return GU_ELF_INVALID;
     const gu_elf_check rc=plan_image(reader,ctx,size,&plan,1,GU_RT_WINDOW_END);
     if(rc!=GU_ELF_OK) return rc;
@@ -638,7 +706,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
             leaf_install(space,ELF_BASE+((uint64_t)i<<21),pool,space->image_leases[eager_at+n++]);
     int read_failed=0;
     guard_scan guard={0,0,0,{0}};
-    space->guard=(gu_guard){.klass=GU_GUARD_CLEAN};
+    guard_reset(&space->guard);
 #else
 #ifdef EIDOLON_RT_REF
     gu_zero_bytes(image,sizeof(image));
@@ -704,21 +772,7 @@ static int prepare_image(GU_RT_PARAMS gu_elf_read reader,void *ctx,size_t size,g
     }
     space->reserved_pages=statics;
     guard_finish(&space->guard);
-    /* R4.4: step the image, by mapping each page that holds a start
-       without execute permission. Only those pages run stepped; every
-       other executable page holds no candidate byte pattern at any
-       offset. */
-    if((space->guard.klass==GU_GUARD_OVERFLOW && space->step_request>=GU_STEP_OVERFLOW) ||
-       (space->guard.klass==GU_GUARD_GUARDED && space->step_request==GU_STEP_ALL)) {
-        space->guard.stepped=1;
-        for(unsigned w=0;w<GU_GUARD_PAGE_WORDS;w++)
-            for(uint64_t bits=space->guard.pages[w];bits;bits&=bits-1) {
-                const uint64_t q=ELF_BASE+((uint64_t)w*64+(unsigned)__builtin_ctzll(bits))*PAGE;
-                uint64_t *e=slot(RT_SPACE q);
-                if(!e || !(*e&P)) eidolon_park(); /* every scanned page is mapped */
-                *e|=NX;
-            }
-    }
+    guard_mechanism(space);
 #endif
     *start=plan.start;
     return GU_PREPARE_OK;
@@ -886,6 +940,14 @@ int gu_rt_step_sealed(const gu_address_space *space) {
             if(!e || !(*e&NX)) return 0;
         }
     return 1;
+}
+void gu_rt_step_reseal(gu_address_space *space) {
+    for(unsigned w=0;w<GU_GUARD_PAGE_WORDS;w++)
+        for(uint64_t bits=space->guard.pages[w];bits;bits&=bits-1) {
+            const uint64_t q=ELF_BASE+((uint64_t)w*64+(unsigned)__builtin_ctzll(bits))*PAGE;
+            uint64_t *e=slot(space,q);
+            if(e && (*e&P)) *e|=NX;
+        }
 }
 uint8_t *gu_rt_user_bytes(gu_address_space *space,uint64_t v,uint64_t n,int w) {
     if(!n || n>PAGE-(v&(PAGE-1))) return 0;

@@ -225,12 +225,6 @@ static void rec_cpuid(unsigned leaf,unsigned out[4]) {
 
 /* Called once the launch is set up and before its first resume. A log
    that cannot start leaves the launch unrecorded: never refused (rule 1). */
-/* R4.4: whether the launch's image is stepped (runtime.c decides the same
-   from the mapped pages; both read the same pinned bytes). */
-static int launch_stepped(const gu_sandbox *s) {
-    return (s->launch.guard.klass==GU_GUARD_OVERFLOW && s->launch.step_mode>=GU_STEP_OVERFLOW) ||
-           (s->launch.guard.klass==GU_GUARD_GUARDED && s->launch.step_mode==GU_STEP_ALL);
-}
 static void record_begin(gu_sandbox *s,const char *path) {
     s->launch.record=0;
     unsigned work=REC_WORK;
@@ -315,14 +309,13 @@ static void record_begin(gu_sandbox *s,const char *path) {
         uint8_t encoded[VCPU_BYTES_MAX];
         const unsigned n=vcpu_encode(p,encoded);
         rec_u16(r,n); (void)rec_raw(r,encoded,n); (void)rec_raw(r,p->digest,32);
-        /* R4.4: the debug registers alone are conditional (a program can
-           suppress a breakpoint); stepping and faulting are exact. */
-        const int stepped=launch_stepped(s);
-        const int guard=s->launch.guard.klass==GU_GUARD_GUARDED && !stepped;
-        r->guarantee=guard?REC_CONDITIONAL:REC_EXACT;
+        /* R4.4: every recording runs in the exact CPU mode (launch
+           command): the machine's controls and stepping, never the debug
+           registers, whose breakpoints a program can suppress. */
+        const int stepped=s->launch.guard.klass!=GU_GUARD_CLEAN;
+        r->guarantee=REC_EXACT;
         rec_u8(r,r->guarantee);
-        rec_u8(r,(guard?REC_MEDIATION_GUARD:0)|(gu_rt_cpuid_faults?REC_MEDIATION_FAULT:0)|
-                 (stepped?REC_MEDIATION_STEP:0));
+        rec_u8(r,(gu_rt_cpuid_faults?REC_MEDIATION_FAULT:0)|(stepped?REC_MEDIATION_STEP:0));
         rec_u8(r,s->launch.guard.klass==GU_GUARD_CLEAN?0:s->launch.guard.count);
     }
     serial_write("EIDOLON_RECORDING_BEGIN id="); serial_dec(r->id,1);
