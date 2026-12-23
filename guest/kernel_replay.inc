@@ -46,7 +46,8 @@ typedef struct {
     rec_range pre[REC_RANGES], out[REC_RANGES];
 } rp_entry;
 typedef struct {
-    unsigned active, compare, diverged, ended, environment, partial, have_end, end_open, outside;
+    unsigned active, compare, diverged, ended, environment, partial, have_end, end_open, outside, guarantee;
+    vcpu_profile profile; /* R4.2: the recorded profile */
     unsigned pending; /* a forced or checked call performed for real, awaiting resume */
     uint64_t pending_rax;
     const rec_log *log;
@@ -506,13 +507,13 @@ static void replay_command(const char *cmd) {
     rp.log=log;
     rp.compare=image!=0;
     rp.memory_override=memory;
-    /* The header (format 1); anything else is refused (rule 7). */
+    /* The header (format 2); anything else is refused (rule 7). */
     int ok=1;
     uint8_t tag=0, magic[8];
     char revision[64];
     rp_take(&tag,1,&ok); rp_take(magic,8,&ok);
     if(!ok || tag!='H' || magic[0]!='E' || magic[1]!='I' || magic[2]!='D' || magic[3]!='R' ||
-       magic[4]!='E' || magic[5]!='C' || magic[6]!='0' || magic[7]!='1') { clear(&rp,sizeof(rp)); launch_refused("log-format"); return; }
+       magic[4]!='E' || magic[5]!='C' || magic[6]!='0' || magic[7]!='2') { clear(&rp,sizeof(rp)); launch_refused("log-format"); return; }
     rp_text(revision,sizeof(revision),&ok);
     if(!ok || !equals(revision,EIDOLON_KERNEL_REVISION)) { clear(&rp,sizeof(rp)); launch_refused("kernel-revision-differs"); return; }
     rp_take(rp.image,32,&ok);
@@ -539,7 +540,22 @@ static void replay_command(const char *cmd) {
     rp_take(hyper,12,&ok);
     const uint64_t cr0=rp_u(8,&ok), cr4=rp_u(8,&ok), xcr0=rp_u(8,&ok), efer=rp_u(8,&ok);
     (void)rp_u(1,&ok); (void)rp_u(1,&ok); (void)rp_u(1,&ok);
+    /* R4.2: the recorded profile, which this replay answers from. */
+    {
+        uint8_t encoded[VCPU_BYTES_MAX], id[32];
+        const unsigned n=(unsigned)rp_u(2,&ok);
+        if(n>sizeof(encoded)) ok=0;
+        if(ok) rp_take(encoded,n,&ok);
+        rp_take(id,32,&ok);
+        if(ok && !vcpu_decode(encoded,n,&rp.profile)) ok=0;
+        for(unsigned i=0;ok && i<32;i++) if(id[i]!=rp.profile.digest[i]) ok=0;
+        rp.guarantee=(unsigned)rp_u(1,&ok);
+        (void)rp_u(1,&ok); (void)rp_u(1,&ok);
+    }
     if(!ok) { clear(&rp,sizeof(rp)); launch_refused("log-format"); return; }
+    if(!vcpu_satisfiable(&rp.profile,&vcpu_native)) {
+        clear(&rp,sizeof(rp)); launch_refused("cpu-profile-unsatisfiable"); return;
+    }
     if(!rp.compare) {
         unsigned v[4], h[4]={0,0,0,0};
         uint8_t now[12], nowh[12];
@@ -563,6 +579,8 @@ static void replay_command(const char *cmd) {
     serial_write("EIDOLON_REPLAY_BEGIN recording="); serial_dec(id,1);
     serial_write(rp.compare?" mode=compare":" mode=exact");
     serial_write(" image="); serial_write(rp.path);
+    serial_write(rp.guarantee==REC_CONDITIONAL?" guarantee=conditional":" guarantee=exact");
+    serial_write(" profile="); vcpu_id_write(&rp.profile);
     serial_write("\n");
     run_command(rp.path,0);
     if(!rp.sandbox) clear(&rp,sizeof(rp)); /* refused before it started */
@@ -593,6 +611,7 @@ static int replay_admit(gu_sandbox *s) {
 static void replay_setup(gu_sandbox *s) {
     if(!rp.active || rp.sandbox) return;
     rp.sandbox=s;
+    s->launch.profile=&rp.profile;
     s->launch.args=rp.argv;
     s->launch.argc=rp.argc;
     s->launch.granted=rp.granted;

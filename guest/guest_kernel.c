@@ -64,6 +64,7 @@ static uint64_t publish_request(gu_sandbox *);
 #endif
 
 #include "kernel_platform.inc"
+#include "kernel_vcpu_profile.inc"
 #include "kernel_line_editor.inc"
 #include "kernel_broker_runner.inc"
 #ifdef EIDOLON_BROKER
@@ -88,6 +89,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #ifdef EIDOLON_CONVERSATION
 #include "conversation.inc"
 #endif
+#include "kernel_instruction_policy.inc"
 #include "kernel_worker_dispatch.inc"
 #include "kernel_worker_release.inc"
 #include "kernel_package_commands.inc"

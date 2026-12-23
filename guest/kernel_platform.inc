@@ -93,6 +93,9 @@ static unsigned cpuid_faulting(void) {
     }
     return (unsigned)(msr(0xce)>>31)&1;
 }
+#ifdef EIDOLON_RT_DEMAND
+static void vcpu_build_native(void);
+#endif
 static int machine_boot(void) {
     machine_view want={CR0_MP|CR0_NE,CR4_TSD|CR4_OSFXSR|CR4_OSXMMEXCPT,0,UINT64_C(1)<<11},got;
     if(features(0,0,0)>=7 && (features(7,0,2)&(1u<<2))) want.cr4|=CR4_UMIP;
@@ -113,6 +116,9 @@ static int machine_boot(void) {
     serial_write(" efer="); serial_hex(got.efer);
     unsigned fault=cpuid_faulting();
     serial_write(" cpuid_fault="); serial_write(fault==1?"1":fault==0?"0":"unknown"); serial_write("\n");
+#ifdef EIDOLON_RT_DEMAND
+    vcpu_build_native();
+#endif
     return 1;
 }
 static void gate(unsigned n,void (*fn)(void),unsigned dpl) {

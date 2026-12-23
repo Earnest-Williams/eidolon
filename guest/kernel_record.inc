@@ -21,12 +21,15 @@
    finished log is sealed with SHA-256 and kept in a small ring:
    "recordings" lists it and "recording ID" prints one log.
 
-   Format 1 (all integers little-endian):
-     header  'H' magic[8]="EIDREC01" revision(len8,bytes) image_sha256[32]
+   Format 2 (all integers little-endian):
+     header  'H' magic[8]="EIDREC02" revision(len8,bytes) image_sha256[32]
              mailbox_bytes32 argc32 { len16 bytes } time_ms64 memory64
              granted64 ncaps32 { kind64 handle64 } vendor[12] cpuid1_eax32
              hypervisor[12] cr0 cr4 xcr0 efer(64 each) cpuid_fault8 guard8
-             ap_slot8
+             ap_slot8 profile_len16 profile[profile_len] profile_id[32]
+             guarantee8(1 exact, 2 conditional) mediation8(1 debug-register
+             guard) guard_starts8
+             (profile: the canonical encoding in kernel_vcpu_profile.inc)
      payload 'P' digest[16] len32 bytes           (before its first use)
      entry   'E' call  mask32 { value64 per set bit of struct frame } changes
              where call = stamp64 thread8 kind8(1 call, 2 counter read)
@@ -56,6 +59,11 @@ static int launch_decimal(const char *,unsigned,uint64_t *);
 #ifdef EIDOLON_RESTORE_POINTS
 static efs_rc sandbox_settings_read(const char *,settings *,size_t *);
 #endif
+/* R4.2: what a recording guarantees. Exact: nothing in the image reads the
+   machine except through calls and mediated instructions. Conditional: the
+   guard covers every start, but a program can suppress a breakpoint (RF),
+   so its replay is exact unless it did. */
+enum { REC_EXACT=1, REC_CONDITIONAL=2, REC_MEDIATION_GUARD=1 };
 enum { REC_SLOTS=8, REC_WORK=4, REC_FRAMES_MAX=4096, REC_SEEN=512,
        REC_END_RESERVE=4096, REC_DIGEST=16, REC_STATE=32, REC_FLAGS_RF=1u<<16, REC_THREADS=GU_EXTRA_THREADS+1, REC_RANGES=64 };
 enum { REC_FREE, REC_ACTIVE, REC_SEALED };
@@ -67,7 +75,7 @@ typedef struct {
     unsigned used;
 } rec_work;
 typedef struct {
-    unsigned state, partial, frames, nseen, lock, work;
+    unsigned state, partial, frames, nseen, lock, work, guarantee;
     uint64_t id, receipt, bytes, limit, entries;
     unsigned frame[REC_FRAMES_MAX];
     uint8_t *page;
@@ -214,6 +222,12 @@ static void rec_cpuid(unsigned leaf,unsigned out[4]) {
    that cannot start leaves the launch unrecorded: never refused (rule 1). */
 static void record_begin(gu_sandbox *s,const char *path) {
     s->launch.record=0;
+    /* R4.2: a recording states what it guarantees. An image the guard cannot
+       cover runs, but unrecorded: no log claims a replay it cannot give. */
+    if(s->launch.guard.klass==GU_GUARD_OVERFLOW) {
+        serial_write("EIDOLON_RECORDING_REFUSED reason=guard-overflow\n");
+        return;
+    }
     unsigned work=REC_WORK;
     for(unsigned i=0;i<REC_WORK;i++) if(!rec_works[i].used) { work=i; break; }
     if(work==REC_WORK) { serial_write("EIDOLON_RECORDING_UNAVAILABLE reason=all-logs-active\n"); return; }
@@ -260,7 +274,7 @@ static void record_begin(gu_sandbox *s,const char *path) {
         tw_sha_end(&h,image);
     }
     rec_u8(r,'H');
-    (void)rec_raw(r,"EIDREC01",8);
+    (void)rec_raw(r,"EIDREC02",8);
     rec_text(r,EIDOLON_KERNEL_REVISION);
     (void)rec_raw(r,image,sizeof(image));
     rec_u32(r,sizeof(gu_mail));
@@ -289,8 +303,22 @@ static void record_begin(gu_sandbox *s,const char *path) {
 #else
     rec_u8(r,0);
 #endif
+    {
+        /* Format 2 (R4.2): the profile the run is answered from, whole, and
+           its id; what the recording guarantees; what mediates it. */
+        const vcpu_profile *p=vcpu_of(s);
+        uint8_t encoded[VCPU_BYTES_MAX];
+        const unsigned n=vcpu_encode(p,encoded);
+        rec_u16(r,n); (void)rec_raw(r,encoded,n); (void)rec_raw(r,p->digest,32);
+        r->guarantee=s->launch.guard.klass==GU_GUARD_GUARDED?REC_CONDITIONAL:REC_EXACT;
+        rec_u8(r,r->guarantee);
+        rec_u8(r,s->launch.guard.klass==GU_GUARD_GUARDED?REC_MEDIATION_GUARD:0);
+        rec_u8(r,s->launch.guard.klass==GU_GUARD_GUARDED?s->launch.guard.count:0);
+    }
     serial_write("EIDOLON_RECORDING_BEGIN id="); serial_dec(r->id,1);
-    serial_write(" limit="); serial_dec(r->limit,1); serial_write("\n");
+    serial_write(" limit="); serial_dec(r->limit,1);
+    serial_write(r->guarantee==REC_CONDITIONAL?" guarantee=conditional":" guarantee=exact");
+    serial_write(" profile="); vcpu_id_write(vcpu_of(s)); serial_write("\n");
 }
 static void record_open(gu_sandbox *s,gu_thread *t) {
     t->rec_open=0;
@@ -403,6 +431,7 @@ static uint64_t record_end(gu_sandbox *s,const char *reason,uint64_t receipt) {
     serial_write(" frames="); serial_dec(r->frames,1);
     serial_write(" partial="); serial_dec(r->partial,1);
     serial_write(" sha256="); record_hex(r->digest,32);
+    serial_write(r->guarantee==REC_CONDITIONAL?" guarantee=conditional":" guarantee=exact");
     serial_write("\n");
     return r->id;
 }
@@ -420,6 +449,7 @@ static void recordings_command(void) {
             serial_write(" frames="); serial_dec(r->frames,1);
             serial_write(" partial="); serial_dec(r->partial,1);
             serial_write(" sha256="); record_hex(r->digest,32);
+            serial_write(r->guarantee==REC_CONDITIONAL?" guarantee=conditional":" guarantee=exact");
             serial_write("\n");
         }
     if(!any) serial_write("EIDOLON_RECORDINGS none\n");

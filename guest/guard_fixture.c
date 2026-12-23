@@ -7,6 +7,7 @@ uint32_t guard_hidden_mov(void);
 void guard_hidden_jump(uint32_t out[4]);
 void guard_rf_escape(uint32_t out[4]), guard_ss_escape(uint32_t out[4]);
 uint32_t guard_rdrand(void), guard_rdseed(void), guard_xbegin(void);
+uint64_t guard_xgetbv(uint32_t index);
 uint64_t guard_rdpid(void);
 
 static void say(const char *s) {
@@ -14,12 +15,12 @@ static void say(const char *s) {
     while(s[n]) ++n;
     if(!en_write(s,n)) en_exit(11);
 }
-static void hex(uint32_t v) {
+static __attribute__((unused)) void hex(uint32_t v) {
     char text[8];
     for(unsigned i=0;i<8;i++) text[i]="0123456789abcdef"[(v>>(28-4*i))&15];
     en_write(text,8);
 }
-static int same(const char *a,const char *b) {
+static __attribute__((unused)) int same(const char *a,const char *b) {
     while(*a && *a==*b) { ++a; ++b; }
     return *a==*b;
 }
@@ -71,6 +72,11 @@ _Noreturn void en_entry(uint64_t record) {
         }
 #endif
 #if GUARD_SET == 2
+        if(same(arg,"xgetbv0")) {
+            const uint64_t v=guard_xgetbv(0);
+            say("GUARD XGETBV0 "); hex((uint32_t)(v>>32)); hex((uint32_t)v); say("\n");
+        }
+        if(same(arg,"xgetbv1")) { say("GUARD XGETBV1 RAN "); hex((uint32_t)guard_xgetbv(1)); say("\n"); }
         if(same(arg,"rdrand")) { say("GUARD RDRAND RAN "); hex(guard_rdrand()); say("\n"); }
         if(same(arg,"rdseed")) { say("GUARD RDSEED RAN "); hex(guard_rdseed()); say("\n"); }
 #endif

@@ -525,12 +525,12 @@ static void spin_thread(uint64_t unused) {
 /* L7: vector state, counter reads, descriptor-table instructions and
    data-segment selectors as ring 3 sees them. */
 static int has_avx(void) {
+    /* The virtual profile (R4.2) reports OSXSAVE and AVX only when XCR0
+       enables AVX state, so cpuid alone answers this, and the image stays
+       within the guard's four starts. */
     unsigned a,b,c,d;
     __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
-    if(!(c&(1u<<27)) || !(c&(1u<<28))) return 0;
-    uint32_t lo,hi;
-    __asm__ volatile("xgetbv":"=a"(lo),"=d"(hi):"c"(0));
-    return (lo&6)==6;
+    return (c&(1u<<27)) && (c&(1u<<28));
 }
 /* Hold a pattern in all sixteen YMM registers across a long spin, during
    which the timer moves the core to other work, and check it each round. */
