@@ -115,6 +115,9 @@ typedef struct {
     uint64_t window_epoch, throttled;
     unsigned calls_rate, output_rate, output_debt, window_wait;
     gu_guard guard; /* replay R4: the image's class, from its file */
+    /* Instructions the policy answered or ended, by mechanism (index
+       MECH_*): how a test knows which path ran (R4.3). */
+    unsigned mediated[4];
     /* R4.2: what cpuid answers it; null is the boot's native-derived profile. */
     const struct vcpu_profile *profile;
 } launch_state;

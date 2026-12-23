@@ -69,8 +69,7 @@ static int ins_cpuid_stop(gu_sandbox *sandbox,uint64_t cr3,const struct frame *r
 }
 /* The policy: answered (rip advanced), invalid (the program ends as on a
    CPU without the instruction), or pass (run it once, with RF set). */
-static unsigned ins_mediate(gu_sandbox *sandbox,uint64_t cr3,struct frame *r,unsigned mechanism) {
-    (void)mechanism;
+static unsigned ins_policy(gu_sandbox *sandbox,uint64_t cr3,struct frame *r) {
     uint8_t b[INS_BYTES];
     const ins_decoded d=ins_decode(b,ins_fetch(sandbox,cr3,r->rip,b));
     if(d.kind==INS_NONE || d.kind==INS_RDTSC || d.kind==INS_RDTSCP) return MED_PASS;
@@ -92,5 +91,11 @@ static unsigned ins_mediate(gu_sandbox *sandbox,uint64_t cr3,struct frame *r,uns
         return MED_ANSWERED;
     }
     return MED_INVALID; /* rdrand, rdseed, rdpid, xbegin: absent from the profile */
+}
+static unsigned ins_mediate(gu_sandbox *sandbox,uint64_t cr3,struct frame *r,unsigned mechanism) {
+    const unsigned result=ins_policy(sandbox,cr3,r);
+    if(result!=MED_PASS && mechanism<sizeof(sandbox->launch.mediated)/sizeof(sandbox->launch.mediated[0]))
+        ++sandbox->launch.mediated[mechanism];
+    return result;
 }
 #endif

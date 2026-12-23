@@ -96,6 +96,12 @@ static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
     if(sandbox->launch.throttled) {
         serial_write(" throttled="); serial_dec(sandbox->launch.throttled,1);
     }
+#ifdef EIDOLON_RT_DEMAND
+    /* Replay R4: instructions answered or ended, by mechanism. */
+    static const char *const mechanism_names[]={0," mediated-guard="," mediated-fault="," mediated-step="};
+    for(unsigned m=1;m<sizeof(mechanism_names)/sizeof(mechanism_names[0]);m++)
+        if(sandbox->launch.mediated[m]) { serial_write(mechanism_names[m]); serial_dec(sandbox->launch.mediated[m],1); }
+#endif
     serial_write(" generation="); serial_hex_width(generation,4);
     if(replaying) serial_write(" replay=1");
     else { serial_write(" receipt="); serial_dec(r->serial,1); }

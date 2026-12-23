@@ -6,3 +6,5 @@ channels:
 dependencies:
   - python=3.11
   - pip
+  - pip:
+      - orjson  # tools/kvm_validation.py

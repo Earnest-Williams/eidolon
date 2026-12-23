@@ -793,7 +793,7 @@ $(GUARD_FIXTURES): $(OUT)/guest/guard-%.elf: guest/guard_fixture.c guest/guard_f
 	$(CLANG) --target=x86_64-none-elf -std=c11 -O2 -ffreestanding -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -mno-red-zone -Wall -Wextra -Werror -c guest/native_user.c -o $(@D)/guard-$*-runtime.o
 	$(CLANG) --target=x86_64-none-elf -DGUARD_SET=$(call guard_set,$*) -c guest/guard_fixture.S -o $(@D)/guard-$*-asm.o
 	$(GUEST_ELF_LINK) -T guest/native_user.ld --build-id=none --no-undefined -z max-page-size=4096 $(@D)/guard-$*-entry.o $(@D)/guard-$*-runtime.o $(@D)/guard-$*-asm.o -o "$@"
-.PHONY: check-guest-guard check-guest-guard-both check-vcpu-profile-host
+.PHONY: check-guest-guard check-guest-guard-both check-guest-kvm-fault validate-kvm check-vcpu-profile-host
 $(OUT)/host/check_vcpu_profile: tests/check_vcpu_profile.c guest/kernel_vcpu_profile.inc src/trial_hash.c src/hash.h Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/check_vcpu_profile.c src/trial_hash.c -o "$@"
@@ -806,6 +806,16 @@ check-guest-guard: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(GUARD_FIXTURES) $
 # GUARD_ACCEL=kvm GUARD_CPU=host (docs/native-replay.md, "Native validation").
 GUARD_ACCEL ?= tcg
 GUARD_CPU ?= Haswell
+# Replay R4.3, strict: under KVM the default kernel must turn CPUID faulting
+# on and answer cpuid through it; a guard-only pass fails. KVM emulates the
+# faulting for any guest vendor, so an AMD host can run it. This is KVM
+# validation, not bare metal (docs/hardware-testing.md). validate-kvm runs
+# it per CPU model and writes a report.
+KVM_CPU ?= host
+check-guest-kvm-fault: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest-native-smp-guard/BOOTX64.EFI $(GUARD_FIXTURES) $(OUT)/guest/launch-user.elf
+	$(PYTHON) tools/check_guest_guard.py --machine "$(MACHINE)" --build-dir "$(OUT)" --both --require-fault --accel kvm --cpu "$(KVM_CPU)"
+validate-kvm:
+	$(PYTHON) tools/kvm_validation.py --build-dir "$(abspath $(OUT))" --report-dir "$(abspath $(OUT))/validation" --machine "$(MACHINE)"
 check-guest-guard-both: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest-native-smp-guard/BOOTX64.EFI $(GUARD_FIXTURES) $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_guard.py --machine "$(MACHINE)" --build-dir "$(OUT)" --both --accel "$(GUARD_ACCEL)" --cpu "$(GUARD_CPU)"
 

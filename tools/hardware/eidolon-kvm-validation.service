@@ -1,0 +1,11 @@
+[Unit]
+Description=Eidolon KVM validation (replay R4.3), on origin/main
+Documentation=file:%h/eidolon/docs/hardware-testing.md
+
+[Service]
+Type=oneshot
+# A Python with orjson (the repository environment), if python3 lacks it.
+Environment=PYTHON=python3
+ExecStart=%h/eidolon/tools/hardware/kvm-validation-run.sh %h/eidolon %h/eidolon-kvm %h/eidolon-kvm-reports
+TimeoutStartSec=3h
+Nice=10

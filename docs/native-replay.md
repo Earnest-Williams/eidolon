@@ -13,10 +13,10 @@ built](#replay-as-built)), and R3 records and replays every gate case
 four starts and the virtual CPU profile, and R4.2, the profile as a
 versioned contract, recording eligibility and the instruction inventory,
 are built (23 December; [as built](#the-guard-as-built)). R4.3, CPUID
-faulting with the guard as fallback, is built ([as
-built](#cpuid-faulting-as-built)), but only its fallback has run: TCG
-offers no CPUID faulting, so the faulting path waits for
-[native validation](#native-validation). R4.4, R4.5 and everything from R5
+faulting with the guard as fallback, is **implemented but not validated**
+([as built](#cpuid-faulting-as-built)): only its fallback has run, since
+TCG offers no CPUID faulting. It stays so until a KVM run of `make
+validate-kvm` passes ([hardware testing](hardware-testing.md)). R4.4, R4.5 and everything from R5
 on are not. Written on 7 December 2026; it replaces revision 1 of the
 same date. Code facts were read at `main` `63fa409`, whose code is
 identical to `8d6c55f`. When it was written nothing in it had been run on
@@ -631,10 +631,18 @@ R4.3, 23 December 2026. Code: `machine_boot` and `machine_apply` in
   machine: an image that is overflow there is refused (`guard-overflow`).
   That cannot happen yet: recordings do not outlive a boot until R5, and
   one boot has one mechanism.
+- **Which path ran.** `EIDOLON_LAUNCH_END` reports how many instructions
+  each mechanism answered or ended (`mediated-guard=`, `mediated-fault=`),
+  and the gate requires the expected one and only it: the guard under
+  TCG, the fault where `cpuid_trap=fault`.
+- **Kinds.** `cpuid_fault_via=misc-features` (`MSR_MISC_FEATURES_ENABLES`)
+  or `hwcr` (`CpuidUserDis`). Under KVM the first is used for any guest
+  vendor, since KVM emulates it for all ([hardware
+  testing](hardware-testing.md#kvm-validation-on-the-amd-machine)).
 - **What has run.** Under TCG only the fallback: both kernels use the
   guard there, and `--both` requires them to give the same profile id and
   the same answers. The faulting path has been compiled and reasoned
-  about, not run.
+  about, not run. **Status: implemented, not validated.**
 
 ### The virtual profile as a contract
 
@@ -750,20 +758,20 @@ CPU offers it, and an exact replay of each fixture. Until then the
 recordings' guarantees hold for the TCG models the gate runs, and the
 plan says so wherever it states one.
 
-The run for R4.3, on a Linux host with KVM:
+KVM validation and bare-metal validation are different evidence and are
+kept apart ([hardware testing](hardware-testing.md)). The run for R4.3 is
+KVM validation, on any Linux host with KVM, AMD included:
 
 ```
-make check-guest-guard-both GUARD_ACCEL=kvm GUARD_CPU=host
+make validate-kvm
 ```
 
-It boots the guard-only kernel, then the default one, and requires the
-same profile id and the same answers from both; it fails if the default
-kernel does not report `cpuid_trap=fault` where `cpuid_fault=1`. Two
-limits on what it proves. KVM makes every guest `cpuid` exit and
-emulates CPUID faulting itself, so a pass shows the kernel's side, not a
-CPU's; that needs a boot on hardware. And on an AMD host the guest sees
-`CpuidUserDis` only if KVM passes it on; the contract line says which.
-Off TCG the escape results are reported, not pinned.
+It is strict: for each CPU model it boots the guard-only kernel and then
+the default one, requires the same profile id and answers, and fails
+unless the default kernel turned CPUID faulting on and the fault, not the
+guard, answered `cpuid`. A pass shows the kernel's side; KVM emulates the
+fault itself, so a CPU's side needs a bare-metal boot. Off TCG the escape
+results are reported, not pinned.
 
 ## Durable recordings (R5)
 
@@ -944,9 +952,9 @@ this order (Earnest's review, 23 December 2026):
   with no debug register spent on `cpuid`, and keep the debug registers
   where it is absent (TCG has none, so the gate must also exercise the
   fallback). *Done when* the same fixtures pass both ways on a machine
-  that offers it. Built 23 December ([as built](#cpuid-faulting-as-built));
-  the fallback passes under TCG; the "done when" needs the KVM or
-  hardware run above.
+  that offers it. Built 23 December ([as built](#cpuid-faulting-as-built)):
+  implemented, not validated. The fallback passes under TCG; the "done
+  when" needs `make validate-kvm` to pass.
 - **R4.4, general mediation.** Remove the four-start limit without
   weakening any guarantee. The mechanism is to be reviewed before it is
   built, especially if it rewrites executable code. *Done when* the
