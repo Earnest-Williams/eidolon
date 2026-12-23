@@ -252,8 +252,28 @@ static int probe(b_task *task,unsigned version) {
     b_message *m=box(task);
     m->op=B_PROBE;
     unsigned ticks=B_CPU_TICKS;
-    if(service_enter(task,version,&ticks)!=128 ||
-       task->frame.rax!=B_REPLY || m->rc!=B_OK || m->value!=43) return 0;
+    const int vector=service_enter(task,version,&ticks);
+    if(vector!=128 || task->frame.rax!=B_REPLY || m->rc!=B_OK || m->value!=43) {
+        /* What the service did, so a failure seen only on another
+           machine (KVM, first run 23 December 2026) can be read from its
+           serial log rather than guessed. */
+        uint64_t cr2;
+        __asm__ volatile("mov %%cr2,%0":"=r"(cr2));
+        serial_write("EIDOLON_BROKER_PROBE_FAIL version="); serial_hex_width(version,2);
+        serial_write(" vector="); serial_hex_width((unsigned)vector,2);
+        serial_write(" ticks-left="); serial_hex(ticks);
+        serial_write(" rax="); serial_hex(task->frame.rax);
+        serial_write(" rip="); serial_hex(task->frame.rip);
+        serial_write(" error="); serial_hex(task->frame.error);
+        serial_write(" cs="); serial_hex(task->frame.cs);
+        serial_write(" flags="); serial_hex(task->frame.flags);
+        serial_write(" rsp="); serial_hex(task->frame.rsp);
+        serial_write(" cr2="); serial_hex(cr2);
+        serial_write(" rc="); serial_hex(m->rc);
+        serial_write(" value="); serial_hex(m->value);
+        serial_write("\n");
+        return 0;
+    }
 #if EIDOLON_NVME_RESET_FIXTURE == 4
     if(receipt_recheck && !fixture_probe_failed) {
         fixture_probe_failed=1;

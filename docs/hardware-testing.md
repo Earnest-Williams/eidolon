@@ -71,6 +71,32 @@ validated in [native-replay.md](native-replay.md) only from such a report.
 One model: `make check-guest-kvm-fault KVM_CPU=host`. The runner's
 options: `python3 tools/kvm_validation.py --help`.
 
+### Runs so far
+
+| Date | Host | Commit | Result |
+| --- | --- | --- | --- |
+| 23 December 2026 | AMD Ryzen 5 5600X (family 25, model 33), Fedora 45, Linux 7.4, QEMU 11.1.3 | `0373f23` | **Failed before any check.** `host` and `Haswell` both booted, brought all vCPUs online and reported `cpuid_fault=1 cpuid_fault_via=misc-features cpuid_trap=fault` (KVM's faulting was turned on). Under `host`, `EIDOLON_MACHINE_SCAN scan=xgetbv,rdrand,rdseed`. Then the storage broker's first probe failed (`EIDOLON_BROKER_FRAMES_TAKE`, `_RETURN`, `EIDOLON_GUEST_SETUP_FAIL`) and no prompt came. The benchmark stopped at the same point. Cause not yet known. |
+
+R4.3 is still not validated.
+
+### When boot fails under KVM
+
+```
+make diagnose-kvm
+```
+
+`tools/kvm_diagnose.py` builds and boots a small matrix that separates
+the likely causes, a minute at most each: the default kernel at 1, 2 and
+4 vCPUs, under `host` and `Haswell`; the same kernel with CPUID faulting
+off (`guest-native-smp-guard`); the default kernel without the R4.4 boot
+probes (`guest-native-smp-noprobe`, `-DEIDOLON_NO_BOOT_PROBES`); the
+single-processor reference image; and one TCG boot for comparison. It
+writes `<build>/kvm-diagnose/<UTC time>/report.json` and one serial log
+per boot. A failed broker probe now prints
+`EIDOLON_BROKER_PROBE_FAIL` with the vector, rip, error code, flags, rsp,
+cr2 and the reply, and `kvm_validation.py` reports the guest's last
+markers rather than QEMU's last warning.
+
 ### Running it automatically
 
 Two ways. The first is recommended.

@@ -147,7 +147,7 @@ enum { PROBE_RAN=0x100 };
 /* The classes the scan must keep: those whose instruction runs here and
    reads something that can vary (GU_SCAN_). A class whose instruction
    faults, or (xbegin) runs as a plain mov, is left to the CPU. */
-static unsigned machine_probe_classes(uint64_t cr4) {
+__attribute__((unused)) static unsigned machine_probe_classes(uint64_t cr4) {
     unsigned scan=0;
     if(PROBE("0x0f,0xc7,0xf0","",)!=6) scan|=GU_SCAN_RDRAND;            /* rdrand %eax */
     if(PROBE("0x0f,0xc7,0xf8","",)!=6) scan|=GU_SCAN_RDSEED;            /* rdseed %eax */
@@ -334,8 +334,15 @@ static int platform(void) {
         /* R4.4: the classes this machine needs scanned: cpuid unless it
            faults, and what the boot probes find runs. The probes need this
            IDT: a probe's fault resumes through .Lkernel_fault. */
+#ifdef EIDOLON_NO_BOOT_PROBES
+        /* Diagnostic build (tools/kvm_diagnose.py): no probe runs, and
+           every class the probes would decide is scanned. */
+        const unsigned scan=(gu_rt_cpuid_faults?0:GU_SCAN_CPUID)
+            |(GU_SCAN_ALL&~GU_SCAN_CPUID);
+#else
         const unsigned scan=(gu_rt_cpuid_faults?0:GU_SCAN_CPUID)
             |machine_probe_classes(machine_target.cr4);
+#endif
         gu_rt_scan_classes=scan;
         static const char *const names[]={"cpuid","xgetbv","rdrand","rdseed","xbegin"};
         serial_write("EIDOLON_MACHINE_SCAN scan=");
