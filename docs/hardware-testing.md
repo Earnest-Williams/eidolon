@@ -81,7 +81,25 @@ options: `python3 tools/kvm_validation.py --help`.
 
 | 24 December 2026, `make diagnose-kvm` twice | same | `aa233c4` (#102) | **Boots.** 12 of 14 KVM boots reached the prompt in 1–2 s: the default kernel at 1, 2 and 4 vCPUs under `host`, under `Haswell`, the faulting-off kernel, the no-probe kernel and the reference image, with CPUID faulting on (`cpuid_trap=fault`) and `scan=xgetbv,rdrand,rdseed`. So the stale-timer rule cleared the broker failure. Two boots, one per run and of different images (`guest-native-source` in the first, `guest-native-smp-probe` under `Haswell` in the second), printed no guest marker in 60 s, the same as the guard boot of the previous run: an intermittent hang before the kernel's first line, not yet diagnosed. Whether `EIDOLON_TIMER_STALE` was printed is not in that report; since this run the report carries those lines, the log size and, for a boot with no guest marker, the log's last text. |
 
+| 24 December 2026, `make validate-kvm` twice and the benchmark | same | `61c018e` | **Validation failed on a test assumption.** Both runs booted and reached R4.4's concurrency check, which required the clean and stepped thread fixtures to give one answer. The clean one computes from the constant "Genu"; the stepped one from leaf 0's EBX, which under KVM is the host's vendor ("Auth"), even for `-cpu Haswell`, because QEMU keeps the host vendor under KVM. Both answers were each exactly right (`4fa7a67f 4fa7a67d` for "Auth", `59b4467b 59b44671` for "Genu"). Fixed in #103: each answer is checked against its own model. One of the four boots was a firmware stall (Haswell, first run). **The benchmark ran**: see below. |
+
 R4.3 is still not validated.
+
+#### Benchmark under KVM (24 December 2026, `61c018e`)
+
+`tools/bench_mediation.py --accel kvm --cpu host --repeat 3`, medians:
+
+| Workload | native | virtual | exact | record |
+| --- | --- | --- | --- | --- |
+| Script start-up | 0.06 s | 0.06 s | 0.06 s | 0.21 s |
+| Numeric loop | 0.08 s | 0.08 s | 0.08 s | 0.23 s |
+| String and table work | 0.12 s | 0.12 s | 0.12 s | 0.28 s |
+| Launch-call loop | 0.04 s | 0.03 s | 0.04 s | 0.05 s |
+
+No instruction was stepped in any mode: with CPUID faulting and no RTM
+the script runner has nothing left to scan, as the
+[mediation study](cpu-mediation-study.md) predicted. Recording adds
+about 0.15 s to a script run, which is recording itself, not mediation.
 
 Since `#102`, a runner that takes vector 64 while the count it armed has
 not run out treats the tick as stale (acknowledges it and resumes, at

@@ -160,6 +160,16 @@ stepped for start-up) were an artefact of the benchmark harness, which
 waited out a 25-second serial timeout on every run. The figures above
 are from the fixed harness.
 
+### Under KVM (AMD Ryzen 5 5600X, 24 December 2026)
+
+Same workloads, `--accel kvm --cpu host`: every mode took the same time
+(0.06 s start-up, 0.08 s numeric, 0.12 s strings, 0.03–0.04 s launch
+calls) and nothing was stepped, because CPUID faulting removes `cpuid`
+from the scan and the CPU has no RTM. Recording added about 0.15 s per
+script run. Recommendation 1 below is therefore answered for this host:
+the main workloads are clean, and mediation costs nothing on them. Full
+table in [hardware testing](hardware-testing.md#benchmark-under-kvm-24-december-2026-61c018e).
+
 ## Where the cost arises
 
 From `tools/mediation_survey.py out/guest/native-script.elf`:

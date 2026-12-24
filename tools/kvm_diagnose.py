@@ -72,6 +72,8 @@ def one(
     machine: str,
     timeout: float,
     logs: Path,
+    tag: str = "",
+    firmware_log: bool = False,
 ) -> dict[str, object]:
     ns = argparse.Namespace(
         build_dir=build_dir,
@@ -83,12 +85,21 @@ def one(
         smp=smp,
         memory=512,
     )
-    name: str = f"{image}-{accel}-{cpu}-smp{smp}"
+    name: str = f"{image}-{accel}-{cpu}-smp{smp}{tag}"
     with tempfile.TemporaryDirectory(prefix="eidolon-kvmdiag-") as tmp:
         root: Path = Path(tmp)
         disk: Path = root / "state.raw"
         disk.write_bytes(build_image(64, {"/work/x": b"x"}, stable_ids=True))
         cmd: list[str] = command(ns, code, variables, root / "vm", disk, 512)
+        if firmware_log:
+            # OVMF's debug port: a hang before the first BdsDxe line (seen
+            # intermittently under KVM) leaves its last words here.
+            cmd += [
+                "-debugcon",
+                f"file:{logs / (name + '.ovmf.log')}",
+                "-global",
+                "isa-debugcon.iobase=0x402",
+            ]
         log: bytearray = bytearray()
         began: float = time.monotonic()
         outcome: str = "timeout"
@@ -141,6 +152,7 @@ def one(
         "timer_stale": stale,
         "log_bytes": len(log),
         "log_tail": plain[-400:] if not markers else None,
+        "firmware_reached_bds": "BdsDxe" in plain,
         "last_markers": markers[-8:],
         "qemu_stderr": stderr[-2000:],
         "log": str(logs / f"{name}.log"),
@@ -159,6 +171,10 @@ def main() -> int:
     p.add_argument("--skip-build", action="store_true")
     p.add_argument("--no-tcg", action="store_true", help="skip the TCG comparison boot")
     p.add_argument("--report", type=Path, default=None)
+    p.add_argument("--repeat", type=int, default=1, help="run the matrix this many times")
+    p.add_argument(
+        "--firmware-log", action="store_true", help="also capture OVMF's debug port per boot"
+    )
     args = p.parse_args()
     if not args.skip_build:
         targets: list[str] = [str(args.build_dir / i / "BOOTX64.EFI") for i in IMAGES]
@@ -180,24 +196,31 @@ def main() -> int:
         ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False
     )
     results: list[dict[str, object]] = []
-    for image, accel, cpu, smp in MATRIX:
-        if accel == "tcg" and args.no_tcg:
-            continue
-        results.append(
-            one(
-                args.build_dir,
-                code,
-                variables,
-                image,
-                accel,
-                cpu,
-                smp,
-                args.qemu,
-                args.machine,
-                args.timeout,
-                out,
+    for round_ in range(args.repeat):
+        for image, accel, cpu, smp in MATRIX:
+            if accel == "tcg" and args.no_tcg:
+                continue
+            results.append(
+                one(
+                    args.build_dir,
+                    code,
+                    variables,
+                    image,
+                    accel,
+                    cpu,
+                    smp,
+                    args.qemu,
+                    args.machine,
+                    args.timeout,
+                    out,
+                    f"-r{round_}" if args.repeat > 1 else "",
+                    args.firmware_log,
+                )
             )
-        )
+    stalls: int = sum(
+        1 for r in results if r["outcome"] == "timeout" and not r["firmware_reached_bds"]
+    )
+    print(f"firmware stalls (no BdsDxe line): {stalls} of {len(results)} boots")
     report: Path = args.report or out / "report.json"
     report.write_bytes(
         orjson.dumps(
