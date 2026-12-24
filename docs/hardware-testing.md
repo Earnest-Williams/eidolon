@@ -2,10 +2,11 @@
 
 [Native replay](native-replay.md#native-validation) · [Current hardware](current-hardware.md)
 
-Status, 23 December 2026: **planned**. The tools for KVM validation are
-built (`tools/kvm_validation.py`, `make check-guest-kvm-fault`,
-`make validate-kvm`); none of the runs below has been done. Replay R4.3
-(CPUID faulting) is implemented but not validated until one has.
+Status, 24 December 2026: **KVM validation passed once, on a GitHub
+runner** (AMD EPYC 7763, nested KVM, Azure kernel 7.0, QEMU 10 in Debian
+trixie; workflow `kvm-validation.yml`, run on every PR and push to
+main). Not yet passed on Earnest's own AMD host (runs below). Bare-metal
+validation has not been run.
 
 Results from QEMU's TCG are evidence about TCG. Eidolon needs two further
 kinds of evidence. They are kept apart: neither stands in for the other,
@@ -82,8 +83,12 @@ options: `python3 tools/kvm_validation.py --help`.
 | 24 December 2026, `make diagnose-kvm` twice | same | `aa233c4` (#102) | **Boots.** 12 of 14 KVM boots reached the prompt in 1–2 s: the default kernel at 1, 2 and 4 vCPUs under `host`, under `Haswell`, the faulting-off kernel, the no-probe kernel and the reference image, with CPUID faulting on (`cpuid_trap=fault`) and `scan=xgetbv,rdrand,rdseed`. So the stale-timer rule cleared the broker failure. Two boots, one per run and of different images (`guest-native-source` in the first, `guest-native-smp-probe` under `Haswell` in the second), printed no guest marker in 60 s, the same as the guard boot of the previous run: an intermittent hang before the kernel's first line, not yet diagnosed. Whether `EIDOLON_TIMER_STALE` was printed is not in that report; since this run the report carries those lines, the log size and, for a boot with no guest marker, the log's last text. |
 
 | 24 December 2026, `make validate-kvm` twice and the benchmark | same | `61c018e` | **Validation failed on a test assumption.** Both runs booted and reached R4.4's concurrency check, which required the clean and stepped thread fixtures to give one answer. The clean one computes from the constant "Genu"; the stepped one from leaf 0's EBX, which under KVM is the host's vendor ("Auth"), even for `-cpu Haswell`, because QEMU keeps the host vendor under KVM. Both answers were each exactly right (`4fa7a67f 4fa7a67d` for "Auth", `59b4467b 59b44671` for "Genu"). Fixed in #103: each answer is checked against its own model. One of the four boots was a firmware stall (Haswell, first run). **The benchmark ran**: see below. |
+| 24 December 2026, GitHub runner, first run | Intel Xeon Platinum 8370C (nested KVM) | #104's first commit | Booted every time (21 of 21 in the matrix). `validate-kvm` found a real bug: the boot probe left `xbegin` unscanned on this RTM-capable CPU, because the transaction it started aborted later with status 0, which the probe took for TCG's `mov`, so a program's `xbegin` ran unmediated. Fixed in #104 (rel32 128). Every boot printed one `EIDOLON_TIMER_STALE site=broker`: current count within about 0x1500 ticks of the armed one, IRR and ISR clear before arming, so the tick arrived after arming from an earlier one-shot. That confirms #102's reading. |
+| 24 December 2026, GitHub runner, after the fix | AMD EPYC 7763 (nested KVM) | #104 | **Passed**, `host` and `Haswell` (about 32 s each): faulting answered `cpuid` (`mediated-fault=10`), the guard-only and faulting kernels give the same profile and answers, stepping, concurrency and recordings pass. 21 of 21 boots reached the prompt. Benchmark: every mode equal (0.11 s start-up, 0.16 s numeric, 0.19–0.23 s strings), nothing stepped. The `xbegin` fix itself was not exercised on this CPU, which has no RTM; the next Intel runner will. |
 
-R4.3 is still not validated.
+R4.3 is validated under KVM (the EPYC runner). It has not yet passed on
+Earnest's host, where the last run failed on the concurrency check fixed
+in #103, and bare metal is not run.
 
 #### Benchmark under KVM (24 December 2026, `61c018e`)
 

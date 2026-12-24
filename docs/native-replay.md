@@ -13,10 +13,12 @@ built](#replay-as-built)), and R3 records and replays every gate case
 four starts and the virtual CPU profile, and R4.2, the profile as a
 versioned contract, recording eligibility and the instruction inventory,
 are built (23 December; [as built](#the-guard-as-built)). R4.3, CPUID
-faulting with the guard as fallback, is **implemented but not validated**
-([as built](#cpuid-faulting-as-built)): only its fallback has run, since
-TCG offers no CPUID faulting. It stays so until a KVM run of `make
-validate-kvm` passes ([hardware testing](hardware-testing.md)). R4.4, page
+faulting with the guard as fallback, is **validated under KVM**
+([as built](#cpuid-faulting-as-built)): `make validate-kvm` passed on 24
+December 2026 on a GitHub runner (AMD EPYC 7763, nested KVM, workflow
+`kvm-validation.yml`), both `host` and `Haswell`. Not yet passed on
+Earnest's own host, and not validated on bare metal
+([hardware testing](hardware-testing.md)). R4.4, page
 stepping (general mediation without the four-start limit), is built with
 the restrictions [as built](#page-stepping-as-built) states. R4.5 and everything from R5
 on are not. Written on 7 December 2026; it replaces revision 1 of the
@@ -644,8 +646,11 @@ R4.3, 23 December 2026. Code: `machine_boot` and `machine_apply` in
   testing](hardware-testing.md#kvm-validation-on-the-amd-machine)).
 - **What has run.** Under TCG only the fallback: both kernels use the
   guard there, and `--both` requires them to give the same profile id and
-  the same answers. The faulting path has been compiled and reasoned
-  about, not run. **Status: implemented, not validated.**
+  the same answers. Under KVM (24 December 2026, GitHub runner, AMD EPYC
+  7763, nested) the faulting path ran and `--require-fault` passed: both
+  kernels give the same profile id and answers, and `cpuid.elf` was
+  answered by faulting (`mediated-fault=10`). **Status: validated under
+  KVM; bare metal not run.**
 
 ### Page stepping as built
 
@@ -1184,8 +1189,8 @@ this order (Earnest's review, 23 December 2026):
   where it is absent (TCG has none, so the gate must also exercise the
   fallback). *Done when* the same fixtures pass both ways on a machine
   that offers it. Built 23 December ([as built](#cpuid-faulting-as-built)):
-  implemented, not validated. The fallback passes under TCG; the "done
-  when" needs `make validate-kvm` to pass.
+  the "done when" was met under KVM on 24 December 2026 (GitHub runner,
+  AMD EPYC 7763). Bare metal not run.
 - **R4.4, general mediation.** Remove the four-start limit without
   weakening any guarantee. The mechanism is to be reviewed before it is
   built, especially if it rewrites executable code. *Done when* the
