@@ -266,6 +266,26 @@ static int worker_step(gu_sandbox *sandbox,gu_thread *thread,const gu_health *he
             sandbox->launch.fault_address=regs->vec==14?address:0;
         }
 #endif
+#if defined(EIDOLON_RT_DEMAND) && defined(EIDOLON_LAUNCH_RESIDENT)
+        if(regs->vec==1) {
+            /* A debug exception nothing took (stepping, the guard): its state,
+               for a failure seen only on some machines (an Intel runner,
+               24 December 2026). */
+            serial_write("EIDOLON_STEP_TRAP stepping="); serial_hex(thread->stepping);
+            serial_write(" ran="); serial_hex(thread->step_ran);
+            serial_write(" step-rip="); serial_hex(thread->step_rip);
+            serial_write(" rip="); serial_hex(regs->rip);
+            serial_write(" dr6="); serial_hex(thread->guard_dr6);
+            serial_write(" flags="); serial_hex(regs->flags);
+            serial_write(" step-tf="); serial_hex(thread->step_tf);
+            serial_write(" native="); serial_hex(thread->step_native);
+            serial_write(" kind="); serial_hex(thread->step_kind);
+            serial_write(" on-stepped="); serial_hex((uint64_t)gu_rt_step_page(&sandbox->address_space,regs->rip));
+            serial_write(" dr-count="); serial_hex(sandbox->address_space.guard.dr_count);
+            serial_write(" thread="); serial_hex(thread->mail_index);
+            serial_write("\n");
+        }
+#endif
         KLOG_BEGIN(LOG_KERNEL,LOG_ERROR);
         serial_write("EIDOLON_GUEST_REVOKED fault=");
         serial_hex_width(regs->vec,2); serial_write(" error=");
