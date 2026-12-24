@@ -1,0 +1,65 @@
+name: KVM validation (GitHub runner)
+
+# R4.3 and R4.4 under KVM on a GitHub-hosted runner. This is KVM inside
+# the runner's own virtual machine (nested virtualisation), so it is a
+# second KVM host beside Earnest's, not bare metal: see
+# docs/hardware-testing.md. The report records the runner's CPU.
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kvm:
+    name: validate-kvm, benchmark and boot matrix (KVM)
+    runs-on: ubuntu-24.04
+    container:
+      image: debian:trixie
+      options: --device /dev/kvm
+    timeout-minutes: 60
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 python3-orjson git ca-certificates qemu-system-x86 ovmf binutils
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: The runner's CPU and KVM
+        run: |
+          grep -m1 "model name" /proc/cpuinfo
+          grep -m1 -o -w "svm\|vmx" /proc/cpuinfo || true
+          ls -l /dev/kvm
+          qemu-system-x86_64 --version | head -1
+      - name: make validate-kvm (host and Haswell, CPUID faulting required)
+        id: validate
+        run: make OUT=build validate-kvm
+      - name: Build the benchmark's images
+        if: always()
+        run: make -j4 OUT=build build/guest-native-smp-probe/BOOTX64.EFI build/guest/native-script.elf build/guest/launch-user.elf
+      - name: Mediation benchmark (KVM, host CPU)
+        if: always()
+        run: python3 tools/bench_mediation.py --build-dir build --accel kvm --cpu host --repeat 3 --json build/bench-kvm.json
+      - name: Boot matrix, three rounds (firmware stalls, stale timer ticks)
+        if: always()
+        run: python3 tools/kvm_diagnose.py --build-dir "$PWD/build" --repeat 3 --no-tcg --firmware-log --report build/kvm-diagnose.json
+      - name: Upload reports and serial transcripts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: kvm-validation
+          path: |
+            build/validation
+            build/bench-kvm.json
+            build/kvm-diagnose.json
+            build/kvm-diagnose
+            build/serial
+          if-no-files-found: ignore
+          retention-days: 30
