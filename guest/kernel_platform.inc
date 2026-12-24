@@ -443,13 +443,21 @@ int gu_codec(unsigned mode,const uint8_t *encoded,size_t n,uint8_t *out,size_t w
 #endif
     unsigned ticks=8000000;
     int rc=OC_TRAP;
+    const unsigned before=timer_pending_bits();
+    unsigned stale=0;
     apic[0x320/4]=64;
     for(;;) {
+        const unsigned armed=ticks;
         apic[0x380/4]=ticks;
+        const unsigned armed_read=apic[0x390/4];
         gu_resume(&job,(uintptr_t)pml4);
         ticks=apic[0x390/4]; apic[0x380/4]=0;
         if(job.regs.vec==64) {
             apic[0xb0/4]=0;
+            if(stale<TIMER_STALE_MAX && timer_stale("codec",ticks,armed,armed_read,before)) {
+                ++stale;
+                continue;
+            }
             rc=OC_TIMER;
             break;
         }

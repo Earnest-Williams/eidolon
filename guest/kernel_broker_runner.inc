@@ -1,3 +1,4 @@
+unsigned b_timer_trace[5];
 #if defined(EIDOLON_BROKER) || defined(EIDOLON_NATIVE_BROKER)
 #ifdef EIDOLON_BROKER_CLIENT_LEASES
 #ifdef EIDOLON_NATIVE_BROKER
@@ -140,17 +141,27 @@ int b_enter(b_task *t,uint8_t *rx,unsigned n,unsigned *remaining) {
     bytes(&context.regs,&t->frame,sizeof(t->frame));
     bytes(context.fx,t->fx,sizeof(t->fx));
     context.fs_base=0;
+    const unsigned before=timer_pending_bits();
     apic[0x320/4]=64;
     /* The supervisor supplies the remaining time for this input/request.
        On expiry, drain the physical timer before switching tasks. */
-    unsigned ticks=*remaining;
+    unsigned ticks=*remaining,stale=0;
     int expired=0;
     for(;;) {
+        const unsigned armed=ticks;
         apic[0x380/4]=ticks;
+        const unsigned armed_read=apic[0x390/4];
         gu_resume(&context,(uintptr_t)pml4);
         ticks=apic[0x390/4];
         apic[0x380/4]=0;
-        if(context.regs.vec==64) { apic[0xb0/4]=0; expired=1; break; }
+        b_timer_trace[0]=armed; b_timer_trace[1]=armed_read; b_timer_trace[2]=ticks;
+        b_timer_trace[3]=before; b_timer_trace[4]=(unsigned)context.regs.vec;
+        if(context.regs.vec==64) {
+            apic[0xb0/4]=0;
+            if(!expired && stale<TIMER_STALE_MAX &&
+               timer_stale("broker",ticks,armed,armed_read,before)) { ++stale; continue; }
+            expired=1; break;
+        }
         const int interrupted=gk_irq_exit(context.regs.vec);
         if(!ticks) expired=1;
         if(!expired && !interrupted) break;

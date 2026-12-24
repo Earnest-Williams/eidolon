@@ -284,6 +284,38 @@ static void gk_mirror(uint8_t b) {
 #define KLOG_END() ((void)0)
 #endif
 static volatile uint32_t *apic;
+/* A local APIC timer interrupt taken while the count it was armed with
+   has not run out is stale: a tick from an earlier one-shot, delivered
+   after this one was armed. Under KVM (first run, 23 December 2026, AMD
+   host) one reached the broker's first probe at its entry and was taken
+   as the probe's expiry, so boot stopped at EIDOLON_GUEST_SETUP_FAIL.
+   A runner that sees vector 64 with a nonzero current count takes it as
+   stale: it acknowledges it and resumes with the count left, at most
+   TIMER_STALE_MAX times per run. The first few are reported, with the
+   timer's IRR and ISR bits as they were before arming, so the source can
+   be found. */
+enum { TIMER_STALE_MAX=8 };
+static unsigned timer_stale_seen;
+__attribute__((unused)) static int timer_stale(const char *site,unsigned current,unsigned armed,unsigned armed_read,
+                       unsigned before) {
+    if(!current) return 0;
+    if(timer_stale_seen++<4) {
+        serial_write("EIDOLON_TIMER_STALE site="); serial_write(site);
+        serial_write(" armed="); serial_hex(armed);
+        serial_write(" armed-read="); serial_hex(armed_read);
+        serial_write(" current="); serial_hex(current);
+        serial_write(" irr-before="); serial_hex(before&1);
+        serial_write(" isr-before="); serial_hex(before>>1&1);
+        serial_write(" seen="); serial_hex(timer_stale_seen);
+        serial_write("\n");
+    }
+    return 1;
+}
+/* The timer vector's IRR (bit 0) and ISR (bit 1) bits: vector 64 is bit 0
+   of the third 32-bit word of each. */
+__attribute__((unused)) static unsigned timer_pending_bits(void) {
+    return (apic[0x220/4]&1)|(apic[0x120/4]&1)<<1;
+}
 /* Interrupts delivered per vector (64 timer, 65 keyboard, 66 serial,
    67 NVMe MSI-X, 68 HPET timer 0):
    counted by the trap entry for wakes from an idle HLT and here for exits
