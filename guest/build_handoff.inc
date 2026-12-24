@@ -141,6 +141,9 @@ static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned 
     l->granted=GU_CAP_FILE_READ;
     if(mode==HANDOFF_BUILD) {
         l->granted|=GU_CAP_HANDOFF;
+        /* A compiler's diagnostics go to the console (workbench builds):
+           output never reaches the artifact, the manifest or the seal. */
+        if(compiler) l->granted|=GU_CAP_CONSOLE;
         for(unsigned i=0;i<HANDOFF_INPUTS;i++) {
             l->files[i].handle=i+1;
             l->files[i].lease=files[i];
@@ -379,6 +382,142 @@ static void handoff_run_sealed(void) {
     if(reason) handoff_refuse(reason);
     else handoff_digest("EIDOLON_HANDOFF_RAN",digest);
 }
+/* Create every directory above PATH (under /work) in the open draft. */
+static efs_rc handoff_parents(const char *path,size_t n) {
+    char dir[EFS_PATH];
+    efs_rc rc=EFS_OK;
+    for(size_t i=6;!rc && i<n;i++) {
+        if(path[i]!='/') continue;
+        bytes(dir,path,i);
+        dir[i]=0;
+        rc=efs_create(&fs,dir,EFS_DIR);
+        if(rc==EFS_EXISTS) rc=EFS_OK;
+    }
+    return rc;
+}
+/* Workbench W2: keep a sealed build as a named program. The verified
+   artifact goes to PATH and its manifest (artifact and input digests, then
+   the build's text) to PATH.manifest, in one generation, creating PATH's
+   directories under /work. Unlike trial it runs no oracle: keeping says
+   which bytes were built from which inputs, not that they are right. */
+static void handoff_keep(const char *args) {
+    char path[GU_ARG_BYTES_MAX+1], manifest[GU_ARG_BYTES_MAX+1+9];
+    if(!handoff_operand(args,path)) { handoff_refuse("keep-path"); return; }
+    size_t n=0;
+    while(path[n]) ++n;
+    if(n+9>=EFS_PATH || path[n-1]=='/') { handoff_refuse("keep-path"); return; }
+    bytes(manifest,path,n);
+    bytes(manifest+n,".manifest",10);
+    uint8_t digest[HANDOFF_SHA_BYTES];
+    const char *reason=handoff_verify(digest);
+    if(reason) { handoff_refuse(reason); return; }
+    efs_rc rc=efs_begin(&fs,"/");
+    if(rc) { handoff_refuse("publication-unavailable"); return; }
+    rc=handoff_parents(path,n);
+    if(!rc) rc=handoff_create_binding(manifest);
+    if(!rc) rc=efs_replace(&fs,manifest,handoff_workspace.manifest,handoff_workspace.manifest_size);
+    if(!rc) rc=handoff_create_binding(path);
+    if(!rc) rc=efs_stream_begin(&fs,path,handoff_workspace.used);
+    if(!rc) rc=efs_stream_push(&fs,handoff_workspace.artifact,handoff_workspace.used);
+    if(!rc) rc=efs_stream_finish(&fs);
+    if(!rc) rc=efs_commit(&fs,0,0);
+    efs_discard(&fs);
+    if(!efs_generation(&fs)) { handoff_refuse("publication-unknown"); return; }
+    if(rc) { handoff_refuse(rc==EFS_KIND?"keep-path":"not-published"); return; }
+    serial_write("EIDOLON_HANDOFF_KEPT path=");
+    serial_write(path);
+    handoff_digest("",digest);
+    handoff_clear();
+}
+/* Workbench W1: put a host file into /work from the console, for
+   tools/workbench.py import. `put begin /work/PATH SIZE`, then
+   `put data HEX` lines, then `put end SHA256`: the bytes are checked
+   against the size and digest and published in one generation, creating
+   PATH's directories. Nothing reaches the volume before `put end`. */
+enum { PUT_MAX=1024*1024 };
+static struct {
+    char path[GU_ARG_BYTES_MAX+1];
+    unsigned size, used, open;
+    uint8_t data[PUT_MAX];
+} put_file;
+static void put_refuse(const char *reason) {
+    serial_write("EIDOLON_PUT_REFUSED reason=");
+    serial_write(reason);
+    serial_write("\n");
+}
+static int put_nibble(char c) {
+    if(c>='0' && c<='9') return c-'0';
+    if(c>='a' && c<='f') return c-'a'+10;
+    return -1;
+}
+static void put_command(const char *args) {
+    while(*args==' ') ++args;
+    if(prefix(args,"begin ")) {
+        const char *rest=args+6;
+        put_file.open=0;
+        if(!handoff_word(&rest,put_file.path)) { put_refuse("path"); return; }
+        while(*rest==' ') ++rest;
+        uint64_t size=0;
+        if(!*rest) { put_refuse("size"); return; }
+        for(;*rest>='0' && *rest<='9';++rest) {
+            size=size*10+(uint64_t)(*rest-'0');
+            if(size>PUT_MAX) break;
+        }
+        if(*rest || size>PUT_MAX) { put_refuse("size"); return; }
+        put_file.size=(unsigned)size;
+        put_file.used=0;
+        put_file.open=1;
+        serial_write("EIDOLON_PUT_READY\n");
+    } else if(prefix(args,"data ")) {
+        const char *h=args+5;
+        if(!put_file.open) { put_refuse("not-open"); return; }
+        for(;h[0] && h[1];h+=2) {
+            const int a=put_nibble(h[0]), b=put_nibble(h[1]);
+            if(a<0 || b<0 || put_file.used>=put_file.size) {
+                put_file.open=0; put_refuse(a<0 || b<0?"hex":"too-long"); return;
+            }
+            put_file.data[put_file.used++]=(uint8_t)(a*16+b);
+        }
+        if(*h) { put_file.open=0; put_refuse("hex"); return; }
+        serial_write("EIDOLON_PUT_OK\n");
+    } else if(prefix(args,"end ")) {
+        const char *h=args+4;
+        uint8_t want[HANDOFF_SHA_BYTES], got[HANDOFF_SHA_BYTES];
+        if(!put_file.open) { put_refuse("not-open"); return; }
+        put_file.open=0;
+        for(unsigned i=0;i<HANDOFF_SHA_BYTES;i++,h+=2) {
+            const int a=put_nibble(h[0]), b=a<0?-1:put_nibble(h[1]);
+            if(a<0 || b<0) { put_refuse("digest"); return; }
+            want[i]=(uint8_t)(a*16+b);
+        }
+        if(*h) { put_refuse("digest"); return; }
+        if(put_file.used!=put_file.size) { put_refuse("short"); return; }
+        tw_hash(put_file.data,put_file.used,got);
+        if(!handoff_equal(want,got,sizeof(got))) { put_refuse("different-digest"); return; }
+        size_t n=0;
+        while(put_file.path[n]) ++n;
+        efs_rc rc=efs_begin(&fs,"/");
+        if(rc) { put_refuse("publication-unavailable"); return; }
+        rc=handoff_parents(put_file.path,n);
+        if(!rc) rc=handoff_create_binding(put_file.path);
+        if(!rc && put_file.used) {
+            rc=efs_stream_begin(&fs,put_file.path,put_file.used);
+            if(!rc) rc=efs_stream_push(&fs,put_file.data,put_file.used);
+            if(!rc) rc=efs_stream_finish(&fs);
+        }
+        if(!rc) rc=efs_commit(&fs,0,0);
+        efs_discard(&fs);
+        if(!efs_generation(&fs)) { put_refuse("publication-unknown"); return; }
+        if(rc) { put_refuse(rc==EFS_KIND?"path":"not-published"); return; }
+        serial_write("EIDOLON_PUT_DONE path=");
+        serial_write(put_file.path);
+        serial_write(" size=");
+        serial_hex(put_file.used);
+        serial_write(" generation=");
+        serial_hex(efs_generation(&fs));
+        serial_write("\n");
+    } else serial_write("usage: put begin /work/PATH SIZE | put data HEX | put end SHA256\n");
+}
 static void handoff_command(const char *args) {
     while(*args==' ') ++args;
     const char *fenced=maintenance_fenced();
@@ -387,11 +526,12 @@ static void handoff_command(const char *args) {
     else if(prefix(args,"build ")) handoff_build(args+6,0);
     else if(prefix(args,"compare ")) handoff_compare(args+8);
     else if(equals(args,"run-sealed")) handoff_run_sealed();
+    else if(prefix(args,"keep ")) handoff_keep(args+5);
     else if(equals(args,"trial")) handoff_trial();
     else if(equals(args,"status")) handoff_status();
     else if(equals(args,"run")) handoff_confirmed();
     else if(equals(args,"discard")) {
         handoff_clear();
         serial_write("EIDOLON_HANDOFF_DISCARDED\n");
-    } else serial_write("usage: handoff build [--compiler] BUILDER.ELF SOURCE INPUT | compare REF | run-sealed | trial | run | status | discard\n");
+    } else serial_write("usage: handoff build [--compiler] BUILDER.ELF SOURCE INPUT | compare REF | run-sealed | keep /work/PATH | trial | run | status | discard\n");
 }

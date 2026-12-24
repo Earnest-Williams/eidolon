@@ -441,7 +441,7 @@ $(OUT)/host/fuzz_efs: tests/fuzz_efs.c src/efs.c src/efs.h src/trial_hash.c src/
 
 # L7: the machine contract ring 3 sees (replay R0) and per-thread vector
 # state; J7's Lub XOR variants through the build handoff (needs LUB_REPO).
-.PHONY: check-guest-machine-contract check-guest-j7-handoff check-guest-replay-invariants check-guest-record check-guest-replay check-guest-launch-rates check-guest-replay-gate
+.PHONY: check-guest-machine-contract check-guest-j7-handoff check-workbench check-guest-replay-invariants check-guest-record check-guest-replay check-guest-launch-rates check-guest-replay-gate
 check-guest-machine-contract: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_machine_contract.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-guest-record: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest/launch-user.elf
@@ -460,6 +460,8 @@ check-guest-launch-rates: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest
 	$(PYTHON) tools/check_guest_launch_rates.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-guest-replay-invariants: $(OUT)/guest-native-replay-check/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_replay_invariants.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+check-workbench: $(OUT)/guest-build-handoff/BOOTX64.EFI
+	$(PYTHON) tests/check_workbench.py --lub "$(LUB_REPO)" --build-dir "$(OUT)"
 check-guest-j7-handoff: $(OUT)/guest-build-handoff/BOOTX64.EFI
 	$(PYTHON) tests/check_guest_j7_handoff.py --machine "$(MACHINE)" --build-dir "$(OUT)" --lub "$(LUB_REPO)"
 
