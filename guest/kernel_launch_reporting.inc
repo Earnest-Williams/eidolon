@@ -114,6 +114,9 @@ static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
     if(sandbox->launch.step_unsealed) {
         serial_write(" step-unsealed="); serial_dec(sandbox->launch.step_unsealed,1);
     }
+    if(sandbox->launch.step_dr6_lost) {
+        serial_write(" step-dr6-lost="); serial_dec(sandbox->launch.step_dr6_lost,1);
+    }
 #endif
     serial_write(" generation="); serial_hex_width(generation,4);
     if(replaying) serial_write(" replay=1");

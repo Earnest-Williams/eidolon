@@ -11,7 +11,7 @@ uint64_t guard_xgetbv(uint32_t index);
 uint64_t guard_rdpid(void);
 uint64_t step_pushf(void), step_pushf_clean(void), step_popf(uint64_t), step_straddle(void);
 uint64_t step_pushf_straddle(void);
-void step_iret_null_ss(void);
+void step_iret_null_ss(void), step_int1(void);
 uint32_t step_cpuid(uint32_t), step_iret(void), step_split(void), step_movss_reg(void);
 void step_movss_cpuid(void), step_movss_nop(void), step_tf(void);
 
@@ -137,6 +137,7 @@ _Noreturn void en_entry(uint64_t record) {
         if(same(arg,"movss-cpuid")) { step_movss_cpuid(); say("GUARD STEP MOVSS CPUID\n"); }
         if(same(arg,"movss-reg")) { say("GUARD STEP MOVSS REG "); hex(step_movss_reg()); say("\n"); }
         if(same(arg,"tf")) { step_tf(); say("GUARD STEP TF RAN ON\n"); }
+        if(same(arg,"int1")) { step_int1(); say("GUARD STEP INT1 RAN\n"); }
         if(same(arg,"iret-null-ss")) { step_iret_null_ss(); say("GUARD STEP IRET NULL SS RAN\n"); }
         if(same(arg,"pushf-straddle")) {
             say("GUARD STEP PUSHF STRADDLE "); hex((uint32_t)step_pushf_straddle()); say("\n");

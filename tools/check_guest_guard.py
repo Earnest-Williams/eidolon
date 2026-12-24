@@ -325,6 +325,15 @@ def stepping(
             and b"EIDOLON_REPLAY_MATCHED" not in replay_out,
             f"{label}: {mode}: an invalidated recording replayed as exact {replay_out[-800:]!r}",
         )
+    # The program's own int1 on a stepped page is its #DB, not a step trap
+    # whose DR6.BS was lost: it ends the program.
+    out = run(s, "run --cpu exact /work/bin/step.elf int1")
+    require(
+        b"reason=fault detail=trap" in out
+        and b"GUARD STEP INT1 RAN" not in out
+        and b"step-dr6-lost=" not in out,
+        f"{label}: int1 {out[-800:]!r}",
+    )
     # Executable memory is fixed: code is never writable, data never executable.
     out = run(s, "run /work/bin/step.elf write-text")
     require(
