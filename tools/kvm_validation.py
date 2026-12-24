@@ -113,6 +113,8 @@ def failure(text: str, lines: list[str]) -> str:
     probe: list[str] = [m for m in markers if m.startswith("EIDOLON_BROKER_PROBE_FAIL")]
     if probe:
         return probe[-1]
+    if "missing serial" in text and not markers and "BdsDxe" not in text:
+        return "firmware stall: no BdsDxe line, the guest never started (intermittent under KVM)"
     if markers and "missing serial" in text:
         return "guest stopped after: " + " | ".join(markers[-3:])
     return lines[-1] if lines else "no output"

@@ -643,6 +643,18 @@ def inject(args: argparse.Namespace, code: Path, variables: Path, cpu: str) -> N
     )
 
 
+def thread_answer(work: int) -> bytes:
+    """The threads fixture's answer when each thread's work returns
+    work + its index (guard_fixture.c, thread_body)."""
+    out: list[str] = []
+    for i in (0, 1):
+        x = 0
+        for _ in range(400):
+            x = ((work + i) ^ (x >> 1)) & 0xFFFFFFFF
+        out.append(f"{x | 1:08x}")
+    return " ".join(out).encode()
+
+
 def concurrency(args: argparse.Namespace, code: Path, variables: Path, cpu: str) -> None:
     """R4.4's restriction: a stepped sandbox runs one thread at a time. Two
     threads that wait for each other run at once in a clean image (within
@@ -659,13 +671,26 @@ def concurrency(args: argparse.Namespace, code: Path, variables: Path, cpu: str)
         with boot(ns, code, variables, root / "vm", disk, 512, f"r44-{cpu}") as s:
             s.command("pool dedicated 1 6 isolated", TOP, b"EIDOLON_POOL_CHANGED dedicated")
             command = "run --pool 1 --grant threads --time 20000 {}/work/bin/{} threads"
+            # The clean image's work is a constant ("Genu"); the stepped
+            # image's is leaf 0's EBX from the virtual profile, which is the
+            # host's vendor (under KVM, QEMU keeps the host's vendor even for
+            # a named model such as Haswell). Each must match its own model.
+            vendor = run(s, "run --cpu exact /work/bin/step.elf cpuid", b"GUARD DONE")
+            ebx = re.search(rb"GUARD STEP CPUID ([0-9a-f]{8})", vendor)
+            require(ebx is not None, f"{cpu}: no vendor {vendor[-800:]!r}")
+            assert ebx is not None
+            want_clean = thread_answer(0x756E6547)
+            want_step = thread_answer(int(ebx.group(1), 16))
             answers: set[bytes] = set()
             for attempt in range(3):
                 out = run(s, command.format("", "clean.elf"), b"GUARD DONE")
                 answer = re.search(rb"GUARD THREADS ([0-9a-f]{8} [0-9a-f]{8})", out)
                 require(answer is not None, f"{cpu}: clean threads {out[-800:]!r}")
                 assert answer is not None
-                answers.add(answer.group(1))
+                require(
+                    answer.group(1) == want_clean,
+                    f"{cpu}: clean threads answered {answer.group(1)!r}, not {want_clean!r}",
+                )
                 if b"parallel-threads=1" in out:
                     break
             else:
@@ -683,11 +708,14 @@ def concurrency(args: argparse.Namespace, code: Path, variables: Path, cpu: str)
                     b"parallel-threads=1" not in out,
                     f"{cpu}: a stepped sandbox ran two threads at once",
                 )
-            require(len(answers) == 1, f"{cpu}: the threads' answers differ {answers!r}")
+            require(
+                answers == {want_step},
+                f"{cpu}: stepped threads answered {answers!r}, not {want_step!r}",
+            )
             require(b"step-unsealed=" not in s.log, f"{cpu}: a stepped page was executable")
     print(
         f"R4.4 {cpu} smp=4: two threads ran at once in a clean image and never in a stepped "
-        "one, which finished with the same answer; no stepped page was executable at a stop "
+        "one, which finished with the answer its profile gives; no stepped page was executable at a stop "
         "PASS",
         flush=True,
     )
