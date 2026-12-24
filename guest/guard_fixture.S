@@ -295,6 +295,13 @@ step_pushf_straddle:
     popq %rax
     movq %r10,%rsp
     ret
+/* void step_int1(void): the program's own debug exception (int1, F1) on
+   a stepped page. Its #DB is not the step's, though DR6.BS is clear on
+   it as on a step trap whose BS a hypervisor lost; it ends the program. */
+.globl step_int1
+step_int1:
+    .byte 0xf1
+    ret
 /* Never run: keep page C stepped, and the image overflow, where cpuid
    faults. */
 step_never_c:

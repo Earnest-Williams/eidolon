@@ -124,6 +124,7 @@ typedef struct {
     struct { uint64_t page, count; } step_pages[8];
     /* Stops of a stepped image where a stepped page was executable. */
     unsigned step_unsealed;
+    unsigned step_dr6_lost; /* step traps taken without DR6.BS (step_after) */
 #ifdef EIDOLON_STEP_INJECT_UNSEALED
     unsigned step_injected; /* fault injection: the lost revoke happened */
 #endif
@@ -403,7 +404,7 @@ typedef struct {
        thread is stepping; the instruction step_before let run (step_ran,
        at step_rip, with the program's TF step_tf); the pages granted for
        it; one to emulate (step_kind) or to run natively (step_native). */
-    unsigned stepping, step_ran, step_tf, step_kind, step_native, step_granted_n;
+    unsigned stepping, step_ran, step_tf, step_kind, step_native, step_granted_n, step_int1;
     uint64_t step_rip, step_granted[3];
 #ifdef EIDOLON_AP_EXEC
     worker_slice ap_result;

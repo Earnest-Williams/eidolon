@@ -160,7 +160,7 @@ static unsigned ins_mediate(gu_sandbox *sandbox,uint64_t cr3,struct frame *r,uns
      breach invalidates the recording (unsealed) and is counted on
      EIDOLON_LAUNCH_END (step-unsealed=N). */
 enum { STEP_KIND_OTHER, STEP_KIND_MEDIATED, STEP_KIND_PUSHF, STEP_KIND_POPF, STEP_KIND_IRET,
-       STEP_KIND_MOVSS };
+       STEP_KIND_MOVSS, STEP_KIND_INT1 };
 enum { STEP_RUN, STEP_NATIVE, STEP_SERVICE, STEP_AGAIN };
 enum { STEP_VEC=0x100, FLAGS_TF=1u<<8, FLAGS_RF=1u<<16 };
 #ifdef EIDOLON_LAUNCH_RESIDENT
@@ -204,6 +204,7 @@ static step_decoded step_decode(const uint8_t *b,unsigned n) {
     if(b[i]==0x9c) { d.kind=STEP_KIND_PUSHF; d.length=i+1; }
     else if(b[i]==0x9d) { d.kind=STEP_KIND_POPF; d.length=i+1; }
     else if(b[i]==0xcf) { d.kind=STEP_KIND_IRET; d.length=i+1; }
+    else if(b[i]==0xf1) { d.kind=STEP_KIND_INT1; d.length=i+1; }
     else if(b[i]==0x8e && i+1<n && ((b[i+1]>>3)&7)==2) {
         const unsigned m_len=step_modrm_length(b+i+1,n-i-1);
         if(m_len) {
@@ -279,6 +280,7 @@ static unsigned step_next(gu_sandbox *s,gu_thread *t,uint64_t cr3) {
     t->step_granted_n=0;
     step_grant(a,t,r->rip,window);
     t->step_tf=(unsigned)(r->flags&FLAGS_TF);
+    t->step_int1=d.kind==STEP_KIND_INT1;
     t->step_rip=r->rip;
     r->flags|=FLAGS_TF;
     return STEP_RUN;
@@ -340,7 +342,18 @@ static int step_after(gu_sandbox *s,gu_thread *t,uint64_t cr2) {
 #ifdef EIDOLON_LAUNCH_RESIDENT
     if(ran) step_count(s,t->step_rip);
 #endif
-    if(ran && r->vec==1 && (t->guard_dr6&(UINT64_C(1)<<14))) {
+    /* The step's own trap: DR6.BS. Under nested KVM on some Intel hosts
+       (GitHub runners, Xeon 8573C, 24 December 2026) a single-step #DB
+       arrives now and then with BS clear in the DR6 the guest reads, the
+       instruction completed. With no breakpoint hit (B0-B3 clear) and no
+       int1 stepped (whose #DB is the program's), a #DB after a stepped
+       instruction can only be its trap, and is taken as one. */
+    const int bs=(t->guard_dr6&(UINT64_C(1)<<14))!=0;
+    const int lost=ran && r->vec==1 && !bs && !(t->guard_dr6&0xf) && !t->step_int1;
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    if(lost) ++s->launch.step_dr6_lost;
+#endif
+    if(ran && r->vec==1 && (bs || lost)) {
         if(t->step_native) {
             /* An instruction stepping emulates ran natively and completed. */
             t->step_native=0;

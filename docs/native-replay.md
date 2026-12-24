@@ -799,6 +799,16 @@ the trap flag.
     are still answered by stepping. Without the reseal the second ran
     natively; the gate was run against that build and failed.
 
+  - a program's own `int1` on a stepped page ends it with its #DB, and is
+    not taken for a step trap.
+
+  **DR6.BS can be lost.** Under nested KVM on some Intel hosts (GitHub
+  runners, Xeon 8573C, 24 December 2026), a single-step #DB now and then
+  arrives with DR6.BS clear although the instruction completed. A #DB
+  after a stepped instruction with no breakpoint hit and no `int1`
+  stepped is taken as its trap; each is counted on `EIDOLON_LAUNCH_END`
+  as `step-dr6-lost=N`, and an unclaimed #DB prints `EIDOLON_STEP_TRAP`.
+
   Every invalidated recording's replay reports `log-invalidated`.
   Not tested: stepping on a machine where cpuid faults (KVM, not yet run).
 
