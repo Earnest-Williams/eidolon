@@ -123,6 +123,10 @@ def one(
     scan: list[str] = [m for m in markers if m.startswith("EIDOLON_MACHINE_SCAN")]
     contract: list[str] = [m for m in markers if m.startswith("EIDOLON_MACHINE_CONTRACT")]
     crash: list[str] = [m for m in markers if "CRASH" in m or "FAULT" in m]
+    stale: list[str] = [m for m in markers if m.startswith("EIDOLON_TIMER_STALE")]
+    # The last text before a hang that printed no guest marker: firmware
+    # lines, ANSI screen control stripped.
+    plain: str = re.sub(r"\x1b\[[0-9;=?]*[A-Za-z]", "", bytes(log).decode(errors="replace"))
     result: dict[str, object] = {
         "image": image,
         "accel": accel,
@@ -134,11 +138,15 @@ def one(
         "scan": scan[-1] if scan else None,
         "broker_probe_fail": probe,
         "faults": crash[-5:],
+        "timer_stale": stale,
+        "log_bytes": len(log),
+        "log_tail": plain[-400:] if not markers else None,
         "last_markers": markers[-8:],
         "qemu_stderr": stderr[-2000:],
         "log": str(logs / f"{name}.log"),
     }
-    print(f"{name:48} {outcome:11} {probe[0] if probe else ''}", flush=True)
+    note: str = probe[0] if probe else (f"stale={len(stale)}" if stale else "")
+    print(f"{name:48} {outcome:11} {note}", flush=True)
     return result
 
 

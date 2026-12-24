@@ -79,6 +79,8 @@ options: `python3 tools/kvm_validation.py --help`.
 
 | 23 December 2026, rerun with `make diagnose-kvm` | same | `43269b6` | Every KVM boot that printed a marker failed the same way: `EIDOLON_BROKER_PROBE_FAIL version=01 vector=40` with rip at the broker's entry (`0x100200000`), so a local APIC timer interrupt was taken before the broker's first instruction. Same with the boot probes compiled out (`guest-native-smp-noprobe`), with `Haswell`, at 1, 2 and 4 vCPUs, and on the reference image; TCG reached the prompt. The faulting-off kernel (`guest-native-smp-guard`) printed no guest marker in 60 s, so CPUID faulting is not yet ruled out. |
 
+| 24 December 2026, `make diagnose-kvm` twice | same | `aa233c4` (#102) | **Boots.** 12 of 14 KVM boots reached the prompt in 1–2 s: the default kernel at 1, 2 and 4 vCPUs under `host`, under `Haswell`, the faulting-off kernel, the no-probe kernel and the reference image, with CPUID faulting on (`cpuid_trap=fault`) and `scan=xgetbv,rdrand,rdseed`. So the stale-timer rule cleared the broker failure. Two boots, one per run and of different images (`guest-native-source` in the first, `guest-native-smp-probe` under `Haswell` in the second), printed no guest marker in 60 s, the same as the guard boot of the previous run: an intermittent hang before the kernel's first line, not yet diagnosed. Whether `EIDOLON_TIMER_STALE` was printed is not in that report; since this run the report carries those lines, the log size and, for a boot with no guest marker, the log's last text. |
+
 R4.3 is still not validated.
 
 Since `#102`, a runner that takes vector 64 while the count it armed has
