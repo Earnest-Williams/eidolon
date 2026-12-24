@@ -10,6 +10,43 @@ image and one host launcher as the deliverable.
 Facts are from the code and docs at `main` on this date; where a claim
 is reasoned rather than tested, it says so.
 
+## Using it (W1 and W2, 24 December 2026)
+
+```sh
+python3 tools/workbench.py init --lub ../lub     # once: image, lub1, a 256 MiB volume
+python3 tools/workbench.py import prog.lub       # into /work/src/
+python3 tools/workbench.py build /work/src/prog.lub prog
+python3 tools/workbench.py run prog              # on a later boot
+python3 tools/workbench.py boot                  # the console yourself; Ctrl-A X powers off
+python3 tools/workbench.py ls
+python3 tools/workbench.py export /work/bin/prog.elf prog.elf
+```
+
+State is in `~/.eidolon/workbench` (`--state` to change it). Each command
+but `init`, `ls` and `export` boots Eidolon once, KVM where `/dev/kvm` is
+usable and TCG otherwise, does its work at the console, and powers off;
+the volume is backed up to `volume.raw.bak` first. Under TCG a whole
+session of the gate below takes about 9 s.
+
+- **Import** uses a new console command, `put begin /work/PATH SIZE`,
+  `put data HEX`, `put end SHA256`: bytes are checked against size and
+  digest and published in one generation (at most 1 MiB a file).
+- **Build** runs `lub1` inside Eidolon (`handoff build --compiler`), then
+  `handoff keep /work/bin/NAME.elf`, which publishes the sealed artifact
+  and `NAME.elf.manifest` (artifact and input digests) in one generation.
+  A refused build shows `lub1`'s diagnostic, which now reaches the console
+  (Lub #43; Eidolon grants the console to compiler builds), with the line
+  and column the tool works out from the byte offset.
+- **Export** wraps `inspect_efs.evaluate()` and `inspect_efs.export()`.
+- **Gate**: `make check-workbench` (`tests/check_workbench.py`), workflow
+  `workbench.yml` under TCG and KVM: import, a refused build, build and
+  keep, run on a later boot, list, and export, whose bytes must equal the
+  Linux-hosted `lub1`'s output for the same source.
+
+Still true: the image is `guest-build-handoff`, one processor and no
+background jobs or Luau REPL (U1 is only partly met); programs read one
+granted file and write at most 4 KiB (U5); launches stop at 60 s (U6).
+
 ## What exists today
 
 - **`guest-native-source`**, the reference image: boots on Q35 under
@@ -38,13 +75,13 @@ Ordered by what a first real session would hit.
 | # | Barrier | Effect | Smallest fix |
 | --- | --- | --- | --- |
 | U1 | **No single image.** The shell with persistent `/work`, background jobs, and in-guest `lub1` builds live in different images; `guest-build-handoff` is not built on the multiprocessor launch path. | A session cannot write, build and run in one boot. | A `guest-workbench` image: `guest-native-smp-probe` plus `EIDOLON_BUILD_HANDOFF`. |
-| U2 | **A built program cannot be kept.** `handoff build --compiler` produces a sealed artifact that can be compared or run once (`run-sealed`); only the fixed XOR component can be promoted. | Every run recompiles; no program accumulates. | `handoff keep /work/NAME.elf`: the controller publishes the sealed artifact under a name the operator gives, in one generation with its manifest (the J5 promotion path, generalised from `/system/xor-component`). |
-| U3 | **No way to get text in except by typing Luau strings.** No editor; files enter at image build (`mkefs`) or through `fs.write` in the REPL. | Writing a 200-line Lub program is impractical. | Host import: the launcher copies a host directory into `/work/src` as a staged draft at boot, which the operator commits. Later, a line editor (below). |
-| U4 | **Export is not wired into a workflow.** Offline export already works: `tools/inspect_efs.py VOLUME --extract /work/PATH --output FILE` (since [M35](history/eidolonfs-m35.md)) selects the newest valid committed generation, or one named with `--generation`, checks `--uuid`, handles sparse and multi-extent files, streams, opens the volume read-only and refuses to overwrite its output. `check_efs.py`, `check_efs_trees.py`, `check_guest_luau.py`, `check_efs_namespace.py` and `check_efs_recover.py` use it. What is missing is launcher integration, exporting a directory at once, and export from a running system. | Getting a result out means a manual command against the right volume file after shutdown. | The launcher calls `inspect_efs.evaluate()` and `inspect_efs.export()` on its volume. No second host-side EidolonFS reader is to be written: `inspect_efs.py` stays the one authoritative, independent extractor. Live export from a running, changing volume is a separate problem and does not block W1. |
+| U2 | **Done (W2): `handoff keep`.** Before: **a built program cannot be kept.** `handoff build --compiler` produces a sealed artifact that can be compared or run once (`run-sealed`); only the fixed XOR component can be promoted. | Every run recompiles; no program accumulates. | `handoff keep /work/NAME.elf`: the controller publishes the sealed artifact under a name the operator gives, in one generation with its manifest (the J5 promotion path, generalised from `/system/xor-component`). |
+| U3 | **Done for host files (W1): `workbench.py import` over `put`.** Before: **no way to get text in except by typing Luau strings.** No editor; files enter at image build (`mkefs`) or through `fs.write` in the REPL. | Writing a 200-line Lub program is impractical. | Host import: the launcher copies a host directory into `/work/src` as a staged draft at boot, which the operator commits. Later, a line editor (below). |
+| U4 | **Done offline (W1): `workbench.py export`.** Before: **export is not wired into a workflow.** Offline export already works: `tools/inspect_efs.py VOLUME --extract /work/PATH --output FILE` (since [M35](history/eidolonfs-m35.md)) selects the newest valid committed generation, or one named with `--generation`, checks `--uuid`, handles sparse and multi-extent files, streams, opens the volume read-only and refuses to overwrite its output. `check_efs.py`, `check_efs_trees.py`, `check_guest_luau.py`, `check_efs_namespace.py` and `check_efs_recover.py` use it. What is missing is launcher integration, exporting a directory at once, and export from a running system. | Getting a result out means a manual command against the right volume file after shutdown. | The launcher calls `inspect_efs.evaluate()` and `inspect_efs.export()` on its volume. No second host-side EidolonFS reader is to be written: `inspect_efs.py` stays the one authoritative, independent extractor. Live export from a running, changing volume is a separate problem and does not block W1. |
 | U5 | **Lub programs' I/O is minimal.** Only the first read grant is readable; a write grant is replace-only and at most 4,096 bytes; no directory listing or second file. | Programs can only be filters of one file onto the console. | Read every granted file by index, and an append-only write of any size through the handoff-style workspace. This is the Lub `platform/eidolon` layer and the native file calls, not the compiler. |
 | U6 | **The 60-second launch limit** (`GU_LAUNCH_TIME_MAX_MS`) and the 192 MiB compiler budget are fixed. | A long build or a long-running program is killed. | Make the maximum an operator setting, with the current value as its default. |
-| U7 | **Booting is a 15-line QEMU command and a handmade volume.** | Each session costs setup; a lost volume loses the work. | `tools/workbench.py`: creates the volume once (with `lub1.elf` and the import directory), boots with KVM where available, keeps the volume and OVMF variables between sessions, and backs the volume up before each boot. |
-| U8 | **KVM boot is untested** (only TCG has been run). | Everything is several times slower than it needs to be, and stepping costs are unknown. | Earnest runs `make validate-kvm` on the AMD host; any boot failure there is a U-class fix. |
+| U7 | **Done (W1): `tools/workbench.py`.** Before: **booting is a 15-line QEMU command and a handmade volume.** | Each session costs setup; a lost volume loses the work. | `tools/workbench.py`: creates the volume once (with `lub1.elf` and the import directory), boots with KVM where available, keeps the volume and OVMF variables between sessions, and backs the volume up before each boot. |
+| U8 | **Done**: KVM boots and `validate-kvm` passes on a GitHub runner; see [hardware testing](hardware-testing.md). Before: **KVM boot is untested**. | Everything is several times slower than it needs to be, and stepping costs are unknown. | Earnest runs `make validate-kvm` on the AMD host; any boot failure there is a U-class fix. |
 
 U1, U2, U3 and U7 together are the first deliverable: with them, a
 session is "boot, import a Lub file, build it in Eidolon, keep the

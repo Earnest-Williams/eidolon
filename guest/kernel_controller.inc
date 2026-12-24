@@ -252,6 +252,10 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(prefix(cmd,"run ")) run_command(cmd+4,0);
 #ifdef EIDOLON_BUILD_HANDOFF
         else if(equals(cmd,"handoff") || prefix(cmd,"handoff ")) handoff_command(cmd+7);
+        else if(equals(cmd,"put") || prefix(cmd,"put ")) {
+            const char *fenced=maintenance_fenced();
+            if(fenced) put_refuse(fenced); else put_command(cmd+3);
+        }
 #endif
 #ifdef EIDOLON_AP_EXEC
         else if(prefix(cmd,"start ")) run_command(cmd+6,1);

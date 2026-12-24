@@ -1,0 +1,45 @@
+name: Workbench (import, build Lub in Eidolon, keep, run, export)
+
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LUB_PIN: 49d8337168cd95a5f0675560fcf22c367357750e
+
+jobs:
+  workbench:
+    name: Workbench session (${{ matrix.accel }})
+    runs-on: ubuntu-24.04
+    container:
+      image: debian:trixie
+      options: ${{ matrix.accel == 'kvm' && '--device /dev/kvm' || '' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        accel: [tcg, kvm]
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils clang lld make python3 python3-orjson git ca-certificates qemu-system-x86 ovmf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned Lub sources
+        shell: bash
+        run: |
+          [[ "$LUB_PIN" =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$RUNNER_TEMP/lub"
+          git -C "$RUNNER_TEMP/lub" fetch --no-tags --depth=1 https://github.com/Earnest-Williams/lub.git "$LUB_PIN"
+          git -C "$RUNNER_TEMP/lub" checkout -q --detach FETCH_HEAD
+      - name: A workbench session, one cold boot per step
+        run: python3 tests/check_workbench.py --lub "$RUNNER_TEMP/lub" --build-dir build --accel ${{ matrix.accel }}
