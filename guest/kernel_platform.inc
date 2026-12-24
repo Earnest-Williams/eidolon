@@ -157,21 +157,31 @@ __attribute__((unused)) static unsigned machine_probe_classes(uint64_t cr4) {
         if(PROBE("0x0f,0x01,0xd0","movl $1,%%ecx\n",)==PROBE_RAN) scan|=GU_SCAN_XGETBV;
     }
     {
-        /* xbegin with a fallback of the next instruction: #UD where the CPU
-           has no RTM. A CPU that starts a transaction leaves eax alone (or
-           writes an abort status), so eax 0 after it means C7 F8 ran as
-           mov $0,%eax, which reads nothing. */
+        /* xbegin, told apart from what QEMU's TCG makes of its bytes (C7 F8
+           is mov $imm32,%eax there, with the rel32 as the immediate). The
+           rel32 is 128: as a mov it leaves eax 128, a value no abort status
+           can take (bits 6 to 23 of a status are reserved zero). A CPU with
+           RTM either starts a transaction, which leaves eax 0x5a5a5a5a and
+           is committed at once by the xend, or aborts it to 3: with a
+           status. A CPU without RTM #UDs at 1:. (The first version took eax
+           0 for the mov, but an aborted transaction can leave 0 too: on a
+           GitHub runner's Ice Lake under KVM it did, and xbegin went
+           unscanned, 24 December 2026.) */
         uint64_t eax=0;
         gu_probe_vector=PROBE_RAN;
         __asm__ volatile("movl $0x5a5a5a5a,%%eax\n"
             "leaq 1f(%%rip),%%r11\n movq %%r11,gu_probe_rip(%%rip)\n"
-            "leaq 2f(%%rip),%%r11\n movq %%r11,gu_probe_resume(%%rip)\n"
-            "1: .byte 0xc7,0xf8,0,0,0,0\n"
-            "2: movq $0,gu_probe_rip(%%rip)\n"
+            "leaq 4f(%%rip),%%r11\n movq %%r11,gu_probe_resume(%%rip)\n"
+            /* Fixed encodings, so the fallback is exactly 128 bytes on. */
+            "1: .byte 0xc7,0xf8,0x80,0,0,0\n"        /* xbegin 3f (rel32 128) */
+            "2: .byte 0x3d,0x5a,0x5a,0x5a,0x5a\n"    /* cmp $0x5a5a5a5a,%%eax */
+            "   .byte 0x75,121\n"                    /* jne 3f */
+            "   .byte 0x0f,0x01,0xd5\n"              /* xend */
+            "   .skip 118,0x90\n"
+            "3:\n"
+            "4: movq $0,gu_probe_rip(%%rip)\n"
             :"=a"(eax)::"r11","memory","cc");
-        if(gu_probe_vector==PROBE_RAN && eax!=0) scan|=GU_SCAN_XBEGIN;
-        /* A transaction a CPU started here ends at the next I/O, which
-           aborts it back to 2: with the state of the xbegin. */
+        if(gu_probe_vector==PROBE_RAN && eax!=128) scan|=GU_SCAN_XBEGIN;
     }
     return scan;
 }
