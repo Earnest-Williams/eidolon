@@ -42,6 +42,10 @@ typedef struct {
 #endif
     _Alignas(64) uint8_t fx[832]; /* GU_FX_BYTES */
 } b_task;
+/* The last b_enter's timer: armed count, count read back after arming,
+   count on return, IRR|ISR<<1 of vector 64 before arming, and the exit
+   vector. For diagnostics (EIDOLON_BROKER_PROBE_FAIL). */
+extern unsigned b_timer_trace[5];
 #ifdef EIDOLON_NATIVE_BROKER
 int b_start(b_task *,const uint8_t *image,size_t size);
 int b_enter(b_task *,unsigned *);

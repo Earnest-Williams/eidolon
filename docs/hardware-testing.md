@@ -77,7 +77,17 @@ options: `python3 tools/kvm_validation.py --help`.
 | --- | --- | --- | --- |
 | 23 December 2026 | AMD Ryzen 5 5600X (family 25, model 33), Fedora 45, Linux 7.4, QEMU 11.1.3 | `0373f23` | **Failed before any check.** `host` and `Haswell` both booted, brought all vCPUs online and reported `cpuid_fault=1 cpuid_fault_via=misc-features cpuid_trap=fault` (KVM's faulting was turned on). Under `host`, `EIDOLON_MACHINE_SCAN scan=xgetbv,rdrand,rdseed`. Then the storage broker's first probe failed (`EIDOLON_BROKER_FRAMES_TAKE`, `_RETURN`, `EIDOLON_GUEST_SETUP_FAIL`) and no prompt came. The benchmark stopped at the same point. Cause not yet known. |
 
+| 23 December 2026, rerun with `make diagnose-kvm` | same | `43269b6` | Every KVM boot that printed a marker failed the same way: `EIDOLON_BROKER_PROBE_FAIL version=01 vector=40` with rip at the broker's entry (`0x100200000`), so a local APIC timer interrupt was taken before the broker's first instruction. Same with the boot probes compiled out (`guest-native-smp-noprobe`), with `Haswell`, at 1, 2 and 4 vCPUs, and on the reference image; TCG reached the prompt. The faulting-off kernel (`guest-native-smp-guard`) printed no guest marker in 60 s, so CPUID faulting is not yet ruled out. |
+
 R4.3 is still not validated.
+
+Since `#102`, a runner that takes vector 64 while the count it armed has
+not run out treats the tick as stale (acknowledges it and resumes, at
+most eight times) and prints `EIDOLON_TIMER_STALE` with the armed count,
+the count read back after arming, the current count and the timer's IRR
+and ISR bits before arming. `EIDOLON_BROKER_PROBE_FAIL` now carries the
+same values, so a fresh countdown that really expires shows as
+`timer-current=0`.
 
 ### When boot fails under KVM
 

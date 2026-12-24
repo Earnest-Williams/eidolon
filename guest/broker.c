@@ -262,6 +262,11 @@ static int probe(b_task *task,unsigned version) {
         serial_write("EIDOLON_BROKER_PROBE_FAIL version="); serial_hex_width(version,2);
         serial_write(" vector="); serial_hex_width((unsigned)vector,2);
         serial_write(" ticks-left="); serial_hex(ticks);
+        serial_write(" timer-armed="); serial_hex(b_timer_trace[0]);
+        serial_write(" timer-armed-read="); serial_hex(b_timer_trace[1]);
+        serial_write(" timer-current="); serial_hex(b_timer_trace[2]);
+        serial_write(" timer-irr-isr-before="); serial_hex(b_timer_trace[3]);
+        serial_write(" timer-last-vector="); serial_hex(b_timer_trace[4]);
         serial_write(" rax="); serial_hex(task->frame.rax);
         serial_write(" rip="); serial_hex(task->frame.rip);
         serial_write(" error="); serial_hex(task->frame.error);
