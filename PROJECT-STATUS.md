@@ -82,9 +82,8 @@ publication across broker loss.
   programs, the Lub S3 corpus and M1 fixture run on Q35, and a build
   handoff that validates a sealed C build before promoting a binding;
 - plans, none implemented: the [discovery design](docs/discovery-design.md)
-  (approved baseline), the [Eidolon protocol](docs/eidolon-protocol.md),
-  [deterministic replay](docs/native-replay.md) and, as a proposal, the
-  [workspace graph](docs/workspace-graph.md);
+  (approved baseline), the [Eidolon protocol](docs/eidolon-protocol.md)
+  and [deterministic replay](docs/native-replay.md);
 - a [review of the plans and documents](docs/review-2026-12-07.md);
 - [memory](docs/native-memory-plan.md) stages M1 and M2: a stored program
   may use up to 504 MiB, the frame pool takes every eligible frame on

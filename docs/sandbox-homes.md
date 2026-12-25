@@ -76,10 +76,6 @@ Handing an object down is never required. An object that stays in its
 sandbox can be executed or modified only from within that sandbox, or
 through these movements.
 
-The [workspace graph proposal](workspace-graph.md#crossing-sandboxes) adds a
-fifth, **Connect**: a live connection between programs in two sandboxes,
-opened only from outside (decided by Earnest, 25 December 2026).
-
 ### Move in
 
 Placing an object from the shell's sandbox into a sandbox folder, as when
