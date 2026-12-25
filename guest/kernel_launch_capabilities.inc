@@ -220,6 +220,19 @@ static uint64_t launch_write(gu_sandbox *sandbox,uint64_t handle,uint64_t offset
     if(!handle || handle!=l->write.handle) { launch_denied(sandbox,"write","file"); return 0; }
     const unsigned n=m->q.n;
     const uint64_t limit=(uint64_t)UINT32_MAX*4096;
+    if(mode==GU_WRITE_APPEND && sandbox->file_draft.op==EI_CAP_WRITE && !sandbox->file_draft.sealed) {
+        /* Append to the staged replacement (U5): the file's new contents
+           grow by the mailbox's bytes, up to the draft's capacity. */
+        if(n>EI_DATA || sandbox->file_draft.n>draft_capacity(sandbox)-n) {
+            launch_denied(sandbox,"write","bounds");
+            return 0;
+        }
+        bytes(draft_data(sandbox)+sandbox->file_draft.n,m->q.bytes,n);
+        sandbox->file_draft.n+=n;
+        return 1;
+    }
+    /* An append with nothing staged starts the replacement. */
+    if(mode==GU_WRITE_APPEND) mode=GU_WRITE_REPLACE;
     if(n>EI_DATA || (mode!=GU_WRITE_REPLACE && mode!=GU_WRITE_AT) ||
        (mode==GU_WRITE_AT && (!n || offset>=limit || n>limit-offset))) {
         launch_denied(sandbox,"write","bounds");
@@ -250,7 +263,7 @@ static uint64_t launch_write(gu_sandbox *sandbox,uint64_t handle,uint64_t offset
     }
     sandbox->file_draft.op=mode==GU_WRITE_AT?EI_CAP_WRITE_AT:EI_CAP_WRITE;
     sandbox->file_draft.offset=mode==GU_WRITE_AT?offset:0;
-    bytes(sandbox->file_draft.data,m->q.bytes,n);
+    bytes(draft_data(sandbox),m->q.bytes,n);
     sandbox->file_draft.n=n;
     return 1;
 #else
@@ -277,7 +290,7 @@ static void launch_seal_write(gu_sandbox *sandbox) {
         serial_write("EIDOLON_LAUNCH_DRAFT_DISCARDED reason=lineage\n");
     } else {
         nf_target_digest(sandbox->file_draft.digest,&sandbox->file_draft.target,sandbox->file_draft.op,
-                         sandbox->file_draft.offset,sandbox->file_draft.data,sandbox->file_draft.n);
+                         sandbox->file_draft.offset,draft_data(sandbox),sandbox->file_draft.n);
         sandbox->file_draft.sealed=1;
         serial_write("EIDOLON_LAUNCH_DRAFT op=");
         serial_write(sandbox->file_draft.op==EI_CAP_WRITE?"replace":"write-at");

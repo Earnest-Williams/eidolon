@@ -3,6 +3,9 @@
 #include "../src/efs.h"
 #include "../shell/eid_ipc.h"
 #include "../src/lifecycle.h"
+/* The receipt ledger at its largest: it joins every published capability
+   draft in the same EidolonFS transaction, so a draft leaves it these pages. */
+enum { NF_LEDGER_BYTES=8+64*72, NF_LEDGER_PAGES=(NF_LEDGER_BYTES+EFS_BLOCK-1)/EFS_BLOCK };
 enum { NF_RECEIPT_OK, NF_RECEIPT_ABSENT, NF_RECEIPT_STORAGE, NF_RECEIPT_LIMIT, NF_RECEIPT_CONFLICT, NF_RECEIPT_RETIRED, NF_RECEIPT_STALE };
 void nf_digest(uint8_t [32],const ei_request *);
 void nf_target_digest(uint8_t [32],const efs_target *,unsigned,uint64_t,const void *,size_t);

@@ -193,6 +193,21 @@ typedef struct {
 #endif
 } gu_sandbox;
 static gu_sandbox worker_sandbox;
+#ifdef EIDOLON_NATIVE_BROKER_FS
+/* Workbench U5: the foreground sandbox's file draft may grow past one
+   mailbox (EI_DATA) by appending (GU_WRITE_APPEND), up to what one EFS
+   transaction can publish beside the receipt ledger: EFS_RAM_PAGES less
+   NF_LEDGER_PAGES blocks (248 KiB). Only the foreground sandbox can hold a
+   write grant (write-needs-foreground-launch), so one buffer serves;
+   other sandboxes keep their drafts inline. */
+static uint8_t worker_draft_bytes[(EFS_RAM_PAGES-NF_LEDGER_PAGES)*EFS_BLOCK];
+static uint8_t *draft_data(gu_sandbox *s) {
+    return s==&worker_sandbox?worker_draft_bytes:s->file_draft.data;
+}
+static unsigned draft_capacity(const gu_sandbox *s) {
+    return s==&worker_sandbox?(unsigned)sizeof(worker_draft_bytes):EI_DATA;
+}
+#endif
 #ifdef EIDOLON_GUEST_NATIVE
 static gu_sandbox *key_capture_owner;
 static int sandbox_capture(gu_sandbox *sandbox,int on) {

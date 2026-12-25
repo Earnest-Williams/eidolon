@@ -330,10 +330,17 @@ def cmd_run(args: argparse.Namespace) -> None:
     path: str = (
         args.program if args.program.startswith("/work/") else f"/work/bin/{args.program}.elf"
     )
-    grants: str = " ".join(f"--grant file:{g}" for g in args.grant)
+    items: list[str] = [f"file:{g}" for g in args.grant]
+    if args.output:
+        items.append(f"write:{args.output}")
+    grants: str = f"--grant {','.join(items)}" if items else ""
     extra: str = " ".join(args.args)
     cmd: str = f"run {grants} --time {args.time} {path} {extra}".replace("  ", " ").strip()
     with session(args) as s:
+        if args.output and args.output not in selected_files(Path(load(args.state)["volume"])):
+            # A write grant names an existing file: create it empty first.
+            s.command(f"put begin {args.output} 0", TOP, b"EIDOLON_PUT_READY")
+            s.command(f"put end {sha256(b'').hexdigest()}", TOP, b"EIDOLON_PUT_DONE")
         s.vm.stdin.write(cmd.encode() + b"\r")
         s.vm.stdin.flush()
         out: bytes = b""
@@ -356,6 +363,13 @@ def cmd_run(args: argparse.Namespace) -> None:
         print(end.group(0).decode(), file=sys.stderr)
         if b"reason=exit" not in end.group(0):
             raise SystemExit(1)
+        if args.output:
+            # The program's file is a staged draft until it is committed.
+            done: bytes = s.command("commit", TOP)
+            published = re.search(rb"EIDOLON_GUEST_PUBLISHED[^\r\n]*", done)
+            if published is None:
+                raise Failure(f"commit {args.output}: {program_output(done) or done[-600:]!r}")
+            print(published.group(0).decode(), file=sys.stderr)
 
 
 def selected_files(volume: Path) -> dict[str, dict[str, object]]:
@@ -438,7 +452,14 @@ def main() -> int:
     r = sub.add_parser("run", help="run a kept program (NAME or /work/PATH)")
     r.add_argument("program")
     r.add_argument("args", nargs="*")
-    r.add_argument("--grant", action="append", default=[], metavar="/work/FILE")
+    r.add_argument(
+        "--grant",
+        action="append",
+        default=[],
+        metavar="/work/FILE",
+        help="a file to read (fd 0, 3)",
+    )
+    r.add_argument("--output", metavar="/work/FILE", help="the file sys_write(1) writes, committed")
     r.add_argument("--time", type=int, default=60000)
     r.set_defaults(func=cmd_run)
     sub.add_parser("boot", help="the interactive console").set_defaults(func=cmd_boot)

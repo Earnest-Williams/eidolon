@@ -135,8 +135,8 @@ static int native_cap_publish(const native_request *req,efs_prepublished hook) {
        !nf_target_writable(&fs,&worker_sandbox.file_draft.target) || !fs.dev.write || !fs.dev.flush ||
        efs_begin(&fs,"/")) return 0;
     int rc=worker_sandbox.file_draft.op==EI_CAP_WRITE
-        ?efs_target_replace(&fs,&worker_sandbox.file_draft.target,worker_sandbox.file_draft.data,worker_sandbox.file_draft.n)
-        :efs_target_write(&fs,&worker_sandbox.file_draft.target,worker_sandbox.file_draft.offset,worker_sandbox.file_draft.data,worker_sandbox.file_draft.n);
+        ?efs_target_replace(&fs,&worker_sandbox.file_draft.target,draft_data(&worker_sandbox),worker_sandbox.file_draft.n)
+        :efs_target_write(&fs,&worker_sandbox.file_draft.target,worker_sandbox.file_draft.offset,draft_data(&worker_sandbox),worker_sandbox.file_draft.n);
     if(!rc && nf_receipt_stage(&fs,req->lineage,req->id,worker_sandbox.file_draft.digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK)
         rc=efs_commit(&fs,hook,0);
     else rc=EFS_STATE;

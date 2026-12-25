@@ -35,7 +35,11 @@ enum { GU_PUBLISH=12, GU_SPAWN, GU_CHILD_WAIT, GU_CHILD_END, GU_CHILD_CLOSE, GU_
    GU_CAP_WRITE (RDI = write handle, RSI = offset, RDX = GU_WRITE_*) stages
    the mailbox's q.n bytes as the launch's one proposed edit: the whole new
    contents (GU_WRITE_REPLACE) or bytes at an offset (GU_WRITE_AT). A later
-   write replaces the staged edit. Nothing is published: at a normal exit
+   write replaces the staged edit, except GU_WRITE_APPEND, which adds the
+   bytes to a staged replacement (and starts one when none is staged): a
+   foreground launch's replacement may grow to 248 KiB this way (the
+   EidolonFS transaction's pages less the receipt ledger's). Nothing is
+   published: at a normal exit
    the edit is sealed and offered to the controller, which commits or
    discards it; any other end discards it. Returns 1, or 0 on refusal. */
 enum { GU_DIR_ENTRY=20, GU_DIR_OPEN, GU_CAP_CLOSE, GU_CAP_WRITE };

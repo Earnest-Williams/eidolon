@@ -300,7 +300,13 @@ static void run_launch(const char *cmd,int detach
                      (granted&(GU_CAP_SPAWN|GU_CAP_THREADS))))) {
         launch_refused("invalid-resident-options"); return;
     }
-    {
+    /* A `run` with a write grant and nothing that needs the scheduler runs
+       in the foreground sandbox, on this core, as on a one-processor
+       kernel: the draft is the foreground sandbox's, and the controller
+       seals it at the end (workbench U5). Everything else is a job. */
+    const int foreground=nwrites && !detach && !resident && !ap_slot && !child_ap && !pool &&
+                         !keep && !(granted&(GU_CAP_SPAWN|GU_CAP_THREADS));
+    if(!foreground) {
         for(unsigned i=0;i<DETACHED_ROOTS;i++)
             if(!background[i].id && !background[i].sandbox.launch.retain_frames) {
                 root=&background[i];
