@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  LUB_PIN: 7f0d700b05cd6c33d0a1e83763ca50a8e0eb6d22
+  LUB_PIN: 7f0d700b05cd2f3e4bdff86500bbe4cdcadb8ca0
 
 jobs:
   workbench:
