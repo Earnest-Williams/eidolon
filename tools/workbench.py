@@ -30,6 +30,7 @@ import argparse
 from hashlib import sha256
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -244,6 +245,22 @@ def handoff(s: Serial, cmd: str, want: bytes) -> bytes:
     return out
 
 
+def drain(s: Serial, quiet: float) -> bytes:
+    """What the console prints until it has been silent for `quiet` s."""
+    start: int = s.offset  # bytes already read but not yet consumed count
+    while True:
+        ready, _, _ = select.select([s.vm.stdout], [], [], quiet)
+        if not ready:
+            break
+        chunk: bytes = os.read(s.vm.stdout.fileno(), 8192)
+        if not chunk:
+            break
+        s.log.extend(chunk)
+    tail: bytes = bytes(s.log[start:])
+    s.offset = len(s.log)
+    return tail
+
+
 def program_output(out: bytes) -> str:
     """The program's console lines, without the kernel's markers."""
     lines: list[str] = []
@@ -326,12 +343,10 @@ def cmd_run(args: argparse.Namespace) -> None:
                 break
             except RuntimeError:
                 continue
-        # A job's output can reach the console after its end line (SMP
-        # kernels relay it): read on to the next prompt.
-        try:
-            out += s.wait(TOP)
-        except RuntimeError:
-            pass
+        # A job's output can reach the console after its end line (the SMP
+        # kernel relays it; seen under KVM): read until the console is
+        # quiet for half a second.
+        out += drain(s, 0.5)
         text: str = program_output(out)
         if text:
             print(text)
