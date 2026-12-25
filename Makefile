@@ -460,7 +460,7 @@ check-guest-launch-rates: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest
 	$(PYTHON) tools/check_guest_launch_rates.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 check-guest-replay-invariants: $(OUT)/guest-native-replay-check/BOOTX64.EFI $(OUT)/guest/launch-user.elf
 	$(PYTHON) tools/check_guest_replay_invariants.py --machine "$(MACHINE)" --build-dir "$(OUT)"
-check-workbench: $(OUT)/guest-build-handoff/BOOTX64.EFI
+check-workbench: $(OUT)/guest-workbench/BOOTX64.EFI
 	$(PYTHON) tests/check_workbench.py --lub "$(LUB_REPO)" --build-dir "$(OUT)"
 check-guest-j7-handoff: $(OUT)/guest-build-handoff/BOOTX64.EFI
 	$(PYTHON) tests/check_guest_j7_handoff.py --machine "$(MACHINE)" --build-dir "$(OUT)" --lub "$(LUB_REPO)"
@@ -1173,6 +1173,9 @@ $(OUT)/ap-exec/ap_trampoline.obj: src/ap_trampoline.S Makefile
 	mkdir -p $(@D)
 	$(CLANG) --target=x86_64-unknown-windows-msvc -DEIDOLON_AP_EXEC=1 -c $< -o $@
 $(eval $(call build_native_broker,guest-native-smp-probe,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1,guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
+# Workbench (docs/workbench.md U1): the SMP broker kernel, the eid Luau REPL
+# and jobs, plus the build handoff (lub1 in Eidolon, keep, put).
+$(eval $(call build_native_broker,guest-workbench,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_BUILD_HANDOFF=1,guest/build_handoff.h guest/build_handoff.inc guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 $(eval $(call build_native_broker,guest-model-resident,0,-DEIDOLON_NATIVE_BROKER_FS=1 -DEIDOLON_LAUNCH=1 -DEIDOLON_AP_PROBE=1 -DEIDOLON_AP_EXEC=1 -DEIDOLON_MODEL_LINK=1 -DEIDOLON_CONVERSATION=1 -DEIDOLON_HOST_TOOLS=1 -DEIDOLON_RESTORE_POINTS=1,guest/tool_link.inc guest/conversation.inc guest/conversation.h guest/model_link.inc guest/model_link.h guest/model_wire.h guest/native_fs_receipt.c guest/native_fs_receipt.h src/ap_probe.c src/ap_probe.h src/core_pool.c src/core_pool.h $(OUT)/ap-exec/ap_trampoline.obj))
 # Replay R4.3: the SMP probe kernel with cpuid left to the debug registers
 # even where it can fault, to compare the two ways on one machine.

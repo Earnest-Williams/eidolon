@@ -43,9 +43,17 @@ session of the gate below takes about 9 s.
   keep, run on a later boot, list, and export, whose bytes must equal the
   Linux-hosted `lub1`'s output for the same source.
 
-Still true: the image is `guest-build-handoff`, one processor and no
-background jobs or Luau REPL (U1 is only partly met); programs read one
-granted file and write at most 4 KiB (U5); launches stop at 60 s (U6).
+**The image (U1, 25 December 2026)** is `guest-workbench`: the SMP broker
+kernel of `guest-native-smp-probe` (application processors, background
+jobs, core pools, the `eid` Luau REPL at `luau>`, staged writes and
+`commit`) with the build handoff (`handoff`, `put`) compiled in. A
+compiler build gets its zero-filled statics plus 64 MiB as its memory
+budget: P2's `lub1` (Lub `7f0d700`) has about 200 MiB of statics, more
+than the old fixed 192 MiB, and could not run in Eidolon before.
+`EIDOLON_WORKBENCH_IMAGE` selects another image.
+
+Still true: programs read one granted file and write at most 4 KiB
+(U5); launches stop at 60 s (U6).
 
 ## What exists today
 
@@ -74,7 +82,7 @@ Ordered by what a first real session would hit.
 
 | # | Barrier | Effect | Smallest fix |
 | --- | --- | --- | --- |
-| U1 | **No single image.** The shell with persistent `/work`, background jobs, and in-guest `lub1` builds live in different images; `guest-build-handoff` is not built on the multiprocessor launch path. | A session cannot write, build and run in one boot. | A `guest-workbench` image: `guest-native-smp-probe` plus `EIDOLON_BUILD_HANDOFF`. |
+| U1 | **Done (25 December): `guest-workbench`.** Before: **no single image.** The shell with persistent `/work`, background jobs, and in-guest `lub1` builds live in different images; `guest-build-handoff` is not built on the multiprocessor launch path. | A session cannot write, build and run in one boot. | A `guest-workbench` image: `guest-native-smp-probe` plus `EIDOLON_BUILD_HANDOFF`. |
 | U2 | **Done (W2): `handoff keep`.** Before: **a built program cannot be kept.** `handoff build --compiler` produces a sealed artifact that can be compared or run once (`run-sealed`); only the fixed XOR component can be promoted. | Every run recompiles; no program accumulates. | `handoff keep /work/NAME.elf`: the controller publishes the sealed artifact under a name the operator gives, in one generation with its manifest (the J5 promotion path, generalised from `/system/xor-component`). |
 | U3 | **Done for host files (W1): `workbench.py import` over `put`.** Before: **no way to get text in except by typing Luau strings.** No editor; files enter at image build (`mkefs`) or through `fs.write` in the REPL. | Writing a 200-line Lub program is impractical. | Host import: the launcher copies a host directory into `/work/src` as a staged draft at boot, which the operator commits. Later, a line editor (below). |
 | U4 | **Done offline (W1): `workbench.py export`.** Before: **export is not wired into a workflow.** Offline export already works: `tools/inspect_efs.py VOLUME --extract /work/PATH --output FILE` (since [M35](history/eidolonfs-m35.md)) selects the newest valid committed generation, or one named with `--generation`, checks `--uuid`, handles sparse and multi-extent files, streams, opens the volume read-only and refuses to overwrite its output. `check_efs.py`, `check_efs_trees.py`, `check_guest_luau.py`, `check_efs_namespace.py` and `check_efs_recover.py` use it. What is missing is launcher integration, exporting a directory at once, and export from a running system. | Getting a result out means a manual command against the right volume file after shutdown. | The launcher calls `inspect_efs.evaluate()` and `inspect_efs.export()` on its volume. No second host-side EidolonFS reader is to be written: `inspect_efs.py` stays the one authoritative, independent extractor. Live export from a running, changing volume is a separate problem and does not block W1. |

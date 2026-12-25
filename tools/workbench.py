@@ -18,8 +18,9 @@ work at the console, and powers off; whatever it reports as published is
 on the volume. The volume is backed up (volume.raw.bak) before each boot
 that may write it.
 
-The image is guest-build-handoff for now: one processor, the eid Luau
-REPL, stored-program `run`, and `handoff`. Export uses tools/inspect_efs.py,
+The image is guest-workbench: the SMP broker kernel (application
+processors, jobs, the eid Luau REPL, staged writes and commit) with the
+build handoff (`handoff`, `put`). Export uses tools/inspect_efs.py,
 the one host-side EidolonFS reader; this tool writes none of its own.
 """
 
@@ -47,7 +48,7 @@ from check_guest_worker import TOP, Serial, boot, command  # noqa: E402
 from inspect_efs import evaluate, export  # noqa: E402
 from mkefs import build_image  # noqa: E402
 
-IMAGE: str = "guest-build-handoff"
+IMAGE: str = os.environ.get("EIDOLON_WORKBENCH_IMAGE", "guest-workbench")
 SECTOR: int = 512
 VOLUME_BLOCKS: int = 65536  # 256 MiB of 4 KiB blocks
 DEFAULT_STATE: Path = Path.home() / ".eidolon" / "workbench"
