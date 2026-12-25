@@ -3,8 +3,11 @@
 [Project status](../PROJECT-STATUS.md) · [Future systems plan](future-systems-plan.md) · [Review of 7 December 2026](review-2026-12-07.md)
 
 **Status: confirmed by Earnest on 7 December 2026.** Claude wrote it from
-his answers that day and he corrected it. Every plan in this repository
-and in Lub is judged against it. To change it, change it here first.
+his answers that day and he corrected it. The distinction between purpose,
+architecture and deployment was clarified on 25 December 2026, following
+the frozen Live Workspace Graph Architecture proposal (revision 4.1).
+Every plan in this repository and in Lub is judged against it. To change
+it, change it here first.
 
 ## In one paragraph
 
@@ -21,14 +24,40 @@ whatever use it is good for.
 that this way of sharing a computer works. It does not yet have to be
 anyone's everyday machine.
 
+## Purpose, architecture and deployment
+
+- **Purpose:** to make sharing a computer with a long-lived AI colleague
+  safe and natural. The colleague and the five demonstrations below remain
+  the proof of concept's priority.
+- **Architecture:** Eidolon must be a fully functional operating system in
+  its own right. Its fundamental facilities must work without agents or model
+  services. A person or an ordinary program can use the same underlying
+  interfaces directly, including job control, authority, resource limits,
+  inspection, administration and recovery. No agent is required to enforce
+  the rules, and an agent has no inherent authority merely by being one.
+- **Deployment:** Earnest's installation may normally run a resident
+  colleague with extensive, explicitly delegated control. It can act as
+  a principal, but its authority and accountability ultimately come from
+  Earnest. If it is absent or fails, the underlying operating system and
+  its administrative facilities remain usable; work that deliberately
+  depends on that colleague may of course be affected.
+
+The Live Workspace Graph Architecture (revision 4.1) describes a long-term
+architectural direction: programs, jobs, services, views and optional agents
+can be composed through explicit, capability-governed connections. A desktop
+is one possible composition, not a prerequisite. This direction informs the
+interfaces as they develop; it does not supersede this purpose, reorder the
+existing roadmap or add prerequisites to the five demonstrations.
+
 ## The colleague
 
 It should feel like another person using the computer with Earnest.
 
-- **It lives inside Eidolon.** One long-lived agent is in control. It is a
+- **It lives inside Eidolon.** One long-lived agent normally coordinates
+  work on Earnest's behalf, within the authority he delegates. It is a
   principal with its own sandboxes, budgets and history, not a client
-  that connects. Other agents, inside or outside, work for it or beside
-  it.
+  that connects or an intrinsic dependency of the system. Other agents,
+  inside or outside, work for it or beside it.
 - **Its first job is the environment itself:** Lub, the tools, even the
   operating system. It notices a problem, experiments in its spare time
   in sandboxes and virtual machines, and when it has something good it
