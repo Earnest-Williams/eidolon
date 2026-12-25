@@ -99,9 +99,13 @@ change while the program runs.
 - A write grant needs a plain foreground `run` on an image with the
   brokered filesystem, because the draft belongs to the controller's
   foreground sandbox. It is refused (`write-needs-foreground-launch`)
-  together with spawn or thread grants, with core placement, and on the
-  multiprocessor console, where every launch is a job. Images without the
-  brokered filesystem refuse it as `capability-not-granted`.
+  together with spawn or thread grants, with core placement, and for a
+  job (`start`, `--keep`, a pool). On the multiprocessor console a plain
+  `run` with a write grant runs in the foreground, not as a job. Images
+  without the brokered filesystem refuse it as `capability-not-granted`.
+- The foreground sandbox's replacement can grow past one mailbox with
+  `GU_WRITE_APPEND`, up to 248 KiB: the EidolonFS transaction's 64 pages
+  less the receipt ledger's 2. Other sandboxes stage at most 4,096 bytes.
 
 The SDK call is `en_cap_write`. Several edits per launch, writable
 directory grants, drafts from background jobs and durable write grants remain
