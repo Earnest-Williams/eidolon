@@ -323,10 +323,15 @@ def cmd_run(args: argparse.Namespace) -> None:
         for _ in range(4):
             try:
                 out += s.wait(b"EIDOLON_LAUNCH_END")
-                out += s.wait(b"\n")
                 break
             except RuntimeError:
                 continue
+        # A job's output can reach the console after its end line (SMP
+        # kernels relay it): read on to the next prompt.
+        try:
+            out += s.wait(TOP)
+        except RuntimeError:
+            pass
         text: str = program_output(out)
         if text:
             print(text)
