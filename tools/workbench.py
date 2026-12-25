@@ -264,8 +264,13 @@ def drain(s: Serial, quiet: float) -> bytes:
 def program_output(out: bytes) -> str:
     """The program's console lines, without the kernel's markers."""
     lines: list[str] = []
-    for line in out.decode(errors="replace").replace("\r", "").split("\n"):
-        if line.startswith("EIDOLON_") or line.startswith("eidolon> "):
+    for raw in out.decode(errors="replace").replace("\r", "").split("\n"):
+        # A job's output can follow the prompt on the same line (seen under
+        # KVM, where the job ends after the console has printed it).
+        line: str = raw
+        while line.startswith("eidolon> "):
+            line = line[len("eidolon> ") :]
+        if line.startswith("EIDOLON_") or line.startswith("eidolon>"):
             continue
         if line.strip():
             lines.append(line)

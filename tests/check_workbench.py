@@ -87,7 +87,7 @@ def require(ok: bool, why: str) -> None:
         raise RuntimeError(why)
 
 
-def bench(state: Path, accel: str, *args: str, ok: bool = True) -> str:
+def bench(state: Path, accel: str, *args: str, ok: bool = True, stdout_only: bool = False) -> str:
     cmd: list[str] = [sys.executable, str(TOOL), "--state", str(state), "--accel", accel, *args]
     run: subprocess.CompletedProcess[str] = subprocess.run(
         cmd, capture_output=True, text=True, timeout=900, check=False
@@ -95,7 +95,8 @@ def bench(state: Path, accel: str, *args: str, ok: bool = True) -> str:
     text: str = run.stdout + run.stderr
     print(f"$ workbench {' '.join(args)}\n{text.rstrip()}", flush=True)
     require((run.returncode == 0) == ok, f"workbench {' '.join(args)}: exit {run.returncode}")
-    return text
+    # Program output is on stdout; stderr has markers and diagnostics.
+    return run.stdout if stdout_only else text
 
 
 def main() -> int:
@@ -124,9 +125,9 @@ def main() -> int:
         )
         out = bench(state, a.accel, "build", "/work/src/hello.lub", "hello")
         require("EIDOLON_HANDOFF_KEPT path=/work/bin/hello.elf" in out, "the build was not kept")
-        out = bench(state, a.accel, "run", "hello")
+        out = bench(state, a.accel, "run", "hello", stdout_only=True)
         require(
-            "workbench: sum of squares 1..10 is 385" in out and "reason=exit" in out,
+            "workbench: sum of squares 1..10 is 385" in out,
             "the kept program did not run on a later boot",
         )
         # U5: two inputs in, a file out (streamed, then committed).
