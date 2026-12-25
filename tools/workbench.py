@@ -18,8 +18,9 @@ work at the console, and powers off; whatever it reports as published is
 on the volume. The volume is backed up (volume.raw.bak) before each boot
 that may write it.
 
-The image is guest-build-handoff for now: one processor, the eid Luau
-REPL, stored-program `run`, and `handoff`. Export uses tools/inspect_efs.py,
+The image is guest-workbench: the SMP broker kernel (application
+processors, jobs, the eid Luau REPL, staged writes and commit) with the
+build handoff (`handoff`, `put`). Export uses tools/inspect_efs.py,
 the one host-side EidolonFS reader; this tool writes none of its own.
 """
 
@@ -29,6 +30,7 @@ import argparse
 from hashlib import sha256
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -47,7 +49,7 @@ from check_guest_worker import TOP, Serial, boot, command  # noqa: E402
 from inspect_efs import evaluate, export  # noqa: E402
 from mkefs import build_image  # noqa: E402
 
-IMAGE: str = "guest-build-handoff"
+IMAGE: str = os.environ.get("EIDOLON_WORKBENCH_IMAGE", "guest-workbench")
 SECTOR: int = 512
 VOLUME_BLOCKS: int = 65536  # 256 MiB of 4 KiB blocks
 DEFAULT_STATE: Path = Path.home() / ".eidolon" / "workbench"
@@ -243,6 +245,22 @@ def handoff(s: Serial, cmd: str, want: bytes) -> bytes:
     return out
 
 
+def drain(s: Serial, quiet: float) -> bytes:
+    """What the console prints until it has been silent for `quiet` s."""
+    start: int = s.offset  # bytes already read but not yet consumed count
+    while True:
+        ready, _, _ = select.select([s.vm.stdout], [], [], quiet)
+        if not ready:
+            break
+        chunk: bytes = os.read(s.vm.stdout.fileno(), 8192)
+        if not chunk:
+            break
+        s.log.extend(chunk)
+    tail: bytes = bytes(s.log[start:])
+    s.offset = len(s.log)
+    return tail
+
+
 def program_output(out: bytes) -> str:
     """The program's console lines, without the kernel's markers."""
     lines: list[str] = []
@@ -322,10 +340,13 @@ def cmd_run(args: argparse.Namespace) -> None:
         for _ in range(4):
             try:
                 out += s.wait(b"EIDOLON_LAUNCH_END")
-                out += s.wait(b"\n")
                 break
             except RuntimeError:
                 continue
+        # A job's output can reach the console after its end line (the SMP
+        # kernel relays it; seen under KVM): read until the console is
+        # quiet for half a second.
+        out += drain(s, 0.5)
         text: str = program_output(out)
         if text:
             print(text)

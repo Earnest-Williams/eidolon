@@ -3,7 +3,7 @@
 
 enum { HANDOFF_TIMEOUT_MS=4000, HANDOFF_READ_HANDLE=1,
        HANDOFF_WRITE_HANDLE=2, HANDOFF_STAGE_HANDLE=3,
-       HANDOFF_COMPILER_TIMEOUT_MS=GU_LAUNCH_TIME_MAX_MS, HANDOFF_COMPILER_MEMORY=192u*1024*1024,
+       HANDOFF_COMPILER_TIMEOUT_MS=GU_LAUNCH_TIME_MAX_MS, HANDOFF_COMPILER_MEMORY=64u*1024*1024,
        HANDOFF_RUN_SEALED=3 };
 
 static struct {
@@ -116,17 +116,24 @@ static int handoff_read_span(void *ctx,uint64_t offset,void *out,size_t n) {
     bytes(out,(const uint8_t *)ctx+(size_t)offset,n);
     return 1;
 }
-static int handoff_admit(gu_elf_read read,void *ctx,size_t n) {
-    gu_static_elf_info layout;
-    return gu_rt_inspect_static_read(read,ctx,n,&layout)==GU_ELF_OK &&
-           layout.mapped_pages<=FP_NATIVE_IMAGE_FRAMES;
+static int handoff_admit(gu_elf_read read,void *ctx,size_t n,gu_static_elf_info *layout) {
+    return gu_rt_inspect_static_read(read,ctx,n,layout)==GU_ELF_OK &&
+           layout->mapped_pages<=FP_NATIVE_IMAGE_FRAMES;
+}
+/* A compiler's memory: its zero-filled statics (lub1 keeps its tables
+   there; P2's lub1 has about 200 MiB of them) and HANDOFF_COMPILER_MEMORY
+   more for its stack and maps, at most the launch maximum. */
+static uint64_t handoff_compiler_memory(const gu_static_elf_info *layout) {
+    const uint64_t want=(uint64_t)layout->static_pages*PAGE+HANDOFF_COMPILER_MEMORY;
+    return want<GU_LAUNCH_MEMORY_MAX?want:GU_LAUNCH_MEMORY_MAX;
 }
 static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned mode,
                                    const char *name,uint64_t files[HANDOFF_INPUTS],int compiler) {
     gu_sandbox *s=&worker_sandbox;
     launch_state *l=&s->launch;
     if(!boot_clock.calibrated || worker_draft_pending(s)) return "worker-unavailable";
-    if(!handoff_admit(read,ctx,n)) return "unsupported-layout";
+    gu_static_elf_info layout;
+    if(!handoff_admit(read,ctx,n,&layout)) return "unsupported-layout";
     clear(l,sizeof(*l));
     const char *const argv[]={name};
     l->read=read;
@@ -135,7 +142,7 @@ static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned 
     l->args=argv;
     l->argc=1;
     l->time_ms=compiler?HANDOFF_COMPILER_TIMEOUT_MS:HANDOFF_TIMEOUT_MS;
-    l->memory_bytes=compiler?HANDOFF_COMPILER_MEMORY:GU_LAUNCH_MEMORY_DEFAULT;
+    l->memory_bytes=compiler?handoff_compiler_memory(&layout):GU_LAUNCH_MEMORY_DEFAULT;
     l->frame_parent=FRAME_SEED_NATIVE_PARENT;
     l->handoff_mode=mode;
     l->granted=GU_CAP_FILE_READ;
