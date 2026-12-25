@@ -135,9 +135,11 @@ static uint64_t publish_request(gu_sandbox *s) {
        !publish_load_pattern(s->launch.publish_profile,pattern) || !*pattern ||
        !publish_matches(pattern,s->file_draft.publish_path)) {
         nf_target_digest(s->file_draft.digest,&s->file_draft.target,s->file_draft.op,
-                         s->file_draft.offset,s->file_draft.data,s->file_draft.n);
+                         s->file_draft.offset,draft_data(s),s->file_draft.n);
         s->file_draft.sealed=1;
         bytes(&worker_sandbox.file_draft,&s->file_draft,sizeof(s->file_draft));
+        /* The foreground sandbox's bytes live in worker_draft_bytes, not inline. */
+        bytes(draft_data(&worker_sandbox),s->file_draft.data,s->file_draft.n);
         clear(&s->file_draft,sizeof(s->file_draft));
         serial_write("EIDOLON_RESIDENT_DRAFT pending path=");
         serial_write(worker_sandbox.file_draft.publish_path); serial_write("\n");
@@ -156,7 +158,7 @@ static uint64_t publish_request(gu_sandbox *s) {
     if(!b_service_fs_begin(NATIVE_FS_COMMIT,0)) return GU_PUBLISH_REFUSED;
     efs_rc rc=efs_begin(&fs,"/");
     if(!rc) rc=efs_history_actor(&fs,EFS_HISTORY_RESIDENT,s->launch.publish_profile);
-    if(!rc) rc=efs_target_replace(&fs,&s->file_draft.target,s->file_draft.data,s->file_draft.n);
+    if(!rc) rc=efs_target_replace(&fs,&s->file_draft.target,draft_data(s),s->file_draft.n);
     if(!rc) rc=conversation_stage(&l,&record,message);
     if(!rc) rc=efs_commit(&fs,0,0);
     if(fs.editing) efs_discard(&fs);

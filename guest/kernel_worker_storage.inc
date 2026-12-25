@@ -230,7 +230,7 @@ static void dispatch_file_grant(gu_sandbox *sandbox,const ei_request *q,ei_reply
         if(q->op==EI_CAP_SEAL && sandbox->file_draft.op) {
             if(!efs_lineage_current(&fs,sandbox->file_draft.target.lineage)) { a->rc=ES_STALE; return; }
             nf_target_digest(sandbox->file_draft.digest,&sandbox->file_draft.target,sandbox->file_draft.op,
-                             sandbox->file_draft.offset,sandbox->file_draft.data,sandbox->file_draft.n);
+                             sandbox->file_draft.offset,draft_data(sandbox),sandbox->file_draft.n);
             sandbox->file_draft.sealed=1; a->rc=ES_OK;
         } else if((q->op==EI_CAP_WRITE || q->op==EI_CAP_WRITE_AT) && !sandbox->file_draft.op) {
             const uint64_t limit=(uint64_t)UINT32_MAX*4096;
@@ -245,7 +245,7 @@ static void dispatch_file_grant(gu_sandbox *sandbox,const ei_request *q,ei_reply
             a->rc=efs_lineage(&fs,sandbox->file_draft.target.lineage,0);
             if(a->rc) return;
             sandbox->file_draft.offset=q->op==EI_CAP_WRITE_AT?q->offset:0;
-            bytes(sandbox->file_draft.data,q->bytes,q->n);
+            bytes(draft_data(sandbox),q->bytes,q->n);
             sandbox->file_draft.n=q->n; sandbox->file_draft.op=q->op;
         }
     }

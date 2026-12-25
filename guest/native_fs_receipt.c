@@ -12,6 +12,7 @@ static const uint8_t tag[HEADER]={'E','I','D','N','F','S','3',0};
    Held in version 3 form; raw holds the file as read. */
 static uint8_t table[HEADER+CAPACITY*RECORD], raw[HEADER+CAPACITY*RECORD];
 static size_t used;
+_Static_assert(sizeof(table)==NF_LEDGER_BYTES,"the header names the ledger size");
 
 static void copy(void *dst,const void *src,size_t n) {
     volatile uint8_t *d=dst; const uint8_t *s=src;
@@ -44,17 +45,19 @@ void nf_digest(uint8_t digest[32],const ei_request *q) {
 void nf_target_digest(uint8_t digest[32],const efs_target *target,
                       unsigned op,uint64_t offset,const void *data,size_t n) {
     /* Independent domain from ordered legacy path mutations. A name, handle
-       and grant generation may all change before an authorized replay. */
-    static uint8_t record[80+EI_DATA];
-    copy(record,"NFSCAP01",8);
+       and grant generation may all change before an authorized replay.
+       The data is hashed on its own first: a launch draft can be far larger
+       than one mailbox (EFS_RAM_PAGES blocks), and the record stays fixed. */
+    uint8_t record[80+32];
+    tw_hash(data,(unsigned)n,record+80);
+    copy(record,"NFSCAP02",8);
     copy(record+8,target->volume,16);
     copy(record+24,target->root.bytes,16);
     copy(record+40,target->object.bytes,16);
     put(record+56,op==EI_CAP_WRITE?1:2);
     put(record+64,offset);
     put(record+72,n);
-    copy(record+80,data,n);
-    tw_hash(record,80+n,digest);
+    tw_hash(record,sizeof(record),digest);
 }
 void nf_dir_seed(uint8_t digest[32],const efs_target *target,const char *anchor,unsigned workspace) {
     uint8_t record[64+EFS_PATH];
