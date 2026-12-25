@@ -42,8 +42,8 @@ anyone's everyday machine.
   its administrative facilities remain usable; work that deliberately
   depends on that colleague may of course be affected.
 
-The Live Workspace Graph Architecture (revision 4.1) describes a long-term
-architectural direction: programs, jobs, services, views and optional agents
+The [Live Workspace Graph Architecture](workspace-graph-plan.md) (revision 4.1)
+describes a long-term architectural direction: programs, jobs, services, views and optional agents
 can be composed through explicit, capability-governed connections. A desktop
 is one possible composition, not a prerequisite. This direction informs the
 interfaces as they develop; it does not supersede this purpose, reorder the
