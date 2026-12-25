@@ -357,6 +357,9 @@ def cmd_run(args: argparse.Namespace) -> None:
         text: str = program_output(out)
         if text:
             print(text)
+        else:
+            tail: str = out.decode(errors="replace")[-2500:]
+            print(f"workbench: the program printed nothing; console:\n{tail}", file=sys.stderr)
         end = LAUNCH_END.search(out)
         if end is None:
             raise Failure(f"{cmd}: no end\n{out.decode(errors='replace')[-1500:]}")

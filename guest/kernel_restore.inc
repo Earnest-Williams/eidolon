@@ -138,6 +138,8 @@ static uint64_t publish_request(gu_sandbox *s) {
                          s->file_draft.offset,draft_data(s),s->file_draft.n);
         s->file_draft.sealed=1;
         bytes(&worker_sandbox.file_draft,&s->file_draft,sizeof(s->file_draft));
+        /* The foreground sandbox's bytes live in worker_draft_bytes, not inline. */
+        bytes(draft_data(&worker_sandbox),s->file_draft.data,s->file_draft.n);
         clear(&s->file_draft,sizeof(s->file_draft));
         serial_write("EIDOLON_RESIDENT_DRAFT pending path=");
         serial_write(worker_sandbox.file_draft.publish_path); serial_write("\n");

@@ -383,10 +383,14 @@ def exercise(args, code, variables, sector):
                 write_at_receipt = write_at_grant(s, disk, baseline)
                 write_at_aborts(s, disk, baseline)
                 boundary_receipt = write_at_boundary(s, disk, baseline)
-            else:
+            elif args.image == "guest-native-launch":
                 refused(s, "run --grant write:/work/out.txt /work/bin/launch.elf",
-                        b"capability-not-granted" if args.image == "guest-native-launch"
-                        else b"write-needs-foreground-launch")
+                        b"capability-not-granted")
+            else:
+                # A multiprocessor kernel runs a plain write-granted run in
+                # the foreground (workbench U5); a job cannot hold the draft.
+                refused(s, "start --grant write:/work/out.txt /work/bin/launch.elf",
+                        b"write-needs-foreground-launch")
             ended(s, "run /work/bin/launch.elf user-gs", 2, "exit",
                   (b"LAUNCH USER GS TRAP OK",))
             require(frame_totals(s) == baseline, "a user GS change damaged context return")
