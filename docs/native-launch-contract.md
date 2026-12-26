@@ -300,6 +300,7 @@ run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]
 | `over-budget` | an argument, the image, the time or the memory bound |
 | `invalid-option` | an option value that does not parse, or `--time 0` |
 | `time-source-unavailable` | the monotonic clock is not calibrated, so no deadline can be enforced |
+| `limits-unreadable` | the saved launch policy could not be read or validated |
 | `time-budget-unavailable` | the deadline would overflow the monotonic clock |
 | `capability-not-granted` | an unknown grant, or a file grant outside `/work/` |
 | `worker-draft-pending` | a sealed draft must be resolved first |

@@ -121,10 +121,9 @@ static int handoff_admit(gu_elf_read read,void *ctx,size_t n,gu_static_elf_info 
 }
 /* A compiler's memory: its zero-filled statics (lub1 keeps its tables
    there; P2's lub1 has about 200 MiB of them) and configurable workspace
-   more for its stack and maps, subject to the launch maximum. */
+   for its stack and maps, subject to the launch maximum. */
 static uint64_t handoff_compiler_memory(const gu_static_elf_info *layout) {
-    const uint64_t want=(uint64_t)layout->static_pages*PAGE+limits.value[LIM_WORKSPACE];
-    return want;
+    return (uint64_t)layout->static_pages*PAGE+limits.value[LIM_WORKSPACE];
 }
 static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned mode,
                                    const char *name,uint64_t files[HANDOFF_INPUTS],int compiler) {

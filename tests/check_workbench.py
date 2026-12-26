@@ -139,7 +139,9 @@ def check_limits(state: Path, accel: str, root: Path) -> None:
         s.command("run --memory 528486401 /work/bin/hello.elf", wb.TOP, b"reason=over-budget")
         s.vm.stdin.write(b"run --grant clock --time 120000 /work/src/elapsed.elf\r")
         s.vm.stdin.flush()
-        out = wb.wait_result(s, (wb.TOP,), 120000)
+        # On the SMP image the prompt returns when the job starts.
+        out = wb.wait_result(s, (b"EIDOLON_LAUNCH_END", b"EIDOLON_LAUNCH_REFUSED"), 120000)
+        out += wb.drain(s, 0.5)
         require(b"EIDOLON_LAUNCH_END status=0 reason=exit" in out, repr(out[-1500:]))
         wb.policy(s, "set launch.time.maximum 6h")
         receipt = s.command("launch receipts", wb.TOP)

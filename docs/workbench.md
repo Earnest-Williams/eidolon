@@ -25,8 +25,8 @@ python3 tools/workbench.py export /work/bin/prog.elf prog.elf
 State is in `~/.eidolon/workbench` (`--state` to change it). Each command
 but `init`, `ls` and `export` boots Eidolon once, KVM where `/dev/kvm` is
 usable and TCG otherwise, does its work at the console, and powers off;
-the volume is backed up to `volume.raw.bak` first. Under TCG a whole
-session of the gate below takes about 9 s.
+the volume is backed up to `volume.raw.bak` first. The U6 elapsed-time check alone
+runs for at least 70 guest seconds.
 
 - **Import** uses a new console command, `put begin /work/PATH SIZE`,
   `put data HEX`, `put end SHA256`: bytes are checked against size and
@@ -41,7 +41,9 @@ session of the gate below takes about 9 s.
 - **Gate**: `make check-workbench` (`tests/check_workbench.py`), workflow
   `workbench.yml` under TCG and KVM: import, a refused build, build and
   keep, run on a later boot, list, and export, whose bytes must equal the
-  Linux-hosted `lub1`'s output for the same source.
+  Linux-hosted `lub1`'s output for the same source. The gate also exercises
+  policy changes across boots, rejected transactions, a one-build override,
+  a managed run beyond 70 seconds and the original admission receipt.
 
 **The image (U1, 25 December 2026)** is `guest-workbench`: the SMP broker
 kernel of `guest-native-smp-probe` (application processors, background
