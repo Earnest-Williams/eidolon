@@ -233,8 +233,10 @@ holds the full design; these are its rules at a sandbox boundary.
    is working in.** Commit down goes to the base environment of the
    workspace where the command is given, and never to another one.
 6. **A project sandbox belongs to the workspace it was set up in,** even
-   while nobody is using it. The user can open it to a second workspace,
-   which opens the wall between the two for that project only.
+   while nobody is using it. The user can deliberately open it in a second
+   workspace, once the system has checked that they realise it is already in
+   use in the first (Earnest, 26 December 2026). That opens the wall between
+   the two for that project only.
 
 ## Open questions
 
