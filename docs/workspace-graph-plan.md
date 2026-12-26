@@ -94,17 +94,19 @@ A user logs in once and may have one workspace or many. A workspace has a base e
 
 Workspaces are walled off from each other as the two sides of an information barrier (a "Chinese wall") are in a law firm: what one side knows does not reach the other, while someone above both can see each. The user, at the login, is above the wall. Everything running inside a workspace is on one side of it.
 
-That the wall exists is Earnest's decision. These are its proposed consequences. Each is a default, and each has a [switch](#authority-is-set-by-switches):
+That the wall exists is Earnest's decision, and so is the rule for opening a project in two workspaces. The rest are proposed consequences. Each is a default, and each has a [switch](#authority-is-set-by-switches):
 
 | What | By default | To open it |
 |---|---|---|
 | Seeing the other side | A job cannot list, find or read anything in another workspace, or learn from a search or an error that it exists. | The user can look into and search all of them. |
 | Jobs and graphs | Each belongs to one workspace. | The user, being outside both, opens a connection or makes a one-off send across. |
 | Base environment | Each workspace has its own [home sandbox](sandbox-homes.md) as its base. Tools may be lent to several without lending the files made with them. | The user lets two workspaces share a base, which removes the wall for everything in it. |
-| Projects | A project folder belongs to the workspace it was set up in, even while closed, because files written by one side and later read by the other would pass through the wall. | The user opens the project to a second workspace, or moves it there. The wall is then open for that project only. |
+| Projects | A project folder belongs to the workspace it was set up in, even while closed, because files written by one side and later read by the other would pass through the wall. | The user deliberately opens the project in a second workspace, or moves it there. The system first checks that they realise it is already in use in the other one. The wall is then open for that project only. |
 | Clipboard | Each workspace has its own. | The user pastes across; this counts as a one-off send. |
 | System services | A service such as storage or a model may serve both sides, but must not carry one side's information to the other. | Not applicable: this is a requirement on the service. |
 | Agents | An agent working in a workspace keeps its memory and model context on that side. | See the open question below. |
+
+That check is for the person, not for the programs around them. It is a system-owned prompt, naming the other workspace, that nothing in either workspace can read, imitate or answer. A program that tries to open the project itself is told only that it is not available, exactly as if it did not exist.
 
 Every opening is recorded and can be closed again. Closing one does not recall what has already crossed. The wall covers what the system mediates; it does not claim to hide timing or load on shared hardware.
 
@@ -496,7 +498,7 @@ A useful early demonstration is two ordinary native programs feeding a programma
 - A live graph reconfiguration handles in-flight data according to its contract and preserves the previous arrangement if replacement fails where promised. Coordinated changes, concurrent mutations and partial failure cannot make an unauthorised intermediate information or control path operative.
 - Cyclic graphs run under finite authorised aggregate budgets from the first graph implementation; exhaustion, repeated spawning, amplification, blocked cycles and nested graphs cannot evade limits. Managed circular waits are reported; ordinary exterior-event waiting is not falsely classified as deadlock. Suspended graphs remain bounded; expiry releases resources even if the owner is away, retaining authorised saved artifacts, definition and termination report, and reporting any unsupported or lost volatile state.
 - An agent can be given full authority in one explicit step on a new system, and can separately be required to ask before acting. With permission to send without asking, earlier exposure within the same workspace causes no prompt but is recorded. No number of approvals changes a switch.
-- Leaving a workspace does not stop its jobs, and returning shows them as they are. A job in one workspace cannot read, find or detect anything in another by any mediated route, including files, search, errors, the clipboard, shared services and an agent's memory, until the user opens that route. Opening one project in two workspaces opens nothing else.
+- Leaving a workspace does not stop its jobs, and returning shows them as they are. A job in one workspace cannot read, find or detect anything in another by any mediated route, including files, search, errors, the clipboard, shared services and an agent's memory, until the user opens that route. Opening one project in two workspaces takes a deliberate confirmation by the user, which no program can see or give, and opens nothing else.
 - Shared-service work is charged to an explicit authorised principal; authorised hard expenditure cannot be exceeded by outstanding unreserved work. Metering identifies the exact charged events.
 - Closing a view, saving a recipe, keeping a session and restoring a supported snapshot have distinct lifetime semantics.
 - A graph created by an agent or another creator-bound program cannot acquire new grants or outlive its maker without the required authorisation, accountable owner and funding. Any supported live adoption revalidates authority and preserves outstanding obligations. Ownership chains cannot cycle or lack an accountable human root. Loss of intermediate owner authority suspends affected graphs pending authorised succession, without increasing privileges or renewing funding.
