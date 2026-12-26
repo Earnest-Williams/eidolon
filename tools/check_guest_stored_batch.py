@@ -31,7 +31,8 @@ END_FIELDS = re.compile(
 )
 RECEIPT = re.compile(
     rb"(?m)^EIDOLON_LAUNCH_RECEIPT serial=(\d+) status=(\d+) reason=([a-z-]+)"
-    rb"(?: maps-denied=(\d+))?(?: throttled=\d+)? generation=([0-9a-f]{4})(?: recording=\d+)?\r\n"
+    rb"(?: maps-denied=(\d+))?(?: throttled=\d+)? generation=([0-9a-f]{4})(?: recording=\d+)?"
+    rb"([^\r\n]*)\r\n"
 )
 WORKER_END = re.compile(
     rb"(?m)^EIDOLON_GUEST_(?:EXIT no sealed draft|REVOKED [^\r\n]+)\r\n"
@@ -116,7 +117,7 @@ def replay_case(serial, case, transcript):
     return end.group(4) is not None
 
 
-def run_case(serial, case, path, input_path, expected_serial, replay=False):
+def run_case(serial, case, path, input_path, expected_serial, replay=False, *, current=True):
     record = "--record " if replay else ""
     command = f"run {record}--time {case.time_ms} --memory {case.memory_bytes} --grant file:{input_path} {path}"
     serial.vm.stdin.write(command.encode("ascii") + b"\r")
@@ -136,7 +137,14 @@ def run_case(serial, case, path, input_path, expected_serial, replay=False):
     if int(receipt) != expected_serial or not 0 <= int(status) <= 255 or generation != begin[1]:
         raise RuntimeError(f"{case.name}: inconsistent launch receipt: {fields!r}")
     listed = RECEIPT.findall(serial.command("launch receipts", TOP))
-    if not listed or listed[-1] != (receipt, status, reason, denied or b"", generation):
+    # J6 and S3 exercise pinned ABI fixtures. The current kernel must
+    # additionally confirm both budgets under factory policy.
+    suffix = b""
+    if current:
+        suffix = (f" policy=1 requested-ms={case.time_ms} admitted-ms={case.time_ms}"
+                  f" requested-bytes={case.memory_bytes} admitted-bytes={case.memory_bytes}").encode()
+    expected = (receipt, status, reason, denied or b"", generation, suffix)
+    if not listed or listed[-1] != expected:
         raise RuntimeError(f"{case.name}: launch receipts did not confirm {fields!r}: {listed!r}")
     console = transcript[begin.end():]
     worker_end = WORKER_END.search(console)
@@ -212,7 +220,8 @@ def run_batch(args, cases, image_for=current_image):
             with boot(args, code, variables, root / "vm", disk, args.sector, label) as serial:
                 serial.command("launch receipts", TOP, b"EIDOLON_LAUNCH_RECEIPTS none")
                 for number, (case, elf, data) in enumerate(launches, 1):
-                    results.append(run_case(serial, case, elf, data, number, getattr(args, "replay", False)))
+                    results.append(run_case(serial, case, elf, data, number, getattr(args, "replay", False),
+                                            current=image_for is current_image))
             with disk.open("rb") as f:
                 if file_digest(f, "sha256").digest() != original:
                     raise RuntimeError(f"{label}: read-only runs changed the state image")

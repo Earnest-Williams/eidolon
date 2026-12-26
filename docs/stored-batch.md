@@ -35,7 +35,9 @@ The runner writes one ordered JSON array to standard output. Each row has
 not an outcome: an abnormal stop can carry receipt status zero. The end
 reason distinguishes `exit`, `fault`, `timeout` and `out-of-memory`.
 Each end record must match the newest record read back from `launch
-receipts`. Admission refusals, malformed transcripts and host-side
+receipts`. For the current kernel the runner checks the factory policy
+revision and both requested and admitted budgets against the manifest.
+The J6 and S3 fixtures check their pinned ABI receipts. Admission refusals, malformed transcripts and host-side
 timeouts fail the batch rather than being returned as guest terminations.
 
 A disk holds at most 32 cases (64 files plus `/work`, below the
