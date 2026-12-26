@@ -3,6 +3,22 @@
 **What it is for:** [the purpose page](docs/purpose.md), confirmed
 7 December 2026. Eidolon is first a proof of concept.
 
+## Now
+
+*Updated 26 December 2026.*
+
+- **Priority (Earnest, 23 December):** a system he can boot, write Lub
+  programs in and use for persistent work. Its image is `guest-workbench`,
+  driven by `tools/workbench.py`; see [workbench](docs/workbench.md).
+- **Just finished:** U6, [operator limits](docs/workbench.md#operator-limits)
+  (#110). U1 to U4, U7 and U8 are done, and U5 is done in part.
+- **Open in that plan:** the rest of U5 (more than two input files, a
+  directory listing), then optional W4 (directory export, live export, an
+  in-guest line editor). After that, what Earnest finds by using it.
+- **Also in progress:** [deterministic replay](docs/native-replay.md).
+  R0 to R4.4 are built, with the validation limits stated there. R4.5 and
+  everything from R5 on are not.
+
 **Reference:** 7 December 2026, x86-64 UEFI, QEMU Q35 under TCG. The default
 native image uses one vCPU. The opt-in SMP runtime is tested at 1, 2 and 4
 vCPUs, and the isolated AP bootstrap is tested up to 16 vCPUs.
@@ -81,9 +97,8 @@ publication across broker loss.
   merged: stored ELF admission as a host gate, a batch runner for stored
   programs, the Lub S3 corpus and M1 fixture run on Q35, and a build
   handoff that validates a sealed C build before promoting a binding;
-- plans, none implemented: the [discovery design](docs/discovery-design.md)
-  (approved baseline), the [Eidolon protocol](docs/eidolon-protocol.md)
-  and [deterministic replay](docs/native-replay.md);
+- plans, not implemented: the [discovery design](docs/discovery-design.md)
+  (approved baseline) and the [Eidolon protocol](docs/eidolon-protocol.md);
 - a [review of the plans and documents](docs/review-2026-12-07.md);
 - [memory](docs/native-memory-plan.md) stages M1 and M2: a stored program
   may use up to 504 MiB, the frame pool takes every eligible frame on
@@ -228,5 +243,8 @@ again by accepting its surviving generation, with `efs-recover` on an image or
 `efs_namespace_accept_surviving` in trusted code; see
 [Recovery quarantine](docs/eidolonfs-namespace-prototype.md#recovery-quarantine).
 
-**Next:** Native REPL, package parity, receipt rollover and fallback boot are all in the release gate. See [M94 promotion](docs/history/native-broker-default-m94.md). The build-evidence gate is met on the reference Debian toolchain, so the open gate is expanding storage and execution authority, in this order: capability-based broker file operations as the [namespace design](docs/eidolonfs-namespace-design.md) specifies, then writable copy-on-write workspaces. The native entropy source that came first in this list arrived in M98. The first capability operations have landed, as [single-file grants](docs/native-file-capabilities.md); creation, directories, multi-operation drafts, delegation and durable grants remain. See the [roadmap](docs/current-roadmap.md). Systems beyond it are planned in the [future systems plan](docs/future-systems-plan.md). Do not start the deferred mapping and storage
-features simply because a particular Q35 test is green.
+**Next:** see [Now](#now). The longer-term order for storage and execution
+authority is in the [roadmap](docs/current-roadmap.md), and systems beyond it
+are in the [future systems plan](docs/future-systems-plan.md). Do not start
+the deferred mapping and storage features simply because a particular Q35
+test is green.

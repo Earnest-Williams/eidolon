@@ -1,16 +1,42 @@
+# Start here
+
+1. [What Eidolon is for](docs/purpose.md). Every plan is judged against it.
+2. The "Now" section of [project status](PROJECT-STATUS.md): what was just
+   finished and what comes next. A change that finishes or reorders that
+   work updates the section in the same pull request, so the next agent
+   doesn't need a separate hand-over.
+3. The document for the area you are changing, linked from project status.
+   Notes under `docs/history/` and `evidence/` record the past; they don't
+   describe current behaviour.
+
 # Development environment
 
-Use `/home/earnest/.local/bin/sdc` when setting up this project's Python/Conda
-environment. Run it in the project root; it creates `environment.yml`, generates
-the local `.envrc`, creates the Mamba/Conda environment and runs `direnv allow`.
-If the environment already exists, use `sdc -u`. After changing dependencies in
-`environment.yml`, run `sdc -u` to update the environment. `sdc -u` does not
-remove packages; add `--prune-env` to remove packages that are no longer listed
-in `environment.yml`.
-Use `sdc -v VERSION` to select a Python version; the default is 3.11.
-Avoid `sdc -f` unless intentionally recreating the environment.
+**On Earnest's machine,** use `/home/earnest/.local/bin/sdc` for this
+project's Python/Conda environment. Run it in the project root; it creates
+`environment.yml`, generates the local `.envrc`, creates the Mamba/Conda
+environment and runs `direnv allow`. If the environment already exists, use
+`sdc -u`, also after changing `environment.yml`. `sdc -u` does not remove
+packages; add `--prune-env` for that. Use `sdc -v VERSION` to select a
+Python version; the default is 3.11. Avoid `sdc -f` unless intentionally
+recreating the environment.
 
-See [SETUP.md](SETUP.md) for build prerequisites, commands and archive provenance.
+**In a cloud session** there is no `sdc`. If QEMU, OVMF or orjson is missing,
+install it and then run the gate; don't report guest checks as unavailable:
+
+```sh
+apt-get update
+apt-get install -y --no-install-recommends qemu-system-x86 ovmf clang lld binutils make
+python3 -m pip install orjson
+python3 tests/check_workbench.py --lub ../lub --build-dir build --accel tcg
+```
+
+The last command is the whole workbench session and takes a few minutes.
+`make check` covers the base seed only; choose other checks from
+[test the layer you changed](docs/current-verification.md#test-the-layer-you-changed).
+See [SETUP.md](SETUP.md) for build prerequisites and archive provenance.
+
+After changing a limit or a setting, run `python3 tools/doc_limits.py`; the
+limits tables in the docs are generated.
 
 # Compatibility
 
