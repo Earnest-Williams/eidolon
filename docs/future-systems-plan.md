@@ -1297,9 +1297,10 @@ connections while they run, and build any view of them, from a line of text
 to a desktop.
 
 The design is the [workspace graph plan](workspace-graph-plan.md)
-(revision 4.1, 25 December 2026). It is a long-term direction: it doesn't
-reorder the [roadmap](current-roadmap.md) or the
-[workbench](workbench.md), and the five demonstrations don't depend on it.
+(revision 4.1, 25 December 2026). It is a long-term direction, and the
+five demonstrations don't depend on it. Milestones 1 and 2 start when the
+[workbench plan](workbench.md#proposed-sequence) is finished, W4 included
+(Earnest, 26 December 2026). The later ones are not scheduled.
 This section places it among the other plans. Where the two differ on the
 design, that plan wins.
 
@@ -1373,7 +1374,6 @@ growing beside the protocol and the live handles.
 
 **Decisions for Earnest:**
 
-- When does milestone 1 start, relative to the rest of the workbench plan?
 - May a request trigger allow a connection for a set time or amount, or
   does every item need its own yes at first?
 - Does the first connection use a simple copied buffer (sooner, and
@@ -1496,6 +1496,7 @@ until then.
 20. **Home sandboxes ([design](sandbox-homes.md)):** the four proposals
     awaiting a decision (tools lent inward, inner visibility, pinned
     phantoms, re-homing on move in) and its open questions.
-21. **Live connections (section 15):** when to start; whether a request
-    trigger may allow a set time or amount; a copied buffer first, or wait
-    for the protocol's rings.
+21. **Live connections (section 15):** ~~when to start~~ (after the
+    workbench plan, 26 December 2026); whether a request trigger may allow
+    a set time or amount; a copied buffer first, or wait for the
+    protocol's rings.
