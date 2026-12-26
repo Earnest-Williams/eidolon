@@ -1,8 +1,11 @@
 # Home sandboxes: latent and active sandboxes, phantoms and commits
 
 **Status: design direction, agreed 4 December 2026. Nothing is
-implemented.** The model and the rules in [The model](#the-model) and
-[The four movements](#the-four-movements) are agreed. The items under
+implemented.** [Connections](#connections-the-one-standing-path) were added
+on 26 December 2026 from Earnest's decisions of 25 December in the
+[workspace graph plan](workspace-graph-plan.md). The model and the rules in
+[The model](#the-model) and [The four movements](#the-four-movements) are
+agreed. The items under
 [Proposals awaiting a decision](#proposals-awaiting-a-decision) are
 recommendations that Earnest has not yet confirmed.
 
@@ -57,7 +60,8 @@ Setup is a single step.
 **Seeing is not using.** From outside a sandbox, its contents can be listed:
 `ls /proj/editor/` shows the names and metadata of its files. Reading,
 editing or running them from outside requires one of the explicit
-movements below.
+movements below, or a [connection](#connections-the-one-standing-path)
+to a program running there.
 
 ## The four movements
 
@@ -131,13 +135,43 @@ owns it. Code that is committed down may run in the shell's sandbox from
 then on, so committing down an executable is the one way code moves
 outward, and it is always a deliberate act.
 
+## Connections: the one standing path
+
+The four movements move objects, once each. A **connection** is different:
+it links two running programs and stays open until it is disconnected,
+expires or is revoked. A one-off **send** between running programs follows
+the same rules. The [workspace graph plan](workspace-graph-plan.md#13-sandbox-boundaries)
+holds the full design; these are its rules at a sandbox boundary.
+
+- **Opened only from outside,** by a party with authority over both ends.
+  This keeps the rule that inner code starts nothing.
+- **Asking needs a request trigger.** By default inner code cannot even ask
+  for a connection, an outside file, a device or anything else beyond its
+  sandbox. A *request trigger* is a grant, made from outside for one named
+  sandbox and one kind of request, that lets it ask. It is never a default,
+  never inherited, never carried in by a saved graph, and starts very
+  narrow. The outside still decides each request, and being approved often
+  never widens the trigger.
+- **Data that crosses is not promoted.** A file saved outside from bytes a
+  sandbox sent keeps its origin. It may be read under the receiver's
+  grants, but it may not be launched outside until it is
+  [committed down](#commit-down). This limits rule 1 of
+  [the model](#the-model): the receiver created the file, but not the code
+  in it.
+- **What this cannot stop.** Eidolon checks launches. It cannot stop an
+  interpreter already running outside from evaluating text it receives;
+  that program is limited only by its own grants. Connecting a sandbox to
+  a powerful receiver is therefore a decision in its own right.
+
 ## Security properties
 
 - **Code never runs outward.** Code runs in its home sandbox, or (under
   [proposal 1](#proposals-awaiting-a-decision)) in a sandbox nested inside
   it. It reaches an outer sandbox only by being committed down.
 - **Nothing leaves a sandbox on its own.** Inner code cannot start any
-  movement, so it cannot push data out or pull data in.
+  movement or open any connection. Once the outside has opened a
+  connection, data flows along it without further approval, within that
+  connection's limits, until it ends.
 - **Listing is not access.** Seeing names and metadata from outside grants
   nothing. Reading, editing and running each need a movement.
 - **Name resolution never adds authority,** as in the
@@ -196,7 +230,10 @@ outward, and it is always a deliberate act.
   same rules apply at every level?
 - **Other authority:** this design covers objects. Network access, devices
   and credentials still need grants; how those attach to a home sandbox is
-  open.
+  open. Asking for one from inside needs a
+  [request trigger](#connections-the-one-standing-path).
+- **Origin marks:** how a file saved from a connection records its origin,
+  and how far a compiler that read it must mark what it builds.
 - **Many phantoms:** several phantoms of the same object each keep their own
   diff; committing one up makes the others' base generations stale.
 - **Directories:** whether a whole directory can be used as a phantom, and

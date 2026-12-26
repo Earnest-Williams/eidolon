@@ -130,4 +130,14 @@ These are carried over from the plan:
   the common names to a person. Devices, the broker's own status lines and
   Luau errors still use their local words.
 
+- **Connections, jobs and graphs** have no states here yet. The
+  [workspace graph plan](workspace-graph-plan.md#connection-lifecycle-and-neighbouring-graphs)
+  needs a peer to see *suspended*, *resumed*, *exhausted*, *revoked*,
+  *ended* and *unreachable*, even while its data is blocked. The
+  connection contract
+  ([section 15](future-systems-plan.md#15-live-connections-panes-and-desktops-l),
+  milestone 1) maps these onto this vocabulary, adding a state only where
+  none fits. *Suspended* is the likely addition: unlike *unavailable*, it
+  is deliberate and has an expiry.
+
 - **Tools and organs** from the backlog are not yet lifecycle classes.

@@ -157,6 +157,12 @@ may do. Each change is logged with its time.
 - **Trees.** Ending a sandbox ends all its descendants first. A child whose
   parent ends is ended too; there are no orphans. Budgets lent to a child
   return to the parent when it ends.
+- **Outliving the creator.** A [workspace graph](workspace-graph-plan.md#9-graph-ownership-ordinary-automation-and-optional-agents)
+  that is approved to outlive the program that made it is not an exception
+  to the rule above. It is launched from its definition under a separate
+  owner with its own approved budget, as a
+  [kept job](native-launch-contract.md#kept-jobs) is, and is never a child
+  of its maker. Moving a running child to a new owner is not supported.
 - **Storage authority does not grow.** Publishing stays with the console
   (below). A child receives no storage session unless the parent passes a
   narrower one it holds.
@@ -238,6 +244,28 @@ ended.
 - Pools resize live (Earnest, 2026-12-04).
 - Idle cores are lent with reclamation, so held-back cores are used ad hoc
   (Earnest, 2026-12-04).
+
+## What live connections will add
+
+Not designed here, but the records and calls above must leave room for the
+[workspace graph plan](workspace-graph-plan.md). That plan's sandboxes are
+[home sandboxes](sandbox-homes.md), not this document's one address space
+per running program, so two programs from one home sandbox can be connected
+without crossing a boundary in its sense.
+
+- **Waiting on several things at once.** Nothing in the native interface
+  waits for whichever of several inputs, children or timers comes first. A
+  program with two inputs needs it, and so does any loop.
+- **A budget over a group that is not one tree.** Budgets here follow
+  parent and child. A graph can join jobs from different trees, so it needs
+  its own total, and spawning or replacing jobs must not reset it.
+- **Shared jobs.** A job has one owner and one budget however many graphs
+  use it. Work done to answer a request is charged to the requester, as in
+  [the Eidolon protocol](eidolon-protocol.md#requirements) (R7).
+- **Suspension.** A finite launch that exhausts its budget ends. For a graph the
+  agreed starting policy is to suspend and notify where that is safe, keep
+  its memory for a limited time, then release it. No suspended state exists
+  yet; a single launch keeps today's behaviour.
 
 ## Decisions still open
 
