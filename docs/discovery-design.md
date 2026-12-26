@@ -1045,6 +1045,11 @@ direction agreed in that review, so the specification starts from it.
   a new connection is allowed belongs to enforcement: it is never read from
   discovery's catalogs or its disposable indexes (invariants 4 and 8).
 
+- **Workspaces (added 26 December 2026).** A query made inside a
+  [workspace](workspace-graph-plan.md#the-wall-between-workspaces) covers
+  that workspace only, and does not reveal that a result exists behind the
+  wall. The user, who is above the wall, may search all of them.
+
 ### 23.2 Composite discovery views and resource accounting
 
 - **Several domain roots.** Section 6.1's single `namespace_root` becomes

@@ -1,15 +1,15 @@
 # Eidolon — Live Workspace Graph Architecture
 
 **Status:** Architectural proposal, revised 25 December 2026  
-**Scope:** Workspace composition, application interoperability, human and agent interaction, execution budgets, authority and observability  
+**Scope:** Workspaces, composition of programs, application interoperability, human and agent interaction, execution budgets, authority and observability  
 **Sources:** The original Ratspace discussion, three adversarial workspace-graph reviews, an independent-context review of Revision 3, and Earnest's subsequent architectural decisions.
-**Revision:** 4.1 — Revision 4 architectural baseline, with an editorial clarification of its relationship to the existing roadmap.
+**Revision:** 4.1 — Revision 4 architectural baseline, with an editorial clarification of its relationship to the existing roadmap. Amended 26 December 2026: *workspace* and *graph* now mean different things, and authority follows Earnest's switch rules.
 
 This is an architectural proposal, not an implementation specification or a claim that the features already exist. Part I identifies intended architectural principles; Part II illustrates their consequences; Part III records candidate implementation choices, recommended defaults and open questions separately. Ratspace is an inspiration, not a limit.
 
 ### Relationship to the existing roadmap
 
-This proposal defines a long-term architectural direction. It does not supersede Eidolon's purpose, existing implementation roadmap or proof-of-concept milestones. Existing development should continue, with the architectural principles informing interface and infrastructure decisions where relevant. Workspace-specific functionality should be introduced when its dependencies are sufficiently mature and its implementation serves an independently useful purpose.
+This proposal defines a long-term architectural direction. It does not supersede Eidolon's purpose, existing implementation roadmap or proof-of-concept milestones. Existing development should continue, with the architectural principles informing interface and infrastructure decisions where relevant. Functionality specific to this plan should be introduced when its dependencies are sufficiently mature and its implementation serves an independently useful purpose.
 
 ## Decisions explicitly made by Earnest
 
@@ -26,6 +26,9 @@ This proposal defines a long-term architectural direction. It does not supersede
 - Recognise computational, authority/ownership and presentation topologies as distinct relationships, with a historical dimension across them; their different invariants must not be conflated.
 - One job may participate in several graphs without becoming multiply owned or implicitly subject to every graph's lifecycle controls.
 - Graph reconfiguration must never make an unauthorised intermediate topology operative.
+- **A workspace is a layer between the login and the terminals or panes** (26 December 2026). A user logs in once and may have any number of workspaces. Each can have its own environment and holds everything open in it, a desktop included. It is like a virtual desktop that covers the terminals and everything else, not only the screen. Workspaces are walled off from each other like the two sides of a "Chinese wall".
+- **Everything is a switch** (26 December 2026). The main agent starts very restricted and gains authority as Earnest comes to trust it, but nothing may prevent giving it full authority on day one. Being able to act and having to ask first are separate: an agent with nearly complete power may still have a switch that requires permission to act.
+- **Anything done to the system can be undone** (26 December 2026). What has already been sent outside it cannot be called back.
 
 The agreed starting policy for exhausted budgets is suspension and notification where supported, followed by bounded retention and explicit expiry, rather than indefinite resource retention. Specific retention periods, mechanisms and actions are implementation choices; see Part III.
 
@@ -37,7 +40,7 @@ Other principles in Part I are proposed architectural consequences of the discus
 
 Eidolon is an environment in which humans, programs and agents can dynamically compose functionality, control how that functionality is observed and manipulated, and preserve the resulting arrangements as reusable parts of the operating system.
 
-A workspace is a persistent, live, programmable graph of jobs, services, applications, components, data and agents. The graph describes the topology of computation, information and authority.
+A graph is a persistent, live, programmable set of connected jobs, services, applications, components, data and agents. It describes the topology of computation, information and authority. A [workspace](#workspaces) is the place a person or agent works in; it may hold several graphs, or none.
 
 The graphical desktop is one possible view of that graph. A shell, textual dashboard, remote interface and agent-facing representation are other views. No graphical desktop is fundamental to the environment, and no distinction between desktop and command line requires a separate underlying architecture.
 
@@ -45,7 +48,7 @@ The intended experience combines Scratch-style visual composition, Unix-style in
 
 ### Agent independence
 
-All fundamental facilities — graph creation, inspection and editing; job control; data transfer and transformation; presentation, observation, interaction and security; requests and approvals; resource accounting; persistence, recovery and replay — must be usable and enforceable without any AI or model service. A human, ordinary program, script or deterministic service can operate the underlying interfaces. No resident agent, model inference, AI-generated classification or AI judgment is necessary to boot, administer, secure or operate the workspace system. The user must have a direct non-AI path for every fundamental operation.
+All fundamental facilities — graph creation, inspection and editing; job control; data transfer and transformation; presentation, observation, interaction and security; requests and approvals; resource accounting; persistence, recovery and replay — must be usable and enforceable without any AI or model service. A human, ordinary program, script or deterministic service can operate the underlying interfaces. No resident agent, model inference, AI-generated classification or AI judgment is necessary to boot, administer, secure or operate the system. The user must have a direct non-AI path for every fundamental operation.
 
 A particular user-created workflow may deliberately depend on an agent or model; failure or absence of that optional node affects that workflow according to its declared failure policy, not the availability of the underlying operating-system facilities. An agent has no inherent authority merely because it is an agent.
 
@@ -63,7 +66,8 @@ Eidolon may be designed to support a persistent personal agent as an important u
 | Connection | A live, individually authorised relationship between endpoints, with transfer, delivery and policy semantics. |
 | View | A graphical, textual or agent-facing representation of an object or graph. |
 | Pane | A placement or presentation of a view; not necessarily the owner of the underlying computation. |
-| Workspace | A composition of objects and connections, with configuration, presentation and history. |
+| Graph | A set of connected jobs, with configuration, presentation and history. |
+| Workspace | One of several places a user works in under one login: a base environment and everything open in it. |
 | Graph definition | A portable description of intended components, relationships, policies and views. |
 | Owner | An accountable principal with explicit authority over the graph's lifecycle, policy and funding; not necessarily its creator or a running job. Every ownership chain terminates at a human principal. |
 | Execution envelope | A bounded, attributable grant of resources and lifetime for a job, graph or supported subordinate activity. |
@@ -78,9 +82,39 @@ Distinguish three related representations:
 
 They must not be conflated. The exact storage and projection model remains an implementation choice.
 
+### Workspaces
+
+A user logs in once and may have one workspace or many. A workspace has a base environment and holds everything open there: terminals, running programs, graphs, panes, and a desktop or none. For example, an "Eidolon" workspace might hold a desktop, three terminals and a running build, while "writing" holds one terminal.
+
+- **Leaving is not closing.** Jobs in a workspace continue, within their budgets, when the user switches to another. The user can return to it, from another machine too.
+- **A workspace is not a grant.** What a job may do comes from its sandbox, its grants and the switches that apply to it. The wall below can only take reach away.
+- **Agents have workspaces too.** An authorised user can look into them.
+
+#### The wall between workspaces
+
+Workspaces are walled off from each other as the two sides of an information barrier (a "Chinese wall") are in a law firm: what one side knows does not reach the other, while someone above both can see each. The user, at the login, is above the wall. Everything running inside a workspace is on one side of it.
+
+That the wall exists is Earnest's decision. These are its proposed consequences. Each is a default, and each has a [switch](#authority-is-set-by-switches):
+
+| What | By default | To open it |
+|---|---|---|
+| Seeing the other side | A job cannot list, find or read anything in another workspace, or learn from a search or an error that it exists. | The user can look into and search all of them. |
+| Jobs and graphs | Each belongs to one workspace. | The user, being outside both, opens a connection or makes a one-off send across. |
+| Base environment | Each workspace has its own [home sandbox](sandbox-homes.md) as its base. Tools may be lent to several without lending the files made with them. | The user lets two workspaces share a base, which removes the wall for everything in it. |
+| Projects | A project folder belongs to the workspace it was set up in, even while closed, because files written by one side and later read by the other would pass through the wall. | The user opens the project to a second workspace, or moves it there. The wall is then open for that project only. |
+| Clipboard | Each workspace has its own. | The user pastes across; this counts as a one-off send. |
+| System services | A service such as storage or a model may serve both sides, but must not carry one side's information to the other. | Not applicable: this is a requirement on the service. |
+| Agents | An agent working in a workspace keeps its memory and model context on that side. | See the open question below. |
+
+Every opening is recorded and can be closed again. Closing one does not recall what has already crossed. The wall covers what the system mediates; it does not claim to hide timing or load on shared hardware.
+
+**Open:** where the main agent stands. It may be above the wall, as the user is, or on one side at a time, with a separate memory for each workspace. The candidate default is one side at a time, with a switch that puts it above.
+
+*Workspace* in the existing storage documents and commands is something else: a private [copy-on-write view of a directory](history/native-workspaces-m105.md).
+
 ### Distinct graph topologies
 
-A workspace brings together different kinds of relationships over potentially shared identities. Their invariants are not interchangeable:
+A graph brings together different kinds of relationships over potentially shared identities. Their invariants are not interchangeable:
 
 | Topology | Relationships | Architectural constraint |
 |---|---|---|
@@ -89,7 +123,7 @@ A workspace brings together different kinds of relationships over potentially sh
 | Presentation | Views, panes, layouts, containment and focus | Visual containment cannot recursively contain itself; presentation does not imply observation or interaction rights. |
 | Historical | Recorded or reconstructable changes to objects, connections, authority, exposure and presentation | Subject to retention, current access authority, provenance and replay limitations. |
 
-These are conceptual topologies, not a requirement for separate databases, graph engines or security models. They may share identities, be projected from existing authoritative objects and appear together in an authorised workspace inspector. Intended, live and historical state are distinct temporal/state representations; the first three topologies may each have intended and live projections and a recorded history.
+These are conceptual topologies, not a requirement for separate databases, graph engines or security models. They may share identities, be projected from existing authoritative objects and appear together in an authorised graph inspector. Intended, live and historical state are distinct temporal/state representations; the first three topologies may each have intended and live projections and a recorded history.
 
 ### Shared job participation
 
@@ -210,7 +244,7 @@ The exact scheduling algorithm, accounting units, queue implementation, default 
 
 ## 8. Polyglot programmable panes
 
-Lub is the native language for workspace inspection, orchestration, typed transformations and reusable system components. It must not be the only language available.
+Lub is the native language for graph inspection, orchestration, typed transformations and reusable system components. It must not be the only language available.
 
 Any supported runtime, REPL or compiled program can participate through a suitable port contract or adapter: Lub, JavaScript, Python, a shell, SQL, a native executable or an agent.
 
@@ -240,6 +274,17 @@ By default, an agent must obtain approval before creating a graph that outlives 
 
 Building a graph grants nothing by itself. A definition can request only authority already delegable by its maker or explicitly granted by an authorised party. All graphs, however constructed, must remain inspectable and editable by the authorised user.
 
+### Authority is set by switches
+
+Restricted is a default, not a ceiling. Every limit in this plan that applies to an agent or another program, including budgets, request rules and approval rules, is a switch that a person with authority over it can change, one at a time or all at once, from the first day.
+
+- **Power and permission are separate switches.** One says whether a program is able to do something; the other says whether it must ask first. An agent may be able to do nearly everything and still have to ask before some or all of it.
+- **Only a person's explicit act, or a principal that person has explicitly delegated it to, changes a switch.** An agent may suggest a change and point to its record. Being approved many times never changes a switch by itself.
+- **Exposure is a record, not a veto.** Where a person has let a program send information out without asking, what it has read before does not cause a prompt. The record shows afterwards what went where. The [wall between workspaces](#the-wall-between-workspaces) is the exception: permission to send does not open it, and crossing it has its own switch.
+- **Authority can be inspected and withdrawn** at any level, including full authority.
+
+Where another section calls something narrow, bounded or refused, that is how the switch starts, unless Earnest has decided otherwise for that rule.
+
 ## 10. Filterable and securitised observability
 
 Capabilities govern connections, representations and interaction mechanisms, not just access to an application as a whole.
@@ -265,7 +310,7 @@ Capabilities and derived grants may narrow, not silently widen. Revocation preve
 
 The security topology must account for complete information paths, not only individually authorised edges. Record provenance at mediated transfer boundaries from the earliest communication implementation, subject to metadata sensitivity and retention policy; do not require a human or model to remember to mark every source before any provenance is tracked. Record the exposure necessary for enforcement without indiscriminately recording message contents or secrets. Distinguish provenance (where information came from), classification (restrictions and trust properties) and approval policy (whether a proposed action requires further authority). Tracking an exposure does not itself imply prompting the user.
 
-A document reader and a network publisher may each have legitimate grants, yet connecting them can create a new path from private documents to the network. The system must account for new permitted reach when graph or capability changes create such a path, show the consequences to the relevant authority and obtain any additional necessary approval. Standing approval can cover explicitly accepted patterns without conferring unrestricted future authority.
+A document reader and a network publisher may each have legitimate grants, yet connecting them can create a new path from private documents to the network. The system must account for new permitted reach when graph or capability changes create such a path, show the consequences to the relevant authority and obtain any additional necessary approval. Standing approval may cover one accepted pattern, a class of actions or everything, as the person granting it [chooses](#authority-is-set-by-switches); it covers no more than was explicitly chosen.
 
 Classification may reflect source and domain policies, explicit user labels and trusted structural information. Confidentiality and integrity/trustworthiness are separate dimensions: public data may be untrusted as instructions. A label supplied by arbitrary code or an AI model is not automatically trusted. Standing, narrowly scoped approval and isolated task-specific execution can reduce approval fatigue without erasing real information exposure. The exact label taxonomy, metadata format, granularity and trusted-release mechanism are implementation choices.
 
@@ -336,7 +381,7 @@ Any extension of an existing capability or resource envelope should use a common
 
 Request authority is distinct from approval authority and from the requested operational capability. A requester must have permission to make that class of request; it cannot grant the request to itself by submitting it. Requests must identify the principal, target, requested change, relevant scope, expiry, budget impact and any new information reach. The trusted system is responsible for presenting and enforcing the actual request; untrusted explanations are not authority. Bounded queue capacity, request rates, cancellation, expiry, refusal and auditing must prevent requests from becoming an unbounded resource or approval-pressure channel.
 
-Approval may come directly from an authorised human without any AI, from a narrowly scoped standing rule, or from an explicitly delegated principal (which could be a deterministic service or, optionally, an agent). Delegation must remain limited, revocable and auditable. This general mechanism must not weaken the special default-deny sandbox request-trigger rule: a sandbox without an expressly granted trigger covering the effect cannot cause an approval request for any outward-reaching authority extension, regardless of type or whether the common request mechanism itself is present. Requests made through delegated or intermediary services must not bypass that boundary.
+Approval may come directly from an authorised human without any AI, from a standing rule as narrow or broad as that human made it, or from an explicitly delegated principal (which could be a deterministic service or, optionally, an agent). Delegation must remain limited, revocable and auditable. This general mechanism must not weaken the special default-deny sandbox request-trigger rule: a sandbox without an expressly granted trigger covering the effect cannot cause an approval request for any outward-reaching authority extension, regardless of type or whether the common request mechanism itself is present. Requests made through delegated or intermediary services must not bypass that boundary.
 
 ### Distributed graphs and remote trust boundaries
 
@@ -354,7 +399,7 @@ Definitions describe intended components, versions, connections, policies, budge
 
 Saving a definition, keeping running jobs and snapshotting execution are distinct operations. A saved graph need not capture a running process, and closing its view need not stop it.
 
-EFS snapshots, kept jobs and Eidolon's replay infrastructure provide foundations for inspecting earlier state, comparing before/after an agent's intervention, forking experimental workspaces and recovering supported configurations or executions. Historical records must remain accessible under applicable current authority, not just the permissions that existed when the recording was made. Recording and restoring must not bypass capability revocation, redaction or information-flow policy.
+EFS snapshots, kept jobs and Eidolon's replay infrastructure provide foundations for inspecting earlier state, comparing before/after an agent's intervention, forking experimental graphs and recovering supported configurations or executions. Historical records must remain accessible under applicable current authority, not just the permissions that existed when the recording was made. Recording and restoring must not bypass capability revocation, redaction or information-flow policy.
 
 Exact deterministic replay or restoration of arbitrary live processes, external devices and networks, foreign runtimes and interacting graphs is not assumed. Supported replay requires adequate recorded inputs, scheduling/state information and mediated external effects; replay must not silently repeat live side effects. Coverage and limitations must be explicit.
 
@@ -364,7 +409,7 @@ These examples illustrate intended behaviour, not prescribed applications or ser
 
 ## 15. Multi-job control room
 
-Build, test, emulator and agent jobs connect to a common drain. Each edge has its own policy: full diagnostics, errors only, sampled resource use or questions requiring human intervention. Logs and alerts fork from the drain. A collapsed workspace continues under its existing job and connection budgets.
+Build, test, emulator and agent jobs connect to a common drain. Each edge has its own policy: full diagnostics, errors only, sampled resource use or questions requiring human intervention. Logs and alerts fork from the drain. A collapsed graph continues under its existing job and connection budgets.
 
 ## 16. Network diagnostics
 
@@ -444,12 +489,14 @@ A useful early demonstration is two ordinary native programs feeding a programma
 
 - With no AI agent or model service installed, loaded or available, a human or ordinary program can create, inspect, edit, connect, execute, authorise, suspend, persist and recover supported graphs through direct interfaces. Security enforcement and resource budgets are identical in the absence of an agent.
 - One job can have several independent views without multiplying its execution, and can participate in several graphs under independently scoped membership, connections and budgets. Suspending, removing or expiring one graph must not automatically stop a shared service or revoke another graph's independent grants; it affects only the authorised lifecycle scope of the operation.
-- Computational cycles are accepted under budgets; ownership cycles without an accountable human root and recursive presentation containment are rejected. The workspace inspector distinguishes the relationship types and their recorded history.
+- Computational cycles are accepted under budgets; ownership cycles without an accountable human root and recursive presentation containment are rejected. The graph inspector distinguishes the relationship types and their recorded history.
 - A desktop can arrange a view without being authorised to read its contents or receive its keys; ordinary views cannot impersonate trusted approval.
 - A blocked observing drain does not impose backpressure on its source, and observation resources remain bounded and accounted.
 - A reliable functional stream exhibits its declared backpressure and error behaviour; fan-in identifies sources and ordering limitations. On suspension, authorised neighbours receive an observable lifecycle state even if the data channel is blocked; they follow their own wait, buffer, drop or disconnect policy without silent contract violation.
 - A live graph reconfiguration handles in-flight data according to its contract and preserves the previous arrangement if replacement fails where promised. Coordinated changes, concurrent mutations and partial failure cannot make an unauthorised intermediate information or control path operative.
 - Cyclic graphs run under finite authorised aggregate budgets from the first graph implementation; exhaustion, repeated spawning, amplification, blocked cycles and nested graphs cannot evade limits. Managed circular waits are reported; ordinary exterior-event waiting is not falsely classified as deadlock. Suspended graphs remain bounded; expiry releases resources even if the owner is away, retaining authorised saved artifacts, definition and termination report, and reporting any unsupported or lost volatile state.
+- An agent can be given full authority in one explicit step on a new system, and can separately be required to ask before acting. With permission to send without asking, earlier exposure within the same workspace causes no prompt but is recorded. No number of approvals changes a switch.
+- Leaving a workspace does not stop its jobs, and returning shows them as they are. A job in one workspace cannot read, find or detect anything in another by any mediated route, including files, search, errors, the clipboard, shared services and an agent's memory, until the user opens that route. Opening one project in two workspaces opens nothing else.
 - Shared-service work is charged to an explicit authorised principal; authorised hard expenditure cannot be exceeded by outstanding unreserved work. Metering identifies the exact charged events.
 - Closing a view, saving a recipe, keeping a session and restoring a supported snapshot have distinct lifetime semantics.
 - A graph created by an agent or another creator-bound program cannot acquire new grants or outlive its maker without the required authorisation, accountable owner and funding. Any supported live adoption revalidates authority and preserves outstanding obligations. Ownership chains cannot cycle or lack an accountable human root. Loss of intermediate owner authority suspends affected graphs pending authorised succession, without increasing privileges or renewing funding.
@@ -478,4 +525,4 @@ These are implementation and policy-design questions. They do not reopen the com
 
 ---
 
-**Architectural conclusion:** The graph describes both computation and authority. A pane is a view, a pipe is a programmable capability-controlled connection, a REPL is a potential processing node, and an agent is an optional participant rather than an automatic authority or an intrinsic dependency. Eidolon constrains the consequences of computation, not unnecessarily its form. Every form of authority, resource consumption, ownership and persistence has an explicit, accountable boundary.
+**Architectural conclusion:** The graph describes both computation and authority. A pane is where a view is placed, a pipe is a programmable capability-controlled connection, a REPL is a potential processing node, and an agent is an optional participant rather than an automatic authority or an intrinsic dependency. Eidolon constrains the consequences of computation, not unnecessarily its form. Every form of authority, resource consumption, ownership and persistence has an explicit, accountable boundary.
