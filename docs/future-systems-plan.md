@@ -1335,7 +1335,8 @@ a text console on serial and screen.
 - [Workspaces](workspace-graph-plan.md#workspaces) sit between the login
   and the terminals or panes, and are
   [walled off](workspace-graph-plan.md#the-wall-between-workspaces) from
-  each other.
+  each other. A [meta workspace](workspace-graph-plan.md#the-meta-workspace)
+  above them sees them all and leaks nothing down.
 - [Every limit is a switch](workspace-graph-plan.md#authority-is-set-by-switches).
   An agent starts restricted, may be given full authority on day one, and
   may still be required to ask before acting.
@@ -1353,9 +1354,9 @@ with what each needs from elsewhere.
 3. **Several inputs and loops (M):** waiting on any of several inputs, a
    total budget for the graph, and a report when every job in a loop is
    waiting on another. The budget must exist before the first loop runs.
-4. **Drains (M):** several jobs into one view with a filter for each, and a
-   Lub or Luau program transforming live data. An observer never slows what
-   it watches.
+4. **Collectors (M; a working term, formerly *drains*):** several jobs into
+   one view with a filter for each, and a Lub or Luau program transforming
+   live data. An observer never slows what it watches.
 5. **Text panes and a desktop (M):** views made of text cells, over serial
    or the screen. A desktop can place a view without reading it or seeing
    its keys. Needs a system-drawn approval prompt that no program can
@@ -1390,9 +1391,6 @@ growing beside the protocol and the live handles.
 
 **Decisions for Earnest:**
 
-- Is the main agent above the wall between workspaces, as Earnest is, or on
-  one side at a time with a separate memory for each? The candidate default
-  is one side at a time, with a switch.
 - May a request trigger allow a connection for a set time or amount, or
   does every item need its own yes at first?
 - Does the first connection use a simple copied buffer (sooner, and
