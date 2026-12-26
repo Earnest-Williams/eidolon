@@ -15,7 +15,7 @@ static void run_launch(const char *cmd,int detach
     char file_path[GU_LAUNCH_FILES_MAX][GU_ARG_BYTES_MAX+1];
     char dir_path[GU_ARG_BYTES_MAX+1], write_path[GU_ARG_BYTES_MAX+1];
     unsigned argc=0, nfiles=0, ndirs=0, nwrites=0;
-    uint64_t time_ms=GU_LAUNCH_TIME_DEFAULT_MS, memory=GU_LAUNCH_MEMORY_DEFAULT;
+    uint64_t time_ms=limits.value[LIM_DEFAULT], memory=limits.value[LIM_MEMORY];
     uint64_t granted=GU_CAP_CONSOLE;
 #ifdef EIDOLON_RESTORE_POINTS
     char profile[SETTINGS_SANDBOX_NAME+1]={0};
@@ -163,8 +163,8 @@ static void run_launch(const char *cmd,int detach
                 cpu_flag=1;
             } else if(launch_is(p,n,"--time") || launch_is(p,n,"--memory")) {
                 uint64_t parsed=0;
-                const uint64_t limit=launch_is(p,n,"--time")?GU_LAUNCH_TIME_MAX_MS:
-                                                              GU_LAUNCH_MEMORY_MAX;
+                const uint64_t limit=launch_is(p,n,"--time")?limits.value[LIM_MAX]:
+                                                              limits.value[LIM_MEMORY_MAX];
                 if(!launch_decimal(value,vn,&parsed)) { launch_refused("invalid-option"); return; }
                 if(launch_is(p,n,"--time") && !parsed) { launch_refused("invalid-option"); return; }
                 if(parsed>limit) { launch_refused("over-budget"); return; }
@@ -195,6 +195,7 @@ static void run_launch(const char *cmd,int detach
         p=at;
     }
     if(!have_path) { launch_usage(); return; }
+    if(limits_unreadable) { launch_refused("limits-unreadable"); return; }
     /* Replay R1: whether this launch is recorded. --no-record always
        wins; a system lock forces the system value and refuses --record
        against it; otherwise --record, then the sandbox profile, then the
@@ -268,7 +269,7 @@ static void run_launch(const char *cmd,int detach
             }
             memory=restart->memory;
             cpu_ms=restart->cpu_ms<=GU_RESIDENT_CPU_MAX_MS?(unsigned)restart->cpu_ms:0;
-            if(!cpu_ms || memory>GU_LAUNCH_MEMORY_MAX) {
+            if(!cpu_ms || memory>limits.value[LIM_MEMORY_MAX]) {
                 launch_refused("invalid-kept-budget"); return;
             }
 #ifdef EIDOLON_MODEL_LINK
@@ -506,6 +507,7 @@ static void run_launch(const char *cmd,int detach
     s->launch.args=argv;
     s->launch.argc=argc;
     s->launch.time_ms=time_ms;
+    s->launch.policy_revision=limits.revision;
     /* R4.4: a recorded launch runs exact (a replay too, in
        replay_mediation); one that asked for the native CPU is not
        recorded, and says so (launch_cpu_check, below). */

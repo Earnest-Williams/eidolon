@@ -68,7 +68,7 @@ static int worker_begin(gu_sandbox *sandbox,gu_thread *thread,const gu_health *h
     sandbox->cpu_ticks=WORKER_TICKS;
 #ifdef EIDOLON_AP_EXEC
     if(sandbox->launch.managed)
-        sandbox->cpu_ticks=(unsigned)(sandbox->launch.time_ms*UINT64_C(1000000)/CP_TICK_NS);
+        sandbox->cpu_ticks=sandbox->launch.time_ms*UINT64_C(1000000)/CP_TICK_NS;
 #endif
     sandbox->call_count=0;
     return 1;

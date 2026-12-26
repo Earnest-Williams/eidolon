@@ -4,7 +4,7 @@
 #define NATIVE_CAP_HELP ""
 #endif
 #ifdef EIDOLON_LAUNCH_RESIDENT
-#define NATIVE_RUN_HELP " | run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...] | launch receipts"
+#define NATIVE_RUN_HELP " | run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...] | launch receipts | limits show / set KEY VALUE ... / save"
 #else
 #define NATIVE_RUN_HELP ""
 #endif

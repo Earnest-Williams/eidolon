@@ -110,13 +110,13 @@ def rows(limits):
         ("Proposed file edits per launch", "GU_LAUNCH_WRITES_MAX"),
     ])
     launch += sizes("launch", [
-        ("Default anonymous budget", "GU_LAUNCH_MEMORY_DEFAULT"),
-        ("Maximum anonymous budget", "GU_LAUNCH_MEMORY_MAX"),
+        ("Factory default anonymous budget", "GU_LAUNCH_MEMORY_DEFAULT"),
+        ("Architectural maximum anonymous budget", "GU_LAUNCH_MEMORY_MAX"),
         ("Resident console output per period", "GU_RESIDENT_OUTPUT_PER_PERIOD"),
     ])
     launch += [(label, f"{get('launch', name):,} ms") for label, name in (
-        ("Default finite deadline", "GU_LAUNCH_TIME_DEFAULT_MS"),
-        ("Maximum finite deadline", "GU_LAUNCH_TIME_MAX_MS"),
+        ("Factory default finite deadline", "GU_LAUNCH_TIME_DEFAULT_MS"),
+        ("Factory maximum finite deadline", "GU_LAUNCH_TIME_FACTORY_MAX_MS"),
         ("Default resident CPU allowance per period", "GU_RESIDENT_CPU_DEFAULT_MS"),
         ("Maximum resident CPU allowance per period", "GU_RESIDENT_CPU_MAX_MS"),
     )]

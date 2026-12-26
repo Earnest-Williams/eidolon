@@ -215,7 +215,12 @@ create an M105-style copy-on-write filesystem workspace.
 **Bounded budgets.** These bounds are prototype manners, kept small for
 borrowed virtual machines; [the purpose](purpose.md#size) is for limits
 to come from the machine and the sandbox's budget. The limits below are
-generated from the current implementation.
+generated from the current implementation. The controller's
+[operator limits](workbench.md#operator-limits) govern new admissions.
+Use `limits show` for the running values. Each launch receipt includes
+the admission policy revision and the requested and admitted budgets.
+The program receives its own budgets in the startup record. The total
+managed CPU tick count is 64-bit. Each timer slice remains bounded.
 
 <!-- BEGIN GENERATED LIMITS: launch -->
 
@@ -229,11 +234,11 @@ generated from the current implementation.
 | Directory grants per launch | 1 |
 | Simultaneously open files from a directory grant | 4 |
 | Proposed file edits per launch | 1 |
-| Default anonymous budget | 1 MiB |
-| Maximum anonymous budget | 504 MiB |
+| Factory default anonymous budget | 1 MiB |
+| Architectural maximum anonymous budget | 504 MiB |
 | Resident console output per period | 1 KiB |
-| Default finite deadline | 2,000 ms |
-| Maximum finite deadline | 60,000 ms |
+| Factory default finite deadline | 2,000 ms |
+| Factory maximum finite deadline | 60,000 ms |
 | Default resident CPU allowance per period | 10 ms |
 | Maximum resident CPU allowance per period | 50 ms |
 | Resident kernel entries per period | 1,024 |
@@ -295,6 +300,7 @@ run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]
 | `over-budget` | an argument, the image, the time or the memory bound |
 | `invalid-option` | an option value that does not parse, or `--time 0` |
 | `time-source-unavailable` | the monotonic clock is not calibrated, so no deadline can be enforced |
+| `limits-unreadable` | the saved launch policy could not be read or validated |
 | `time-budget-unavailable` | the deadline would overflow the monotonic clock |
 | `capability-not-granted` | an unknown grant, or a file grant outside `/work/` |
 | `worker-draft-pending` | a sealed draft must be resolved first |

@@ -14,7 +14,8 @@ python3 tools/check_guest_stored_batch.py cases.json \
 ```
 
 The manifest is a nonempty JSON array. Paths are relative to the manifest
-unless absolute. Both budgets are mandatory: `time_ms` is 1–60000 and
+unless absolute. This batch format retains its own bounds. The guest also
+enforces [operator limits](workbench.md#operator-limits). Both budgets are mandatory: `time_ms` is 1–60000 and
 `memory_bytes` is 0–41943040. Case names must be distinct.
 
 ```json
@@ -34,7 +35,9 @@ The runner writes one ordered JSON array to standard output. Each row has
 not an outcome: an abnormal stop can carry receipt status zero. The end
 reason distinguishes `exit`, `fault`, `timeout` and `out-of-memory`.
 Each end record must match the newest record read back from `launch
-receipts`. Admission refusals, malformed transcripts and host-side
+receipts`. For the current kernel the runner checks the factory policy
+revision and both requested and admitted budgets against the manifest.
+The J6 and S3 fixtures check their pinned ABI receipts. Admission refusals, malformed transcripts and host-side
 timeouts fail the batch rather than being returned as guest terminations.
 
 A disk holds at most 32 cases (64 files plus `/work`, below the

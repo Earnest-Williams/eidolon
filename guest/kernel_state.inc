@@ -75,7 +75,7 @@ typedef struct {
     size_t size;
     const char *const *args;
     unsigned argc;
-    uint64_t time_ms, memory_bytes, granted, deadline_ns;
+    uint64_t policy_revision, time_ms, memory_bytes, granted, deadline_ns;
     uint64_t frame_parent, exec_lease, cpu_left_ns;
     unsigned managed;
 #ifdef EIDOLON_AP_EXEC
@@ -139,7 +139,8 @@ typedef struct {
     uint64_t owner;
     es_transaction tx;
     int sealed, output_mid_line;
-    unsigned call_count, output_budget, cpu_ticks, thread_cursor;
+    unsigned call_count, output_budget, thread_cursor;
+    uint64_t cpu_ticks;
     uint64_t thread_serial; /* threads this sandbox has started (replay F6) */
 #ifdef EIDOLON_GUEST_NATIVE
     uint64_t map_budget;

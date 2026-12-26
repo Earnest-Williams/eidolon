@@ -366,8 +366,9 @@ ring; `replay --image /work/PATH ID` is the comparison mode, and
   granted set and capability handles. No granted file, directory or
   write target is opened: the calls that would use them are served. The
   program is told the original's time and memory; the replay runs under
-  its own budgets (the longest launch time, and the largest launch memory
-  or `--memory`). A replay is never recorded.
+  its own [operator limits](workbench.md#operator-limits)
+  (`replay.time.maximum` and `launch.memory.maximum`, or a smaller
+  explicit `--memory`). A replay is never recorded.
 - **Each call** reaches `worker_step` through the real trap path. Exact
   mode checks the operation, the arguments, the thread-state digests (the
   registers, and the vector state, reported apart) and

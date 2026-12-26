@@ -25,8 +25,8 @@ python3 tools/workbench.py export /work/bin/prog.elf prog.elf
 State is in `~/.eidolon/workbench` (`--state` to change it). Each command
 but `init`, `ls` and `export` boots Eidolon once, KVM where `/dev/kvm` is
 usable and TCG otherwise, does its work at the console, and powers off;
-the volume is backed up to `volume.raw.bak` first. Under TCG a whole
-session of the gate below takes about 9 s.
+the volume is backed up to `volume.raw.bak` first. The U6 elapsed-time check alone
+runs for at least 70 guest seconds.
 
 - **Import** uses a new console command, `put begin /work/PATH SIZE`,
   `put data HEX`, `put end SHA256`: bytes are checked against size and
@@ -41,13 +41,15 @@ session of the gate below takes about 9 s.
 - **Gate**: `make check-workbench` (`tests/check_workbench.py`), workflow
   `workbench.yml` under TCG and KVM: import, a refused build, build and
   keep, run on a later boot, list, and export, whose bytes must equal the
-  Linux-hosted `lub1`'s output for the same source.
+  Linux-hosted `lub1`'s output for the same source. The gate also exercises
+  policy changes across boots, rejected transactions, a one-build override,
+  a managed run beyond 70 seconds and the original admission receipt.
 
 **The image (U1, 25 December 2026)** is `guest-workbench`: the SMP broker
 kernel of `guest-native-smp-probe` (application processors, background
 jobs, core pools, the `eid` Luau REPL at `luau>`, staged writes and
 `commit`) with the build handoff (`handoff`, `put`) compiled in. A
-compiler build gets its zero-filled statics plus 64 MiB as its memory
+compiler build gets its zero-filled statics plus 64 MiB by default as its memory
 budget: P2's `lub1` (Lub `7f0d700`) has about 200 MiB of statics, more
 than the old fixed 192 MiB, and could not run in Eidolon before.
 `EIDOLON_WORKBENCH_IMAGE` selects another image.
@@ -76,8 +78,71 @@ overran that static record into the application-processor table and the
 kernel hung after `EIDOLON_GUEST_DRAFT_READY`.
 
 Still true: a launch gets at most two read grants, no directory listing,
-and output is bounded at 248 KiB (U5's remainder); launches stop at 60 s
-(U6).
+and output is bounded at 248 KiB (U5's remainder).
+
+## Operator limits
+
+On the guest controller, inspect the active policy with `limits show`.
+Use `limits set KEY VALUE [KEY VALUE ...]` to change it for this boot.
+Use `limits save` to publish the complete active policy to
+`/system/launch-limits`. A failed save leaves the active values in RAM
+and the committed policy unchanged. Retry after clearing the storage
+fence or pending draft. A missing file selects factory settings. An
+unreadable or invalid file blocks new launches and handoffs until the
+operator restores the volume. This store is independent of `settings reset`.
+
+| Key | Factory value | Applies to |
+| --- | ---: | --- |
+| `launch.time.default` | 2 s | Guest run without an explicit time |
+| `launch.time.maximum` | 60 s | Finite launches, children and handoffs |
+| `launch.memory.default` | 1 MiB | Guest run without explicit memory |
+| `launch.memory.maximum` | 504 MiB | Anonymous memory including statics |
+| `compiler.time` | 60 s | Compiler handoff |
+| `compiler.workspace` | 64 MiB | Space added to the compiler's page-rounded statics |
+| `replay.time.maximum` | 60 s | Independent execution allowance for replay |
+
+The controller accepts positive whole milliseconds or `ms`, `s`, `m`, `h`
+suffixes, and positive page-aligned byte counts or `KiB`, `MiB` suffixes.
+Output uses milliseconds and bytes. Time must fit a 64-bit nanosecond
+interval and a deadline measured from admission. Memory cannot exceed
+the 504 MiB address window. Defaults, compiler time and workspace must fit
+their respective maxima. The full compiler allocation must also fit when
+the ELF is admitted. No budget reserves physical frames in advance.
+
+A single set validates all pairs together. Duplicate keys, overflow or
+inconsistent values reject the whole change. To reduce the maximum below
+the compiler deadline, change both in one command. For example,
+
+```text
+limits set launch.time.maximum 10s compiler.time 10s
+limits save
+```
+
+The workbench boots once per command, so its `limits set` also saves.
+For example, to allow a longer build and run,
+
+```sh
+python3 tools/workbench.py limits show
+python3 tools/workbench.py limits set launch.time.maximum 6h compiler.time 20m compiler.workspace 128MiB
+python3 tools/workbench.py build /work/src/hello.lub hello --time 15m
+python3 tools/workbench.py run hello --time 2h
+```
+
+A build override lasts one boot. Without an override, build uses
+`compiler.time` and workbench run requests the active launch maximum.
+The host waits for the selected duration plus 25 seconds for the reply.
+Guest `run --time` still takes milliseconds. Use `start --resident` for
+a renewable CPU allowance. Zero does not disable a finite deadline.
+
+Changes apply to new admissions, including restarts and child spawns.
+Running jobs retain their budgets. Children must also fit their parent's
+remaining CPU, deadline and memory grant. A child wait is bounded by the
+caller's deadline. Workers can read their own startup budgets and cannot
+edit policy. Replay presents the recorded budgets to the program.
+`launch receipts` shows the admission revision and requested and
+admitted milliseconds and bytes. Admission is exact, with no silent
+reduction. Revisions increment on successful sets and resume from the
+saved value on reboot. Unsaved revisions are local to the boot.
 
 ## What exists today
 
@@ -111,7 +176,7 @@ Ordered by what a first real session would hit.
 | U3 | **Done for host files (W1): `workbench.py import` over `put`.** Before: **no way to get text in except by typing Luau strings.** No editor; files enter at image build (`mkefs`) or through `fs.write` in the REPL. | Writing a 200-line Lub program is impractical. | Host import: the launcher copies a host directory into `/work/src` as a staged draft at boot, which the operator commits. Later, a line editor (below). |
 | U4 | **Done offline (W1): `workbench.py export`.** Before: **export is not wired into a workflow.** Offline export already works: `tools/inspect_efs.py VOLUME --extract /work/PATH --output FILE` (since [M35](history/eidolonfs-m35.md)) selects the newest valid committed generation, or one named with `--generation`, checks `--uuid`, handles sparse and multi-extent files, streams, opens the volume read-only and refuses to overwrite its output. `check_efs.py`, `check_efs_trees.py`, `check_guest_luau.py`, `check_efs_namespace.py` and `check_efs_recover.py` use it. What is missing is launcher integration, exporting a directory at once, and export from a running system. | Getting a result out means a manual command against the right volume file after shutdown. | The launcher calls `inspect_efs.evaluate()` and `inspect_efs.export()` on its volume. No second host-side EidolonFS reader is to be written: `inspect_efs.py` stays the one authoritative, independent extractor. Live export from a running, changing volume is a separate problem and does not block W1. |
 | U5 | **Done in part (25 December): two read grants (fd 0, fd 3) and a streamed output of up to 248 KiB.** Before: **Lub programs' I/O is minimal.** Only the first read grant is readable; a write grant is replace-only and at most 4,096 bytes; no directory listing or second file. | Programs can only be filters of one file onto the console. | Read every granted file by index, and an append-only write of any size through the handoff-style workspace. This is the Lub `platform/eidolon` layer and the native file calls, not the compiler. |
-| U6 | **The 60-second launch limit** (`GU_LAUNCH_TIME_MAX_MS`) and the 192 MiB compiler budget are fixed. | A long build or a long-running program is killed. | Make the maximum an operator setting, with the current value as its default. |
+| U6 | **Implemented (W3)**. [Operator limits](#operator-limits) govern time and memory. | The factory maximum is 60 s. | Change and save policy without rebuilding the kernel. |
 | U7 | **Done (W1): `tools/workbench.py`.** Before: **booting is a 15-line QEMU command and a handmade volume.** | Each session costs setup; a lost volume loses the work. | `tools/workbench.py`: creates the volume once (with `lub1.elf` and the import directory), boots with KVM where available, keeps the volume and OVMF variables between sessions, and backs the volume up before each boot. |
 | U8 | **Done**: KVM boots and `validate-kvm` passes on a GitHub runner; see [hardware testing](hardware-testing.md). Before: **KVM boot is untested**. | Everything is several times slower than it needs to be, and stepping costs are unknown. | Earnest runs `make validate-kvm` on the AMD host; any boot failure there is a U-class fix. |
 

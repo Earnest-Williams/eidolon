@@ -35,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -69,6 +70,7 @@ At the console:
   handoff keep /work/bin/X.elf
   run --grant file:/work/input /work/bin/X.elf
   put begin /work/PATH SIZE, put data HEX, put end SHA256   (what import uses)
+  limits show, limits set KEY VALUE, limits save
   ls /work, stat PATH, help
 """
 
@@ -225,19 +227,64 @@ LAUNCH_END: re.Pattern[bytes] = re.compile(rb"EIDOLON_LAUNCH_END [^\r\n]*")
 REFUSED: re.Pattern[bytes] = re.compile(rb"EIDOLON_HANDOFF_REFUSED reason=([a-z-]+)")
 
 
-def handoff(s: Serial, cmd: str, want: bytes) -> bytes:
+def duration(value: str) -> int:
+    match = re.fullmatch(r"([0-9]{1,14})(ms|s|m|h)?", value)
+    if match:
+        scale = {"ms": 1, "s": 1000, "m": 60000, "h": 3600000}
+        ms = int(match[1]) * scale[match[2] or "ms"]
+        if 0 < ms <= (2**64 - 1) // 1000000:
+            return ms
+    raise argparse.ArgumentTypeError("expected a positive duration in ms, s, m or h")
+
+
+def policy(s: Serial, action: str = "show") -> dict[str, int]:
+    cmd = f"limits {action}"
+    if len(cmd) > 255 or not re.fullmatch(r"[a-zA-Z0-9. ]+", cmd):
+        raise Failure("invalid limits command")
+    out = s.command(cmd, TOP)
+    found = re.search(rb"EIDOLON_LIMITS (revision=[^\r\n]+)", out)
+    if not found:
+        raise Failure(out.decode(errors="replace")[-600:])
+    return {k.decode(): int(v) for k, v in re.findall(rb"([a-z.]+)=([0-9]+)", found[1])}
+
+
+def cmd_limits(args: argparse.Namespace) -> None:
+    if (args.action == "set") != bool(args.values) or len(args.values) % 2:
+        raise Failure("use limits show or limits set KEY VALUE [KEY VALUE ...]")
+    with session(args) as s:
+        if args.action == "set":
+            policy(s, "set " + " ".join(args.values))
+        values = policy(s, "save" if args.action == "set" else "show")
+        for key, value in values.items():
+            print(f"{key}={value}")
+
+
+def wait_result(s: Serial, markers: tuple[bytes, ...], ms: int) -> bytes:
+    """One absolute deadline, even when the console keeps printing."""
+    until = time.monotonic() + ms / 1000 + 25
+    start = s.offset
+    scan = start
+    while True:
+        if any(s.log.find(marker, scan) >= 0 for marker in markers):
+            s.offset = len(s.log)
+            return bytes(s.log[start:s.offset])
+        scan = max(start, len(s.log) - max(map(len, markers)) + 1)
+        left = until - time.monotonic()
+        if left <= 0:
+            raise Failure(f"serial timeout waiting for {markers!r}: {s.log[-1500:]!r}")
+        if select.select([s.vm.stdout], [], [], min(left, 1))[0]:
+            data = os.read(s.vm.stdout.fileno(), 8192)
+            if not data:
+                raise Failure(f"serial ended waiting for {markers!r}: {s.log[-1500:]!r}")
+            s.log.extend(data)
+
+
+def handoff(s: Serial, cmd: str, want: bytes, ms: int = 0) -> bytes:
     s.vm.stdin.write(cmd.encode() + b"\r")
     s.vm.stdin.flush()
-    out: bytes = b""
-    # A compile may take the whole launch deadline (60 s): wait past
-    # Serial.wait's 25 s, but no longer than the deadline and a margin.
-    for _ in range(4):
-        try:
-            out += s.wait(TOP)
-        except RuntimeError:
-            continue
-        if want in out or REFUSED.search(out):
-            break
+    out = wait_result(s, (want, b"EIDOLON_HANDOFF_REFUSED"), ms)
+    if TOP not in out[out.rfind(b"EIDOLON_HANDOFF_"):]:
+        out += s.wait(TOP)
     refused = REFUSED.search(out)
     if refused or want not in out:
         reason: str = refused.group(1).decode() if refused else "no answer"
@@ -283,11 +330,14 @@ def cmd_build(args: argparse.Namespace) -> None:
         raise Failure("NAME: letters, digits, '.', '_' and '-' only")
     target: str = f"/work/bin/{name}.elf"
     with session(args) as s:
+        # This boot is private to the build. Do not save an override.
+        values = policy(s, f"set compiler.time {args.time}" if args.time else "show")
         try:
             out: bytes = handoff(
                 s,
                 f"handoff build --compiler /work/lub1.elf {args.source} {args.input}",
                 b"EIDOLON_HANDOFF_SEALED",
+                values["compiler.time"],
             )
         except Refused as refused:
             raise Failure(located(args, refused)) from None
@@ -340,21 +390,19 @@ def cmd_run(args: argparse.Namespace) -> None:
         items.append(f"write:{args.output}")
     grants: str = f"--grant {','.join(items)}" if items else ""
     extra: str = " ".join(args.args)
-    cmd: str = f"run {grants} --time {args.time} {path} {extra}".replace("  ", " ").strip()
     with session(args) as s:
+        maximum = policy(s)["launch.time.maximum"]
+        ms = args.time or maximum
+        if ms > maximum:
+            raise Failure(f"over-budget: requested {ms} ms, maximum {maximum} ms")
+        cmd = f"run {grants} --time {ms} {path} {extra}".replace("  ", " ").strip()
         if args.output and args.output not in selected_files(Path(load(args.state)["volume"])):
             # A write grant names an existing file: create it empty first.
             s.command(f"put begin {args.output} 0", TOP, b"EIDOLON_PUT_READY")
             s.command(f"put end {sha256(b'').hexdigest()}", TOP, b"EIDOLON_PUT_DONE")
         s.vm.stdin.write(cmd.encode() + b"\r")
         s.vm.stdin.flush()
-        out: bytes = b""
-        for _ in range(4):
-            try:
-                out += s.wait(b"EIDOLON_LAUNCH_END")
-                break
-            except RuntimeError:
-                continue
+        out = wait_result(s, (b"EIDOLON_LAUNCH_END", b"EIDOLON_LAUNCH_REFUSED", b"usage: run "), ms)
         # A job's output can reach the console after its end line (the SMP
         # kernel relays it; seen under KVM): read until the console is
         # quiet for half a second.
@@ -453,6 +501,11 @@ def main() -> int:
     m.add_argument("--to", default="/work/src")
     m.set_defaults(func=cmd_import)
     b = sub.add_parser("build", help="compile SOURCE with lub1 in Eidolon; keep /work/bin/NAME.elf")
+    limits = sub.add_parser("limits", help="show or persist operator limits")
+    limits.add_argument("action", choices=["show", "set"], nargs="?", default="show")
+    limits.add_argument("values", nargs="*")
+    limits.set_defaults(func=cmd_limits)
+    b.add_argument("--time", type=duration, help="compiler deadline for this build only")
     b.add_argument("source")
     b.add_argument("name")
     b.add_argument("--input", default="/work/input")
@@ -468,7 +521,7 @@ def main() -> int:
         help="a file to read (fd 0, 3)",
     )
     r.add_argument("--output", metavar="/work/FILE", help="the file sys_write(1) writes, committed")
-    r.add_argument("--time", type=int, default=60000)
+    r.add_argument("--time", type=duration, help="ms, s, m or h (default: operator maximum)")
     r.set_defaults(func=cmd_run)
     sub.add_parser("boot", help="the interactive console").set_defaults(func=cmd_boot)
     sub.add_parser("ls", help="files in the newest committed generation").set_defaults(func=cmd_ls)

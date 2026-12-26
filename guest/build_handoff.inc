@@ -3,7 +3,6 @@
 
 enum { HANDOFF_TIMEOUT_MS=4000, HANDOFF_READ_HANDLE=1,
        HANDOFF_WRITE_HANDLE=2, HANDOFF_STAGE_HANDLE=3,
-       HANDOFF_COMPILER_TIMEOUT_MS=GU_LAUNCH_TIME_MAX_MS, HANDOFF_COMPILER_MEMORY=64u*1024*1024,
        HANDOFF_RUN_SEALED=3 };
 
 static struct {
@@ -121,11 +120,10 @@ static int handoff_admit(gu_elf_read read,void *ctx,size_t n,gu_static_elf_info 
            layout->mapped_pages<=FP_NATIVE_IMAGE_FRAMES;
 }
 /* A compiler's memory: its zero-filled statics (lub1 keeps its tables
-   there; P2's lub1 has about 200 MiB of them) and HANDOFF_COMPILER_MEMORY
-   more for its stack and maps, at most the launch maximum. */
+   there; P2's lub1 has about 200 MiB of them) and configurable workspace
+   for its stack and maps, subject to the launch maximum. */
 static uint64_t handoff_compiler_memory(const gu_static_elf_info *layout) {
-    const uint64_t want=(uint64_t)layout->static_pages*PAGE+HANDOFF_COMPILER_MEMORY;
-    return want<GU_LAUNCH_MEMORY_MAX?want:GU_LAUNCH_MEMORY_MAX;
+    return (uint64_t)layout->static_pages*PAGE+limits.value[LIM_WORKSPACE];
 }
 static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned mode,
                                    const char *name,uint64_t files[HANDOFF_INPUTS],int compiler) {
@@ -134,6 +132,10 @@ static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned 
     if(!boot_clock.calibrated || worker_draft_pending(s)) return "worker-unavailable";
     gu_static_elf_info layout;
     if(!handoff_admit(read,ctx,n,&layout)) return "unsupported-layout";
+    if(limits_unreadable) return "limits-unreadable";
+    const uint64_t duration=compiler?limits.value[LIM_COMPILER]:HANDOFF_TIMEOUT_MS;
+    const uint64_t memory=compiler?handoff_compiler_memory(&layout):GU_LAUNCH_MEMORY_DEFAULT;
+    if(duration>limits.value[LIM_MAX] || memory>limits.value[LIM_MEMORY_MAX]) return "over-budget";
     clear(l,sizeof(*l));
     const char *const argv[]={name};
     l->read=read;
@@ -141,8 +143,9 @@ static const char *handoff_execute(gu_elf_read read,void *ctx,size_t n,unsigned 
     l->size=n;
     l->args=argv;
     l->argc=1;
-    l->time_ms=compiler?HANDOFF_COMPILER_TIMEOUT_MS:HANDOFF_TIMEOUT_MS;
-    l->memory_bytes=compiler?handoff_compiler_memory(&layout):GU_LAUNCH_MEMORY_DEFAULT;
+    l->policy_revision=limits.revision;
+    l->time_ms=duration;
+    l->memory_bytes=memory;
     l->frame_parent=FRAME_SEED_NATIVE_PARENT;
     l->handoff_mode=mode;
     l->granted=GU_CAP_FILE_READ;

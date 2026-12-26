@@ -11,6 +11,7 @@ _Static_assert(GU_LAUNCH_MEMORY_MAX==GU_RT_WINDOW_END-GU_ANON_LOW,"launch memory
 _Static_assert(EIDOLON_IMAGE_CEILING<=GU_RT_WINDOW_BASE,"the seed keeps the kernel image below the program range");
 typedef struct {
     uint64_t serial, maps_denied, recording, throttled;
+    uint64_t policy_revision, time_ms, memory_bytes;
     unsigned status, generation;
     const char *reason;
 } launch_receipt;

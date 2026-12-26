@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The workbench as a user drives it (docs/workbench.md, W1 and W2).
+"""The workbench as a user drives it (docs/workbench.md, W1 through W3).
 
 Each step is one `tools/workbench.py` command, so one cold boot of the same
 persistent volume: init with lub1, import two sources, build a bad one
@@ -99,6 +99,57 @@ def bench(state: Path, accel: str, *args: str, ok: bool = True, stdout_only: boo
     return run.stdout if stdout_only else text
 
 
+def check_limits(state: Path, accel: str, root: Path) -> None:
+    sys.path.insert(0, str(ROOT / "tools"))
+    import workbench as wb
+
+    original = bench(state, accel, "limits", "show")
+    require("launch.time.maximum=60000" in original, "factory maximum")
+    bench(state, accel, "limits", "set", "launch.time.maximum", "10s", ok=False)
+    bench(state, accel, "limits", "set", "launch.time.maximum", "10s", "compiler.time", "8s")
+    out = bench(state, accel, "run", "hello", "--time", "10001", ok=False)
+    require("over-budget" in out, "lower ceiling did not survive reboot")
+    bench(
+        state, accel, "limits", "set", "launch.time.maximum", "2m",
+        "compiler.time", "90s", "compiler.workspace", "80MiB", "replay.time.maximum", "3m",
+    )
+    fixture = root / "elapsed.elf"
+    subprocess.run(
+        [
+            "cc", "-static", "-nostdlib", "-Wl,--build-id=none,-Ttext-segment=0x60000000,-z,noexecstack",
+            str(ROOT / "tests/u6_elapsed.S"), "-o", str(fixture),
+        ],
+        check=True,
+    )
+    bench(state, accel, "import", str(fixture))
+    bench(state, accel, "build", "/work/src/hello.lub", "longbuild", "--time", "110s")
+    with wb.session(argparse.Namespace(state=state, accel=accel)) as s:
+        active = wb.policy(s)
+        require(active["compiler.time"] == 90000, "build override leaked")
+        require(active["compiler.workspace"] == 80 << 20, "workspace did not persist")
+        require(active["replay.time.maximum"] == 180000, "independent replay budget")
+        for invalid in (
+            "compiler.workspace 4097", "launch.time.maximum 18446744073710",
+            "compiler.time 1s launch.memory.maximum 4KiB", "launch.time.default 0",
+            "compiler.time 2s compiler.time 1s", "launch.time.maximum 18446744073709551615h",
+        ):
+            s.command("limits set " + invalid, wb.TOP, b"EIDOLON_LIMITS_REFUSED")
+            require(wb.policy(s) == active, "partial policy update: " + invalid)
+        s.command("run --time 120001 /work/bin/hello.elf", wb.TOP, b"reason=over-budget")
+        s.command("run --memory 528486401 /work/bin/hello.elf", wb.TOP, b"reason=over-budget")
+        s.vm.stdin.write(b"run --grant clock --time 120000 /work/src/elapsed.elf\r")
+        s.vm.stdin.flush()
+        # On the SMP image the prompt returns when the job starts.
+        out = wb.wait_result(s, (b"EIDOLON_LAUNCH_END", b"EIDOLON_LAUNCH_REFUSED"), 120000)
+        out += wb.drain(s, 0.5)
+        require(b"EIDOLON_LAUNCH_END status=0 reason=exit" in out, repr(out[-1500:]))
+        wb.policy(s, "set launch.time.maximum 6h")
+        receipt = s.command("launch receipts", wb.TOP)
+        expected = f"policy={active['revision']} requested-ms=120000 admitted-ms=120000"
+        require(expected.encode() in receipt, repr(receipt))
+    print("U6: policy, persistence, rejection, long launch and receipt PASS", flush=True)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--lub", type=Path, required=True)
@@ -175,6 +226,7 @@ def main() -> int:
         require("/work/bin/bad.elf" not in listing, "a refused build left a program")
         exported: Path = root / "hello.elf"
         bench(state, a.accel, "export", "/work/bin/hello.elf", str(exported))
+        check_limits(state, a.accel, root)
         host: Path = root / "lub1-eidolon"
         subprocess.run(
             ["sh", str(lub / "tools/build_lub1_eidolon.sh"), str(host)],
