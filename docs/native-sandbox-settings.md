@@ -49,5 +49,5 @@ the profile, effective value, controller actor and generation.
 The host and Q35 regressions cover scope refusal, precedence, isolated
 profiles, boot persistence, publication fencing, and delivery of keys
 in the selected layout. This is not a general sandbox policy API: named
-CoW workspaces, document settings, durable sandbox identities, and
+CoW working copies, document settings, durable sandbox identities, and
 delegating settings changes to workers remain separate work.

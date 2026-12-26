@@ -98,7 +98,7 @@ the base seed, the architecture seeds and the milestone notes up to M89.
 - [M102: NVMe and HPET interrupts, crash dumps that survive the disk driver, frame owners](nvme-irq-hpet-crash-m102.md)
 - [M103: Storage lineage and receipt recovery](eidolonfs-lineage-m103.md)
 - [M104: Directory grants and atomic drafts](native-directory-drafts-m104.md)
-- [M105: boot-local copy-on-write workspaces](native-workspaces-m105.md)
+- [M105: boot-local copy-on-write working copies](native-workspaces-m105.md)
 
 ## Port notes
 

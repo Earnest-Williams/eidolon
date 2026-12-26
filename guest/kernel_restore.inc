@@ -129,7 +129,7 @@ static uint64_t publish_request(gu_sandbox *s) {
         return GU_PUBLISH_REFUSED;
     }
     efs_info checkpoint;
-    if(efs_stat(&fs,0,0,WORKSPACE_FILE,&checkpoint)!=EFS_MISSING) return GU_PUBLISH_REFUSED;
+    if(efs_stat(&fs,0,0,WORKING_COPY_FILE,&checkpoint)!=EFS_MISSING) return GU_PUBLISH_REFUSED;
     char pattern[EFS_PATH];
     if(s->file_draft.op!=EI_CAP_WRITE || !s->launch.publish_conversation ||
        !publish_load_pattern(s->launch.publish_profile,pattern) || !*pattern ||

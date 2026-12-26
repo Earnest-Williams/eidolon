@@ -270,7 +270,7 @@ RimWorld's launcher, from this publisher, and needs these capabilities".
     invalidates the cache; malformed and contradictory modules are refused.
 
 **Depends on:** capability-based broker file operations (roadmap); CoW
-workspaces as sandboxes; settings (section 4) for store and observation
+working copies as sandboxes; settings (section 4) for store and observation
 policy; entropy and signatures for stores.
 
 **Risks:** The native interface drifting into "POSIX by accident" under
@@ -367,9 +367,9 @@ wave 0.
 
 | Wave | Items | Why this order |
 | --- | --- | --- |
-| 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations ([single-file grants](native-file-capabilities.md) landed); writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
+| 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations ([single-file grants](native-file-capabilities.md) landed); writable CoW working copies. | The roadmap's open gate. Working copies are the sandboxes several items assume. |
 | 1 | F1 interrupts (MADT, I/O APIC and legacy routing in [M101](history/interrupts-settings-crash-m101.md); HPET and NVMe MSI-X in [M102](history/nvme-irq-hpet-crash-m102.md); MCFG and [ECAM](x64-pcie-ecam.md) on Q35); ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](history/time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
-| 2 | **Live connections**, headless (section 15, milestones 1 to 4); **settings that inherit** (model and system store in M101; [named sandbox profiles](native-sandbox-settings.md)); **agent interface** v1 (local); ~~**crash dumps**~~ (M101); F2 execution model (~~loading from storage~~ in [M107](native-launch-contract.md); spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
+| 2 | **Live connections**, headless (section 15, milestones 1 to 4); **settings that inherit** (model and system store in M101; [named sandbox profiles](native-sandbox-settings.md)); **agent interface** v1 (local); ~~**crash dumps**~~ (M101); F2 execution model (~~loading from storage~~ in [M107](native-launch-contract.md); spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs working copies, logging and a clock. Multiprocessor support needs F1. |
 | 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**; **text panes, desktops and saved graphs** (section 15, milestones 5 and 6). | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
 | 4 | **Self-hosting**; graphics service and graphical wiring; connections across sandboxes and machines (section 15, milestones 7 and 8); real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff; per-sandbox images and branching. | The long programmes, built on everything above. |
 
@@ -466,7 +466,7 @@ consumes Lub as a pinned input.
    profile defined by its dependencies and build tools; it uses the Lub VM,
    boots and passes. The Clang image keeps upstream Luau as long as useful.
 
-**Depends on:** F2; capability file operations; CoW workspaces sized for
+**Depends on:** F2; capability file operations; CoW working copies sized for
 real artifacts; the M22 trial pair; protected storage for kernel trials.
 
 **Risks:** Divergence from Luau; the size of the VM; the language work
@@ -641,7 +641,7 @@ nearest-explicit resolution, host tests) with a store for the system level
 only, `/system/settings`, and milestone 3's audit: every change is a
 fenced, published controller change recorded in the log with who made it.
 The first keys are the keyboard layout and the log settings. Sandbox and
-document levels wait for CoW workspaces and per-object settings, and
+document levels wait for CoW working copies and per-object settings, and
 changing a setting is not yet a separate capability. Other behaviour is
 still fixed per build profile, and limits such as the broker's input
 budgets (M62) are constants.
@@ -650,7 +650,7 @@ budgets (M62) are constants.
 
 - **Typed keys,** each with a declared default, which is always the safe or
   off value for relaxations, plus a range and a description.
-- **Levels:** system, then sandbox (a CoW workspace; durably, a
+- **Levels:** system, then sandbox (a CoW working copy; durably, a
   [home sandbox](sandbox-homes.md)), then document (an
   object, identified by its object ID so a rename keeps its settings). The
   effective value is the nearest explicit setting walking up from the
@@ -672,7 +672,7 @@ budgets (M62) are constants.
    honoured at all three levels in a Q35 test.
 3. **Audit (S):** every change is recorded in the log with who made it.
 
-**Depends on:** CoW workspaces (sandbox identity); object IDs (document
+**Depends on:** CoW working copies (sandbox identity); object IDs (document
 identity); logging.
 
 **Risks:** The settings store growing into a general configuration
@@ -715,7 +715,7 @@ agent protocol and no way for an agent outside the machine to connect.
 - **Authority** follows the namespace design: directory and object
   capabilities, explicit publication records, and resolution that never
   adds rights.
-- **Work happens in a CoW workspace.** An agent's changes are a proposal
+- **Work happens in a CoW working copy.** An agent's changes are a proposal
   until the controller publishes them. In the
   [home-sandbox design](sandbox-homes.md) the agent works in its own
   sandbox, and its results are inspected as phantoms and committed up or
@@ -765,7 +765,7 @@ agent protocol and no way for an agent outside the machine to connect.
 
 1. **Specification (M):** principals, grants, budgets, protocol messages
    and failure semantics, reviewed against the namespace design.
-2. **Local agent (M):** an agent principal edits files in its workspace,
+2. **Local agent (M):** an agent principal edits files in its working copy,
    runs code, and has a change published only after approval; tests cover
    refusal outside grants and budget exhaustion.
 3. **Host channel (M):** an agent outside the VM drives the same protocol
@@ -779,7 +779,7 @@ agent protocol and no way for an agent outside the machine to connect.
    that only the controller publishes; anything outside the grant is
    refused. This is milestone EP9 of [the Eidolon protocol](eidolon-protocol.md).
 
-**Depends on:** capability broker operations and CoW workspaces (wave 0);
+**Depends on:** capability broker operations and CoW working copies (wave 0);
 settings; logging; a clock; F2 for running non-Luau code; F3 for
 lifecycle; section 8 for the driver boundary on real hardware.
 
@@ -1354,9 +1354,9 @@ with what each needs from elsewhere.
 3. **Several inputs and loops (M):** waiting on any of several inputs, a
    total budget for the graph, and a report when every job in a loop is
    waiting on another. The budget must exist before the first loop runs.
-4. **Collectors (M; a working term, formerly *drains*):** several jobs into
-   one view with a filter for each, and a Lub or Luau program transforming
-   live data. An observer never slows what it watches.
+4. **Collectors (M):** several jobs into one view with a filter for each, and
+   a Lub or Luau program transforming live data. An observer never slows what
+   it watches.
 5. **Text panes and a desktop (M):** views made of text cells, over serial
    or the screen. A desktop can place a view without reading it or seeing
    its keys. Needs a system-drawn approval prompt that no program can

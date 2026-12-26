@@ -104,7 +104,7 @@ That the wall exists is Earnest's decision, and so are the meta workspace and th
 | Projects | A project folder belongs to the workspace it was set up in, even while closed, because files written by one side and later read by the other would pass through the wall. | The user deliberately opens the project in a second workspace, or moves it there. The system first checks that they realise it is already in use in the other one. The wall is then open for that project only. |
 | Clipboard | Each workspace has its own. | The user picks an item from the [meta clipboard](#the-meta-workspace) and pastes it; this counts as a one-off send of that item. |
 | System services | A service such as storage or a model may serve both sides, but must not carry one side's information to the other. | Not applicable: this is a requirement on the service. |
-| Agents | An agent works in one workspace at a time and keeps a separate memory and model context for each. This is the default Claude proposed, not a decision of Earnest's. | The user puts the agent in the meta workspace. |
+| Agents | An agent works in one workspace at a time and keeps a separate memory and model context for each. Earnest agreed this default on 26 December 2026. | The user puts the agent in the meta workspace. |
 
 That check is for the person, not for the programs around them. It is a system-owned prompt, naming the other workspace, that nothing in either workspace can read, imitate or answer. A program that tries to open the project itself is told only that it is not available, exactly as if it did not exist.
 
@@ -122,7 +122,7 @@ These are its proposed consequences:
 - **Few things run there.** Anything in the meta workspace can see everything, so it holds the system's own views and only what the user puts there.
 - **Seeing and handing down are separate switches.** An agent placed there can see across workspaces. Handing something down to one of them, including in the instructions it gives a job there, needs its own permission.
 
-*Workspace* in the existing storage documents and commands is something else: a private [copy-on-write view of a directory](history/native-workspaces-m105.md).
+Before 26 December 2026, *workspace* also meant a private copy-on-write view of a directory. That is now a [working copy](native-working-copy-checkpoints.md). Notes under `docs/history/` keep the old word.
 
 ### Distinct graph topologies
 
@@ -196,7 +196,7 @@ The interchange layer must accommodate text, raw bytes, typed records, events, c
 
 ## 6. Collectors and programmable channels
 
-*Collector* is a working term for what earlier revisions called a drain; Earnest has not chosen the final word.
+Earlier revisions called this a *drain*.
 
 A collector accepts one or more inputs and presents, filters, transforms, summarises, records or forwards their contents. Every input can have independent delivery and filtering policies.
 

@@ -18,7 +18,7 @@ static void sandbox_discard(gu_sandbox *sandbox) {
     (void)sandbox_capture(sandbox,0);
 #endif
 #ifdef EIDOLON_NATIVE_BROKER_FS
-    workspace_close(sandbox);
+    working_copy_close(sandbox);
     clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
     clear(&sandbox->dir_draft,sizeof(sandbox->dir_draft));
 #endif

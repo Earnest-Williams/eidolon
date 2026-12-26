@@ -88,11 +88,11 @@ The prototype's limits are shown below. The storage pool has separate
 
 <!-- END GENERATED LIMITS: runtime -->
 
-The separate workspace snapshot
+The separate working copy snapshot
 and pinned launches can coexist; both retain their own storage views.
 The controller's Luau runtime draws frames from the same native pool
 without holding capacity for future maps. Its frames are given back
-when the session exits, even if it leaves a sealed workspace; the
+when the session exits, even if it leaves a sealed working copy; the
 storage snapshot remains.
 Dedicated and shared pools reserve the boot physical core. One logical
 processor per eligible physical core runs work; its SMT siblings are

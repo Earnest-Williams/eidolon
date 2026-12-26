@@ -104,7 +104,7 @@ hang or a failed check, and no more.
 
 ## The build job and handoff
 
-A small executable may already fit today's workspace drafts (at most
+A small executable may already fit today's working copy drafts (at most
 eight edits of 4 KiB each), so the first smoke test can use a
 controller-mediated handoff. What is missing is a bounded,
 compiler-agnostic path from private build output to validated trial

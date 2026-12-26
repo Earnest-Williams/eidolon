@@ -1075,13 +1075,13 @@ check-guest-file-capabilities: guest-native-source $(OUT)/guest-native-broker-fs
 check-guest-directory-drafts: guest-native-source $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI
 	$(PYTHON) tools/check_guest_directory_drafts.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
-.PHONY: check-guest-workspaces
-check-guest-workspaces: guest-native-source $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI $(OUT)/guest/native-user.elf
-	$(PYTHON) tools/check_guest_workspaces.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+.PHONY: check-guest-working-copies
+check-guest-working-copies: guest-native-source $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI $(OUT)/guest/native-user.elf
+	$(PYTHON) tools/check_guest_working_copies.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
-.PHONY: check-guest-workspace-checkpoints
-check-guest-workspace-checkpoints: guest-native-source $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI
-	$(PYTHON) tools/check_guest_workspace_checkpoints.py --machine "$(MACHINE)" --build-dir "$(OUT)"
+.PHONY: check-guest-working-copy-checkpoints
+check-guest-working-copy-checkpoints: guest-native-source $(OUT)/guest-native-broker-fs-test/BOOTX64.EFI
+	$(PYTHON) tools/check_guest_working_copy_checkpoints.py --machine "$(MACHINE)" --build-dir "$(OUT)"
 
 # M98: kernel clocks, entropy and random-ID volumes inside Eidolon.
 $(OUT)/host/check_entropy: tests/check_entropy.c src/entropy.c src/entropy.h src/trial_hash.c src/hash.h Makefile
@@ -1194,7 +1194,7 @@ check-native-smp-bringup: $(OUT)/guest-native-smp-probe/BOOTX64.EFI $(OUT)/guest
 	  $(PYTHON) tools/check_guest_launch.py --machine "$(MACHINE)" --build-dir "$(OUT)" --image guest-native-smp-probe --smp $$n; \
 	done
 	$(PYTHON) tools/check_ap_stall.py --machine "$(MACHINE)" --build-dir "$(OUT)"
-	$(PYTHON) tools/check_guest_workspaces.py --smp-only --machine "$(MACHINE)" --build-dir "$(OUT)"
+	$(PYTHON) tools/check_guest_working_copies.py --smp-only --machine "$(MACHINE)" --build-dir "$(OUT)"
 .PHONY: check-native-smt
 check-native-smt: $(OUT)/guest-native-smp-probe/BOOTX64.EFI
 	$(PYTHON) tools/check_ap_probe.py --machine "$(MACHINE)" --build-dir "$(OUT)" --smt

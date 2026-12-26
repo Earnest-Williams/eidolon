@@ -37,7 +37,7 @@ static efs_service svc;
 /* Ring 3 names paths of up to EI_PATH bytes; the filesystem holds longer. */
 _Static_assert((int)EI_PATH<=(int)EFS_PATH,"directory operand bounds");
 enum { DIR_DRAFT_OPS=8, NATIVE_FS_COMMIT=0x100 };
-#define WORKSPACE_FILE "/system/native-workspace"
+#define WORKING_COPY_FILE "/system/native-working-copy"
 typedef struct {
     unsigned op,n;
     char name[EI_PATH];
@@ -179,7 +179,7 @@ typedef struct {
         dir_edit edit[DIR_DRAFT_OPS];
         uint8_t digest[32];
     } dir_draft;
-    uint64_t workspace_snapshot;
+    uint64_t working_copy_snapshot;
     uint8_t draft_digest[32];
 #endif
 #ifdef EIDOLON_GUEST_LUAU

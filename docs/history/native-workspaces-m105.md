@@ -1,5 +1,9 @@
 # M105: boot-local copy-on-write workspaces
 
+*Renamed on 26 December 2026: this is now a **working copy**. The commands are
+`eid-working-copy` and `working-copy`, and the check is
+`make check-guest-working-copies`. The text below keeps the old names.*
+
 On the default native x86-64 image, run `eid-workspace /work/project` from
 the resident controller. The directory must already exist on a writable
 random-ID EidolonFS volume. The worker starts with one explicit grant. Its
@@ -43,7 +47,7 @@ An unsealed exit, grant close, worker failure (including caught OOM),
 controller discard, or resolved publication ends the workspace. A remount
 or uncertain media publication invalidates its snapshot; an old lease ID
 cannot revive it. RAM-only edits are lost on cold restart. The controller can explicitly
-[save a sealed batch](../native-workspace-checkpoints.md) to survive a reboot.
+[save a sealed batch](../native-working-copy-checkpoints.md) to survive a reboot.
 No persistent scratch space, durable pre-action restore point, concurrent workspaces,
 general Agentmode/Usermode namespace split, or shared memory mapping is
 claimed. Those need separate lifetime, retention and revocation rules.

@@ -130,7 +130,7 @@ shows `id=unavailable`; any other failure to resolve an ID shows
 `id=refused rc=NN` with the filesystem's code, so the two are never
 confused.
 
-The listing reads the committed namespace, not sealed or workspace drafts.
+The listing reads the committed namespace, not sealed or working copy drafts.
 It neither opens a file nor changes the volume, and adds no worker
 filesystem authority.
 
@@ -193,11 +193,11 @@ it.
   boundaries. Compressors may emit different encodings; decoder output,
   hashes and chunk boundaries must remain exact.
 
-## Workspaces, namespaces and mapping
+## Working copies, namespaces and mapping
 
 The implemented boundary is a bounded, scoped service with controller
 publication. [M105](history/native-workspaces-m105.md) retains a boot-local
-pre-action view for one scoped, copy-on-write workspace. Full
+pre-action view for one scoped, copy-on-write working copy. Full
 Usermode/Agentmode separation, durable pre-action restore points, a
 general CoW RAM sandbox layer, file views with huge-page
 backing, and model-weight mappings are design directions. DMA transfers
