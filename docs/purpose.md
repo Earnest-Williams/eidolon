@@ -165,8 +165,9 @@ shell, moved to Lub when Lub replaces that shell.
   implicit; widening what its code may touch is always explicit.
 - **Supervision varies by sandbox and loosens with time.** The system
   earns trust, and Earnest gives up direct control as it does. Trust, but
-  verify: whatever was done without asking can be seen afterwards and
-  undone.
+  verify: whatever was done without asking can be seen afterwards, and
+  anything done to the system can be undone. What has already been sent
+  outside it cannot be called back.
 - **Relaxations are switches that default to off,** set system-wide, per
   sandbox or lower, each level inheriting from the one above.
 
