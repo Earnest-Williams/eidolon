@@ -88,6 +88,7 @@ Shown abridged from a run of the commands above.
 
 | Build | Adds |
 | --- | --- |
+| `guest-workbench` | The image for actual use: background jobs, the Luau REPL and in-guest Lub builds on a persistent volume, driven by [`tools/workbench.py`](docs/workbench.md). |
 | `guest-native-smp-probe` | Stored programs on application processors, background jobs (`start`, `jobs`, `end`) and core pools. |
 | `guest-model-resident` | The host model link on COM2, durable conversations, restore points (`history`, `undo`). |
 | `guest-native-direct` | The former direct-storage profile, as a diagnostic fallback. |
@@ -151,3 +152,8 @@ Use `make check` to build and run the dedicated I/O fixtures as well.
 the focused targets in the [verification guide](docs/current-verification.md#test-the-layer-you-changed);
 what the base suite checks is described in the
 [bring-up guide](docs/history/bring-up-guide.md#what-the-test-suite-verifies).
+
+## Copyright
+
+All rights reserved; see [LICENSE.md](LICENSE.md). Third-party components
+keep their own licences.

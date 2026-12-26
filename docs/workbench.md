@@ -144,7 +144,10 @@ admitted milliseconds and bytes. Admission is exact, with no silent
 reduction. Revisions increment on successful sets and resume from the
 saved value on reboot. Unsaved revisions are local to the boot.
 
-## What exists today
+## What existed on 23 December 2026
+
+This is the starting point the barriers below were judged against. The
+current image is `guest-workbench`, described [above](#using-it-w1-and-w2-24-december-2026).
 
 - **`guest-native-source`**, the reference image: boots on Q35 under
   TCG, gives the `eidolon>` console, the `eid` Luau REPL in ring 3,
@@ -161,8 +164,8 @@ saved value on reboot. Unsaved revisions are local to the boot.
   tier (integers, floats, pointers, arrays, records, error unions,
   `defer`) for Linux and Eidolon. No VM, ordinary tier, staging or shell.
 
-Every piece needed for "write Lub, build it, run it, keep it" exists in
-some image. No image has them together, and the joins between them are
+Every piece needed for "write Lub, build it, run it, keep it" existed in
+some image. No image had them together, and the joins between them were
 missing.
 
 ## Barriers that prevent practical use
