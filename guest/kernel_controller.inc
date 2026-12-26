@@ -32,6 +32,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #endif
     /* Settings first, so the log.console level applies to the routing report. */
     settings_boot();
+#ifdef EIDOLON_LAUNCH_RESIDENT
+    limits_boot();
+#endif
     crash_boot();
     irq_boot();
 #endif
@@ -248,6 +251,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #ifdef EIDOLON_CONVERSATION
         else if(equals(cmd,"conversation") || prefix(cmd,"conversation ")) conversation_command(cmd+12);
 #endif
+        else if(equals(cmd,"limits") || prefix(cmd,"limits ")) limits_command(cmd+6);
         else if(equals(cmd,"run")) launch_usage();
         else if(prefix(cmd,"run ")) run_command(cmd+4,0);
 #ifdef EIDOLON_BUILD_HANDOFF

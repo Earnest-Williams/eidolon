@@ -78,7 +78,7 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
        resume, unless the launch is out of time. */
     if(launch_rated(sandbox) && !launch_expired(sandbox) && !launch_window(sandbox)) return WORKER_PENDING;
 #endif
-    result->programmed=sandbox->cpu_ticks;
+    result->programmed=sandbox->cpu_ticks>UINT32_MAX?UINT32_MAX:(unsigned)sandbox->cpu_ticks;
 #ifdef EIDOLON_LAUNCH_RESIDENT
     const int scheduled=sandbox->launch.managed;
     uint64_t cpu_start=0;
@@ -102,7 +102,7 @@ static int worker_hardware_step(gu_sandbox *sandbox,gu_thread *thread,uint64_t c
     gu_sandbox *quota_account=0;
     if(pool || slot) {
         if(sandbox->launch.reserved_ticks>=sandbox->cpu_ticks) return WORKER_PENDING;
-        const unsigned available=sandbox->cpu_ticks-sandbox->launch.reserved_ticks;
+        const uint64_t available=sandbox->cpu_ticks-sandbox->launch.reserved_ticks;
         if(result->programmed>available) result->programmed=available;
         const uint64_t allotted=sandbox->launch.cpu_left_ns/CP_TICK_NS;
         if(result->programmed>allotted) result->programmed=(unsigned)allotted;

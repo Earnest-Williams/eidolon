@@ -499,7 +499,7 @@ static void replay_command(const char *cmd) {
         } else if(n==8 && launch_is(w,n,"--memory")) {
             while(*p==' ') ++p;
             const char *v=p; while(*p && *p!=' ') ++p;
-            if(!launch_decimal(v,(unsigned)(p-v),&memory) || !memory || memory>GU_LAUNCH_MEMORY_MAX) {
+            if(!launch_decimal(v,(unsigned)(p-v),&memory) || !memory || memory>limits.value[LIM_MEMORY_MAX]) {
                 launch_refused("invalid-option"); return;
             }
         } else if(!have_id && launch_decimal(w,n,&id)) have_id=1;
@@ -634,13 +634,13 @@ static void replay_setup(gu_sandbox *s) {
 static void replay_mediation(gu_sandbox *s) {
     if(replay_active(s)) s->launch.cpu_mode=GU_MEDIATE_EXACT;
 }
-/* Replay's own budgets (rule 4): the longest launch time, and the largest
+/* Replay's own budgets (rule 4): the operator replay time, and the largest
    memory unless --memory names the replay's environment. The program is
    still told the original's (replay_startup). */
 static void replay_budgets(uint64_t *time_ms,uint64_t *memory) {
     if(!rp.active || rp.sandbox) return;
-    *time_ms=GU_LAUNCH_TIME_MAX_MS;
-    *memory=rp.memory_override?rp.memory_override:GU_LAUNCH_MEMORY_MAX;
+    *time_ms=limits.value[LIM_REPLAY];
+    *memory=rp.memory_override?rp.memory_override:limits.value[LIM_MEMORY_MAX];
 }
 static void replay_startup(const gu_sandbox *s,uint64_t *time_ms,uint64_t *memory) {
     if(!replay_active(s)) return;

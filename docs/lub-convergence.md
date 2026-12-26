@@ -174,7 +174,7 @@ does not change. On Eidolon, at the ABI pin:
 | Memory budget per launch | 1 MiB by default, at most 504 MiB; covers maps and statics | `GU_LAUNCH_MEMORY_*` |
 | Anonymous memory that can be mapped | anywhere in `[0x60800000, 0x80000000)` not already mapped | `gu_rt_pages` |
 | Arguments, capabilities | at most 8 arguments, 11 capabilities | `GU_ARG_COUNT_MAX`, `GU_LAUNCH_CAPS_MAX` |
-| Run time | 2 s by default, at most 60 s | `GU_LAUNCH_TIME_*` |
+| Run time | 2 s default and 60 s maximum at factory settings | `GU_LAUNCH_TIME_*` |
 
 Since memory stage M1, zero-filled statics are anonymous memory charged
 to the memory budget; only pages that hold file bytes count against the
@@ -494,9 +494,10 @@ and after a cold boot. It does not test physical hardware.
 ### J8 compiler build and byte check
 
 `handoff build --compiler /work/LUB1.elf /work/SOURCE /work/INPUT` uses
-the same grants and seal as J5, with a 60,000 ms deadline and a 192 MiB
-anonymous-memory budget. The ordinary J5 build and trial keep their
-4,000 ms deadline and 1 MiB budget. The artifact workspace still
+the same grants and seal as J5, with [operator limits](workbench.md#operator-limits).
+Factory settings provide a 60,000 ms deadline and the ELF's zero-filled
+static pages plus 64 MiB of workspace. The ordinary J5 build and trial
+request 4,000 ms and 1 MiB subject to the same launch maxima. The artifact workspace still
 accepts at most 4 MiB and retains only a sealed zero exit.
 
 `handoff compare /work/REFERENCE.elf` verifies the seal and compares
@@ -529,7 +530,7 @@ is not interchangeable with a validated XOR result.
   and its trap report share the console. Tests that check them
   separately on Linux need an ordered combined form for Eidolon.
 - **Budgets are part of the result.** A launch has a time budget
-  (default 2 s, at most 60 s) and a memory budget (default 1 MiB of
+  (factory default 2 s, factory maximum 60 s) and a memory budget (default 1 MiB of
   memory, at most 504 MiB). A test that times out on Q35 under
   emulation may pass natively, so J3 records the end reason, and J4
   sets explicit budgets rather than relying on the defaults.

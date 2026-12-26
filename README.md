@@ -74,7 +74,8 @@ Shown abridged from a run of the commands above.
 - **Stored programs.** `run /work/PROGRAM` starts a committed static ELF
   (Lub's compiler builds them) in a fresh sandbox with time and memory
   budgets and only the capabilities you list (`--grant`). Every end leaves
-  a receipt (`launch receipts`); `recordings` and `replay ID` re-run a
+  a receipt (`launch receipts`). Use [operator limits](docs/workbench.md#operator-limits)
+  to inspect, change and save launch budgets. The commands `recordings` and `replay ID` re-run a
   recorded launch exactly. See the [launch contract](docs/native-launch-contract.md)
   and [replay](docs/native-replay.md).
 - **Capabilities instead of paths.** `eid-cap`, `eid-cap-rw`, `eid-cap-dir`

@@ -118,6 +118,9 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #include "kernel_launch_command.inc"
 #endif /* EIDOLON_LAUNCH_RESIDENT */
 #include "kernel_system_publication.inc"
+#ifdef EIDOLON_LAUNCH_RESIDENT
+#include "kernel_limits_commands.inc"
+#endif
 #include "kernel_settings.inc"
 #ifdef EIDOLON_RESTORE_POINTS
 #include "kernel_restore.inc"

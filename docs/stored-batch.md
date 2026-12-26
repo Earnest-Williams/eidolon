@@ -14,7 +14,8 @@ python3 tools/check_guest_stored_batch.py cases.json \
 ```
 
 The manifest is a nonempty JSON array. Paths are relative to the manifest
-unless absolute. Both budgets are mandatory: `time_ms` is 1–60000 and
+unless absolute. This batch format retains its own bounds. The guest also
+enforces [operator limits](workbench.md#operator-limits). Both budgets are mandatory: `time_ms` is 1–60000 and
 `memory_bytes` is 0–41943040. Case names must be distinct.
 
 ```json

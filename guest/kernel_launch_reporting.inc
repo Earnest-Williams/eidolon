@@ -61,6 +61,9 @@ static void launch_report(gu_sandbox *sandbox,uint64_t generation) {
     if(replaying) clear(r,sizeof(*r));
     else r->serial=++launch_serial;
     r->status=sandbox->launch.status;
+    r->policy_revision=sandbox->launch.policy_revision;
+    r->time_ms=sandbox->launch.time_ms;
+    r->memory_bytes=sandbox->launch.memory_bytes;
     r->generation=(unsigned)generation;
     r->reason=name;
     r->maps_denied=sandbox->launch.maps_denied;
@@ -140,6 +143,12 @@ static void launch_receipts_command(void) {
         }
         serial_write(" generation="); serial_hex_width(r->generation,4);
         if(r->recording) { serial_write(" recording="); serial_dec(r->recording,1); }
+        /* Admission is exact. A refusal never becomes a receipt. */
+        serial_write(" policy="); serial_dec(r->policy_revision,1);
+        serial_write(" requested-ms="); serial_dec(r->time_ms,1);
+        serial_write(" admitted-ms="); serial_dec(r->time_ms,1);
+        serial_write(" requested-bytes="); serial_dec(r->memory_bytes,1);
+        serial_write(" admitted-bytes="); serial_dec(r->memory_bytes,1);
         serial_write("\n");
     }
 }

@@ -83,7 +83,7 @@ static uint64_t process_spawn(gu_sandbox *parent,const gu_spawn_request *request
     launch_state *p=&parent->launch;
     const uint64_t caps=GU_CAP_CONSOLE|GU_CAP_INPUT|GU_CAP_CLOCK|GU_CAP_RANDOM|GU_CAP_SPAWN|GU_CAP_THREADS;
     if(!(p->granted&GU_CAP_SPAWN) || request->capabilities&~(caps&p->granted) ||
-       !request->time_ms || request->time_ms>GU_LAUNCH_TIME_MAX_MS ||
+       !request->time_ms || request->time_ms>limits.value[LIM_MAX] || request->memory_bytes>limits.value[LIM_MEMORY_MAX] ||
        request->memory_bytes%PAGE || request->memory_bytes>p->memory_bytes ||
        request->weight>1024 || process_serial==UINT64_MAX) return 0;
 #ifdef EIDOLON_AP_EXEC
@@ -155,6 +155,7 @@ static uint64_t process_spawn(gu_sandbox *parent,const gu_spawn_request *request
     l->args=child_argv;
     l->argc=1;
     l->time_ms=request->time_ms;
+    l->policy_revision=limits.revision;
     l->memory_bytes=request->memory_bytes;
     l->deadline_ns=now+cpu;
     l->cpu_left_ns=cpu;
@@ -215,7 +216,7 @@ static void process_request(gu_sandbox *sandbox,gu_thread *thread,uint64_t op,gu
             c->handle=0;
             regs->rax=1;
         }
-    } else if(op==GU_CHILD_WAIT && regs->rsi<=GU_LAUNCH_TIME_MAX_MS) {
+    } else if(op==GU_CHILD_WAIT && regs->rsi<=LIMIT_DURATION_MAX) {
         if(c->state==CHILD_ENDED) {
             bytes(mailbox->q.bytes,&c->result,sizeof(c->result));
             regs->rax=GU_CHILD_COMPLETE;
