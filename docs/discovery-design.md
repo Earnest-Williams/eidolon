@@ -1036,6 +1036,15 @@ direction agreed in that review, so the specification starts from it.
   chronological prose. The record type serves project governance, agent
   coordination and configuration changes as well as discovery.
 
+- **Connections (added 26 December 2026).** Once programs can be connected
+  live ([workspace graph plan](workspace-graph-plan.md)), opening, closing
+  and sending are observed operations like launch and publish, consolidated
+  per connection and not per message. Two boundaries hold. The live graph
+  of connections is read from the handles the system holds, as invariant 6
+  requires of every projection. And the exposure state that decides whether
+  a new connection is allowed belongs to enforcement: it is never read from
+  discovery's catalogs or its disposable indexes (invariants 4 and 8).
+
 ### 23.2 Composite discovery views and resource accounting
 
 - **Several domain roots.** Section 6.1's single `namespace_root` becomes

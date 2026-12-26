@@ -18,6 +18,10 @@
 - **Also in progress:** [deterministic replay](docs/native-replay.md).
   R0 to R4.4 are built, with the validation limits stated there. R4.5 and
   everything from R5 on are not.
+- **Later, not scheduled:** live connections between programs, panes and
+  desktops. The [workspace graph plan](docs/workspace-graph-plan.md) is the
+  design; [its steps](docs/future-systems-plan.md#15-live-connections-panes-and-desktops-l)
+  are placed among the other plans.
 
 **Reference:** 7 December 2026, x86-64 UEFI, QEMU Q35 under TCG. The default
 native image uses one vCPU. The opt-in SMP runtime is tested at 1, 2 and 4
@@ -98,7 +102,8 @@ publication across broker loss.
   programs, the Lub S3 corpus and M1 fixture run on Q35, and a build
   handoff that validates a sealed C build before promoting a binding;
 - plans, not implemented: the [discovery design](docs/discovery-design.md)
-  (approved baseline) and the [Eidolon protocol](docs/eidolon-protocol.md);
+  (approved baseline), the [Eidolon protocol](docs/eidolon-protocol.md) and
+  the [workspace graph](docs/workspace-graph-plan.md);
 - a [review of the plans and documents](docs/review-2026-12-07.md);
 - [memory](docs/native-memory-plan.md) stages M1 and M2: a stored program
   may use up to 504 MiB, the frame pool takes every eligible frame on

@@ -339,6 +339,31 @@ budget, deadline, cancelled, unreachable, version, malformed, or a
 service's own error. A malformed message closes the connection; it never
 reaches a service.
 
+### Live connections between programs
+
+The [workspace graph plan](workspace-graph-plan.md) lets a person or a
+program connect one running job's output to another's input. Those
+connections use this message layer and Lub's schemas, not a second format.
+They ask four things of it beyond calls and replies, to be settled in the
+EP0 review:
+
+- **Standing streams.** A connection carries many items until it is closed.
+  Three delivery presets are planned: *reliable* (the sender waits when the
+  receiver is full), *observing* (the sender never waits, and the receiver
+  is told how much it missed) and *latest value*. Credits give the first.
+  The other two need a declared drop or replace rule, because an observer
+  must never slow what it watches.
+- **State when data is blocked.** A suspended, revoked or lost peer is
+  reported even if no credits are left for data.
+- **Opened by a third party.** Someone holding authority over both ends
+  opens the connection; neither program needs to know the other.
+- **Rechecked on reconnect.** A remote connection that returns has its
+  authority checked again, not assumed from the last session.
+
+The first connection need not wait for EP4's rings. The workspace graph
+plan's candidate is a bounded copied buffer behind the same interface,
+replaced by rings later.
+
 ## Transports and tiers
 
 | Link | Baseline (required) | Upgrade (optional) |

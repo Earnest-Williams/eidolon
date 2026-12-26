@@ -208,6 +208,11 @@ will say which comes first.
 - **Lub-only Eidolon build**, staging, the Lub shell, JIT.
 - **Physical hardware.** Q35 under KVM is the target for the deliverable.
 - **Multiple volumes, a general VFS, networking.**
+- **Live connections, panes and desktops**
+  ([plan, section 15](future-systems-plan.md#15-live-connections-panes-and-desktops-l)).
+  One thing to keep in mind now: when U5 adds more inputs, give each its
+  own handle and don't assume it is a file, so that another program's
+  output can stand behind it later.
 
 ## Proposed sequence
 

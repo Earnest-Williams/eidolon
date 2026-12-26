@@ -7,12 +7,13 @@
 > started because an earlier one's Q35 test is green; it is started when
 > its dependencies are met and its open decisions are settled.
 
-This plan covers thirteen systems that are not on the roadmap: self-hosting,
+This plan began with thirteen systems that are not on the roadmap: self-hosting,
 kernel update without a full reboot, a detachable boot seed, settings that
 inherit, an interface for agents, keyboard input, a clock and timestamps,
 multiprocessor support and an IOMMU, networking, real graphics output,
 per-object encryption, backup and replication, and logging and crash dumps.
-It also adds indexed metadata and live queries (section 14), a shared
+It also adds indexed metadata and live queries (section 14), live
+connections, panes and desktops (section 15), a shared
 lifecycle model (F3), what six historical operating systems contribute
 ([Influences](#influences-and-the-three-fabrics)), and a
 [design backlog](#design-backlog) of ideas kept but not yet accepted.
@@ -368,9 +369,9 @@ wave 0.
 | --- | --- | --- |
 | 0 (roadmap, in progress) | ~~Native entropy~~ (M98); capability-based broker file operations ([single-file grants](native-file-capabilities.md) landed); writable CoW workspaces. | The roadmap's open gate. Workspaces are the sandboxes several items assume. |
 | 1 | F1 interrupts (MADT, I/O APIC and legacy routing in [M101](history/interrupts-settings-crash-m101.md); HPET and NVMe MSI-X in [M102](history/nvme-irq-hpet-crash-m102.md); MCFG and [ECAM](x64-pcie-ecam.md) on Q35); ~~F3 lifecycle vocabulary~~ ([states](lifecycle-states.md)); ~~**timestamps in receipts and logs**~~ (clocks in M98, on-disk timestamps in M99, receipts and logs in [M100](history/time-logs-console-m100.md)); ~~**logging**~~ (in-memory and persisted, M100); ~~**keyboard**~~ (PS/2, M100); ~~**graphics** phase 1~~ (framebuffer text console, M100). | Small, independent, and they make every later system debuggable and usable without a serial line. |
-| 2 | **Settings that inherit** (model and system store in M101; [named sandbox profiles](native-sandbox-settings.md)); **agent interface** v1 (local); ~~**crash dumps**~~ (M101); F2 execution model (~~loading from storage~~ in [M107](native-launch-contract.md); spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
-| 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**. | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
-| 4 | **Self-hosting**; graphics service; real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff; per-sandbox images and branching. | The long programmes, built on everything above. |
+| 2 | **Live connections**, headless (section 15, milestones 1 to 4); **settings that inherit** (model and system store in M101; [named sandbox profiles](native-sandbox-settings.md)); **agent interface** v1 (local); ~~**crash dumps**~~ (M101); F2 execution model (~~loading from storage~~ in [M107](native-launch-contract.md); spawning, native libc); **multiprocessor**; **IOMMU** (QEMU). | Needs workspaces, logging and a clock. Multiprocessor support needs F1. |
+| 3 | **Networking**; **backup**; **encryption**; **kernel warm restart**; **boot seed** with signed pairs; **indexed metadata and live queries**; **text panes, desktops and saved graphs** (section 15, milestones 5 and 6). | Needs entropy, a clock, interrupts and the F2 execution model. Encryption and the seed share keys. |
+| 4 | **Self-hosting**; graphics service and graphical wiring; connections across sandboxes and machines (section 15, milestones 7 and 8); real hardware (USB keyboard, AMD IOMMU, a real NIC); phone-held seed; live update with state handoff; per-sandbox images and branching. | The long programmes, built on everything above. |
 
 The rest of this plan follows the requested order, not wave order.
 
@@ -392,7 +393,7 @@ The three fabrics are a way to see how the sections fit, not new
 subsystems:
 
 - **Object fabric:** namespaces, capabilities, discovery, queries and
-  object identity. The namespace design, sections 4 and 14.
+  object identity. The namespace design, sections 4, 14 and 15.
 - **Execution fabric:** programs, personalities, compartments, budgets,
   translation and hardware. F1, F2, sections 1, 6, 8, 9 and 10.
 - **Continuity fabric:** transactions, checkpoints, state handoff,
@@ -682,12 +683,24 @@ language. Settings that silently weaken safety.
 - Can a higher level lock a setting so lower levels cannot override it?
   Overridable-below is the stated rule; locking may still be wanted for
   security-relevant keys.
-- Which relaxations should exist at all?
+- Which relaxations should exist at all? One is decided (25 December 2026):
+  whether an agent may start a graph that outlives it without asking, off
+  by default and set per sandbox.
+
+**Not a setting:** a sandbox's
+[request trigger](sandbox-homes.md#connections-the-one-standing-path) is a
+grant to one named sandbox. It never inherits, so it must not be stored as
+an inheriting relaxation.
 
 ## 5. An interface for agents (L)
 
 **Goal:** Agents get headless access and the right to run code (rather than
 live evaluation), within the system's capability and sandbox rules.
+
+**No agent-only facility** ([purpose](purpose.md#purpose-architecture-and-deployment),
+25 December 2026). Everything below is an interface for any principal: a
+person at the console or an ordinary program can do the same things with no
+agent or model present. Each milestone needs a test without one.
 
 **Where it stands:** The foundations exist but are not an agent interface.
 The restartable broker forwards checked operations; only the controller
@@ -718,6 +731,11 @@ agent protocol and no way for an agent outside the machine to connect.
   (decided 7 December 2026). Local rings come first; for agents on the
   host, such as a local model stack, virtio-vsock avoids needing full
   networking; then the network (section 9).
+- **One way to ask for more.** A request for a wider grant, a larger budget
+  or a longer life uses one bounded request mechanism, for people, programs
+  and agents alike ([workspace graph plan](workspace-graph-plan.md#universal-authority-request-mechanism)).
+  Until it exists, a person approves directly at the console and programs
+  are refused.
 - **Every action is recorded** with the agent's identity, extending
   receipts into an audit log.
 - **No 9P (decided 7 December 2026).** The native interface is typed
@@ -832,6 +850,11 @@ settings for layouts; graphics phase 1 to see output without serial.
 
 **Risks:** The variety of real USB controllers and keyboards; hubs and
 composite devices are not covered by the existing USB work.
+
+**Later, with panes (section 15):** keys go to the focused view only. The
+desktop that arranges that view does not see them. The system's own
+approval prompt needs a route from the keyboard that no program can capture
+or imitate, for example a reserved key sequence.
 
 **Decisions for Earnest:** Which layouts beyond UK and US, if any.
 
@@ -1021,7 +1044,10 @@ graphics service and no GPU driver.
 - **Phase 2, virtio-gpu in QEMU:** mode changes and damage-based updates.
 - **Phase 3, a graphics service in ring 3:** clients draw into shared
   buffers that the service composes. This depends on the roadmap's
-  shared-mapping rules. A Luau drawing interface follows.
+  shared-mapping rules. A Luau drawing interface follows. The service is
+  not the desktop: it composes pixels, while a desktop is an ordinary
+  program that arranges views it may be unable to read (section 15). Text
+  panes come first and need neither this service nor a display.
 - **Your 7900 XTX:** the GOP framebuffer works on it without a driver,
   which covers phases 1 and 3. A native driver is out of scope: the Linux
   driver for these GPUs is very large and loads proprietary firmware.
@@ -1264,6 +1290,96 @@ as an open side channel, or through result counts.
 - How much change history should the journal keep?
 - Is the query interface a Luau API, or a small query language?
 
+## 15. Live connections, panes and desktops (L)
+
+**Goal:** Connect running programs to each other, watch and change those
+connections while they run, and build any view of them, from a line of text
+to a desktop.
+
+The design is the [workspace graph plan](workspace-graph-plan.md)
+(revision 4.1, 25 December 2026). It is a long-term direction: it doesn't
+reorder the [roadmap](current-roadmap.md) or the
+[workbench](workbench.md), and the five demonstrations don't depend on it.
+This section places it among the other plans. Where the two differ on the
+design, that plan wins.
+
+**Terms:** a *connection* is a standing link from one running job to
+another. A *graph* is a set of connected jobs. A *view* shows something; a
+*pane* is where a view is placed. A *desktop* is a program whose view
+arranges other views, so it lives in a pane like anything else, and there
+may be several or none. A *sandbox* here is a
+[home sandbox](sandbox-homes.md), not the separate address space every
+running program already has.
+
+**Where it stands:** Nothing is built, and no two running programs can
+exchange data directly. What exists to build on: child trees, threads and
+background jobs ([processes](native-processes-and-core-pools.md)), grants
+as handles, budgets, [kept jobs](native-launch-contract.md#kept-jobs), and
+a text console on serial and screen.
+
+**Decided by Earnest (25 December 2026):**
+
+- Everything here works without an agent.
+- Connections cross sandboxes only when opened from outside; asking from
+  inside needs an explicit [request trigger](sandbox-homes.md#connections-the-one-standing-path).
+- Loops are allowed from the first version and bounded by budgets.
+- A graph that runs out of budget is suspended and reported where that is
+  safe, kept for a limited time, then released.
+- Every graph has an owner, and every chain of owners ends at a person.
+
+**Milestones:** the plan's
+[suggested sequence](workspace-graph-plan.md#22-proposed-implementation-sequence),
+with what each needs from elsewhere.
+
+1. **Contract (S):** commands, limits, failure cases and tests for one
+   connection, using the [protocol's message layer](eidolon-protocol.md#live-connections-between-programs)
+   and the [lifecycle vocabulary](lifecycle-states.md).
+2. **One connection (M):** send, connect, disconnect and list between two
+   ordinary jobs, with a bounded buffer. Only the person at the console
+   opens connections until milestone 7. It records who received what, and checks what a new connection would let data reach.
+3. **Several inputs and loops (M):** waiting on any of several inputs, a
+   total budget for the graph, and a report when every job in a loop is
+   waiting on another. The budget must exist before the first loop runs.
+4. **Drains (M):** several jobs into one view with a filter for each, and a
+   Lub or Luau program transforming live data. An observer never slows what
+   it watches.
+5. **Text panes and a desktop (M):** views made of text cells, over serial
+   or the screen. A desktop can place a view without reading it or seeing
+   its keys. Needs a system-drawn approval prompt that no program can
+   imitate (section 6).
+6. **Saved graphs (M):** a definition holds no live authority; opening it
+   checks every grant again. Extends kept jobs.
+7. **Requests and crossing sandboxes (L):** the common request mechanism,
+   request triggers, and refusal to launch what a sandbox sent until it is
+   committed down. Needs [home sandboxes](sandbox-homes.md). Protected
+   values (a secret used without being shown) follow.
+8. **Graphics and other machines (L):** pixel views on section 10's
+   service, graphical wiring, and connections over the protocol's network
+   milestones (EP7 and EP8).
+
+Recording each delivery as an input would let one job in a graph be
+[replayed](native-replay.md) alone. Replaying a whole graph waits for that
+plan's child trees (R6) and threads.
+
+**Depends on:** F2 (spawning, delivered); F3's vocabulary; the protocol's
+schemas (EP1) for typed items, though not its rings; home sandboxes for
+milestone 7. Lub's shell is not needed: a compiled Lub program can be a
+node. Once it exists, its pipelines are one way to write connections.
+
+**Risks:** Approval fatigue. Connections that are each harmless but
+together let private data out, which is why milestone 2 records exposure
+from the start. A second message format or a second store of the graph
+growing beside the protocol and the live handles.
+
+**Decisions for Earnest:**
+
+- When does milestone 1 start, relative to the rest of the workbench plan?
+- May a request trigger allow a connection for a set time or amount, or
+  does every item need its own yes at first?
+- Does the first connection use a simple copied buffer (sooner, and
+  replaced later) or wait for the protocol's rings? The copied buffer is
+  the plan's candidate.
+
 ## Design backlog
 
 **Status: backlog.** These are kept so they are not lost. None is accepted
@@ -1380,3 +1496,6 @@ until then.
 20. **Home sandboxes ([design](sandbox-homes.md)):** the four proposals
     awaiting a decision (tools lent inward, inner visibility, pinned
     phantoms, re-homing on move in) and its open questions.
+21. **Live connections (section 15):** when to start; whether a request
+    trigger may allow a set time or amount; a copied buffer first, or wait
+    for the protocol's rings.
