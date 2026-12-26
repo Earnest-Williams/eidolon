@@ -40,7 +40,7 @@ A file grant reads the committed version pinned at launch. Opening a new
 file at the old name or replacing the existing object cannot change the grant's
 bytes. Each file and the executable hold a separate boot-local lease. The
 filesystem retains their extents across publications until the last reference
-closes or the mount is invalidated. A directory workspace snapshot can be
+closes or the mount is invalidated. A directory working copy snapshot can be
 retained at the same time. A `GU_SERVICE` request, the path-based storage call embedded images
 use, remains refused for a launched program because a path is not authority.
 
@@ -160,7 +160,7 @@ grant. Output is buffered per sandbox into bounded lines.
 
 `jobs`, `end JOB`, and `revoke JOB HANDLE` list jobs, retire a tree, and
 invalidate an explicit file grant and its derived grants. All are controller
-operations. Launch file pins coexist with a retained workspace snapshot;
+operations. Launch file pins coexist with a retained working copy snapshot;
 publication still requires the controller and never exposes staged bytes
 to a stored launch's committed view.
 
@@ -210,7 +210,7 @@ The image is copied from the pinned file into frames the worker leases from
 one fresh allocation; writable segments, BSS, stack and anonymous mappings
 use private frames. The optional write grant lets the program
 propose one file edit; only the controller can publish it. It does not
-create an M105-style copy-on-write filesystem workspace.
+create an M105-style copy-on-write filesystem working copy.
 
 **Bounded budgets.** These bounds are prototype manners, kept small for
 borrowed virtual machines; [the purpose](purpose.md#size) is for limits
@@ -305,7 +305,6 @@ run [--grant LIST] [--time MS] [--memory BYTES] /work/PATH [ARG...]
 | `capability-not-granted` | an unknown grant, or a file grant outside `/work/` |
 | `worker-draft-pending` | a sealed draft must be resolved first |
 | `storage-unavailable` | the filesystem is not ready |
-| `workspace-busy` | a sealed RAM workspace holds the read lease |
 
 A program that reaches for an ungranted capability is refused by the
 resident, not by its own bookkeeping: the call reports failure and the

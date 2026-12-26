@@ -1,5 +1,5 @@
 #ifdef EIDOLON_NATIVE_BROKER_FS
-#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH | eid-cap-dir PATH | eid-workspace PATH | workspace status / save ID[@LINEAGE] / publish ID[@LINEAGE] / drop | lineage | commit ID[@LINEAGE] | receipt ID[@LINEAGE]"
+#define NATIVE_CAP_HELP " | eid-cap PATH | eid-cap-rw PATH | eid-cap-dir PATH | eid-working-copy PATH | working-copy status / save ID[@LINEAGE] / publish ID[@LINEAGE] / drop | lineage | commit ID[@LINEAGE] | receipt ID[@LINEAGE]"
 #else
 #define NATIVE_CAP_HELP ""
 #endif

@@ -79,7 +79,7 @@ Shown abridged from a run of the commands above.
   recorded launch exactly. See the [launch contract](docs/native-launch-contract.md)
   and [replay](docs/native-replay.md).
 - **Capabilities instead of paths.** `eid-cap`, `eid-cap-rw`, `eid-cap-dir`
-  and `eid-workspace` give a worker one file or directory by identity.
+  and `eid-working-copy` give a worker one file or directory by identity.
 - **System.** `time`, `entropy`, `log`, `settings`/`set`, `memory`,
   `storage`, `interrupts`, `ls`/`find`/`stat`, packages (`pkg ...`),
   `lineage`, `reboot`. `help` lists every command in the image.

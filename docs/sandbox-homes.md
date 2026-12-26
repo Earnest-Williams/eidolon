@@ -193,13 +193,13 @@ holds the full design; these are its rules at a sandbox boundary.
   copy-on-write object that refers to the original by ID. Generations
   provide the base generation; sub-file deduplication stores a phantom's
   diff as only the changed chunks.
-- **Copy-on-write workspaces** ([M105](history/native-workspaces-m105.md),
-  [checkpoints](native-workspace-checkpoints.md)) already implement the
+- **Copy-on-write working copies** ([M105](history/native-workspaces-m105.md),
+  [checkpoints](native-working-copy-checkpoints.md)) already implement the
   core mechanism of a phantom: a view pinned to a base generation, private
   edits, a sealed batch, explicit publication with a receipt, and refusal
   when the base has changed. Commit up generalises that refusal to a
   three-way merge. The rest of M105's limits (boot-local, bounded edits,
-  one workspace at a time) are what this design removes.
+  one working copy at a time) are what this design removes.
 - **Drafts and receipts** ([M104](history/native-directory-drafts-m104.md)) are the
   publication mechanism for commit up and commit down, including lineage
   rules.

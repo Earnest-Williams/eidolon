@@ -3,9 +3,9 @@ static int equals(const char *a,const char *b) {
     return *a==*b;
 }
 #ifdef EIDOLON_NATIVE_BROKER_FS
-static void workspace_close(gu_sandbox *sandbox) {
-    if(sandbox->workspace_snapshot) (void)efs_lease_close(&fs,sandbox->workspace_snapshot);
-    sandbox->workspace_snapshot=0;
+static void working_copy_close(gu_sandbox *sandbox) {
+    if(sandbox->working_copy_snapshot) (void)efs_lease_close(&fs,sandbox->working_copy_snapshot);
+    sandbox->working_copy_snapshot=0;
 }
 #endif
 /* A worker's last output byte was not a newline. Resident lines that

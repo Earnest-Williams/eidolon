@@ -53,7 +53,7 @@ exposed.
 | Object | Holds | Created by |
 | --- | --- | --- |
 | **Core pool** | a kind (dedicated or quota), a size, lending settings, and its member sandboxes | the console; a holder may carve a sub-pool from its own pool |
-| **Sandbox** | one address space, one handle table, one memory budget, one CPU-time budget, one storage session or workspace, and its threads | the console (`run`) or a parent (spawn) |
+| **Sandbox** | one address space, one handle table, one memory budget, one CPU-time budget, one storage session or working copy, and its threads | the console (`run`) or a parent (spawn) |
 | **Thread** | registers, FPU/vector state, a user stack, a kernel stack, a state and a home pool | its sandbox, within its pool |
 | **Child handle** | the right to wait for, query and end one child sandbox | returned to the parent by spawn |
 

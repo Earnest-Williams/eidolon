@@ -47,7 +47,7 @@ static void native_cap_worker(const char *path,unsigned writable) {
     worker(0);
     clear(&worker_sandbox.file_grant,sizeof(worker_sandbox.file_grant));
 }
-static void native_dir_worker(const char *path,unsigned workspace) {
+static void native_dir_worker(const char *path,unsigned working_copy) {
     if(worker_draft_pending(&worker_sandbox)) { serial_write("commit or discard the sealed draft first\n"); return; }
     if(!b_service_fs_ready()) { serial_write("directory grant storage unavailable\n"); return; }
     uint8_t lineage[16];
@@ -55,7 +55,7 @@ static void native_dir_worker(const char *path,unsigned workspace) {
     if(!rc && ((!equals(path,"/work") && !prefix(path,"/work/")) ||
                !fs.dev.write || !fs.dev.flush)) rc=EFS_DENIED;
     if(!rc) rc=efs_target_directory(&fs,path,&worker_sandbox.file_grant.target);
-    if(!rc && workspace) rc=efs_snapshot_open(&fs,path,&worker_sandbox.workspace_snapshot);
+    if(!rc && working_copy) rc=efs_snapshot_open(&fs,path,&worker_sandbox.working_copy_snapshot);
     if(rc) {
         serial_write("directory grant refused rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
         return;
@@ -64,7 +64,7 @@ static void native_dir_worker(const char *path,unsigned workspace) {
     worker_sandbox.file_grant.restricted=1; worker_sandbox.file_grant.directory=1;
     worker(0);
     /* Also cover setup failures before there was a worker to revoke. */
-    if(!worker_sandbox.dir_draft.sealed) workspace_close(&worker_sandbox);
+    if(!worker_sandbox.dir_draft.sealed) working_copy_close(&worker_sandbox);
     clear(&worker_sandbox.file_grant,sizeof(worker_sandbox.file_grant));
 }
 static void serial_utc(int64_t);
@@ -176,8 +176,8 @@ static int native_directory_publish(const native_request *req,efs_prepublished h
     efs_info snapshot;
     if(!fs.dev.write || !fs.dev.flush) why="not-writable";
     else if(efs_directory_current(&fs,worker_sandbox.dir_draft.anchor,&worker_sandbox.dir_draft.target)) why="stale-grant";
-    else if(worker_sandbox.workspace_snapshot && efs_snapshot_stat(&fs,worker_sandbox.workspace_snapshot,worker_sandbox.dir_draft.anchor,&snapshot))
-        why="stale-workspace";
+    else if(worker_sandbox.working_copy_snapshot && efs_snapshot_stat(&fs,worker_sandbox.working_copy_snapshot,worker_sandbox.dir_draft.anchor,&snapshot))
+        why="stale-working-copy";
     else if(efs_generation(&fs)!=worker_sandbox.dir_draft.target.minimum_generation+worker_sandbox.dir_draft.saved)
         why="stale-generation";
     else if(efs_begin(&fs,"/")) why="draft-unavailable";
@@ -197,7 +197,7 @@ static int native_directory_publish(const native_request *req,efs_prepublished h
         return 0;
     }
     /* Consume the checkpoint in the same root as its edits and receipt. */
-    if(worker_sandbox.dir_draft.saved && efs_unlink(&fs,WORKSPACE_FILE)) {
+    if(worker_sandbox.dir_draft.saved && efs_unlink(&fs,WORKING_COPY_FILE)) {
         efs_discard(&fs);
         serial_write("EIDOLON_NATIVE_DIR_DRAFT_REFUSED reason=checkpoint-unavailable\n");
         return 0;
@@ -273,10 +273,10 @@ static void native_fs_commit_ready(native_request req,int automatic) {
         /* Do not let another draft take the checkpoint's receipt ID.
            Lookup/replay above stays available without altering the disk. */
         efs_info checkpoint;
-        const efs_rc stored=efs_stat(&fs,0,0,WORKSPACE_FILE,&checkpoint);
+        const efs_rc stored=efs_stat(&fs,0,0,WORKING_COPY_FILE,&checkpoint);
         if(stored!=EFS_MISSING) {
             native_fs_status(stored?"EIDOLON_NATIVE_FS_NOT_PUBLISHED checkpoint unavailable":
-                                     "EIDOLON_NATIVE_FS_NOT_PUBLISHED saved workspace pending",&req,0);
+                                     "EIDOLON_NATIVE_FS_NOT_PUBLISHED saved working copy pending",&req,0);
             return;
         }
     }
@@ -340,7 +340,7 @@ static void native_fs_command(const char *cmd) {
  * authority beyond the recorded anchor and canonical relative operands. */
 enum { WS_HEADER=160, WS_EDIT=8+EI_PATH, WS_HASH=32,
        WS_MAX=WS_HEADER+DIR_DRAFT_OPS*(WS_EDIT+EI_DATA)+WS_HASH };
-static uint8_t workspace_record[WS_MAX];
+static uint8_t working_copy_record[WS_MAX];
 static void ws_put(uint8_t *p,unsigned n,uint64_t v) {
     for(unsigned i=0;i<n;i++) p[i]=(uint8_t)(v>>(i*8));
 }
@@ -353,8 +353,8 @@ static int ws_same(const uint8_t *p,const uint8_t *q,size_t n) {
     for(size_t i=0;i<n;i++) if(p[i]!=q[i]) return 0;
     return 1;
 }
-static size_t workspace_encode(uint64_t id) {
-    uint8_t *b=workspace_record;
+static size_t working_copy_encode(uint64_t id) {
+    uint8_t *b=working_copy_record;
     const efs_target *t=&worker_sandbox.dir_draft.target;
     clear(b,WS_MAX);
     bytes(b,"EIDWSP01",8);
@@ -377,17 +377,17 @@ static size_t workspace_encode(uint64_t id) {
 }
 /* Inspect without touching the resident batch. Only publish asks to
  * populate it, after checking there is no other draft to preserve. */
-static efs_rc workspace_load(uint64_t *id,efs_target *t,char anchor[EI_PATH],int stage) {
+static efs_rc working_copy_load(uint64_t *id,efs_target *t,char anchor[EI_PATH],int stage) {
     efs_info info;
-    efs_rc rc=efs_stat(&fs,0,0,WORKSPACE_FILE,&info);
+    efs_rc rc=efs_stat(&fs,0,0,WORKING_COPY_FILE,&info);
     if(rc) return rc;
     if(info.kind!=EFS_FILE || info.size<WS_HEADER+WS_EDIT+WS_HASH || info.size>WS_MAX)
         return EFS_FORMAT;
-    rc=efs_single_file(&fs,0,WORKSPACE_FILE);
+    rc=efs_single_file(&fs,0,WORKING_COPY_FILE);
     if(rc) return rc;
-    uint8_t *b=workspace_record;
+    uint8_t *b=working_copy_record;
     size_t got=0;
-    rc=efs_read(&fs,0,WORKSPACE_FILE,0,b,(size_t)info.size,&got);
+    rc=efs_read(&fs,0,WORKING_COPY_FILE,0,b,(size_t)info.size,&got);
     if(rc) return rc;
     if(got!=info.size || !ws_same(b,(const uint8_t *)"EIDWSP01",8)) return EFS_FORMAT;
     uint8_t digest[32];
@@ -436,13 +436,13 @@ static efs_rc workspace_load(uint64_t *id,efs_target *t,char anchor[EI_PATH],int
     }
     return EFS_OK;
 }
-static int workspace_base_current(const efs_target *t,const char *anchor,unsigned saved) {
+static int working_copy_base_current(const efs_target *t,const char *anchor,unsigned saved) {
     return t->minimum_generation && t->minimum_generation<UINT64_MAX-1 &&
         efs_generation(&fs)==t->minimum_generation+saved &&
         efs_directory_current(&fs,anchor,t)==EFS_OK;
 }
-static void workspace_refused(const char *reason,efs_rc rc) {
-    serial_write("EIDOLON_WORKSPACE_REFUSED reason="); serial_write(reason);
+static void working_copy_refused(const char *reason,efs_rc rc) {
+    serial_write("EIDOLON_WORKING_COPY_REFUSED reason="); serial_write(reason);
     serial_write(" rc="); serial_hex_width((unsigned)rc,2); serial_write("\n");
 }
 #if EIDOLON_NATIVE_BROKER_TEST
@@ -452,18 +452,18 @@ static int ws_test_flush(void *ctx) {
     const int ok=ws_test_flush_real(ctx);
     if(!ok || ++ws_test_flushes!=ws_test_fence) return ok;
     if(ws_test_park) {
-        serial_write(ws_test_fence==1?"EIDOLON_WORKSPACE_FIXTURE parked after prepare fence\n":
-                                     "EIDOLON_WORKSPACE_FIXTURE parked after selection fence\n");
+        serial_write(ws_test_fence==1?"EIDOLON_WORKING_COPY_FIXTURE parked after prepare fence\n":
+                                     "EIDOLON_WORKING_COPY_FIXTURE parked after selection fence\n");
         /* Nothing can reach the next write or controller reply. The
            harness kills the whole VM and boots from the same raw disk. */
         for(;;) __asm__ volatile("cli; hlt":::"memory");
     }
-    serial_write(ws_test_fence==1?"EIDOLON_WORKSPACE_FIXTURE lost prepare fence acknowledgement\n":
-                                 "EIDOLON_WORKSPACE_FIXTURE lost selection fence acknowledgement\n");
+    serial_write(ws_test_fence==1?"EIDOLON_WORKING_COPY_FIXTURE lost prepare fence acknowledgement\n":
+                                 "EIDOLON_WORKING_COPY_FIXTURE lost selection fence acknowledgement\n");
     return 0;
 }
 #endif
-static efs_rc workspace_commit(void) {
+static efs_rc working_copy_commit(void) {
 #if EIDOLON_NATIVE_BROKER_TEST
     if(ws_test_fence && fs.dev.flush) {
         /* Let the actual NVMe fence finish, then lose its acknowledgement.
@@ -480,92 +480,92 @@ static efs_rc workspace_commit(void) {
 #endif
     return efs_commit(&fs,0,0);
 }
-static void workspace_save(const native_request *req) {
+static void working_copy_save(const native_request *req) {
     efs_info info;
-    if(!worker_sandbox.workspace_snapshot || !worker_sandbox.dir_draft.sealed || !workspace_base_current(&worker_sandbox.dir_draft.target,worker_sandbox.dir_draft.anchor,0) ||
-       efs_snapshot_stat(&fs,worker_sandbox.workspace_snapshot,worker_sandbox.dir_draft.anchor,&info)) {
-        workspace_refused("no-current-sealed-workspace",EFS_STALE); return;
+    if(!worker_sandbox.working_copy_snapshot || !worker_sandbox.dir_draft.sealed || !working_copy_base_current(&worker_sandbox.dir_draft.target,worker_sandbox.dir_draft.anchor,0) ||
+       efs_snapshot_stat(&fs,worker_sandbox.working_copy_snapshot,worker_sandbox.dir_draft.anchor,&info)) {
+        working_copy_refused("no-current-sealed-working-copy",EFS_STALE); return;
     }
     if(!efs_lineage_current(&fs,req->lineage)) { native_lineage_stale(req); return; }
-    efs_rc rc=efs_stat(&fs,0,0,WORKSPACE_FILE,&info);
+    efs_rc rc=efs_stat(&fs,0,0,WORKING_COPY_FILE,&info);
     if(rc!=EFS_MISSING) {
-        workspace_refused(rc?"checkpoint-unavailable":"checkpoint-exists",rc?rc:EFS_EXISTS); return;
+        working_copy_refused(rc?"checkpoint-unavailable":"checkpoint-exists",rc?rc:EFS_EXISTS); return;
     }
     uint64_t gen,highest,time;
     if(nf_receipt(&fs,req->lineage,req->id,worker_sandbox.dir_draft.digest,&gen,&highest,&time)!=NF_RECEIPT_ABSENT) {
-        workspace_refused("operation-id-unavailable",EFS_STATE); return;
+        working_copy_refused("operation-id-unavailable",EFS_STATE); return;
     }
-    const size_t n=workspace_encode(req->id);
+    const size_t n=working_copy_encode(req->id);
     const char *why="not-saved";
     rc=efs_begin(&fs,"/");
     if(!rc) {
         rc=efs_create(&fs,"/system",EFS_DIR);
-        if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,WORKSPACE_FILE,EFS_FILE);
-        if(!rc) rc=efs_replace(&fs,WORKSPACE_FILE,workspace_record,n);
+        if(!rc || rc==EFS_EXISTS) rc=efs_create(&fs,WORKING_COPY_FILE,EFS_FILE);
+        if(!rc) rc=efs_replace(&fs,WORKING_COPY_FILE,working_copy_record,n);
         if(!rc) {
-            rc=workspace_commit();
+            rc=working_copy_commit();
             if(rc==EFS_LIMIT && fs.diag.reason==EFS_DIAG_SPACE) why="no-data-space";
         }
         efs_discard(&fs);
     }
-    clear(workspace_record,sizeof(workspace_record));
+    clear(working_copy_record,sizeof(working_copy_record));
     if(!rc) {
         sandbox_discard(&worker_sandbox);
-        native_fs_status("EIDOLON_WORKSPACE_SAVED",req,efs_generation(&fs));
+        native_fs_status("EIDOLON_WORKING_COPY_SAVED",req,efs_generation(&fs));
     } else if(!efs_generation(&fs)) {
         sandbox_discard(&worker_sandbox); /* save might have reached disk: do not leave a live twin */
-        native_fs_status("EIDOLON_WORKSPACE_SAVE_UNKNOWN use workspace status",req,0);
-    } else workspace_refused(why,rc);
+        native_fs_status("EIDOLON_WORKING_COPY_SAVE_UNKNOWN use working-copy status",req,0);
+    } else working_copy_refused(why,rc);
 }
-static void workspace_command(const char *cmd) {
-    if(!b_service_fs_ready()) { workspace_refused("storage-unavailable",EFS_STATE); return; }
+static void working_copy_command(const char *cmd) {
+    if(!b_service_fs_ready()) { working_copy_refused("storage-unavailable",EFS_STATE); return; }
     native_request req;
-    if(prefix(cmd,"workspace save ")) {
-        if(!request_parse(cmd+15,&req)) { workspace_refused("invalid-id",EFS_PATH_ERROR); return; }
-        if(!native_lineage_required(&req)) workspace_save(&req);
+    if(prefix(cmd,"working-copy save ")) {
+        if(!request_parse(cmd+18,&req)) { working_copy_refused("invalid-id",EFS_PATH_ERROR); return; }
+        if(!native_lineage_required(&req)) working_copy_save(&req);
         return;
     }
-    const int status=equals(cmd,"workspace status");
-    if(!status && worker_draft_pending(&worker_sandbox)) { workspace_refused("other-draft-pending",EFS_STATE); return; }
-    if(equals(cmd,"workspace drop")) {
+    const int status=equals(cmd,"working-copy status");
+    if(!status && worker_draft_pending(&worker_sandbox)) { working_copy_refused("other-draft-pending",EFS_STATE); return; }
+    if(equals(cmd,"working-copy drop")) {
         /* A damaged record is droppable, but this command is not a
            generic unlink for an unexpected namespace binding. */
-        efs_rc rc=efs_single_file(&fs,0,WORKSPACE_FILE);
+        efs_rc rc=efs_single_file(&fs,0,WORKING_COPY_FILE);
         if(rc) {
-            workspace_refused(rc==EFS_KIND?"checkpoint-not-file":
-                              rc==EFS_MISSING?"no-saved-workspace":"checkpoint-unavailable",rc);
+            working_copy_refused(rc==EFS_KIND?"checkpoint-not-file":
+                              rc==EFS_MISSING?"no-saved-working-copy":"checkpoint-unavailable",rc);
             return;
         }
         rc=efs_begin(&fs,"/");
         if(!rc) {
-            rc=efs_unlink(&fs,WORKSPACE_FILE);
-            if(!rc) rc=workspace_commit();
+            rc=efs_unlink(&fs,WORKING_COPY_FILE);
+            if(!rc) rc=working_copy_commit();
             efs_discard(&fs);
         }
-        if(!rc) serial_write("EIDOLON_WORKSPACE_DROPPED\n");
-        else if(!efs_generation(&fs)) serial_write("EIDOLON_WORKSPACE_DROP_UNKNOWN use workspace status\n");
-        else workspace_refused("not-dropped",rc);
+        if(!rc) serial_write("EIDOLON_WORKING_COPY_DROPPED\n");
+        else if(!efs_generation(&fs)) serial_write("EIDOLON_WORKING_COPY_DROP_UNKNOWN use working-copy status\n");
+        else working_copy_refused("not-dropped",rc);
         return;
     }
-    if(!status && (!prefix(cmd,"workspace publish ") || !request_parse(cmd+18,&req))) {
-        workspace_refused("invalid-command-or-id",EFS_PATH_ERROR); return;
+    if(!status && (!prefix(cmd,"working-copy publish ") || !request_parse(cmd+21,&req))) {
+        working_copy_refused("invalid-command-or-id",EFS_PATH_ERROR); return;
     }
     if(!status && native_lineage_required(&req)) return;
     uint64_t id=0;
     efs_target target={0};
     char anchor[EI_PATH];
-    efs_rc rc=workspace_load(&id,&target,anchor,!status);
-    clear(workspace_record,sizeof(workspace_record));
-    if(rc) workspace_refused(rc==EFS_MISSING?"no-saved-workspace":"checkpoint-unreadable",rc);
+    efs_rc rc=working_copy_load(&id,&target,anchor,!status);
+    clear(working_copy_record,sizeof(working_copy_record));
+    if(rc) working_copy_refused(rc==EFS_MISSING?"no-saved-working-copy":"checkpoint-unreadable",rc);
     else if(status) {
         native_request stored={.id=id};
         bytes(stored.lineage,target.lineage,16);
-        native_fs_status(workspace_base_current(&target,anchor,1)?
-                         "EIDOLON_WORKSPACE_PENDING":"EIDOLON_WORKSPACE_STALE",
+        native_fs_status(working_copy_base_current(&target,anchor,1)?
+                         "EIDOLON_WORKING_COPY_PENDING":"EIDOLON_WORKING_COPY_STALE",
                          &stored,target.minimum_generation+1);
     } else if(req.id!=id || !ws_same(req.lineage,target.lineage,16))
-        workspace_refused("different-operation",EFS_DENIED);
-    else if(!workspace_base_current(&target,anchor,1)) workspace_refused("stale-base",EFS_STALE);
+        working_copy_refused("different-operation",EFS_DENIED);
+    else if(!working_copy_base_current(&target,anchor,1)) working_copy_refused("stale-base",EFS_STALE);
     else native_fs_commit_ready(req,0);
     if(!status) clear(&worker_sandbox.dir_draft,sizeof(worker_sandbox.dir_draft));
 }

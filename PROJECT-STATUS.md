@@ -83,7 +83,7 @@ worker backing leased per incarnation
 ([frame ownership](docs/native-worker-frame-ownership.md)), and
 [defensive bounds](docs/defensive-bounds.md) from code review.
 
-**M105:** [Boot-local copy-on-write workspaces](docs/history/native-workspaces-m105.md)
+**M105:** [Boot-local copy-on-write working copies](docs/history/native-workspaces-m105.md)
 give a directory-granted Luau worker a retained pre-action view and private
 read-your-writes edits. Only the controller can publish them to the live view.
 

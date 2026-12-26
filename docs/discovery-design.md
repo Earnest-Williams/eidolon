@@ -130,7 +130,7 @@ operations it already performs:
 | Launch | Execution used program version P, under profile Q, launched by principal R |
 | Resolve, open, read, map | See the access observations below |
 | Publish a draft | Transaction published versions W₁…Wₙ, from execution E |
-| Create a sandbox or workspace | Sandbox originated from profile or parent; workspace originated from a snapshot |
+| Create a sandbox or working copy | Sandbox originated from profile or parent; working copy originated from a snapshot |
 | Delegate a capability | Principal delegated rights to principal or sandbox |
 | Copy | Object B originated from object A |
 | Run a shell pipeline | Executions participated in pipeline P |

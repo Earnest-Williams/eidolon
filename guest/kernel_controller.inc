@@ -110,17 +110,17 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
         else if(prefix(cmd,"eid-cap ")) native_cap_worker(cmd+8,0);
         else if(prefix(cmd,"eid-cap-rw ")) native_cap_worker(cmd+11,1);
         else if(prefix(cmd,"eid-cap-dir ")) native_dir_worker(cmd+12,0);
-        else if(prefix(cmd,"eid-workspace ")) native_dir_worker(cmd+14,1);
-        else if(prefix(cmd,"workspace ")) workspace_command(cmd);
+        else if(prefix(cmd,"eid-working-copy ")) native_dir_worker(cmd+17,1);
+        else if(prefix(cmd,"working-copy ")) working_copy_command(cmd);
 #endif
 #if defined(EIDOLON_NATIVE_BROKER) && EIDOLON_NATIVE_BROKER_TEST
 #ifdef EIDOLON_NATIVE_BROKER_FS
-        else if(equals(cmd,"fs-workspace-lost-prepare") || equals(cmd,"fs-workspace-lost-select") ||
-                equals(cmd,"fs-workspace-park-prepare") || equals(cmd,"fs-workspace-park-select")) {
-            ws_test_park=prefix(cmd,"fs-workspace-park-");
-            ws_test_fence=(equals(cmd,"fs-workspace-lost-prepare") ||
-                           equals(cmd,"fs-workspace-park-prepare"))?1:2;
-            serial_write("EIDOLON_WORKSPACE_FIXTURE armed save/drop fence\n");
+        else if(equals(cmd,"fs-working-copy-lost-prepare") || equals(cmd,"fs-working-copy-lost-select") ||
+                equals(cmd,"fs-working-copy-park-prepare") || equals(cmd,"fs-working-copy-park-select")) {
+            ws_test_park=prefix(cmd,"fs-working-copy-park-");
+            ws_test_fence=(equals(cmd,"fs-working-copy-lost-prepare") ||
+                           equals(cmd,"fs-working-copy-park-prepare"))?1:2;
+            serial_write("EIDOLON_WORKING_COPY_FIXTURE armed save/drop fence\n");
         }
         else if(equals(cmd,"fs-dir-test-rebind")) {
             /* Independently publish a replacement binding while the trusted

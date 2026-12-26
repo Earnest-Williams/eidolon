@@ -22,13 +22,13 @@ clients must bind their scope before appending or querying.
 that stage file creation, replacement and rename. The resident publishes
 all edits with their receipt in a single root update.
 
-## Copy-on-write workspaces
+## Working copies
 
-[M105](history/native-workspaces-m105.md) adds a boot-local scoped workspace with
+[M105](history/native-workspaces-m105.md) adds a boot-local scoped working copy with
 an immutable launch view, private edits and explicit controller publication.
-A [saved checkpoint](native-workspace-checkpoints.md) can retain one sealed
+A [saved checkpoint](native-working-copy-checkpoints.md) can retain one sealed
 batch across reboot without publishing it. Independently writable durable
-workspaces and pre-action restore points remain separate work. The
+working copies and pre-action restore points remain separate work. The
 [home-sandbox design](sandbox-homes.md) sets the direction for durable
 sandboxes: latent and active sandboxes, phantoms, and commits up and down.
 
@@ -41,7 +41,7 @@ loads that file: only the controller launches, with a pinned-and-rechecked
 file, bounded arguments, a time and memory budget, and capability handles
 instead of namespace authority. The default grant is console output. Each
 launch uses private leased frames and an immutable executable view, not a
-writable filesystem workspace. A map past the virtual memory budget
+writable filesystem working copy. A map past the virtual memory budget
 fails without ending the program. [Memory M2](native-memory-plan.md#m2-as-built)
 backs anonymous reservations at first touch; unavailable backing ends
 only that sandbox as out of memory. Time budgets also bound input waits.
@@ -100,7 +100,7 @@ give every facility a path that needs no agent.
    reproduction on other compilers or operating systems. See the
    [build receipt](../evidence/native-build-cross-host.md).
 2. **Only then expand storage and execution authority.** Define shared
-   mappings, writable CoW workspace behavior, checkpoints and pin lifetime.
+   mappings, writable working copy behavior, checkpoints and pin lifetime.
    Measure native content-addressed layout before freezing CDC parameters
    or enabling general object import. Moving the FS service out of the
    kernel is later work. Shared mappings and DMA still need explicit

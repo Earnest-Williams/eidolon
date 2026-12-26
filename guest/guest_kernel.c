@@ -96,7 +96,7 @@ void efs_fixture(efs_device d,const uint8_t id[16]) {
 #include "kernel_worker_dispatch.inc"
 #include "kernel_worker_release.inc"
 #include "kernel_package_commands.inc"
-#include "kernel_workspace_commands.inc"
+#include "kernel_working_copy_commands.inc"
 #ifdef EIDOLON_GUEST_NATIVE
 #include "kernel_native_io.inc"
 #include "kernel_crash.inc"

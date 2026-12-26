@@ -1125,7 +1125,7 @@ static void retained_file_leases(void) {
     assert(!efs_lease_open(&f,"/shared",&fresh,&info) && fresh>snapshot);
     assert(!efs_lease_close(&f,snapshot));
     assert(!efs_lease_close(&f,fresh) && f.nlease_runs==0);
-    puts("EFS file leases: independent file and workspace views, bounded slots, shared reference and remount revocation PASS");
+    puts("EFS file leases: independent file and working copy views, bounded slots, shared reference and remount revocation PASS");
 }
 
 static void file_lease_extent_pressure(void) {

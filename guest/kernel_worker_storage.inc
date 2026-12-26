@@ -89,7 +89,7 @@ static int cap_request(unsigned op) {
 /* Resolve the private name backwards through the bounded edit log. A
  * rename moves a name, not the underlying bytes. Only create/replace records
  * own payloads, and unchanged bytes are read directly from the snapshot. */
-static efs_rc workspace_lookup(gu_sandbox *sandbox,const char *name,char path[EFS_PATH],
+static efs_rc working_copy_lookup(gu_sandbox *sandbox,const char *name,char path[EFS_PATH],
                                const dir_edit **payload,efs_info *info) {
     *payload=0;
     for(unsigned i=sandbox->dir_draft.count;i;i--) {
@@ -104,13 +104,13 @@ static efs_rc workspace_lookup(gu_sandbox *sandbox,const char *name,char path[EF
         }
     }
     if(!dir_child(sandbox->file_grant.anchor,name,dir_name_length(name),path)) return EFS_PATH_ERROR;
-    return efs_snapshot_stat(&fs,sandbox->workspace_snapshot,path,info);
+    return efs_snapshot_stat(&fs,sandbox->working_copy_snapshot,path,info);
 }
-static efs_rc workspace_edit(gu_sandbox *sandbox,const ei_request *q,const char *child) {
+static efs_rc working_copy_edit(gu_sandbox *sandbox,const ei_request *q,const char *child) {
     const dir_edit *payload;
     efs_info info;
     char path[EFS_PATH],dest[EI_PATH];
-    efs_rc rc=workspace_lookup(sandbox,q->path,path,&payload,&info);
+    efs_rc rc=working_copy_lookup(sandbox,q->path,path,&payload,&info);
     if(q->op==EI_DIR_CREATE) {
         if(rc!=EFS_MISSING) return rc?rc:EFS_EXISTS;
     } else {
@@ -119,7 +119,7 @@ static efs_rc workspace_edit(gu_sandbox *sandbox,const ei_request *q,const char 
         if(q->op==EI_DIR_REPLACE) return EFS_OK;
         bytes(dest,q->bytes,q->n); dest[q->n]=0;
         if(equals(q->path,dest)) return EFS_OK;
-        rc=workspace_lookup(sandbox,dest,path,&payload,&info);
+        rc=working_copy_lookup(sandbox,dest,path,&payload,&info);
         if(rc!=EFS_MISSING) return rc?rc:EFS_EXISTS;
     }
     /* The log never mutates directories. An immutable directory at the
@@ -128,18 +128,18 @@ static efs_rc workspace_edit(gu_sandbox *sandbox,const ei_request *q,const char 
     while(n && child[n-1]!='/') --n;
     if(n<=1) return EFS_PATH_ERROR;
     bytes(path,child,n-1); path[n-1]=0;
-    rc=efs_snapshot_stat(&fs,sandbox->workspace_snapshot,path,&info);
+    rc=efs_snapshot_stat(&fs,sandbox->working_copy_snapshot,path,&info);
     return rc?rc:info.kind!=EFS_DIR?EFS_KIND:EFS_OK;
 }
-static void workspace_read(gu_sandbox *sandbox,const ei_request *q,ei_reply *a) {
+static void working_copy_read(gu_sandbox *sandbox,const ei_request *q,ei_reply *a) {
     const dir_edit *payload;
     efs_info info;
     char path[EFS_PATH];
-    a->rc=workspace_lookup(sandbox,q->path,path,&payload,&info);
+    a->rc=working_copy_lookup(sandbox,q->path,path,&payload,&info);
     if(a->rc) return;
     if(info.kind!=EFS_FILE) { a->rc=ES_KIND; return; }
     size_t got=0;
-    if(!payload) a->rc=efs_snapshot_read(&fs,sandbox->workspace_snapshot,path,q->offset,a->bytes,q->n,&got);
+    if(!payload) a->rc=efs_snapshot_read(&fs,sandbox->working_copy_snapshot,path,q->offset,a->bytes,q->n,&got);
     else if(q->offset<payload->n) {
         got=payload->n-q->offset;
         if(got>q->n) got=q->n;
@@ -151,9 +151,9 @@ static void dispatch_directory(gu_sandbox *sandbox,const ei_request *q,ei_reply 
     if(q->op<EI_DIR_READ || q->op>EI_DIR_SEAL) return;
     a->rc=efs_directory_current(&fs,sandbox->file_grant.anchor,&sandbox->file_grant.target);
     if(a->rc) return;
-    if(sandbox->workspace_snapshot) {
+    if(sandbox->working_copy_snapshot) {
         efs_info anchor;
-        a->rc=efs_snapshot_stat(&fs,sandbox->workspace_snapshot,sandbox->file_grant.anchor,&anchor);
+        a->rc=efs_snapshot_stat(&fs,sandbox->working_copy_snapshot,sandbox->file_grant.anchor,&anchor);
         if(a->rc) return;
     }
     a->rc=ES_DENIED;
@@ -165,7 +165,7 @@ static void dispatch_directory(gu_sandbox *sandbox,const ei_request *q,ei_reply 
     const size_t len=dir_name_length(q->path);
     if(!dir_child(sandbox->file_grant.anchor,q->path,len,child)) { a->rc=ES_PATH; return; }
     if(q->op==EI_DIR_READ) {
-        if(sandbox->workspace_snapshot) { workspace_read(sandbox,q,a); return; }
+        if(sandbox->working_copy_snapshot) { working_copy_read(sandbox,q,a); return; }
         size_t got=0;
         a->rc=efs_single_file(&fs,0,child);
         if(!a->rc) a->rc=efs_read(&fs,0,child,q->offset,a->bytes,q->n,&got);
@@ -178,14 +178,14 @@ static void dispatch_directory(gu_sandbox *sandbox,const ei_request *q,ei_reply 
         a->rc=ES_PATH; return;
     }
     if(sandbox->dir_draft.count==DIR_DRAFT_OPS) { a->rc=ES_LIMIT; return; }
-    if(sandbox->workspace_snapshot) {
-        a->rc=workspace_edit(sandbox,q,child);
+    if(sandbox->working_copy_snapshot) {
+        a->rc=working_copy_edit(sandbox,q,child);
         if(a->rc) return;
     }
     if(!sandbox->dir_draft.count) {
         sandbox->dir_draft.target=sandbox->file_grant.target;
         bytes(sandbox->dir_draft.anchor,sandbox->file_grant.anchor,dir_name_length(sandbox->file_grant.anchor)+1);
-        nf_dir_seed(sandbox->dir_draft.digest,&sandbox->dir_draft.target,sandbox->dir_draft.anchor,sandbox->workspace_snapshot!=0);
+        nf_dir_seed(sandbox->dir_draft.digest,&sandbox->dir_draft.target,sandbox->dir_draft.anchor,sandbox->working_copy_snapshot!=0);
     }
     dir_edit *e=&sandbox->dir_draft.edit[sandbox->dir_draft.count++];
     e->op=q->op; e->n=q->n;
@@ -202,7 +202,7 @@ static void dispatch_file_grant(gu_sandbox *sandbox,const ei_request *q,ei_reply
     if(q->capability!=sandbox->file_grant.session) return;
     if(q->op==EI_CAP_CLOSE) {
         sandbox->file_grant.session=0;
-        workspace_close(sandbox);
+        working_copy_close(sandbox);
         clear(&sandbox->file_draft,sizeof(sandbox->file_draft));
         clear(&sandbox->dir_draft,sizeof(sandbox->dir_draft));
         a->rc=ES_OK;
