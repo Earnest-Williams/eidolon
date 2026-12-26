@@ -1297,7 +1297,7 @@ connections while they run, and build any view of them, from a line of text
 to a desktop.
 
 The design is the [workspace graph plan](workspace-graph-plan.md)
-(revision 4.1, 25 December 2026). It is a long-term direction, and the
+(revision 4.1, amended 26 December 2026). It is a long-term direction, and the
 five demonstrations don't depend on it. Milestones 1 and 2 start when the
 [workbench plan](workbench.md#proposed-sequence) is finished, W4 included
 (Earnest, 26 December 2026). The later ones are not scheduled.
@@ -1308,7 +1308,9 @@ design, that plan wins.
 another. A *graph* is a set of connected jobs. A *view* shows something; a
 *pane* is where a view is placed. A *desktop* is a program whose view
 arranges other views, so it lives in a pane like anything else, and there
-may be several or none. A *sandbox* here is a
+may be several or none. A *workspace* is the layer above all of these: a
+user logs in once and may have several, each with its own base environment
+and everything open in it. A *sandbox* here is a
 [home sandbox](sandbox-homes.md), not the separate address space every
 running program already has.
 
@@ -1327,6 +1329,16 @@ a text console on serial and screen.
 - A graph that runs out of budget is suspended and reported where that is
   safe, kept for a limited time, then released.
 - Every graph has an owner, and every chain of owners ends at a person.
+
+**Decided by Earnest (26 December 2026):**
+
+- [Workspaces](workspace-graph-plan.md#workspaces) sit between the login
+  and the terminals or panes, and are
+  [walled off](workspace-graph-plan.md#the-wall-between-workspaces) from
+  each other.
+- [Every limit is a switch](workspace-graph-plan.md#authority-is-set-by-switches).
+  An agent starts restricted, may be given full authority on day one, and
+  may still be required to ask before acting.
 
 **Milestones:** the plan's
 [suggested sequence](workspace-graph-plan.md#22-proposed-implementation-sequence),
@@ -1358,6 +1370,10 @@ with what each needs from elsewhere.
    service, graphical wiring, and connections over the protocol's network
    milestones (EP7 and EP8).
 
+Workspaces have no milestone yet. Leaving one and returning to it needs
+milestone 5's panes; a base environment for each, and the wall between them,
+need [home sandboxes](sandbox-homes.md).
+
 Recording each delivery as an input would let one job in a graph be
 [replayed](native-replay.md) alone. Replaying a whole graph waits for that
 plan's child trees (R6) and threads.
@@ -1374,6 +1390,9 @@ growing beside the protocol and the live handles.
 
 **Decisions for Earnest:**
 
+- Is the main agent above the wall between workspaces, as Earnest is, or on
+  one side at a time with a separate memory for each? The candidate default
+  is one side at a time, with a switch.
 - May a request trigger allow a connection for a set time or amount, or
   does every item need its own yes at first?
 - Does the first connection use a simple copied buffer (sooner, and

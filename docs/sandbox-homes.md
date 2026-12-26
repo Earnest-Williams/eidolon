@@ -29,6 +29,14 @@ everything else. The system's own sandbox is the equivalent of the unused
 base environment: user work does not happen there. Ordinary folders, such
 as `Documents`, are part of the shell's sandbox.
 
+A user may have several [workspaces](workspace-graph-plan.md#workspaces)
+under one login, each with its own base environment (Earnest,
+26 December 2026). A workspace's base environment is its shell's sandbox, so
+there is one for each. Workspaces are
+[walled off](workspace-graph-plan.md#the-wall-between-workspaces) from each
+other: by default code in one cannot see another's shell sandbox or its
+projects. The user is outside all of them and can open the wall.
+
 **Project sandboxes.** A folder becomes a sandbox only when it is
 explicitly set up as one, for example `/proj/eidolonfs/` or `/proj/editor/`.
 Setup is a single step.
@@ -221,6 +229,12 @@ holds the full design; these are its rules at a sandbox boundary.
    one onto a newer original, rather than following the original live.
 4. **Moving an object inward re-homes it** without further confirmation, as
    described under [Move in](#move-in).
+5. **With several workspaces, "the shell's sandbox" means the one the user
+   is working in.** Commit down goes to the base environment of the
+   workspace where the command is given, and never to another one.
+6. **A project sandbox belongs to the workspace it was set up in,** even
+   while nobody is using it. The user can open it to a second workspace,
+   which opens the wall between the two for that project only.
 
 ## Open questions
 
