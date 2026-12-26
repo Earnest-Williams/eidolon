@@ -14,14 +14,16 @@
   (#110). U1 to U4, U7 and U8 are done, and U5 is done in part.
 - **Open in that plan:** the rest of U5 (more than two input files, a
   directory listing), then optional W4 (directory export, live export, an
-  in-guest line editor). After that, what Earnest finds by using it.
+  in-guest line editor). After that, what Earnest finds by using it, and
+  the first live connection between two programs (next item).
 - **Also in progress:** [deterministic replay](docs/native-replay.md).
   R0 to R4.4 are built, with the validation limits stated there. R4.5 and
   everything from R5 on are not.
-- **Later, not scheduled:** live connections between programs, panes and
-  desktops. The [workspace graph plan](docs/workspace-graph-plan.md) is the
-  design; [its steps](docs/future-systems-plan.md#15-live-connections-panes-and-desktops-l)
-  are placed among the other plans.
+- **After the workbench plan (Earnest, 26 December):** live connections
+  between programs, starting with the contract and one connection
+  ([milestones 1 and 2](docs/future-systems-plan.md#15-live-connections-panes-and-desktops-l)).
+  Panes, desktops and the later steps are not scheduled. The design is the
+  [workspace graph plan](docs/workspace-graph-plan.md).
 
 **Reference:** 7 December 2026, x86-64 UEFI, QEMU Q35 under TCG. The default
 native image uses one vCPU. The opt-in SMP runtime is tested at 1, 2 and 4

@@ -230,6 +230,9 @@ will say which comes first.
    running system, and the in-guest line editor.
 5. Earnest uses it; findings become the next list. KVM validation (U8)
    can happen in parallel at any point.
+6. Then the first live connection between two running programs
+   ([plan, section 15](future-systems-plan.md#15-live-connections-panes-and-desktops-l),
+   milestones 1 and 2; Earnest, 26 December 2026).
 
 Each step ends with something Earnest can do that he could not before,
 not only a passing gate.

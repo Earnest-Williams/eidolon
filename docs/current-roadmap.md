@@ -84,8 +84,9 @@ Agents use the same facility as their memory.
 
 The [workspace graph plan](workspace-graph-plan.md) is the long-term design
 for connecting running programs and for every view of them, desktops
-included. None of it is implemented, and it does not change the order of
-work here. Its steps and what each depends on are in the
+included. None of it is implemented. The first connection follows the
+[workbench plan](workbench.md#proposed-sequence); the rest is not
+scheduled. Its steps and what each depends on are in the
 [future systems plan, section 15](future-systems-plan.md#15-live-connections-panes-and-desktops-l).
 Until then, new interfaces should not rule it out: name inputs and outputs
 by handle, keep a job's lifetime separate from whatever displays it, and
