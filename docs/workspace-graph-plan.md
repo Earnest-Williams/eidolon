@@ -26,7 +26,7 @@ This proposal defines a long-term architectural direction. It does not supersede
 - Recognise computational, authority/ownership and presentation topologies as distinct relationships, with a historical dimension across them; their different invariants must not be conflated.
 - One job may participate in several graphs without becoming multiply owned or implicitly subject to every graph's lifecycle controls.
 - Graph reconfiguration must never make an unauthorised intermediate topology operative.
-- **A workspace is a layer between the login and the terminals or panes** (26 December 2026). A user logs in once and may have any number of workspaces. Each can have its own environment and holds everything open in it, a desktop included. It is like a virtual desktop that covers the terminals and everything else, not only the screen. Workspaces are walled off from each other like the two sides of a "Chinese wall".
+- **A workspace is a layer between the login and the terminals or panes** (26 December 2026). A user logs in once and may have any number of workspaces. Each can have its own environment and holds everything open in it, a desktop included. It is like a virtual desktop that covers the terminals and everything else, not only the screen. Workspaces are walled off from each other like the two sides of a "Chinese wall". A **meta workspace** sits above them: it sees them all, and nothing in it leaks down.
 - **Everything is a switch** (26 December 2026). The main agent starts very restricted and gains authority as Earnest comes to trust it, but nothing may prevent giving it full authority on day one. Being able to act and having to ask first are separate: an agent with nearly complete power may still have a switch that requires permission to act.
 - **Anything done to the system can be undone** (26 December 2026). What has already been sent outside it cannot be called back.
 
@@ -92,9 +92,9 @@ A user logs in once and may have one workspace or many. A workspace has a base e
 
 #### The wall between workspaces
 
-Workspaces are walled off from each other as the two sides of an information barrier (a "Chinese wall") are in a law firm: what one side knows does not reach the other, while someone above both can see each. The user, at the login, is above the wall. Everything running inside a workspace is on one side of it.
+Workspaces are walled off from each other as the two sides of an information barrier (a "Chinese wall") are in a law firm: what one side knows does not reach the other, while someone above both can see each. The user is above the wall, in the [meta workspace](#the-meta-workspace). Everything running inside a workspace is on one side of it.
 
-That the wall exists is Earnest's decision, and so is the rule for opening a project in two workspaces. The rest are proposed consequences. Each is a default, and each has a [switch](#authority-is-set-by-switches):
+That the wall exists is Earnest's decision, and so are the meta workspace and the rule for opening a project in two workspaces. The rest are proposed consequences. Each is a default, and each has a [switch](#authority-is-set-by-switches):
 
 | What | By default | To open it |
 |---|---|---|
@@ -102,15 +102,25 @@ That the wall exists is Earnest's decision, and so is the rule for opening a pro
 | Jobs and graphs | Each belongs to one workspace. | The user, being outside both, opens a connection or makes a one-off send across. |
 | Base environment | Each workspace has its own [home sandbox](sandbox-homes.md) as its base. Tools may be lent to several without lending the files made with them. | The user lets two workspaces share a base, which removes the wall for everything in it. |
 | Projects | A project folder belongs to the workspace it was set up in, even while closed, because files written by one side and later read by the other would pass through the wall. | The user deliberately opens the project in a second workspace, or moves it there. The system first checks that they realise it is already in use in the other one. The wall is then open for that project only. |
-| Clipboard | Each workspace has its own. | The user pastes across; this counts as a one-off send. |
+| Clipboard | Each workspace has its own. | The user picks an item from the [meta clipboard](#the-meta-workspace) and pastes it; this counts as a one-off send of that item. |
 | System services | A service such as storage or a model may serve both sides, but must not carry one side's information to the other. | Not applicable: this is a requirement on the service. |
-| Agents | An agent working in a workspace keeps its memory and model context on that side. | See the open question below. |
+| Agents | An agent works in one workspace at a time and keeps a separate memory and model context for each. This is the default Claude proposed, not a decision of Earnest's. | The user puts the agent in the meta workspace. |
 
 That check is for the person, not for the programs around them. It is a system-owned prompt, naming the other workspace, that nothing in either workspace can read, imitate or answer. A program that tries to open the project itself is told only that it is not available, exactly as if it did not exist.
 
 Every opening is recorded and can be closed again. Closing one does not recall what has already crossed. The wall covers what the system mediates; it does not claim to hide timing or load on shared hardware.
 
-**Open:** where the main agent stands. It may be above the wall, as the user is, or on one side at a time, with a separate memory for each workspace. The candidate default is one side at a time, with a switch that puts it above.
+#### The meta workspace
+
+The meta workspace is the place above the wall (Earnest, 26 December 2026). It sees every workspace, and nothing in it leaks down into one. His example is a *meta clipboard*: a key combination such as Ctrl+Shift+Alt+P opens a view of everything on all the clipboards, sorted into categories. The keys are only an example.
+
+These are its proposed consequences:
+
+- **Looking down is silent.** A program in a workspace cannot tell that it is being looked at, or learn from the meta workspace that another workspace exists.
+- **Carrying something down is a deliberate act.** Picking an item from the meta clipboard and pasting it into a workspace carries that one item across, and is recorded. Nothing else goes with it.
+- **The system owns the way in.** No program in a workspace can receive, block or imitate the key combination or the view it opens, as with approval prompts.
+- **Few things run there.** Anything in the meta workspace can see everything, so it holds the system's own views and only what the user puts there.
+- **Seeing and handing down are separate switches.** An agent placed there can see across workspaces. Handing something down to one of them, including in the instructions it gives a job there, needs its own permission.
 
 *Workspace* in the existing storage documents and commands is something else: a private [copy-on-write view of a directory](history/native-workspaces-m105.md).
 
@@ -184,13 +194,15 @@ Copying, sharing, moving ownership and delegating authority are separate operati
 
 The interchange layer must accommodate text, raw bytes, typed records, events, capability references and efficient large-buffer transfers. It must not force high-bandwidth data through a textual representation or require all programming languages to share one runtime. Choice of wire format and zero-copy techniques belongs in the implementation design.
 
-## 6. Drains and programmable channels
+## 6. Collectors and programmable channels
 
-A drain accepts one or more inputs and presents, filters, transforms, summarises, records or forwards their contents. Every input can have independent delivery and filtering policies.
+*Collector* is a working term for what earlier revisions called a drain; Earnest has not chosen the final word.
 
-Ten jobs might send data to one drain. A user can see all compiler output, only test warnings, periodic metrics and only agent questions requiring intervention. Source identity and any loss of data must remain intelligible.
+A collector accepts one or more inputs and presents, filters, transforms, summarises, records or forwards their contents. Every input can have independent delivery and filtering policies.
 
-A drain need not be terminal: its outputs can feed other components, logs, agents, dashboards or alarm conditions. A graph may keep operating while its views are hidden or collapsed, according to its authority and lifetime budgets.
+Ten jobs might send data to one collector. A user can see all compiler output, only test warnings, periodic metrics and only agent questions requiring intervention. Source identity and any loss of data must remain intelligible.
+
+A collector need not be an end point: its outputs can feed other components, logs, agents, dashboards or alarm conditions. A graph may keep operating while its views are hidden or collapsed, according to its authority and lifetime budgets.
 
 Delivery behaviours are policies, not fixed limitations on the topology. A channel contract should express buffering and bounds, backpressure, loss and coalescing, ordering, sampling, retention, rates, transfer ownership, failure and endpoint closure. Merging unrelated streams need not imply a globally ordered history.
 
@@ -411,7 +423,7 @@ These examples illustrate intended behaviour, not prescribed applications or ser
 
 ## 15. Multi-job control room
 
-Build, test, emulator and agent jobs connect to a common drain. Each edge has its own policy: full diagnostics, errors only, sampled resource use or questions requiring human intervention. Logs and alerts fork from the drain. A collapsed graph continues under its existing job and connection budgets.
+Build, test, emulator and agent jobs connect to a common collector. Each edge has its own policy: full diagnostics, errors only, sampled resource use or questions requiring human intervention. Logs and alerts fork from the collector. A collapsed graph continues under its existing job and connection budgets.
 
 ## 16. Network diagnostics
 
@@ -468,7 +480,7 @@ This is a suggested ordering, not a roadmap commitment or a change to the existi
 
 1. **Contracts:** Define jobs, ports, transfer types, connection authority, delivery and endpoint lifecycle properties, graph identity, accountable ownership, resource envelopes, bounded provenance and sandbox boundaries. Establish direct trusted human approval before exposing any operation that requires new authority. Until mediated request capabilities exist, unauthorised program operations are refused; the user may make separately authorised changes directly, without an agent.
 2. **Headless connections and bounded feedback:** (2a) Implement Send, Connect, Disconnect and inspection between ordinary jobs with bounded queues, provenance/exposure recording and basic reach enforcement from the beginning. (2b) Add wait-for-many, fan-in/fan-out and a minimal aggregate graph envelope; demonstrate ordinary pipelines and legitimate budgeted circular graphs, including full queues, failures, detectable circular waits, revocation and exhausted resources. The first cycle implementation must be usable without an agent and must already have enforceable aggregate bounds; richer accounting can follow later.
-3. **Drains and live transformations:** Add status, multi-input drains and per-input filters. Demonstrate a native Lub or small supported REPL transformation against a live graph early, before substantial desktop work. Use ordinary programs and manually constructed graphs as baseline tests.
+3. **Collectors and live transformations:** Add status, multi-input collectors and per-input filters. Demonstrate a native Lub or small supported REPL transformation against a live graph early, before substantial desktop work. Use ordinary programs and manually constructed graphs as baseline tests.
 4. **Views and composition:** Implement a minimal character-cell or other textual view system with panes and a desktop that is itself an ordinary component. Validate distinct placement, content, focus, input and trusted-approval authorities.
 5. **Saved and nested graphs:** Add definitions, persistent job lifetimes, composite components, version checks, accountable ownership/adoption and owner-loss recovery, explicit budget inheritance, richer shared-service accounting and persistence approval through direct trusted human interfaces. Program-initiated authority extensions remain refused until the required request mechanism is in place. Optional agent-assisted construction can be added independently.
 6. **Expanded authority mediation:** Develop the common bounded request mechanism for resource and authority extensions, trusted approval and delegation, and expand existing provenance/reach analysis to historical exposures and other mediated paths, including bounded aggregation. Add cross-sandbox external opening, effect-based opt-in request triggers for all outward-reaching authority extensions, independent transfer grants, and explicit executable promotion/commit-down enforcement at mediated execution boundaries. Do not expose cross-sandbox operations before relevant safeguards are in place.
@@ -478,7 +490,7 @@ This is a suggested ordering, not a roadmap commitment or a change to the existi
 
 The order may change to fit Eidolon's existing dependencies. Each increment should produce an independently usable capability; security controls needed by an exposed operation must exist before that operation is usable. All fundamental increments must have agent-free acceptance tests. The existing workbench development direction need not be redirected to implement the entire proposal immediately.
 
-A useful early demonstration is two ordinary native programs feeding a programmable drain, with a console view and condition alarm, followed by a separately bounded feedback test. Inspect, connect, transform, observe, disconnect and deliberately exhaust a budget through direct interfaces. No graphical compositor, network, completed Lub VM or resident agent is required; supported current runtimes or compiled Lub programs may be used. This is an illustrative demonstration, not a new roadmap commitment.
+A useful early demonstration is two ordinary native programs feeding a programmable collector, with a console view and condition alarm, followed by a separately bounded feedback test. Inspect, connect, transform, observe, disconnect and deliberately exhaust a budget through direct interfaces. No graphical compositor, network, completed Lub VM or resident agent is required; supported current runtimes or compiled Lub programs may be used. This is an illustrative demonstration, not a new roadmap commitment.
 
 ### Agreed starting policy and candidate defaults (not architectural invariants)
 
@@ -493,12 +505,12 @@ A useful early demonstration is two ordinary native programs feeding a programma
 - One job can have several independent views without multiplying its execution, and can participate in several graphs under independently scoped membership, connections and budgets. Suspending, removing or expiring one graph must not automatically stop a shared service or revoke another graph's independent grants; it affects only the authorised lifecycle scope of the operation.
 - Computational cycles are accepted under budgets; ownership cycles without an accountable human root and recursive presentation containment are rejected. The graph inspector distinguishes the relationship types and their recorded history.
 - A desktop can arrange a view without being authorised to read its contents or receive its keys; ordinary views cannot impersonate trusted approval.
-- A blocked observing drain does not impose backpressure on its source, and observation resources remain bounded and accounted.
+- A blocked observing collector does not impose backpressure on its source, and observation resources remain bounded and accounted.
 - A reliable functional stream exhibits its declared backpressure and error behaviour; fan-in identifies sources and ordering limitations. On suspension, authorised neighbours receive an observable lifecycle state even if the data channel is blocked; they follow their own wait, buffer, drop or disconnect policy without silent contract violation.
 - A live graph reconfiguration handles in-flight data according to its contract and preserves the previous arrangement if replacement fails where promised. Coordinated changes, concurrent mutations and partial failure cannot make an unauthorised intermediate information or control path operative.
 - Cyclic graphs run under finite authorised aggregate budgets from the first graph implementation; exhaustion, repeated spawning, amplification, blocked cycles and nested graphs cannot evade limits. Managed circular waits are reported; ordinary exterior-event waiting is not falsely classified as deadlock. Suspended graphs remain bounded; expiry releases resources even if the owner is away, retaining authorised saved artifacts, definition and termination report, and reporting any unsupported or lost volatile state.
 - An agent can be given full authority in one explicit step on a new system, and can separately be required to ask before acting. With permission to send without asking, earlier exposure within the same workspace causes no prompt but is recorded. No number of approvals changes a switch.
-- Leaving a workspace does not stop its jobs, and returning shows them as they are. A job in one workspace cannot read, find or detect anything in another by any mediated route, including files, search, errors, the clipboard, shared services and an agent's memory, until the user opens that route. Opening one project in two workspaces takes a deliberate confirmation by the user, which no program can see or give, and opens nothing else.
+- Leaving a workspace does not stop its jobs, and returning shows them as they are. A job in one workspace cannot read, find or detect anything in another by any mediated route, including files, search, errors, the clipboard, shared services, an agent's memory and the meta workspace, until the user opens that route. Pasting one item from the meta clipboard carries that item and no other. Opening one project in two workspaces takes a deliberate confirmation by the user, which no program can see or give, and opens nothing else.
 - Shared-service work is charged to an explicit authorised principal; authorised hard expenditure cannot be exceeded by outstanding unreserved work. Metering identifies the exact charged events.
 - Closing a view, saving a recipe, keeping a session and restoring a supported snapshot have distinct lifetime semantics.
 - A graph created by an agent or another creator-bound program cannot acquire new grants or outlive its maker without the required authorisation, accountable owner and funding. Any supported live adoption revalidates authority and preserves outstanding obligations. Ownership chains cannot cycle or lack an accountable human root. Loss of intermediate owner authority suspends affected graphs pending authorised succession, without increasing privileges or renewing funding.

@@ -1048,7 +1048,9 @@ direction agreed in that review, so the specification starts from it.
 - **Workspaces (added 26 December 2026).** A query made inside a
   [workspace](workspace-graph-plan.md#the-wall-between-workspaces) covers
   that workspace only, and does not reveal that a result exists behind the
-  wall. The user, who is above the wall, may search all of them.
+  wall. A query made in the
+  [meta workspace](workspace-graph-plan.md#the-meta-workspace), above the
+  wall, may cover all of them.
 
 ### 23.2 Composite discovery views and resource accounting
 
