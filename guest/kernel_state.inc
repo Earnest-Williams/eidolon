@@ -46,7 +46,6 @@ typedef struct {
 #endif
 #if defined(EIDOLON_GUEST_NATIVE) && defined(EIDOLON_LAUNCH) && defined(EIDOLON_RT_DEMAND)
 #define EIDOLON_LAUNCH_RESIDENT 1
-#include "kernel_limits.inc"
 struct vcpu_profile;
 typedef struct {
     unsigned active;
