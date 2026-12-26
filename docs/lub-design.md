@@ -9,8 +9,9 @@ precedence, narrowly, because Eidolon needs Lub as its shell, and working
 on both lets more agents work without colliding
 ([purpose](purpose.md#lub)). Eidolon's features are still built first, in
 C, and migrated afterwards. The [convergence plan](lub-convergence.md)'s
-steps J0 to J6 are merged; acceptance tests 1 and 3a below are its steps
-J7 and J8, which are open.
+steps J0 to J8 are merged. J7 passes acceptance test 3a below with the
+compiler run outside Eidolon, and J8 covers the compiler and handoff part
+of tests 1 and 3a inside it.
 
 [Lub](https://github.com/Earnest-Williams/lub) is a superset of Lua and
 Luau with a typed systems tier and compile-time staging. The language, its

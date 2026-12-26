@@ -76,3 +76,18 @@ cycle, so:
   rather than waiting out a long timeout and retrying. `Serial.wait`
   already gives up after 25 s; loops around it (`slow_wait`) need a bound
   that fits the case.
+- **A kernel that stops responding** can be located with QEMU's monitor.
+  Add `-monitor unix:/tmp/qemu.sock,server,nowait` to the QEMU command,
+  read `info registers` over that socket a few times, and link the image
+  again with `lld-link`'s `/map:FILE` to turn RIP and data addresses into
+  symbols. This found a static-buffer overrun that had left the kernel
+  spinning (#109).
+
+# Kernel C
+
+The kernels are built for a Windows target with `/nodefaultlib`, so code
+the compiler turns into a library call fails to link:
+
+- assigning a large struct becomes `memcpy`. Copy it with `bytes()`;
+- a stack frame over 4 KiB calls `__chkstk`. Put large buffers in static
+  storage, and check every copy into one against its size.

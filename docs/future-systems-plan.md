@@ -1314,6 +1314,24 @@ until then.
   with writes going to a draft: IBM i's single-level store, narrowed.
   Needs the roadmap's shared-mapping rules. Remote residency stays
   explicit (section 12).
+- **Four scaling proposals** from a comparison with the AI10M project
+  (December 2026). Proposals only, checked against the code on
+  26 December 2026:
+  - *Runnable and deadline queues.* `process_tick` and `background_tick`
+    scan every slot and track tried slots in a 32-bit mask. That is fine at
+    today's 16 children and 8 background roots. Replace the scans when a
+    limit is raised, and before any passes 32.
+  - *Larger or batched broker reads.* A read returns at most 4 KiB
+    (`EI_DATA`), so a 1 MiB file takes 256 requests. A batch would still
+    check each item's capability. It matters for model weights and for
+    building inside Eidolon.
+  - *Cheap latent sandboxes.* Every sandbox slot holds its full execution
+    state whether or not it runs. Keep identity and authority for a latent
+    sandbox and lease the rest on activation, when
+    [home sandboxes](sandbox-homes.md) are built.
+  - *Count-based regression checks.* Emulated timings can't gate a change,
+    but counts can: bytes per record, frames leased, wakeups per idle
+    second, boundary crossings. Record timings as information.
 
 ---
 
