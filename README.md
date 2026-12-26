@@ -152,3 +152,8 @@ Use `make check` to build and run the dedicated I/O fixtures as well.
 the focused targets in the [verification guide](docs/current-verification.md#test-the-layer-you-changed);
 what the base suite checks is described in the
 [bring-up guide](docs/history/bring-up-guide.md#what-the-test-suite-verifies).
+
+## Copyright
+
+All rights reserved; see [LICENSE.md](LICENSE.md). Third-party components
+keep their own licences.
