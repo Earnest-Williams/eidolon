@@ -688,7 +688,7 @@ language. Settings that silently weaken safety.
   by default and set per sandbox.
 
 **Not a setting:** a sandbox's
-[request trigger](sandbox-homes.md#connections-the-one-standing-path) is a
+[permission to ask](sandbox-homes.md#connections-the-one-standing-path) is a
 grant to one named sandbox. It never inherits, so it must not be stored as
 an inheriting relaxation.
 
@@ -733,7 +733,7 @@ agent protocol and no way for an agent outside the machine to connect.
   networking; then the network (section 9).
 - **One way to ask for more.** A request for a wider grant, a larger budget
   or a longer life uses one bounded request mechanism, for people, programs
-  and agents alike ([workspace graph plan](workspace-graph-plan.md#universal-authority-request-mechanism)).
+  and agents alike ([background](workspace-graph-plan.md#universal-authority-request-mechanism)).
   Until it exists, a person approves directly at the console and programs
   are refused.
 - **Every action is recorded** with the agent's identity, extending
@@ -1296,9 +1296,8 @@ as an open side channel, or through result counts.
 connections while they run, and build any view of them, from a line of text
 to a desktop.
 
-The design is the [workspace graph plan](workspace-graph-plan.md)
-(revision 4.1, amended 26 December 2026). It is a long-term direction, and the
-five demonstrations don't depend on it. Milestones 1 and 2 start when the
+The design is the [live connections plan](live-connections-plan.md). It is a
+long-term direction, and the five demonstrations don't depend on it. Milestones 1 and 2 start when the
 [workbench plan](workbench.md#proposed-sequence) is finished, W4 included
 (Earnest, 26 December 2026). The later ones are not scheduled.
 This section places it among the other plans. Where the two differ on the
@@ -1324,7 +1323,7 @@ a text console on serial and screen.
 
 - Everything here works without an agent.
 - Connections cross sandboxes only when opened from outside; asking from
-  inside needs an explicit [request trigger](sandbox-homes.md#connections-the-one-standing-path).
+  inside needs explicit [permission to ask](sandbox-homes.md#connections-the-one-standing-path).
 - Loops are allowed from the first version and bounded by budgets.
 - A graph that runs out of budget is suspended and reported where that is
   safe, kept for a limited time, then released.
@@ -1332,16 +1331,16 @@ a text console on serial and screen.
 
 **Decided by Earnest (26 December 2026):**
 
-- [Workspaces](workspace-graph-plan.md#workspaces) sit between the login
+- [Workspaces](live-connections-plan.md#workspaces) sit between the login
   and the terminals or panes, and are
-  [walled off](workspace-graph-plan.md#the-wall-between-workspaces) from
-  each other. A [meta workspace](workspace-graph-plan.md#the-meta-workspace)
+  [walled off](live-connections-plan.md#the-wall-between-workspaces) from
+  each other. A [meta workspace](live-connections-plan.md#the-meta-workspace)
   above them sees them all and leaks nothing down.
-- [Every limit is a switch](workspace-graph-plan.md#authority-is-set-by-switches).
+- [Every limit is a switch](live-connections-plan.md#authority-is-set-by-switches).
   An agent starts restricted, may be given full authority on day one, and
   may still be required to ask before acting.
 
-**Milestones:** the plan's
+**Milestones:** from the background document's
 [suggested sequence](workspace-graph-plan.md#22-proposed-implementation-sequence),
 with what each needs from elsewhere.
 
@@ -1364,7 +1363,7 @@ with what each needs from elsewhere.
 6. **Saved graphs (M):** a definition holds no live authority; opening it
    checks every grant again. Extends kept jobs.
 7. **Requests and crossing sandboxes (L):** the common request mechanism,
-   request triggers, and refusal to launch what a sandbox sent until it is
+   permission to ask, and refusal to launch what a sandbox sent until it is
    committed down. Needs [home sandboxes](sandbox-homes.md). Protected
    values (a secret used without being shown) follow.
 8. **Graphics and other machines (L):** pixel views on section 10's
@@ -1391,7 +1390,10 @@ growing beside the protocol and the live handles.
 
 **Decisions for Earnest:**
 
-- May a request trigger allow a connection for a set time or amount, or
+- May an agent in the meta workspace look but not act below until a separate
+  switch allows it? The [proposed rule](live-connections-plan.md#the-meta-workspace)
+  covers every way of acting, because an agent can retype what it saw.
+- May permission to ask allow a connection for a set time or amount, or
   does every item need its own yes at first?
 - Does the first connection use a simple copied buffer (sooner, and
   replaced later) or wait for the protocol's rings? The copied buffer is
@@ -1514,6 +1516,6 @@ until then.
     awaiting a decision (tools lent inward, inner visibility, pinned
     phantoms, re-homing on move in) and its open questions.
 21. **Live connections (section 15):** ~~when to start~~ (after the
-    workbench plan, 26 December 2026); whether a request trigger may allow
+    workbench plan, 26 December 2026); whether permission to ask may allow
     a set time or amount; a copied buffer first, or wait for the
     protocol's rings.

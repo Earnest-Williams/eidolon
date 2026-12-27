@@ -157,7 +157,7 @@ may do. Each change is logged with its time.
 - **Trees.** Ending a sandbox ends all its descendants first. A child whose
   parent ends is ended too; there are no orphans. Budgets lent to a child
   return to the parent when it ends.
-- **Outliving the creator.** A [workspace graph](workspace-graph-plan.md#9-graph-ownership-ordinary-automation-and-optional-agents)
+- **Outliving the creator.** A [graph of connected jobs](workspace-graph-plan.md#9-graph-ownership-ordinary-automation-and-optional-agents)
   that is approved to outlive the program that made it is not an exception
   to the rule above. It is launched from its definition under a separate
   owner with its own approved budget, as a
@@ -248,7 +248,7 @@ ended.
 ## What live connections will add
 
 Not designed here, but the records and calls above must leave room for the
-[workspace graph plan](workspace-graph-plan.md). That plan's sandboxes are
+[live connections plan](live-connections-plan.md). That plan's sandboxes are
 [home sandboxes](sandbox-homes.md), not this document's one address space
 per running program, so two programs from one home sandbox can be connected
 without crossing a boundary in its sense.

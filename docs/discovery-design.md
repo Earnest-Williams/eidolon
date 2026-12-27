@@ -1037,7 +1037,7 @@ direction agreed in that review, so the specification starts from it.
   coordination and configuration changes as well as discovery.
 
 - **Connections (added 26 December 2026).** Once programs can be connected
-  live ([workspace graph plan](workspace-graph-plan.md)), opening, closing
+  live ([live connections plan](live-connections-plan.md)), opening, closing
   and sending are observed operations like launch and publish, consolidated
   per connection and not per message. Two boundaries hold. The live graph
   of connections is read from the handles the system holds, as invariant 6
@@ -1046,10 +1046,10 @@ direction agreed in that review, so the specification starts from it.
   discovery's catalogs or its disposable indexes (invariants 4 and 8).
 
 - **Workspaces (added 26 December 2026).** A query made inside a
-  [workspace](workspace-graph-plan.md#the-wall-between-workspaces) covers
+  [workspace](live-connections-plan.md#the-wall-between-workspaces) covers
   that workspace only, and does not reveal that a result exists behind the
   wall. A query made in the
-  [meta workspace](workspace-graph-plan.md#the-meta-workspace), above the
+  [meta workspace](live-connections-plan.md#the-meta-workspace), above the
   wall, may cover all of them.
 
 ### 23.2 Composite discovery views and resource accounting

@@ -82,7 +82,7 @@ Agents use the same facility as their memory.
 
 ## Live connections, panes and desktops
 
-The [workspace graph plan](workspace-graph-plan.md) is the long-term design
+The [live connections plan](live-connections-plan.md) is the long-term design
 for connecting running programs and for every view of them, desktops
 included. None of it is implemented. The first connection follows the
 [workbench plan](workbench.md#proposed-sequence); the rest is not

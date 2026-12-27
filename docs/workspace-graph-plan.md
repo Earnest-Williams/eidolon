@@ -1,38 +1,34 @@
-# Eidolon — Live Workspace Graph Architecture
+# Live Workspace Graph Architecture: background
 
-**Status:** Architectural proposal, revised 25 December 2026  
-**Scope:** Workspaces, composition of programs, application interoperability, human and agent interaction, execution budgets, authority and observability  
-**Sources:** The original Ratspace discussion, three adversarial workspace-graph reviews, an independent-context review of Revision 3, and Earnest's subsequent architectural decisions.
-**Revision:** 4.1 — Revision 4 architectural baseline, with an editorial clarification of its relationship to the existing roadmap. Amended 26 December 2026: *workspace* and *graph* now mean different things, and authority follows Earnest's switch rules.
+**Start with the [live connections plan](live-connections-plan.md).** It holds the current terms, decisions, rules and first steps, and it wins where the two differ. This document keeps the longer reasoning of revision 4.1 (25 December 2026) for whoever builds a part of it. Workspaces, the wall between them, the meta workspace and the switch rules are described only in the plan.
 
-This is an architectural proposal, not an implementation specification or a claim that the features already exist. Part I identifies intended architectural principles; Part II illustrates their consequences; Part III records candidate implementation choices, recommended defaults and open questions separately. Ratspace is an inspiration, not a limit.
+It is an architectural proposal, not a specification or a claim that anything exists. It uses more formal words than the plan:
+
+| Here | In the plan |
+|---|---|
+| Execution envelope, lease | Budget |
+| Channel, edge, pipe | Connection |
+| Human principal | A person |
+| Request trigger | Permission to ask |
+| Sandbox, where a boundary is meant | Home sandbox |
+| Executable promotion | Commit down |
+| Kept session | A program left running (not a [kept job](native-launch-contract.md#kept-jobs), which starts afresh at boot) |
+| Topology | Kind of link |
 
 ### Relationship to the existing roadmap
 
 This proposal defines a long-term architectural direction. It does not supersede Eidolon's purpose, existing implementation roadmap or proof-of-concept milestones. Existing development should continue, with the architectural principles informing interface and infrastructure decisions where relevant. Functionality specific to this plan should be introduced when its dependencies are sufficiently mature and its implementation serves an independently useful purpose.
 
-## Decisions explicitly made by Earnest
+## Other points recorded in revision 4.1
 
-- A desktop is a visual representation that a person or program builds; it lives in a pane. Desktop and command line share the same underlying environment.
-- Streams, discrete data and other supported objects may move between panes. Ratspace is inspiration, not a limit.
-- Connections may cross sandboxes only when opened by an authorised party outside; an inside job may request an opening only through an explicitly created, initially narrow, non-default request trigger. This condition follows the effect of the request, irrespective of request type: any request to extend authority outside a sandbox requires an expressly granted trigger covering that effect.
-- An agent may not create a graph that outlives it without approval, unless an explicit per-sandbox relaxation permits this.
-- Circular graphs are permitted from the start; bound their lifetime, resource consumption and explosive growth rather than prohibiting their topology.
-- **The operating system and its fundamental workspace facilities must work without agents. An agent is an optional tool, not an intrinsic constituent of any facility.**
-- Every chain of graph ownership terminates at an accountable human principal. Owner loss suspends dependent graphs where their continuing authority is no longer valid, pending authorised adoption.
+Earnest's decisions are marked in the [plan](live-connections-plan.md). Revision 4.1 also listed these technical points as his. Treat them as proposals until he confirms them.
+
 - Executable provenance is enforced at mediated execution/promotion boundaries; arbitrary evaluation of received data inside an already-running program is constrained by that program's capabilities and cooperating runtime, not by an assumed universal code/data distinction.
 - Unclassified information does not acquire unrestricted machine-wide or external access. Origin, domain and existing authority continue to govern it.
 - Suspension and provenance retention are bounded; connection neighbours must be informed of relevant lifecycle changes and follow their declared contracts.
 - Recognise computational, authority/ownership and presentation topologies as distinct relationships, with a historical dimension across them; their different invariants must not be conflated.
 - One job may participate in several graphs without becoming multiply owned or implicitly subject to every graph's lifecycle controls.
 - Graph reconfiguration must never make an unauthorised intermediate topology operative.
-- **A workspace is a layer between the login and the terminals or panes** (26 December 2026). A user logs in once and may have any number of workspaces. Each can have its own environment and holds everything open in it, a desktop included. It is like a virtual desktop that covers the terminals and everything else, not only the screen. Workspaces are walled off from each other like the two sides of a "Chinese wall". A **meta workspace** sits above them: it sees them all, and nothing in it leaks down.
-- **Everything is a switch** (26 December 2026). The main agent starts very restricted and gains authority as Earnest comes to trust it, but nothing may prevent giving it full authority on day one. Being able to act and having to ask first are separate: an agent with nearly complete power may still have a switch that requires permission to act.
-- **Anything done to the system can be undone** (26 December 2026). What has already been sent outside it cannot be called back.
-
-The agreed starting policy for exhausted budgets is suspension and notification where supported, followed by bounded retention and explicit expiry, rather than indefinite resource retention. Specific retention periods, mechanisms and actions are implementation choices; see Part III.
-
-Other principles in Part I are proposed architectural consequences of the discussion. Recommended defaults and engineering approaches in Part III are not individually approved decisions unless explicitly identified as such.
 
 # Part I — Architectural principles
 
@@ -40,7 +36,7 @@ Other principles in Part I are proposed architectural consequences of the discus
 
 Eidolon is an environment in which humans, programs and agents can dynamically compose functionality, control how that functionality is observed and manipulated, and preserve the resulting arrangements as reusable parts of the operating system.
 
-A graph is a persistent, live, programmable set of connected jobs, services, applications, components, data and agents. It describes the topology of computation, information and authority. A [workspace](#workspaces) is the place a person or agent works in; it may hold several graphs, or none.
+A graph is a persistent, live, programmable set of connected jobs, services, applications, components, data and agents. It describes the topology of computation, information and authority. A [workspace](live-connections-plan.md#workspaces) is the place a person or agent works in; it may hold several graphs, or none.
 
 The graphical desktop is one possible view of that graph. A shell, textual dashboard, remote interface and agent-facing representation are other views. No graphical desktop is fundamental to the environment, and no distinction between desktop and command line requires a separate underlying architecture.
 
@@ -81,48 +77,6 @@ Distinguish three related representations:
 - **Historical graph:** previous relationships, events and execution records, insofar as recording is permitted.
 
 They must not be conflated. The exact storage and projection model remains an implementation choice.
-
-### Workspaces
-
-A user logs in once and may have one workspace or many. A workspace has a base environment and holds everything open there: terminals, running programs, graphs, panes, and a desktop or none. For example, an "Eidolon" workspace might hold a desktop, three terminals and a running build, while "writing" holds one terminal.
-
-- **Leaving is not closing.** Jobs in a workspace continue, within their budgets, when the user switches to another. The user can return to it, from another machine too.
-- **A workspace is not a grant.** What a job may do comes from its sandbox, its grants and the switches that apply to it. The wall below can only take reach away.
-- **Agents have workspaces too.** An authorised user can look into them.
-
-#### The wall between workspaces
-
-Workspaces are walled off from each other as the two sides of an information barrier (a "Chinese wall") are in a law firm: what one side knows does not reach the other, while someone above both can see each. The user is above the wall, in the [meta workspace](#the-meta-workspace). Everything running inside a workspace is on one side of it.
-
-That the wall exists is Earnest's decision, and so are the meta workspace and the rule for opening a project in two workspaces. The rest are proposed consequences. Each is a default, and each has a [switch](#authority-is-set-by-switches):
-
-| What | By default | To open it |
-|---|---|---|
-| Seeing the other side | A job cannot list, find or read anything in another workspace, or learn from a search or an error that it exists. | The user can look into and search all of them. |
-| Jobs and graphs | Each belongs to one workspace. | The user, being outside both, opens a connection or makes a one-off send across. |
-| Base environment | Each workspace has its own [home sandbox](sandbox-homes.md) as its base. Tools may be lent to several without lending the files made with them. | The user lets two workspaces share a base, which removes the wall for everything in it. |
-| Projects | A project folder belongs to the workspace it was set up in, even while closed, because files written by one side and later read by the other would pass through the wall. | The user deliberately opens the project in a second workspace, or moves it there. The system first checks that they realise it is already in use in the other one. The wall is then open for that project only. |
-| Clipboard | Each workspace has its own. | The user picks an item from the [meta clipboard](#the-meta-workspace) and pastes it; this counts as a one-off send of that item. |
-| System services | A service such as storage or a model may serve both sides, but must not carry one side's information to the other. | Not applicable: this is a requirement on the service. |
-| Agents | An agent works in one workspace at a time and keeps a separate memory and model context for each. Earnest agreed this default on 26 December 2026. | The user puts the agent in the meta workspace. |
-
-That check is for the person, not for the programs around them. It is a system-owned prompt, naming the other workspace, that nothing in either workspace can read, imitate or answer. A program that tries to open the project itself is told only that it is not available, exactly as if it did not exist.
-
-Every opening is recorded and can be closed again. Closing one does not recall what has already crossed. The wall covers what the system mediates; it does not claim to hide timing or load on shared hardware.
-
-#### The meta workspace
-
-The meta workspace is the place above the wall (Earnest, 26 December 2026). It sees every workspace, and nothing in it leaks down into one. His example is a *meta clipboard*: a key combination such as Ctrl+Shift+Alt+P opens a view of everything on all the clipboards, sorted into categories. The keys are only an example.
-
-These are its proposed consequences:
-
-- **Looking down is silent.** A program in a workspace cannot tell that it is being looked at, or learn from the meta workspace that another workspace exists.
-- **Carrying something down is a deliberate act.** Picking an item from the meta clipboard and pasting it into a workspace carries that one item across, and is recorded. Nothing else goes with it.
-- **The system owns the way in.** No program in a workspace can receive, block or imitate the key combination or the view it opens, as with approval prompts.
-- **Few things run there.** Anything in the meta workspace can see everything, so it holds the system's own views and only what the user puts there.
-- **Seeing and handing down are separate switches.** An agent placed there can see across workspaces. Handing something down to one of them, including in the instructions it gives a job there, needs its own permission.
-
-Before 26 December 2026, *workspace* also meant a private copy-on-write view of a directory. That is now a [working copy](native-working-copy-checkpoints.md). Notes under `docs/history/` keep the old word.
 
 ### Distinct graph topologies
 
@@ -288,17 +242,6 @@ By default, an agent must obtain approval before creating a graph that outlives 
 
 Building a graph grants nothing by itself. A definition can request only authority already delegable by its maker or explicitly granted by an authorised party. All graphs, however constructed, must remain inspectable and editable by the authorised user.
 
-### Authority is set by switches
-
-Restricted is a default, not a ceiling. Every limit in this plan that applies to an agent or another program, including budgets, request rules and approval rules, is a switch that a person with authority over it can change, one at a time or all at once, from the first day.
-
-- **Power and permission are separate switches.** One says whether a program is able to do something; the other says whether it must ask first. An agent may be able to do nearly everything and still have to ask before some or all of it.
-- **Only a person's explicit act, or a principal that person has explicitly delegated it to, changes a switch.** An agent may suggest a change and point to its record. Being approved many times never changes a switch by itself.
-- **Exposure is a record, not a veto.** Where a person has let a program send information out without asking, what it has read before does not cause a prompt. The record shows afterwards what went where. The [wall between workspaces](#the-wall-between-workspaces) is the exception: permission to send does not open it, and crossing it has its own switch.
-- **Authority can be inspected and withdrawn** at any level, including full authority.
-
-Where another section calls something narrow, bounded or refused, that is how the switch starts, unless Earnest has decided otherwise for that rule.
-
 ## 10. Filterable and securitised observability
 
 Capabilities govern connections, representations and interaction mechanisms, not just access to an application as a whole.
@@ -324,7 +267,7 @@ Capabilities and derived grants may narrow, not silently widen. Revocation preve
 
 The security topology must account for complete information paths, not only individually authorised edges. Record provenance at mediated transfer boundaries from the earliest communication implementation, subject to metadata sensitivity and retention policy; do not require a human or model to remember to mark every source before any provenance is tracked. Record the exposure necessary for enforcement without indiscriminately recording message contents or secrets. Distinguish provenance (where information came from), classification (restrictions and trust properties) and approval policy (whether a proposed action requires further authority). Tracking an exposure does not itself imply prompting the user.
 
-A document reader and a network publisher may each have legitimate grants, yet connecting them can create a new path from private documents to the network. The system must account for new permitted reach when graph or capability changes create such a path, show the consequences to the relevant authority and obtain any additional necessary approval. Standing approval may cover one accepted pattern, a class of actions or everything, as the person granting it [chooses](#authority-is-set-by-switches); it covers no more than was explicitly chosen.
+A document reader and a network publisher may each have legitimate grants, yet connecting them can create a new path from private documents to the network. The system must account for new permitted reach when graph or capability changes create such a path, show the consequences to the relevant authority and obtain any additional necessary approval. Standing approval may cover one accepted pattern, a class of actions or everything, as the person granting it [chooses](live-connections-plan.md#authority-is-set-by-switches); it covers no more than was explicitly chosen.
 
 Classification may reflect source and domain policies, explicit user labels and trusted structural information. Confidentiality and integrity/trustworthiness are separate dimensions: public data may be untrusted as instructions. A label supplied by arbitrary code or an AI model is not automatically trusted. Standing, narrowly scoped approval and isolated task-specific execution can reduce approval fatigue without erasing real information exposure. The exact label taxonomy, metadata format, granularity and trusted-release mechanism are implementation choices.
 

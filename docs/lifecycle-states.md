@@ -131,7 +131,7 @@ These are carried over from the plan:
   Luau errors still use their local words.
 
 - **Connections, jobs and graphs** have no states here yet. The
-  [workspace graph plan](workspace-graph-plan.md#connection-lifecycle-and-neighbouring-graphs)
+  [live connections background](workspace-graph-plan.md#connection-lifecycle-and-neighbouring-graphs)
   needs a peer to see *suspended*, *resumed*, *exhausted*, *revoked*,
   *ended* and *unreachable*, even while its data is blocked. The
   connection contract
