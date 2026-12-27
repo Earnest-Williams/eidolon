@@ -135,7 +135,8 @@ all the clipboards, sorted into categories.
 - **Pasting carries down the one item you chose,** and is recorded.
 - **Little runs there:** the system's own views, and what you put there.
 
-**Looking and acting below are separate switches** (proposed). A rule against
+**Looking and acting below are separate switches, and acting starts off**
+(decided). A rule against
 *sending* would not be enough. An agent that has read something can retype
 it, reword it or let it shape what it does, and no filter can reliably
 recognise that. So the switch covers every way of affecting a workspace:
@@ -148,6 +149,9 @@ starting or stopping a program, and giving another agent instructions.
 - **With it on,** the agent may use what it knows from elsewhere, and that is
   acceptable, because you have chosen to trust its judgement. The system
   records what it did. It can't record where an idea came from.
+
+These follow from it, and are proposals:
+
 - **It can be set for one workspace or one kind of action,** and can require
   the agent to ask first.
 - **Shared things count as below.** A tool every workspace uses, a system
@@ -212,4 +216,3 @@ colleague's own mistake, not a hostile stranger.
 - Does the first connection use a simple copied buffer, or wait for the
   [protocol's](eidolon-protocol.md#live-connections-between-programs) faster
   one? The copied buffer is recommended, because it can be used sooner.
-- Does Earnest agree to the rule for acting below from the meta workspace?
