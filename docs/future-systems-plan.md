@@ -1335,7 +1335,8 @@ a text console on serial and screen.
   and the terminals or panes, and are
   [walled off](live-connections-plan.md#the-wall-between-workspaces) from
   each other. A [meta workspace](live-connections-plan.md#the-meta-workspace)
-  above them sees them all and leaks nothing down.
+  above them sees them all and leaks nothing down. An agent let into it may
+  look, but not act below until a separate switch allows it (27 December).
 - [Every limit is a switch](live-connections-plan.md#authority-is-set-by-switches).
   An agent starts restricted, may be given full authority on day one, and
   may still be required to ask before acting.
@@ -1390,9 +1391,6 @@ growing beside the protocol and the live handles.
 
 **Decisions for Earnest:**
 
-- May an agent in the meta workspace look but not act below until a separate
-  switch allows it? The [proposed rule](live-connections-plan.md#the-meta-workspace)
-  covers every way of acting, because an agent can retype what it saw.
 - May permission to ask allow a connection for a set time or amount, or
   does every item need its own yes at first?
 - Does the first connection use a simple copied buffer (sooner, and
