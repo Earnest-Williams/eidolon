@@ -7,7 +7,9 @@ plan, written on 27 December 2026. The
 [background document](workspace-graph-plan.md) keeps the longer reasoning
 from revision 4.1. Where the two differ, this one wins.
 
-Entries marked **decided** are Earnest's. Everything else is a proposal.
+Entries marked **decided** are Earnest's. Everything else is a proposal,
+except the [derived points](workspace-graph-plan.md#other-points-recorded-in-revision-41)
+in the background document, which follow from his decisions.
 
 ## What it is for
 
