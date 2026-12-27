@@ -3,7 +3,7 @@
 **Status: design direction, agreed 4 December 2026. Nothing is
 implemented.** [Connections](#connections-the-one-standing-path) were added
 on 26 December 2026 from Earnest's decisions of 25 December in the
-[workspace graph plan](workspace-graph-plan.md). The model and the rules in
+[live connections plan](live-connections-plan.md). The model and the rules in
 [The model](#the-model) and [The four movements](#the-four-movements) are
 agreed. The items under
 [Proposals awaiting a decision](#proposals-awaiting-a-decision) are
@@ -29,11 +29,11 @@ everything else. The system's own sandbox is the equivalent of the unused
 base environment: user work does not happen there. Ordinary folders, such
 as `Documents`, are part of the shell's sandbox.
 
-A user may have several [workspaces](workspace-graph-plan.md#workspaces)
+A user may have several [workspaces](live-connections-plan.md#workspaces)
 under one login, each with its own base environment (Earnest,
 26 December 2026). A workspace's base environment is its shell's sandbox, so
 there is one for each. Workspaces are
-[walled off](workspace-graph-plan.md#the-wall-between-workspaces) from each
+[walled off](live-connections-plan.md#the-wall-between-workspaces) from each
 other: by default code in one cannot see another's shell sandbox or its
 projects. The user is outside all of them and can open the wall.
 
@@ -148,18 +148,18 @@ outward, and it is always a deliberate act.
 The four movements move objects, once each. A **connection** is different:
 it links two running programs and stays open until it is disconnected,
 expires or is revoked. A one-off **send** between running programs follows
-the same rules. The [workspace graph plan](workspace-graph-plan.md#13-sandbox-boundaries)
+the same rules. The [live connections plan](live-connections-plan.md#crossing-a-sandbox)
 holds the full design; these are its rules at a sandbox boundary.
 
 - **Opened only from outside,** by a party with authority over both ends.
   This keeps the rule that inner code starts nothing.
-- **Asking needs a request trigger.** By default inner code cannot even ask
+- **Asking needs permission to ask.** By default inner code cannot even ask
   for a connection, an outside file, a device or anything else beyond its
-  sandbox. A *request trigger* is a grant, made from outside for one named
+  sandbox. *Permission to ask* is a grant, made from outside for one named
   sandbox and one kind of request, that lets it ask. It is never a default,
   never inherited, never carried in by a saved graph, and starts very
   narrow. The outside still decides each request, and being approved often
-  never widens the trigger.
+  never widens that permission.
 - **Data that crosses is not promoted.** A file saved outside from bytes a
   sandbox sent keeps its origin. It may be read under the receiver's
   grants, but it may not be launched outside until it is
@@ -247,7 +247,7 @@ holds the full design; these are its rules at a sandbox boundary.
 - **Other authority:** this design covers objects. Network access, devices
   and credentials still need grants; how those attach to a home sandbox is
   open. Asking for one from inside needs a
-  [request trigger](#connections-the-one-standing-path).
+  [permission to ask](#connections-the-one-standing-path).
 - **Origin marks:** how a file saved from a connection records its origin,
   and how far a compiler that read it must mark what it builds.
 - **Many phantoms:** several phantoms of the same object each keep their own

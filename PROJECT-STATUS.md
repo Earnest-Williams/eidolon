@@ -23,7 +23,7 @@
   between programs, starting with the contract and one connection
   ([milestones 1 and 2](docs/future-systems-plan.md#15-live-connections-panes-and-desktops-l)).
   Panes, desktops and the later steps are not scheduled. The design is the
-  [workspace graph plan](docs/workspace-graph-plan.md).
+  [live connections plan](docs/live-connections-plan.md).
 
 **Reference:** 7 December 2026, x86-64 UEFI, QEMU Q35 under TCG. The default
 native image uses one vCPU. The opt-in SMP runtime is tested at 1, 2 and 4
@@ -105,7 +105,7 @@ publication across broker loss.
   handoff that validates a sealed C build before promoting a binding;
 - plans, not implemented: the [discovery design](docs/discovery-design.md)
   (approved baseline), the [Eidolon protocol](docs/eidolon-protocol.md) and
-  the [workspace graph](docs/workspace-graph-plan.md);
+  the [live connections plan](docs/live-connections-plan.md);
 - a [review of the plans and documents](docs/review-2026-12-07.md);
 - [memory](docs/native-memory-plan.md) stages M1 and M2: a stored program
   may use up to 504 MiB, the frame pool takes every eligible frame on

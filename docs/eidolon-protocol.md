@@ -341,7 +341,7 @@ reaches a service.
 
 ### Live connections between programs
 
-The [workspace graph plan](workspace-graph-plan.md) lets a person or a
+The [live connections plan](live-connections-plan.md) lets a person or a
 program connect one running job's output to another's input. Those
 connections use this message layer and Lub's schemas, not a second format.
 They ask four things of it beyond calls and replies, to be settled in the
@@ -360,7 +360,7 @@ EP0 review:
 - **Rechecked on reconnect.** A remote connection that returns has its
   authority checked again, not assumed from the last session.
 
-The first connection need not wait for EP4's rings. The workspace graph
+The first connection need not wait for EP4's rings. The live connections
 plan's candidate is a bounded copied buffer behind the same interface,
 replaced by rings later.
 
