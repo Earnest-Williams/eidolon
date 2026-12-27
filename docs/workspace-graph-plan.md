@@ -21,14 +21,24 @@ This proposal defines a long-term architectural direction. It does not supersede
 
 ## Other points recorded in revision 4.1
 
-Earnest's decisions are marked in the [plan](live-connections-plan.md). Revision 4.1 also listed these technical points as his. Treat them as proposals until he confirms them.
+Earnest's decisions are marked in the [plan](live-connections-plan.md). The points below are **derived**: he confirmed on 27 December 2026 that they are derivative decisions. Each stands only as long as the decision it follows from. If that decision changes, review the point.
 
-- Executable provenance is enforced at mediated execution/promotion boundaries; arbitrary evaluation of received data inside an already-running program is constrained by that program's capabilities and cooperating runtime, not by an assumed universal code/data distinction.
-- Unclassified information does not acquire unrestricted machine-wide or external access. Origin, domain and existing authority continue to govern it.
-- Suspension and provenance retention are bounded; connection neighbours must be informed of relevant lifecycle changes and follow their declared contracts.
-- Recognise computational, authority/ownership and presentation topologies as distinct relationships, with a historical dimension across them; their different invariants must not be conflated.
-- One job may participate in several graphs without becoming multiply owned or implicitly subject to every graph's lifecycle controls.
-- Graph reconfiguration must never make an unauthorised intermediate topology operative.
+1. **Running what was received.** Executable provenance is enforced at mediated execution/promotion boundaries; arbitrary evaluation of received data inside an already-running program is constrained by that program's capabilities and cooperating runtime, not by an assumed universal code/data distinction.
+   - *Follows from:* only the user, from outside, [commits something down](sandbox-homes.md#commit-down) (4 December), and connections across sandboxes are opened only from outside (25 December). The second half states a limit of what the system can check.
+2. **Unlabelled information.** Unclassified information does not acquire unrestricted machine-wide or external access. Origin, domain and existing authority continue to govern it.
+   - *Follows from:* everything is sandboxed and widening is always explicit ([purpose](purpose.md#authority-and-trust)), and the wall between workspaces (26 December).
+   - *Narrowed since:* this is how the switches start. Once a switch allows a flow, its origin is recorded and does not block it.
+3. **Suspension.** Suspension is bounded; connection neighbours must be informed of relevant lifecycle changes and follow their declared contracts.
+   - *Follows from:* a graph that runs out of budget is suspended and reported, kept for a limited time, then released (25 December).
+4. **Kinds of link.** Recognise computational, authority/ownership and presentation topologies as distinct relationships, with a historical dimension across them; their different invariants must not be conflated.
+   - *Follows from:* every graph has an owner, whoever is connected to it, and a desktop is only a view in a pane (both 25 December). The historical dimension follows from being able to see afterwards what was done ([purpose](purpose.md#authority-and-trust)).
+5. **One job in several graphs.** One job may participate in several graphs without becoming multiply owned or implicitly subject to every graph's lifecycle controls.
+   - *Follows from:* anything can move between panes, and every chain of owners ends at a person (both 25 December).
+   - *Narrowed since:* the wall came a day later. A job shared by graphs in two workspaces would be a way through it, so by default the graphs must be in the same workspace. A service that works for several workspaces must carry nothing between them.
+6. **Changing a graph.** Graph reconfiguration must never make an unauthorised intermediate topology operative.
+   - *Follows from:* widening is always explicit ([purpose](purpose.md#authority-and-trust)), and connections across sandboxes are opened only from outside (25 December). A state nobody approved may not take effect, even briefly.
+
+**Still a proposal: a limit on how long records of where data came from are kept.** Revision 4.1 put this in the third point, but no decision of Earnest's leads to it, and it pulls against one: whatever was done without asking can be seen afterwards ([purpose](purpose.md#authority-and-trust)). The proposal is that old records may be condensed to save space, but never so far that such an action can no longer be seen.
 
 # Part I — Architectural principles
 
