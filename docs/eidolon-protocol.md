@@ -364,6 +364,11 @@ The [local transport decision](live-connections-plan.md#local-transport-decided-
 starts with a bounded copied buffer and keeps it for reference tests and
 fallback. Choose once at open. EP4 rings become the local default after
 contract parity, EP4 validation and a measured performance gain.
+Both transports follow the [retention policy](provenance-retention.md).
+Record exposure when data first becomes accessible. For a readable ring
+this can precede dequeue. Preserve restrictions while items wait and
+recheck authority before exposing them.
+
 The table below describes the target architecture.
 
 ## Transports and tiers
