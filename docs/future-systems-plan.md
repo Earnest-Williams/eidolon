@@ -1349,7 +1349,8 @@ with what each needs from elsewhere.
    connection, using the [protocol's message layer](eidolon-protocol.md#live-connections-between-programs)
    and the [lifecycle vocabulary](lifecycle-states.md).
 2. **One connection (M):** send, connect, disconnect and list between two
-   ordinary jobs, with a bounded buffer. Only the person at the console
+   ordinary jobs, with a [bounded copied buffer](live-connections-plan.md#local-transport-decided-28-december-2026).
+   Only the person at the console
    opens connections until milestone 7. It records who received what, and checks what a new connection would let data reach.
 3. **Several inputs and loops (M):** waiting on any of several inputs, a
    total budget for the graph, and a report when every job in a loop is
@@ -1393,9 +1394,6 @@ growing beside the protocol and the live handles.
 
 - May permission to ask allow a connection for a set time or amount, or
   does every item need its own yes at first?
-- Does the first connection use a simple copied buffer (sooner, and
-  replaced later) or wait for the protocol's rings? The copied buffer is
-  the plan's candidate.
 
 ## Design backlog
 
@@ -1515,5 +1513,5 @@ until then.
     phantoms, re-homing on move in) and its open questions.
 21. **Live connections (section 15):** ~~when to start~~ (after the
     workbench plan, 26 December 2026); whether permission to ask may allow
-    a set time or amount; a copied buffer first, or wait for the
-    protocol's rings.
+    a set time or amount. The [local transport](live-connections-plan.md#local-transport-decided-28-december-2026)
+    was settled on 28 December 2026.

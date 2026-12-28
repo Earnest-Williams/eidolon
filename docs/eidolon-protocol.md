@@ -360,9 +360,11 @@ EP0 review:
 - **Rechecked on reconnect.** A remote connection that returns has its
   authority checked again, not assumed from the last session.
 
-The first connection need not wait for EP4's rings. The live connections
-plan's candidate is a bounded copied buffer behind the same interface,
-replaced by rings later.
+The [local transport decision](live-connections-plan.md#local-transport-decided-28-december-2026)
+starts with a bounded copied buffer and keeps it for reference tests and
+fallback. Choose once at open. EP4 rings become the local default after
+contract parity, EP4 validation and a measured performance gain.
+The table below describes the target architecture.
 
 ## Transports and tiers
 
