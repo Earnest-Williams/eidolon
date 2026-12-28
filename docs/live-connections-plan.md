@@ -200,6 +200,37 @@ Steps 1 and 2 follow the [workbench plan](workbench.md#proposed-sequence)
 (decided). The rest are not scheduled. Workspaces come later: returning to
 one needs panes, and the wall needs [home sandboxes](sandbox-homes.md).
 
+## Local transport (decided 28 December 2026)
+
+The first connection uses a bounded copied buffer. A build and a test run
+can send diagnostics to a collector without waiting for EP4. Keep this
+implementation as the reference for tests and as a fallback where rings
+are unavailable. Choose the transport when opening the connection and
+keep it until close.
+
+Both transports carry the same [protocol messages](eidolon-protocol.md#live-connections-between-programs)
+with Lub schemas. Ordinary programs see no buffer pointers, offsets or
+ring descriptors. The connection enforces grants, reach and delivery
+rules. Charge logical messages and bytes independently of how many
+copies the transport makes. Account separately for physical resources
+such as pinned frames.
+
+Run the same contract tests against each transport with identical inputs
+and a controlled schedule. Compare what the jobs and operator observe:
+
+- Check reach before opening, refuse missing grants and record who
+  received what.
+- Fill the buffer. Check ordered delivery and sender waiting for reliable
+  streams, uninterrupted sending and exact loss reports for observers,
+  and replacement of stale values for latest-value streams.
+- With no data credits left, report suspension, revocation and peer loss.
+  Check that revocation prevents further use of the revoked grant.
+- Compare logical budget charges and delivery records across transports.
+
+Make EP4 shared-memory rings the local default once they pass these tests,
+meet EP4's own exit criteria and show a measured performance advantage
+on representative local traffic.
+
 ## Later
 
 These stay in the [background document](workspace-graph-plan.md) until
@@ -215,6 +246,3 @@ colleague's own mistake, not a hostile stranger.
 
 - May permission to ask cover a connection for a set time or amount, or does
   every item need its own yes at first?
-- Does the first connection use a simple copied buffer, or wait for the
-  [protocol's](eidolon-protocol.md#live-connections-between-programs) faster
-  one? The copied buffer is recommended, because it can be used sooner.
