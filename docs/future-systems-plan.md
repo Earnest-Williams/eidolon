@@ -1347,11 +1347,13 @@ with what each needs from elsewhere.
 
 1. **Contract (S):** commands, limits, failure cases and tests for one
    connection, using the [protocol's message layer](eidolon-protocol.md#live-connections-between-programs)
-   and the [lifecycle vocabulary](lifecycle-states.md).
+   the [lifecycle vocabulary](lifecycle-states.md) and the
+   [provenance and retention contract](provenance-retention.md#first-connection-contract-and-tests).
 2. **One connection (M):** send, connect, disconnect and list between two
    ordinary jobs, with a [bounded copied buffer](live-connections-plan.md#local-transport-decided-28-december-2026).
-   Only the person at the console
-   opens connections until milestone 7. It records who received what, and checks what a new connection would let data reach.
+   Only the person at the console opens connections until milestone 7.
+   Carry restrictions through queues and delivery, keep bounded audit
+   summaries and recheck reach when exposures or authority change.
 3. **Several inputs and loops (M):** waiting on any of several inputs, a
    total budget for the graph, and a report when every job in a loop is
    waiting on another. The budget must exist before the first loop runs.
@@ -1514,4 +1516,4 @@ until then.
 21. **Live connections (section 15):** ~~when to start~~ (after the
     workbench plan, 26 December 2026); whether permission to ask may allow
     a set time or amount. The [local transport](live-connections-plan.md#local-transport-decided-28-december-2026)
-    was settled on 28 December 2026.
+    and [retention policy](provenance-retention.md) were settled on 28 December 2026.

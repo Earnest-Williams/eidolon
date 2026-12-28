@@ -73,7 +73,7 @@ that, and the views and workspaces built on it. It doesn't change
 - **What crosses is not trusted to run.** A file made from what a sandbox
   sent may be read outside, but not launched there until it is
   [committed down](sandbox-homes.md#commit-down).
-- **Reach is checked when a connection is opened.** Two harmless connections
+- **Check reach at open and when relevant conditions change.** Two harmless connections
   can together let private files out. The system shows any new reach before
   the connection opens, unless a switch already allows it.
 
@@ -199,6 +199,15 @@ only**. Work that doesn't serve that can wait. It needs the first four
 Steps 1 and 2 follow the [workbench plan](workbench.md#proposed-sequence)
 (decided). The rest are not scheduled. Workspaces come later: returning to
 one needs panes, and the wall needs [home sandboxes](sandbox-homes.md).
+
+## Provenance and retention (decided 28 December 2026)
+
+Follow the [retention policy and contract tests](provenance-retention.md).
+Record origins separately from restrictions and audit history. Queued
+items carry their restrictions. Recheck affected paths before new
+exposure, including outputs already open. Keep restrictions with surviving
+state even after disconnect or history rotation. Record bounded delivery
+summaries without copying message contents by default.
 
 ## Local transport (decided 28 December 2026)
 

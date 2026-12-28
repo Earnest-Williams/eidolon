@@ -248,8 +248,9 @@ holds the full design; these are its rules at a sandbox boundary.
   and credentials still need grants; how those attach to a home sandbox is
   open. Asking for one from inside needs a
   [permission to ask](#connections-the-one-standing-path).
-- **Origin marks:** how a file saved from a connection records its origin,
-  and how far a compiler that read it must mark what it builds.
+- **Origin marks:** which encoding to use for logical version links and
+  how a compiler can establish finer dependencies than the
+  [task-level fallback](provenance-retention.md#what-survives).
 - **Many phantoms:** several phantoms of the same object each keep their own
   diff; committing one up makes the others' base generations stale.
 - **Directories:** whether a whole directory can be used as a phantom, and

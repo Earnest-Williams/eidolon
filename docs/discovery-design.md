@@ -631,6 +631,10 @@ dependent data with the same key.
 
 ### 13.3 History, audit and erasure
 
+For [live connections](provenance-retention.md), discovery can show
+retained origins and audit summaries within current visibility. A gap
+in those records does not remove restrictions on surviving state.
+
 Query history must never become a shadow archive that defeats the
 store's retention and erasure. What a history record keeps after its
 sources change depends on what kind of information it is:
