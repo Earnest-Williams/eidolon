@@ -483,6 +483,7 @@ static void run_launch(const char *cmd,int detach
             return;
         }
         s->launch.write.handle=++s->launch.next_handle;
+        s->launch.write.capacity=setting_get(&gk_settings,SET_LAUNCH_DRAFT_BYTES,SETTINGS_SYSTEM,0);
 #ifdef EIDOLON_RESTORE_POINTS
         if(resident) bytes(s->launch.publish_path,write_path,dir_name_length(write_path)+1);
 #endif
@@ -533,9 +534,10 @@ static void run_launch(const char *cmd,int detach
     s->launch.job_start_count=GU_JOB_NOT_KEPT;
     if(keep) {
         capture.grants=s->launch.granted;
-        if(restart && (capture.grants!=restart->grants ||
-           !job_same_file(&capture.files[0],&restart->files[0]) ||
-           !job_same_file(&capture.files[1],&restart->files[1]) ||
+        int changed=0;
+        for(unsigned i=0;restart && i<GU_LAUNCH_FILES_MAX;i++)
+            if(!job_same_file(&capture.files[i],&restart->files[i])) changed=1;
+        if(restart && (capture.grants!=restart->grants || changed ||
            !launch_same_target(&capture.directory,&restart->directory))) {
             (void)launch_release_files(s);
             (void)efs_lease_close(&fs,lease);

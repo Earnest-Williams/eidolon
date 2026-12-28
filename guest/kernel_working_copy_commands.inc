@@ -134,7 +134,15 @@ static int native_cap_publish(const native_request *req,efs_prepublished hook) {
     if(!efs_lineage_current(&fs,worker_sandbox.file_draft.target.lineage) ||
        !nf_target_writable(&fs,&worker_sandbox.file_draft.target) || !fs.dev.write || !fs.dev.flush ||
        efs_begin(&fs,"/")) return 0;
-    int rc=worker_sandbox.file_draft.op==EI_CAP_WRITE
+    int rc;
+    const unsigned n=worker_sandbox.file_draft.n;
+    if(worker_sandbox.file_draft.op==EI_CAP_WRITE && n>(EFS_RAM_PAGES-NF_LEDGER_PAGES)*EFS_BLOCK) {
+        /* Resolve the captured identity again. The receipt and stream
+           become visible in the same generation or neither does. */
+        rc=efs_target_stream_begin(&fs,&worker_sandbox.file_draft.target,n);
+        if(!rc) rc=efs_stream_push(&fs,draft_data(&worker_sandbox),n);
+        if(!rc) rc=efs_stream_finish(&fs);
+    } else rc=worker_sandbox.file_draft.op==EI_CAP_WRITE
         ?efs_target_replace(&fs,&worker_sandbox.file_draft.target,draft_data(&worker_sandbox),worker_sandbox.file_draft.n)
         :efs_target_write(&fs,&worker_sandbox.file_draft.target,worker_sandbox.file_draft.offset,draft_data(&worker_sandbox),worker_sandbox.file_draft.n);
     if(!rc && nf_receipt_stage(&fs,req->lineage,req->id,worker_sandbox.file_draft.digest,gk_wall_ns(&boot_clock))==NF_RECEIPT_OK)

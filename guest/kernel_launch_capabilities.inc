@@ -224,7 +224,8 @@ static uint64_t launch_write(gu_sandbox *sandbox,uint64_t handle,uint64_t offset
     if(mode==GU_WRITE_APPEND && sandbox->file_draft.op==EI_CAP_WRITE && !sandbox->file_draft.sealed) {
         /* Append to the staged replacement (U5): the file's new contents
            grow by the mailbox's bytes, up to the draft's capacity. */
-        if(n>EI_DATA || sandbox->file_draft.n>draft_capacity(sandbox)-n) {
+        const unsigned capacity=draft_capacity(sandbox);
+        if(n>EI_DATA || n>capacity || sandbox->file_draft.n>capacity-n) {
             launch_denied(sandbox,"write","bounds");
             return 0;
         }

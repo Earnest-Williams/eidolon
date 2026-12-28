@@ -102,7 +102,7 @@ typedef struct {
        binding, rechecked on every use; handle 0 means none. */
     struct { uint64_t handle; efs_target target; char anchor[EFS_PATH]; } dir;
     /* A write grant: one file, by identity; edits go to the sandbox's draft. */
-    struct { uint64_t handle; efs_target target; } write;
+    struct { uint64_t handle; efs_target target; unsigned capacity; } write;
     uint64_t next_handle;
     unsigned status;
     const char *reason;
@@ -195,19 +195,19 @@ typedef struct {
 } gu_sandbox;
 static gu_sandbox worker_sandbox;
 #ifdef EIDOLON_NATIVE_BROKER_FS
-/* Workbench U5: the foreground sandbox's file draft may grow past one
-   mailbox (EI_DATA) by appending (GU_WRITE_APPEND), up to what one EFS
-   transaction can publish beside the receipt ledger: EFS_RAM_PAGES less
-   NF_LEDGER_PAGES blocks (248 KiB). Only the foreground sandbox can hold a
-   write grant (write-needs-foreground-launch), so one buffer serves;
-   other sandboxes keep their drafts inline. */
-static uint8_t worker_draft_bytes[(EFS_RAM_PAGES-NF_LEDGER_PAGES)*EFS_BLOCK];
+/* Only the foreground worker holds this workspace. The controller
+   streams large replacements to storage after approval. */
+static uint8_t worker_draft_bytes[4u*1024*1024];
 static uint8_t *draft_data(gu_sandbox *s) {
     return s==&worker_sandbox?worker_draft_bytes:s->file_draft.data;
 }
+#ifdef EIDOLON_LAUNCH_RESIDENT
 static unsigned draft_capacity(const gu_sandbox *s) {
-    return s==&worker_sandbox?(unsigned)sizeof(worker_draft_bytes):EI_DATA;
+    if(s!=&worker_sandbox) return EI_DATA;
+    const unsigned limit=s->launch.write.capacity;
+    return limit<sizeof(worker_draft_bytes)?limit:(unsigned)sizeof(worker_draft_bytes);
 }
+#endif
 #endif
 #ifdef EIDOLON_GUEST_NATIVE
 static gu_sandbox *key_capture_owner;

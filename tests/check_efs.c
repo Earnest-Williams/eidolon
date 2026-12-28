@@ -1035,7 +1035,15 @@ static void namespace_object_target(void) {
     invalid=target; invalid.volume[0]^=1;
     assert(efs_target_stat(&f,&invalid,&info)==EFS_STALE && !info.size);
     assert(!efs_begin(&f,"/") && efs_target_replace(&f,&invalid,"wrong",5)==EFS_STALE);
+    assert(efs_target_stream_begin(&f,&invalid,6)==EFS_STALE);
+    assert(!efs_target_stream_begin(&f,&target,6));
+    assert(!efs_stream_push(&f,"new",3) && !efs_stream_push(&f,"est",3));
+    assert(!efs_stream_finish(&f));
     efs_discard(&f);
+    assert(!efs_target_read(&f,&target,0,out,sizeof(out),&got) && got==6 && !memcmp(out,"dJETt!",6));
+    assert(!efs_begin(&f,"/") && !efs_target_stream_begin(&f,&target,6));
+    assert(!efs_stream_push(&f,"newest",6) && !efs_stream_finish(&f) && !efs_commit(&f,0,0));
+    assert(!efs_target_read(&f,&target,0,out,sizeof(out),&got) && got==6 && !memcmp(out,"newest",6));
     invalid=target; invalid.root.bytes[0]^=1;
     assert(efs_target_stat(&f,&invalid,&info)==EFS_STALE);
     invalid=target; invalid.minimum_generation=efs_generation(&f)+1;

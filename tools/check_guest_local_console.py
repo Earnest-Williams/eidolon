@@ -532,6 +532,7 @@ def settings_profile(args: argparse.Namespace, root: Path) -> str:
                 "keyboard.layout": "us level=default",
                 "keyboard.layout_locked": "off level=default",
                 "launch.calls_per_period": "16384 level=default",
+                "launch.draft_bytes": "1048576 level=default",
                 "launch.output_per_period": "73728 level=default",
                 "log.autosave": "off level=default",
                 "log.console": "warn level=system",

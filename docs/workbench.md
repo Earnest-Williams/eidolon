@@ -54,31 +54,40 @@ budget: P2's `lub1` (Lub `7f0d700`) has about 200 MiB of statics, more
 than the old fixed 192 MiB, and could not run in Eidolon before.
 `EIDOLON_WORKBENCH_IMAGE` selects another image.
 
-**Program I/O (U5, 25 December 2026).** A launch may read two granted
-files (fd 0 and fd 3, from Lub `8efa37b`'s `platform/eidolon`) and stream
-one output file: `sys_write(1)` with a write grant replaces the file on
-its first call and appends after it (`GU_WRITE_APPEND`), up to 248 KiB,
-the EidolonFS transaction's 64 pages less the two that the receipt ledger
-publishes beside it. A write past that is refused and the program goes
-on. In the SMP kernel a `run` with a write grant and no detaching,
-spawning, threads, pool or keep runs in the foreground, where the draft
-lives; any other launch with a write grant is still refused
-(`write-needs-foreground-launch`). At a normal exit the draft is sealed
-for the controller; `workbench run --output /work/FILE` creates the file
-if it is absent, grants it and commits after a clean exit:
+**Program I/O (U5, 28 December 2026).** Rebuild the workbench compiler
+with Lub `e496e19` or later and rebuild programs to get the new stubs.
+Each `--grant` supplies one pinned input in order (fd 0, 3, 4, 5).
+Repeated grants of the same file have independent cursors.
+
+`--directory /work/src` grants a listing on fd 6. Each `sys_read` needs
+a 96-byte view or larger and returns one direct child in path order.
+The little-endian record holds generation and size (u64 at 0 and 8),
+kind (u32 at 16, 1 file or 2 directory), name length (u32 at 20) and
+up to 72 name bytes at 24. A short nonempty view or absent grant
+returns -1. Zero from the kernel means end or refusal. Restart on a
+generation change. Listing grants no file contents to the Lub reader.
+
+`--output` creates the destination if absent and grants one proposed
+replacement. The first `sys_write(1)` replaces, later calls append.
+Use fd 2 for diagnostics. A foreground launch takes its limit from
+`launch.draft_bytes` at admission (default 1 MiB, range 4 KiB to 4 MiB).
+For example, enter `set launch.draft_bytes 2097152` at the console
+before a 2 MiB run. A refused mailbox write leaves the accepted prefix
+intact. Check the return value and exit nonzero on incomplete output.
+The launcher only commits a successful run. A manual console operator
+can inspect a draft after any normal exit.
 
 ```
 python3 tools/workbench.py --state ~/eidolon-work run io \
-    --grant /work/src/a.txt --grant /work/src/b.txt --output /work/out/io.txt
+    --grant /work/src/a.txt --grant /work/src/b.txt \
+    --grant /work/src/b.txt --grant /work/src/a.txt \
+    --directory /work/src --output /work/out/io.txt
 ```
 
-The capability digest hashes the data on its own (`NFSCAP02`) rather than
-copying it into a one-mailbox record: before, a draft past about 16 KiB
-overran that static record into the application-processor table and the
-kernel hung after `EIDOLON_GUEST_DRAFT_READY`.
-
-Still true: a launch gets at most two read grants, no directory listing,
-and output is bounded at 248 KiB (U5's remainder).
+The foreground workspace holds the draft until approval. Above 248 KiB
+the controller streams to a contiguous free extent by file identity.
+The data and receipt publish together. Insufficient contiguous space
+can still prevent commit. Background jobs cannot hold this workspace.
 
 ## Operator limits
 
@@ -178,7 +187,7 @@ Ordered by what a first real session would hit.
 | U2 | **Done (W2): `handoff keep`.** Before: **a built program cannot be kept.** `handoff build --compiler` produces a sealed artifact that can be compared or run once (`run-sealed`); only the fixed XOR component can be promoted. | Every run recompiles; no program accumulates. | `handoff keep /work/NAME.elf`: the controller publishes the sealed artifact under a name the operator gives, in one generation with its manifest (the J5 promotion path, generalised from `/system/xor-component`). |
 | U3 | **Done for host files (W1): `workbench.py import` over `put`.** Before: **no way to get text in except by typing Luau strings.** No editor; files enter at image build (`mkefs`) or through `fs.write` in the REPL. | Writing a 200-line Lub program is impractical. | Host import: the launcher copies a host directory into `/work/src` as a staged draft at boot, which the operator commits. Later, a line editor (below). |
 | U4 | **Done offline (W1): `workbench.py export`.** Before: **export is not wired into a workflow.** Offline export already works: `tools/inspect_efs.py VOLUME --extract /work/PATH --output FILE` (since [M35](history/eidolonfs-m35.md)) selects the newest valid committed generation, or one named with `--generation`, checks `--uuid`, handles sparse and multi-extent files, streams, opens the volume read-only and refuses to overwrite its output. `check_efs.py`, `check_efs_trees.py`, `check_guest_luau.py`, `check_efs_namespace.py` and `check_efs_recover.py` use it. What is missing is launcher integration, exporting a directory at once, and export from a running system. | Getting a result out means a manual command against the right volume file after shutdown. | The launcher calls `inspect_efs.evaluate()` and `inspect_efs.export()` on its volume. No second host-side EidolonFS reader is to be written: `inspect_efs.py` stays the one authoritative, independent extractor. Live export from a running, changing volume is a separate problem and does not block W1. |
-| U5 | **Done in part (25 December): two read grants (fd 0, fd 3) and a streamed output of up to 248 KiB.** Before: **Lub programs' I/O is minimal.** Only the first read grant is readable; a write grant is replace-only and at most 4,096 bytes; no directory listing or second file. | Programs can only be filters of one file onto the console. | Read every granted file by index, and an append-only write of any size through the handoff-style workspace. This is the Lub `platform/eidolon` layer and the native file calls, not the compiler. |
+| U5 | **Done (28 December). Four inputs, directory records and an operator-bounded replacement.** Before: **Lub programs' I/O is minimal.** Only the first read grant is readable; a write grant is replace-only and at most 4,096 bytes; no directory listing or second file. | Programs can only be filters of one file onto the console. | Read every granted file by index, and an append-only write of any size through the handoff-style workspace. This is the Lub `platform/eidolon` layer and the native file calls, not the compiler. |
 | U6 | **Implemented (W3)**. [Operator limits](#operator-limits) govern time and memory. | The factory maximum is 60 s. | Change and save policy without rebuilding the kernel. |
 | U7 | **Done (W1): `tools/workbench.py`.** Before: **booting is a 15-line QEMU command and a handmade volume.** | Each session costs setup; a lost volume loses the work. | `tools/workbench.py`: creates the volume once (with `lub1.elf` and the import directory), boots with KVM where available, keeps the volume and OVMF variables between sessions, and backs the volume up before each boot. |
 | U8 | **Done**: KVM boots and `validate-kvm` passes on a GitHub runner; see [hardware testing](hardware-testing.md). Before: **KVM boot is untested**. | Everything is several times slower than it needs to be, and stepping costs are unknown. | Earnest runs `make validate-kvm` on the AMD host; any boot failure there is a U-class fix. |
@@ -210,8 +219,8 @@ will say which comes first.
 - **Multiple volumes, a general VFS, networking.**
 - **Live connections, panes and desktops**
   ([plan, section 15](future-systems-plan.md#15-live-connections-panes-and-desktops-l)).
-  One thing to keep in mind now: when U5 adds more inputs, give each its
-  own handle and don't assume it is a file, so that another program's
+  One thing to keep in mind now: keep a separate handle per input and
+  leave room for non-file sources, so that another program's
   output can stand behind it later.
 
 ## Proposed sequence

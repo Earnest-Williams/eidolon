@@ -37,8 +37,8 @@ enum { GU_PUBLISH=12, GU_SPAWN, GU_CHILD_WAIT, GU_CHILD_END, GU_CHILD_CLOSE, GU_
    contents (GU_WRITE_REPLACE) or bytes at an offset (GU_WRITE_AT). A later
    write replaces the staged edit, except GU_WRITE_APPEND, which adds the
    bytes to a staged replacement (and starts one when none is staged): a
-   foreground launch's replacement may grow to 248 KiB this way (the
-   EidolonFS transaction's pages less the receipt ledger's). Nothing is
+   foreground launch's replacement may grow to its admitted draft limit.
+   Refusal preserves the previously staged bytes. Nothing is
    published: at a normal exit
    the edit is sealed and offered to the controller, which commits or
    discards it; any other end discards it. Returns 1, or 0 on refusal. */

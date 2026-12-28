@@ -291,6 +291,7 @@ efs_rc efs_target_stat(const efs *,const efs_target *,efs_info *);
 efs_rc efs_target_read(efs *,const efs_target *,uint64_t,void *,size_t,size_t *);
 /* Mutation under a trusted root draft. Never resolves a name or creates a file. */
 efs_rc efs_target_write(efs *,const efs_target *,uint64_t,const void *,size_t);
+efs_rc efs_target_stream_begin(efs *,const efs_target *,uint64_t);
 efs_rc efs_target_replace(efs *,const efs_target *,const void *,size_t);
 /* Timestamps (EFS_FEATURE_TIMES). Trusted resident only; mount clears the
    clock, so bind it again after every mount. Each commit reads the clock
