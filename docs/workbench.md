@@ -55,7 +55,7 @@ than the old fixed 192 MiB, and could not run in Eidolon before.
 `EIDOLON_WORKBENCH_IMAGE` selects another image.
 
 **Program I/O (U5, 28 December 2026).** Rebuild the workbench compiler
-with Lub `b16f94b` or later and rebuild programs to get the new stubs.
+with Lub `e496e19` or later and rebuild programs to get the new stubs.
 Each `--grant` supplies one pinned input in order (fd 0, 3, 4, 5).
 Repeated grants of the same file have independent cursors.
 
