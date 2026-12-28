@@ -16,6 +16,12 @@ int main(void) {
     /* Defaults are the safe values; a relaxation is off. */
     assert(setting_get(&s,SET_LOG_AUTOSAVE,SETTINGS_DOCUMENT,&from)==0 && from==SETTINGS_LEVELS);
     assert(setting_get(&s,SET_LOG_CONSOLE,SETTINGS_SYSTEM,0)==1);
+    assert(setting_get(&s,SET_LAUNCH_DRAFT_BYTES,SETTINGS_SYSTEM,0)==1048576);
+    assert(!setting_set(&s,SETTINGS_SYSTEM,SET_LAUNCH_DRAFT_BYTES,4095));
+    assert(setting_set(&s,SETTINGS_SYSTEM,SET_LAUNCH_DRAFT_BYTES,4096));
+    assert(setting_set(&s,SETTINGS_SYSTEM,SET_LAUNCH_DRAFT_BYTES,4194304));
+    assert(!setting_set(&s,SETTINGS_SYSTEM,SET_LAUNCH_DRAFT_BYTES,4194305));
+    setting_unset(&s,SETTINGS_SYSTEM,SET_LAUNCH_DRAFT_BYTES);
     /* Inheritance: nearest explicit value walking up from the level. */
     assert(setting_set(&s,SETTINGS_SYSTEM,SET_KEYBOARD_LAYOUT,1));
     assert(setting_get(&s,SET_KEYBOARD_LAYOUT,SETTINGS_DOCUMENT,&from)==1 && from==SETTINGS_SYSTEM);

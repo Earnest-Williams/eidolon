@@ -84,9 +84,9 @@ The native SDK wraps these as `en_dir_entry`, `en_dir_open` and
 `run --grant write:/work/FILE` gives the program a write handle
 (`GU_CAP_FILE_WRITE`) for one existing, singly bound file, resolved at
 launch by identity. The program cannot publish anything. `GU_CAP_WRITE`
-stages one proposed edit of at most 4 KiB, either the whole new contents
+transfers at most 4 KiB per call, either the whole new contents
 or bytes at an offset, in the same draft a Luau capability session uses.
-A later write replaces the staged edit. The file's published bytes do not
+A later non-append write replaces the staged edit. The file's published bytes do not
 change while the program runs.
 
 - **At a normal exit** (any status) the edit is sealed with its digest and
@@ -104,8 +104,10 @@ change while the program runs.
   `run` with a write grant runs in the foreground, not as a job. Images
   without the brokered filesystem refuse it as `capability-not-granted`.
 - The foreground sandbox's replacement can grow past one mailbox with
-  `GU_WRITE_APPEND`, up to 248 KiB: the EidolonFS transaction's 64 pages
-  less the receipt ledger's 2. Other sandboxes stage at most 4,096 bytes.
+  `GU_WRITE_APPEND`. The system setting `launch.draft_bytes` is sampled
+  at admission. A refused chunk leaves earlier chunks staged. Above
+  248 KiB the controller streams by target identity and publishes the
+  receipt in the same transaction. Other sandboxes stage at most 4 KiB.
 
 The SDK call is `en_cap_write`. Several edits per launch, writable
 directory grants, drafts from background jobs and durable write grants remain
@@ -230,7 +232,7 @@ managed CPU tick count is 64-bit. Each timer slice remains bounded.
 | Bytes per argument | 64 |
 | Total argument bytes | 256 |
 | Startup capability table slots | 13 |
-| Direct file grants per launch | 2 |
+| Direct file grants per launch | 4 |
 | Directory grants per launch | 1 |
 | Simultaneously open files from a directory grant | 4 |
 | Proposed file edits per launch | 1 |
@@ -243,6 +245,7 @@ managed CPU tick count is 64-bit. Each timer slice remains bounded.
 | Maximum resident CPU allowance per period | 50 ms |
 | Resident kernel entries per period | 1,024 |
 | Launch calls per period (`launch.calls_per_period`) | 16,384 (setting, 16 to 16,384) |
+| Foreground draft bytes (`launch.draft_bytes`) | 1 MiB (setting, 4 KiB to 4 MiB) |
 | Launch console output per period (`launch.output_per_period`) | 72 KiB (setting, 1 KiB to 72 KiB) |
 | Kept job records per volume | 8 |
 | Accounting period | 100 ms |

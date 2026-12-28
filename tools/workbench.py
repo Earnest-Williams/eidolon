@@ -386,6 +386,8 @@ def cmd_run(args: argparse.Namespace) -> None:
         args.program if args.program.startswith("/work/") else f"/work/bin/{args.program}.elf"
     )
     items: list[str] = [f"file:{g}" for g in args.grant]
+    if args.directory:
+        items.append(f"dir:{args.directory}")
     if args.output:
         items.append(f"write:{args.output}")
     grants: str = f"--grant {','.join(items)}" if items else ""
@@ -417,7 +419,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         if end is None:
             raise Failure(f"{cmd}: no end\n{out.decode(errors='replace')[-1500:]}")
         print(end.group(0).decode(), file=sys.stderr)
-        if b"reason=exit" not in end.group(0):
+        if b"reason=exit" not in end.group(0) or (args.output and b"status=0 " not in end.group(0)):
             raise SystemExit(1)
         if args.output:
             # The program's file is a staged draft until it is committed.
@@ -518,8 +520,9 @@ def main() -> int:
         action="append",
         default=[],
         metavar="/work/FILE",
-        help="a file to read (fd 0, 3)",
+        help="a file to read (fd 0, 3, 4, 5)",
     )
+    r.add_argument("--directory", metavar="/work/DIR", help="list direct children on fd 6")
     r.add_argument("--output", metavar="/work/FILE", help="the file sys_write(1) writes, committed")
     r.add_argument("--time", type=duration, help="ms, s, m or h (default: operator maximum)")
     r.set_defaults(func=cmd_run)

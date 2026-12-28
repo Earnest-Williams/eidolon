@@ -5,15 +5,14 @@
 
 ## Now
 
-*Updated 26 December 2026.*
+*Updated 28 December 2026.*
 
 - **Priority (Earnest, 23 December):** a system he can boot, write Lub
   programs in and use for persistent work. Its image is `guest-workbench`,
   driven by `tools/workbench.py`; see [workbench](docs/workbench.md).
-- **Just finished:** U6, [operator limits](docs/workbench.md#operator-limits)
-  (#110). U1 to U4, U7 and U8 are done, and U5 is done in part.
-- **Open in that plan:** the rest of U5 (more than two input files, a
-  directory listing), then optional W4 (directory export, live export, an
+- **Just finished:** U5, four file inputs, a directory listing and streamed
+  foreground output with an operator limit. U1 through U8 are done.
+- **Open in that plan:** optional W4 (directory export, live export, an
   in-guest line editor). After that, what Earnest finds by using it, and
   the first live connection between two programs (next item).
 - **Also in progress:** [deterministic replay](docs/native-replay.md).

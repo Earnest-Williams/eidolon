@@ -122,10 +122,13 @@ def rows(limits):
     )]
     launch += numbers("launch", [("Resident kernel entries per period", "GU_RESIDENT_CALLS_PER_PERIOD")])
     calls, calls_min, calls_max = limits.setting("SET_LAUNCH_CALLS_PER_PERIOD", "UINT")
+    draft, draft_min, draft_max = limits.setting("SET_LAUNCH_DRAFT_BYTES", "UINT")
     output, output_min, output_max = limits.setting("SET_LAUNCH_OUTPUT_PER_PERIOD", "UINT")
     launch += [
         ("Launch calls per period (`launch.calls_per_period`)",
          f"{calls:,} (setting, {calls_min:,} to {calls_max:,})"),
+        ("Foreground draft bytes (`launch.draft_bytes`)",
+         f"{size(draft)} (setting, {size(draft_min)} to {size(draft_max)})"),
         ("Launch console output per period (`launch.output_per_period`)",
          f"{size(output)} (setting, {size(output_min)} to {size(output_max)})"),
     ]

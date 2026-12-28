@@ -36,8 +36,7 @@ systems function main(): i32
 end
 """
 BAD: bytes = b"--!lub\nsystems function main(): i32\n    return unknown_name\nend\n"
-# U5: both read grants (descriptors 0 and 3) copied to the write grant,
-# then 4,096-byte writes until the kernel's 248 KiB draft is full.
+# U5: four independent cursors, direct directory entries and a bounded draft.
 IO: bytes = b"""--!lub
 systems static buffer: [4096]u8 = {..zero}
 systems function copy(fd: i32): i64
@@ -54,7 +53,19 @@ end
 systems function main(): i32
     if copy(0) ~= 12000 then return 1 end
     if copy(3) ~= 130 then return 2 end
-    sys_write(2, "io: copied both inputs\\n")
+    if copy(4) ~= 130 or copy(5) ~= 12000 then return 3 end
+    if sys_read(7, buffer:view()) ~= -1 then return 4 end
+    if sys_read(6, buffer:sub(0, 95)) ~= -1 then return 5 end
+    if sys_read(6, buffer:view()) ~= 96 then return 6 end
+    if buffer[16] ~= 1 or buffer[20] ~= 5 or buffer[24] ~= 97 then return 7 end
+    if sys_read(6, buffer:view()) ~= 96 or buffer[24] ~= 98 then return 8 end
+    local i: i64 = 2
+    while i < 6 do
+        if sys_read(6, buffer:view()) ~= 96 then return 9 end
+        i = i+1
+    end
+    if sys_read(6, buffer:view()) ~= 0 then return 10 end
+    sys_write(2, "io: copied four inputs and listed src\\n")
     return 0
 end
 """
@@ -67,10 +78,11 @@ systems function main(): i32
         i = i+1
     end
     local written: i64 = 0
-    while written < 300000 do
+    if sys_read(4, block:view()) ~= -1 or sys_read(6, block:view()) ~= -1 then return 3 end
+    while written < 1052672 do
         if sys_write(1, block:view()) ~= 4096 then
-            if written ~= 253952 then return 1 end
-            sys_write(2, "full: refused at 248 KiB\\n")
+            if written ~= 1048576 then return 1 end
+            sys_write(2, "full: refused at 1 MiB\\n")
             return 0
         end
         written = written+4096
@@ -135,6 +147,8 @@ def check_limits(state: Path, accel: str, root: Path) -> None:
         ):
             s.command("limits set " + invalid, wb.TOP, b"EIDOLON_LIMITS_REFUSED")
             require(wb.policy(s) == active, "partial policy update: " + invalid)
+        too_many = ",".join(["file:/work/src/a.txt"] * 5)
+        s.command(f"run --grant {too_many} /work/bin/hello.elf", wb.TOP, b"capability-not-granted")
         s.command("run --time 120001 /work/bin/hello.elf", wb.TOP, b"reason=over-budget")
         s.command("run --memory 528486401 /work/bin/hello.elf", wb.TOP, b"reason=over-budget")
         s.vm.stdin.write(b"run --grant clock --time 120000 /work/src/elapsed.elf\r")
@@ -181,7 +195,7 @@ def main() -> int:
             "workbench: sum of squares 1..10 is 385" in out,
             "the kept program did not run on a later boot",
         )
-        # U5: two inputs in, a file out (streamed, then committed).
+        # U5: four inputs in, a file out (streamed, then committed).
         out = bench(
             state,
             a.accel,
@@ -203,21 +217,35 @@ def main() -> int:
             "/work/src/a.txt",
             "--grant",
             "/work/src/b.txt",
+            "--grant",
+            "/work/src/b.txt",
+            "--grant",
+            "/work/src/a.txt",
+            "--directory",
+            "/work/src",
             "--output",
             "/work/out/io.txt",
         )
         require(
-            "io: copied both inputs" in out and "EIDOLON_GUEST_PUBLISHED" in out,
+            "io: copied four inputs and listed src" in out and "EIDOLON_GUEST_PUBLISHED" in out,
             "the program's output file was not written and committed",
         )
+        # Stop after the first input. A failed program must not replace
+        # the previous successful output with its incomplete prefix.
+        failed = bench(
+            state, a.accel, "run", "io", "--grant", "/work/src/a.txt",
+            "--output", "/work/out/io.txt", ok=False,
+        )
+        require("status=2 reason=exit" in failed and "EIDOLON_GUEST_PUBLISHED" not in failed,
+                "failed copy published its prefix")
         out = bench(state, a.accel, "run", "full", "--output", "/work/out/full.txt")
-        require("full: refused at 248 KiB" in out, "writing past 248 KiB was not refused")
+        require("full: refused at 1 MiB" in out, "writing past 1 MiB was not refused")
         copied: Path = root / "io.txt"
         bench(state, a.accel, "export", "/work/out/io.txt", str(copied))
-        require(copied.read_bytes() == A_TEXT + B_TEXT, "the output file is not both inputs")
+        require(copied.read_bytes() == A_TEXT + B_TEXT + B_TEXT + A_TEXT, "the output file is not four inputs")
         full: Path = root / "full.txt"
         bench(state, a.accel, "export", "/work/out/full.txt", str(full))
-        require(full.read_bytes() == b"x" * 253952, "the full file is not 248 KiB of x")
+        require(full.read_bytes() == b"x" * 1048576, "the full file is not 1 MiB of x")
         listing: str = bench(state, a.accel, "ls")
         require(
             "/work/bin/hello.elf" in listing and "/work/bin/hello.elf.manifest" in listing,
@@ -244,8 +272,8 @@ def main() -> int:
         )
     print(
         "workbench: import, a refused build with its line, build and keep, run after a cold "
-        "boot, two inputs to a streamed and committed output file, writes refused past "
-        "248 KiB, ls and export (byte-identical to the Linux-hosted lub1) PASS",
+        "boot, four inputs to a streamed and committed output file, writes refused past "
+        "1 MiB, ls and export (byte-identical to the Linux-hosted lub1) PASS",
         flush=True,
     )
     return 0

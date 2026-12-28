@@ -1824,10 +1824,7 @@ static efs_rc unknown(efs *f,efs_rc ret,enum efs_reason stage) {
     f->diag.must_remount=1; f->diag.draft_retained=0;
     f->ready=0; invalidate_leases(f); efs_discard(f); return ret;
 }
-efs_rc efs_stream_begin(efs *f,const char *path,uint64_t size) {
-    efs_object *a;
-    efs_rc rc=editable(f,path,&a);
-    if(rc) return rc;
+static efs_rc stream_object(efs *f,const efs_object *a,uint64_t size) {
     if(f->stream.state || !f->dev.write || !f->dev.flush) return EFS_STATE;
     if(!size || size>EFS_STREAM_MAX)
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_SIZE,size,EFS_STREAM_MAX);
@@ -1845,6 +1842,18 @@ efs_rc efs_stream_begin(efs *f,const char *path,uint64_t size) {
     }
     return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,need,max);
 }
+efs_rc efs_stream_begin(efs *f,const char *path,uint64_t size) {
+    efs_object *a;
+    efs_rc rc=editable(f,path,&a);
+    return rc?rc:stream_object(f,a,size);
+}
+#ifndef EIDOLON_BOOTFS
+efs_rc efs_target_stream_begin(efs *f,const efs_target *target,uint64_t size) {
+    efs_object *a;
+    efs_rc rc=editable_target(f,target,&a);
+    return rc?rc:stream_object(f,a,size);
+}
+#endif
 efs_rc efs_stream_push(efs *f,const void *data,size_t n) {
     if(!f->ready || !f->editing || f->stream.state!=1 || (!data && n)) return EFS_STATE;
     if(n>f->stream.size-f->stream.written)
