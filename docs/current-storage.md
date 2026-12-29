@@ -51,6 +51,7 @@ These are prototype bounds, not external API promises.
 | Entries per root | 16,384 |
 | Extent records | 32,768 |
 | Dirty RAM draft pages | 64 |
+| Further draft pages kept for the publication receipt | 2 |
 | Archived boot pins | 4 |
 | Open file leases | 64 |
 | Shared leased extent records | 4,096 |
@@ -105,6 +106,11 @@ feature, resealing most mutations so that the structural checks, not the
 checksums, decide, and checks that whatever mounts shares no block between
 runs and metadata; CI runs eight shards of 20,000 checksum-valid
 mutations.
+
+A draft may fill all 64 pages (256 KiB) and still publish. The receipt
+that joins it in the same generation has its own two pages, which ordinary
+writes cannot take; a write past the 64 is refused when it is made, not
+at publication.
 
 Sequential object construction can exceed the
 RAM draft window through the trusted bounded streaming API. Publication is

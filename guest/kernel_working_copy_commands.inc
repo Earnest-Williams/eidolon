@@ -136,7 +136,7 @@ static int native_cap_publish(const native_request *req,efs_prepublished hook) {
        efs_begin(&fs,"/")) return 0;
     int rc;
     const unsigned n=worker_sandbox.file_draft.n;
-    if(worker_sandbox.file_draft.op==EI_CAP_WRITE && n>(EFS_RAM_PAGES-NF_LEDGER_PAGES)*EFS_BLOCK) {
+    if(worker_sandbox.file_draft.op==EI_CAP_WRITE && n>EFS_RAM_PAGES*EFS_BLOCK) {
         /* Resolve the captured identity again. The receipt and stream
            become visible in the same generation or neither does. */
         rc=efs_target_stream_begin(&fs,&worker_sandbox.file_draft.target,n);

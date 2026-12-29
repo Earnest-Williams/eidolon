@@ -106,7 +106,7 @@ change while the program runs.
 - The foreground sandbox's replacement can grow past one mailbox with
   `GU_WRITE_APPEND`. The system setting `launch.draft_bytes` is sampled
   at admission. A refused chunk leaves earlier chunks staged. Above
-  248 KiB the controller streams by target identity and publishes the
+  256 KiB the controller streams by target identity and publishes the
   receipt in the same transaction. Other sandboxes stage at most 4 KiB.
 
 The SDK call is `en_cap_write`. Several edits per launch, writable

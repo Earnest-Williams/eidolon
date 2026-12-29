@@ -487,7 +487,59 @@ static void receipt_restart_states(void) {
     assert(operation==ops);
     puts("Lifecycle cold receipts: drafts do not publish; retired and unreadable outcomes stay unknown PASS");
 }
+/* A sealed draft that fills the whole window must still publish. The
+   receipt ledger joins it with pages an ordinary write can never take. */
+static void full_draft(void) {
+    enum { FILES=4, EACH=EFS_RAM_PAGES/FILES };
+    static uint8_t page[EFS_BLOCK], back[EFS_BLOCK];
+    static efs_service svc;
+    uint8_t digest[32];
+    memset(digest,0x5a,sizeof(digest));
+    format_random_ids();
+    /* The ledger at its largest, so that it needs every reserved page. */
+    for(uint64_t id=1;id<=64;id++) {
+        stage_receipted(l0,id,digest);
+        assert(!efs_commit(&f,0,0));
+    }
+    efs_info ledger;
+    assert(!efs_stat(&f,0,0,"/system/native-fs-receipts",&ledger) && ledger.size==NF_LEDGER_BYTES);
+    const uint64_t before=efs_generation(&f);
+    es_bind(&svc,&f);
+    es_transaction tx={0};
+    es_version none={0};
+    assert(!es_grant(&svc,7,"/work",0) && !es_begin(&svc,7,&tx));
+    es_object object={0};
+    char path[]="/work/full0";
+    for(unsigned i=0;i<FILES;i++) {
+        path[10]=(char)('0'+i);
+        assert(!es_create(&svc,7,tx,path,EFS_FILE) && !es_open(&svc,7,tx,none,path,&object));
+        for(unsigned j=0;j<EACH;j++) {
+            memset(page,(int)(i*EACH+j+1),sizeof(page));
+            assert(!es_write(&svc,7,object,(uint64_t)j*EFS_BLOCK,page,sizeof(page)));
+        }
+    }
+    /* The window is full: neither kind of write reaches the reserve, and
+       a refusal leaves the draft as it was. */
+    assert(es_write(&svc,7,object,(uint64_t)EACH*EFS_BLOCK,"x",1)==ES_LIMIT);
+    assert(!es_create(&svc,7,tx,"/work/over",EFS_FILE) && !es_open(&svc,7,tx,none,"/work/over",&object));
+    assert(es_replace(&svc,7,object,"x",1)==ES_LIMIT);
+    assert(!es_seal(&svc,7,tx));
+    assert(nf_receipt_stage(&f,l0,65,digest,0)==NF_RECEIPT_OK);
+    assert(!es_publish(&svc,7,tx,0,0));
+    restart();
+    uint64_t highest;
+    assert(efs_generation(&f)==before+1 && state_of(l0,65,digest,&highest)==LC_COMMITTED);
+    for(unsigned i=0;i<FILES;i++) for(unsigned j=0;j<EACH;j++) {
+        size_t got;
+        path[10]=(char)('0'+i);
+        memset(page,(int)(i*EACH+j+1),sizeof(page));
+        assert(!efs_read(&f,0,path,(uint64_t)j*EFS_BLOCK,back,sizeof(back),&got) &&
+               got==sizeof(back) && !memcmp(page,back,sizeof(back)));
+    }
+    puts("Lifecycle full draft: every draft page and a full receipt ledger publish as one generation PASS");
+}
 int main(void) {
+    full_draft();
     bindings();
     capabilities();
     volume_service();
