@@ -15,7 +15,7 @@ code would read or write past a buffer.
 | `src/generations.c` `locate_profile` | The image is at least as long as the profile. | Refused locally instead of relying on callers. |
 | `src/efs.c` `load_tree` | An aliased object already has an earlier binding in the same tree. | The scan is bounded by the bindings loaded so far; otherwise `EFS_FORMAT`. |
 | `src/efs.c` `efs_entry`, remove, link | Every binding names a loaded object. | A missing object returns 0 or `EFS_STATE`, instead of reading one entry past the object table. |
-| `src/efs.c` draft fill | The free-page count was checked first. | The loop stops at `EFS_RAM_PAGES`; any bytes left over return `EFS_STATE`. |
+| `src/efs.c` draft fill | The free-page count was checked first. | The loop stops at `EFS_DIRTY_PAGES`; any bytes left over return `EFS_STATE`. |
 | `src/efs.c`, `src/efs_service.c` `within` | Scopes are absolute paths. | An empty root is never read past its terminator. |
 | `src/efs_worker.c` `ew_dispatch` | The service has a mounted disk. | An unbound service answers `ES_STATE`. |
 | `src/settings.c` `settings_unloaded` | A newer build's unloaded lines always fit the rewrite buffer. | "Does not fit" returns `SETTINGS_UNKNOWN_OVERFLOW`, distinct from "none", and both rewrite paths refuse with `too-large` instead of dropping the lines. |

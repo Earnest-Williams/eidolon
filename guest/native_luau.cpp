@@ -338,9 +338,9 @@ static void stat_times(lua_State* L,const ei_reply& a) {
 // this worker forgets them, so a draft from elsewhere is never taken for
 // the editor's. Outside the VM: :reset keeps the draft too.
 constexpr unsigned editor_files=8;
-// Storage stages 256 KiB in memory and publication needs some of it for the
-// receipt, so a fuller draft would seal and then fail to publish.
-constexpr unsigned editor_draft_bytes=240*1024;
+// What storage stages for one draft (EFS_RAM_PAGES). Checked here as well so
+// that a save too large for it is refused before the earlier draft is dropped.
+constexpr unsigned editor_draft_bytes=256*1024;
 struct EditorDraft { char paths[editor_files][EI_PATH]; unsigned count; };
 static EditorDraft editor_draft;
 const char* fs_reason(int rc) {

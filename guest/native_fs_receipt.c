@@ -155,7 +155,7 @@ unsigned nf_receipt_stage(efs *fs,const uint8_t lineage[16],uint64_t id,const ui
     fs->scope[0]='/'; fs->scope[1]=0;
     int err=efs_create(fs,"/system",EFS_DIR);
     if(!err || err==EFS_EXISTS) err=efs_create(fs,RECEIPTS,EFS_FILE);
-    if(!err || err==EFS_EXISTS) err=efs_replace(fs,RECEIPTS,table,used+RECORD);
+    if(!err || err==EFS_EXISTS) err=efs_replace_reserved(fs,RECEIPTS,table,used+RECORD);
     copy(fs->scope,scope,sizeof(scope));
     return !err?NF_RECEIPT_OK:err==EFS_LIMIT?NF_RECEIPT_LIMIT:NF_RECEIPT_STORAGE;
 }

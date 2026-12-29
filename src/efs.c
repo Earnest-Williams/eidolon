@@ -919,7 +919,7 @@ efs_rc efs_begin(efs *f,const char *scope) {
         owned|=runs_own_from(f->lease_runs,f->nlease_runs,f->data_end);
         if(!owned) f->overlay.incompat|=EFS_FEATURE_CRASH;
     }
-    for(unsigned i=0;i<EFS_RAM_PAGES;i++) f->dirty[i].used=0;
+    for(unsigned i=0;i<EFS_DIRTY_PAGES;i++) f->dirty[i].used=0;
     f->nreplaced=0;
     f->editing=1; f->touched=0; f->stream.state=0; return EFS_OK;
 }
@@ -1023,7 +1023,7 @@ efs_rc efs_unlink(efs *f,const char *path) {
     for(unsigned i=at;i<r->n;i++)
         move(&r->bindings[i],&r->bindings[i+1],sizeof(efs_binding));
     if(!binding_count(r,id)) {
-        for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+        for(unsigned i=0;i<EFS_DIRTY_PAGES;i++)
             if(f->dirty[i].used && f->dirty[i].object==id) f->dirty[i].used=0;
         --r->nobj;
         for(unsigned i=slot;i<r->nobj;i++) move(&r->objects[i],&r->objects[i+1],sizeof(efs_object));
@@ -1090,7 +1090,7 @@ efs_rc efs_crash_enable(efs *f) {
     /* Nothing else in the draft: its pages would be placed by the old
        boundary at commit. */
     if(f->touched) return EFS_STATE;
-    for(unsigned i=0;i<EFS_RAM_PAGES;i++) if(f->dirty[i].used) return EFS_STATE;
+    for(unsigned i=0;i<EFS_DIRTY_PAGES;i++) if(f->dirty[i].used) return EFS_STATE;
     if(ordinary_boundary(f)<=EFS_FIRST_DATA+EFS_CRASH_BLOCKS+1) return EFS_LIMIT;
     const uint64_t end=ordinary_boundary(f)-EFS_CRASH_BLOCKS;
     int owned=owns_from(&f->cur,end) || owns_from(r,end) || kept_own_from(f,end);
@@ -1250,7 +1250,7 @@ efs_rc efs_rename(efs *f,const char *from,const char *to) {
     f->touched=1; return EFS_OK;
 }
 static efs_dirty *dirty_at(efs *f,uint64_t object,uint32_t page) {
-    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+    for(unsigned i=0;i<EFS_DIRTY_PAGES;i++)
         if(f->dirty[i].used && f->dirty[i].page==page && f->dirty[i].object==object)
             return &f->dirty[i];
     return 0;
@@ -1594,6 +1594,14 @@ efs_rc efs_snapshot_read(efs *f,uint64_t serial,const char *path,uint64_t pos,
     return read_object(f,0,r->runs,lookup(r,path),pos,out,n,got);
 }
 #endif
+/* Pages a draft limited to 'limit' can still stage, counting those of the
+   object it replaces (0: none) as free. */
+static unsigned draft_room(const efs *f,uint64_t replaced,unsigned limit) {
+    unsigned used=0;
+    for(unsigned i=0;i<EFS_DIRTY_PAGES;i++)
+        if(f->dirty[i].used && f->dirty[i].object!=replaced) ++used;
+    return used<limit?limit-used:0;
+}
 static efs_rc write_object(efs *f,efs_object *a,uint64_t pos,const void *in,size_t n) {
     efs_root *r=&f->overlay;
     efs_rc rc=EFS_OK;
@@ -1603,10 +1611,10 @@ static efs_rc write_object(efs *f,efs_object *a,uint64_t pos,const void *in,size
     if(!in) return EFS_STATE;
     if(pos>=LIMIT_SIZE || n>LIMIT_SIZE-pos) return diagnostic(f,EFS_LIMIT,EFS_DIAG_SIZE,n,LIMIT_SIZE);
     uint32_t first=(uint32_t)(pos/EFS_BLOCK), last=(uint32_t)((pos+n-1)/EFS_BLOCK);
-    unsigned have=0,need=0;
+    unsigned need=0;
     if(last-first>=EFS_RAM_PAGES)
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_DRAFT,(uint64_t)last-first+1,EFS_RAM_PAGES);
-    for(unsigned i=0;i<EFS_RAM_PAGES;i++) if(!f->dirty[i].used) have++;
+    const unsigned have=draft_room(f,0,EFS_RAM_PAGES);
     for(uint32_t page=first;page<=last;page++) if(!dirty_at(f,a->id,page)) need++;
     if(need>have) return diagnostic(f,EFS_LIMIT,EFS_DIAG_DRAFT,need,have);
     /* Stage read-before-write pages first, without changing the file on failure. */
@@ -1616,8 +1624,8 @@ static efs_rc write_object(efs *f,efs_object *a,uint64_t pos,const void *in,size
         efs_dirty *d=dirty_at(f,a->id,page);
         if(!d) {
             unsigned i=0;
-            while(i<EFS_RAM_PAGES && f->dirty[i].used) ++i;
-            if(i==EFS_RAM_PAGES) { rc=EFS_LIMIT; break; }
+            while(i<EFS_DIRTY_PAGES && f->dirty[i].used) ++i;
+            if(i==EFS_DIRTY_PAGES) { rc=EFS_LIMIT; break; }
             d=&f->dirty[i];
             uint64_t start=(uint64_t)page*EFS_BLOCK;
             if(pos>start || pos+n<start+EFS_BLOCK) {
@@ -1681,16 +1689,15 @@ static efs_rc editable(efs *f,const char *path,efs_object **item) {
     if(f->stream.state && a->id==f->stream.object) return EFS_STATE;
     *item=a; return EFS_OK;
 }
-static efs_rc replace_object(efs *f,efs_object *a,const void *data,size_t n) {
+/* limit: EFS_RAM_PAGES, or EFS_DIRTY_PAGES to use the reserve as well. */
+static efs_rc replace_object(efs *f,efs_object *a,const void *data,size_t n,unsigned limit) {
     if(!data && n) return EFS_STATE;
     if(n>(size_t)EFS_RAM_PAGES*EFS_BLOCK)
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_DRAFT,1+(n-1)/EFS_BLOCK,EFS_RAM_PAGES);
-    unsigned available=0;
-    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
-        if(!f->dirty[i].used || f->dirty[i].object==a->id) available++;
+    const unsigned available=draft_room(f,a->id,limit);
     uint64_t need=page_count(n);
     if(need>available) return diagnostic(f,EFS_LIMIT,EFS_DIAG_DRAFT,need,available);
-    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+    for(unsigned i=0;i<EFS_DIRTY_PAGES;i++)
         if(f->dirty[i].used && f->dirty[i].object==a->id) f->dirty[i].used=0;
     a->nr=0; a->size=n;
     unsigned seen=0;
@@ -1709,7 +1716,7 @@ static efs_rc replace_object(efs *f,efs_object *a,const void *data,size_t n) {
     }
     const uint8_t *p=data;
     /* 'available' above counted enough free pages; still stop at the end. */
-    for(unsigned i=0,j=0;n && i<EFS_RAM_PAGES;i++) if(!f->dirty[i].used) {
+    for(unsigned i=0,j=0;n && i<EFS_DIRTY_PAGES;i++) if(!f->dirty[i].used) {
         size_t take=n<EFS_BLOCK?n:EFS_BLOCK;
         f->dirty[i].used=1; f->dirty[i].page=j++;
         f->dirty[i].object=a->id;
@@ -1723,13 +1730,18 @@ static efs_rc replace_object(efs *f,efs_object *a,const void *data,size_t n) {
 efs_rc efs_replace(efs *f,const char *path,const void *data,size_t n) {
     efs_object *a;
     efs_rc rc=editable(f,path,&a);
-    return rc?rc:replace_object(f,a,data,n);
+    return rc?rc:replace_object(f,a,data,n,EFS_RAM_PAGES);
 }
 #ifndef EIDOLON_BOOTFS
 efs_rc efs_target_replace(efs *f,const efs_target *target,const void *data,size_t n) {
     efs_object *a;
     efs_rc rc=editable_target(f,target,&a);
-    return rc?rc:replace_object(f,a,data,n);
+    return rc?rc:replace_object(f,a,data,n,EFS_RAM_PAGES);
+}
+efs_rc efs_replace_reserved(efs *f,const char *path,const void *data,size_t n) {
+    efs_object *a;
+    efs_rc rc=editable(f,path,&a);
+    return rc?rc:replace_object(f,a,data,n,EFS_DIRTY_PAGES);
 }
 #endif
 efs_rc efs_resize(efs *f,const char *path,uint64_t size) {
@@ -1754,7 +1766,7 @@ efs_rc efs_resize(efs *f,const char *path,uint64_t size) {
             if(d) zero(f->pages[d-f->dirty]+tail,EFS_BLOCK-tail);
         }
         uint64_t end=page_count(size);
-        for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+        for(unsigned i=0;i<EFS_DIRTY_PAGES;i++)
             if(f->dirty[i].used && f->dirty[i].page>=end && f->dirty[i].object==a->id)
                 f->dirty[i].used=0;
         for(unsigned i=0;i<a->nr;i++) {
@@ -1880,7 +1892,7 @@ efs_rc efs_stream_finish(efs *f) {
     efs_root *r=&f->overlay;
     unsigned at=object_slot(r,f->stream.object);
     if(at==EFS_ENTRIES) return EFS_STATE;
-    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+    for(unsigned i=0;i<EFS_DIRTY_PAGES;i++)
         if(f->dirty[i].used && f->stream.object==f->dirty[i].object) f->dirty[i].used=0;
     r->objects[at].size=f->stream.size; r->objects[at].nr=0;
     f->stream.state=2; f->touched=1;
@@ -2439,7 +2451,7 @@ efs_rc efs_restore_work(efs *f,uint64_t generation) {
 static int content_changed(const efs *f,const efs_object *a,const efs_root *old,const efs_object *o) {
     if(f->stream.state==2 && f->stream.object==a->id) return 1;
     for(unsigned i=0;i<f->nreplaced;i++) if(f->replaced[i]==a->id) return 1;
-    for(unsigned i=0;i<EFS_RAM_PAGES;i++)
+    for(unsigned i=0;i<EFS_DIRTY_PAGES;i++)
         if(f->dirty[i].used && f->dirty[i].object==a->id) return 1;
     if(a->size!=o->size || a->nr!=o->nr) return 1;
     for(unsigned i=0;i<a->nr;i++) {
@@ -2502,8 +2514,8 @@ static efs_rc commit(efs *f,efs_prepublished before,efs_prepublished hook,void *
     if(f->slot.times) stamp(f,&f->slot);
     /* Dirty pages in object order, then page order: objects are sorted by
        locator, and so are the runs that the publication writes. */
-    unsigned dirty_slot[EFS_RAM_PAGES], ordered[EFS_RAM_PAGES],n=0;
-    for(unsigned i=0;i<EFS_RAM_PAGES;i++) if(f->dirty[i].used) {
+    unsigned dirty_slot[EFS_DIRTY_PAGES], ordered[EFS_DIRTY_PAGES],n=0;
+    for(unsigned i=0;i<EFS_DIRTY_PAGES;i++) if(f->dirty[i].used) {
         dirty_slot[i]=object_slot(&f->overlay,f->dirty[i].object);
         if(dirty_slot[i]==EFS_ENTRIES) return EFS_STATE;
         unsigned j=n;
@@ -2517,7 +2529,7 @@ static efs_rc commit(efs *f,efs_prepublished before,efs_prepublished hook,void *
     }
     /* Do allocation/extent-cap checks before any disk write. Draft pages
        allocated earlier in this commit are below the increasing cursor. */
-    uint64_t phys[EFS_RAM_PAGES],from=EFS_FIRST_DATA;
+    uint64_t phys[EFS_DIRTY_PAGES],from=EFS_FIRST_DATA;
     if((rc=occupancy(f))) return rc;
     if(n && free_count(f)<n+meta_reserve(f))
         return diagnostic(f,EFS_LIMIT,EFS_DIAG_SPACE,n+meta_reserve(f),free_count(f));

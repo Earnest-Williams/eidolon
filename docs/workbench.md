@@ -84,7 +84,7 @@ python3 tools/workbench.py --state ~/eidolon-work run io \
     --directory /work/src --output /work/out/io.txt
 ```
 
-The foreground workspace holds the draft until approval. Above 248 KiB
+The foreground workspace holds the draft until approval. Above 256 KiB
 the controller streams to a contiguous free extent by file identity.
 The data and receipt publish together. Insufficient contiguous space
 can still prevent commit. Background jobs cannot hold this workspace.
@@ -120,8 +120,8 @@ an error and the controller drops its draft.
 
 If the program is wrong, `:edit` the file again and `w` again; there is no
 need to publish or discard in between. Other files can be added to the same
-draft, up to eight files and 240 KiB together (a fuller one could be
-sealed but not published). A sealed draft cannot be written, so `w` reads the
+draft, up to eight files and 256 KiB together, each file counted in whole
+4 KiB pages. A sealed draft cannot be written, so `w` reads the
 editor's earlier draft, discards it and seals a new one with the same files
 and the new text. If that fails it puts the earlier draft back, and says so
 if it cannot; the buffer is kept either way.

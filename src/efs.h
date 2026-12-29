@@ -8,7 +8,8 @@
    list of index blocks over leaf blocks. A publication rewrites only the
    leaves and index blocks it changes plus one root header. */
 enum { EFS_BLOCK=4096, EFS_PATH=128, EFS_ENTRIES=16384, EFS_EXTENTS=32768,
-       EFS_RAM_PAGES=64, EFS_FIRST_DATA=3, EFS_TREES=3,
+       EFS_RAM_PAGES=64, EFS_RESERVED_PAGES=2, EFS_DIRTY_PAGES=EFS_RAM_PAGES+EFS_RESERVED_PAGES,
+       EFS_FIRST_DATA=3, EFS_TREES=3,
        EFS_BIND_PER_LEAF=28, EFS_OBJECT_PER_LEAF=63, EFS_RUN_PER_LEAF=169,
        EFS_PTR_PER_INDEX=253, EFS_INDEX_MAX=16,
        EFS_BIND_LEAVES=2*((EFS_ENTRIES+EFS_BIND_PER_LEAF-1)/EFS_BIND_PER_LEAF)+2,
@@ -166,13 +167,13 @@ typedef struct {
     unsigned crash_reserved;
     efs_device held;
     uint8_t chain[32+EFS_BLOCK];
-    efs_dirty dirty[EFS_RAM_PAGES];
+    efs_dirty dirty[EFS_DIRTY_PAGES];
     /* Objects replaced in this draft. A replacement is a content change
        even when it leaves no page (an empty file replaced by an empty
        one), so the timestamp code cannot infer it from dirty pages. */
     uint64_t replaced[EFS_ENTRIES];
     unsigned nreplaced;
-    _Alignas(EFS_BLOCK) uint8_t pages[EFS_RAM_PAGES][EFS_BLOCK];
+    _Alignas(EFS_BLOCK) uint8_t pages[EFS_DIRTY_PAGES][EFS_BLOCK];
     _Alignas(EFS_BLOCK) uint8_t buf[EFS_BLOCK];
     _Alignas(EFS_BLOCK) uint8_t leaf[EFS_BLOCK];
     _Alignas(EFS_BLOCK) uint8_t other[EFS_BLOCK];
@@ -223,6 +224,10 @@ efs_rc efs_snapshot_stat(const efs *,uint64_t,const char *,efs_info *);
 efs_rc efs_snapshot_read(efs *,uint64_t,const char *,uint64_t,void *,size_t,size_t *);
 efs_rc efs_resize(efs *,const char *,uint64_t);
 efs_rc efs_replace(efs *,const char *,const void *,size_t);
+/* For what a trusted resident adds to a finished draft at publication (its
+   receipt ledger). Ordinary writes stage at most EFS_RAM_PAGES and never
+   take the EFS_RESERVED_PAGES, so a draft that was accepted leaves room. */
+efs_rc efs_replace_reserved(efs *,const char *,const void *,size_t);
 int efs_has_pin(const efs *,uint64_t);
 unsigned efs_pin_available(const efs *);
 void efs_track_history(efs *,int);

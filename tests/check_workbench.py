@@ -205,6 +205,40 @@ def check_editor(state: Path, accel: str, root: Path) -> None:
     print("W4: in-guest Luau editor; draft isolation, repeated saves, cancellation, multi-chunk save and cold bytes PASS", flush=True)
 
 
+def check_full_draft(state: Path, accel: str, root: Path) -> None:
+    """A draft that fills the 256 KiB window publishes, made without the editor."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import workbench as wb
+
+    luau: bytes = b"luau> "
+    names: str = '{"w", "x", "y", "z"}'
+    s: wb.Serial
+    with wb.session(argparse.Namespace(state=state, accel=accel)) as s:
+        s.command("eid", luau, b"SOURCE CPL3")
+        s.command("fs.begin()", luau)
+        s.command(
+            f"for _, c in {names} do local p = '/work/out/' .. c; fs.write(p, ''); "
+            "for i = 0, 15 do fs.write_at(p, i * 4096, c:rep(4096)) end end",
+            luau,
+        )
+        s.command("print(pcall(fs.write, '/work/out/over', 'x'))", luau, b"false")
+        s.command("fs.seal()", luau)
+        s.command(":commit", b"publish? [y/N]")
+        s.command("y", luau, b"EIDOLON_GUEST_PUBLISHED")
+        s.command(":quit", wb.TOP)
+    name: str
+    for name in "wxyz":
+        dest: Path = root / ("full-" + name)
+        bench(state, accel, "export", "/work/out/" + name, str(dest))
+        require(
+            dest.read_bytes() == name.encode() * 65536, "full draft bytes differ: " + name
+        )
+    print(
+        "Full draft: 256 KiB without the editor publishes with exact cold bytes PASS",
+        flush=True,
+    )
+
+
 def check_limits(state: Path, accel: str, root: Path) -> None:
     sys.path.insert(0, str(ROOT / "tools"))
     import workbench as wb
@@ -349,6 +383,7 @@ def main() -> int:
         exported: Path = root / "hello.elf"
         bench(state, a.accel, "export", "/work/bin/hello.elf", str(exported))
         check_editor(state, a.accel, root)
+        check_full_draft(state, a.accel, root)
         check_limits(state, a.accel, root)
         host: Path = root / "lub1-eidolon"
         subprocess.run(

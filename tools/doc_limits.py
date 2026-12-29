@@ -156,7 +156,9 @@ def rows(limits):
                                  ("Maximum streamed object", "EFS_STREAM_MAX")])
     storage += numbers("storage", [
         ("Entries per root", "EFS_ENTRIES"), ("Extent records", "EFS_EXTENTS"),
-        ("Dirty RAM draft pages", "EFS_RAM_PAGES"), ("Archived boot pins", "EFS_PIN_COUNT"),
+        ("Dirty RAM draft pages", "EFS_RAM_PAGES"),
+        ("Further draft pages kept for the publication receipt", "EFS_RESERVED_PAGES"),
+        ("Archived boot pins", "EFS_PIN_COUNT"),
         ("Open file leases", "EFS_FILE_LEASES"), ("Shared leased extent records", "EFS_LEASE_EXTENTS"),
     ])
     storage += [("Default NVMe completion mode", "MSI-X interrupt" if interrupts else "Polling")]
