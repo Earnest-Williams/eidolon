@@ -61,6 +61,8 @@ Run these separately or select the exact relevant target:
 make MACHINE=pc-q35-7.2 check
 make MACHINE=pc-q35-7.2 check-frame-pool-host check-guest-frame-pool
 make MACHINE=pc-q35-7.2 check-guest-native-source check-guest-native-packages
+make check-editor-model  # pure Luau document/commands/storage adapter
+make check-workbench LUB_REPO=../lub  # includes the native editor and cold bytes
 make MACHINE=pc-q35-7.2 check-efs check-guest-nvme-reset
 make MACHINE=pc-q35-7.2 check-guest-broker-multi check-guest-broker-flush
 make MACHINE=pc-q35-7.2 check-guest-native-journal check-guest-native-broker-fs

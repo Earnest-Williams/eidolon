@@ -41,5 +41,8 @@ jobs:
           git init -q "$RUNNER_TEMP/lub"
           git -C "$RUNNER_TEMP/lub" fetch --no-tags --depth=1 https://github.com/Earnest-Williams/lub.git "$LUB_PIN"
           git -C "$RUNNER_TEMP/lub" checkout -q --detach FETCH_HEAD
+      - name: Luau editor model and draft adapter
+        if: matrix.accel == 'tcg'
+        run: make -j2 check-editor-model
       - name: A workbench session, one cold boot per step
         run: python3 tests/check_workbench.py --lub "$RUNNER_TEMP/lub" --build-dir build --accel ${{ matrix.accel }}

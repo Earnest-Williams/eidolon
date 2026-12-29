@@ -283,6 +283,8 @@ static const char *line_prompt(uint64_t hint) {
     case GU_PROMPT_NATIVE_VM: return "luau-native> ";
     case GU_PROMPT_NATIVE_PROBE: return "native> ";
     case GU_PROMPT_GLIBC: return "eid> ";
+    case GU_PROMPT_EDITOR: return "edit> ";
+    case GU_PROMPT_EDITOR_TEXT: return "text> ";
     default: return "eid-c> ";
     }
 }

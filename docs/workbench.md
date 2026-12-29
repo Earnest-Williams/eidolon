@@ -89,6 +89,83 @@ the controller streams to a contiguous free extent by file identity.
 The data and receipt publish together. Insufficient contiguous space
 can still prevent commit. Background jobs cannot hold this workspace.
 
+## Editing files in the guest (W4)
+
+The native Luau shell includes a line editor implemented in Luau. There is
+no host-side editor, import or package installation needed. From the
+controller enter `eid`, then `:edit PATH` (relative paths are under `/work`).
+It opens existing text or a new, empty buffer for a missing file. The editor
+works with Lub, Luau and other text; it does not execute the text.
+
+```text
+eidolon> eid
+luau> :edit src/hello.luau
+edit> a 0
+text> print("hello")
+text> .
+edit> p 1
+1  print("hello")
+edit> w
+Editor draft sealed; :run to try it, :commit to publish
+luau> :run src/hello.luau
+hello
+luau> :commit
+```
+
+Answer the controller's publication prompt. `w` never publishes directly.
+Until publication, `:run` sees the sealed draft; a cold boot sees only
+committed bytes. Publish with `:commit` rather than `:quit` followed by
+`commit ID`: if any source has failed in this shell, `:quit` ends it with
+an error and the controller drops its draft.
+
+If the program is wrong, `:edit` the file again and `w` again; there is no
+need to publish or discard in between. Other files can be added to the same
+draft, up to eight files and 240 KiB together (a fuller one could be
+sealed but not published). A sealed draft cannot be written, so `w` reads the
+editor's earlier draft, discards it and seals a new one with the same files
+and the new text. If that fails it puts the earlier draft back, and says so
+if it cannot; the buffer is kept either way.
+
+`:edit` refuses to open when a draft made any other way (`:paste`,
+`fs.begin`) is present, and never changes or discards it. It also refuses a
+new file in a folder that does not exist; make and publish the folder first
+(`fs.begin(); fs.mkdir("NAME"); fs.seal()`, then `:commit`). An unchanged
+existing file is not saved again. A new empty file can be sealed
+with `w`. The editor rechecks the original bytes and refuses a stale save.
+
+| Command | Effect |
+| --- | --- |
+| `p [FIRST [LAST]]` | Print numbered lines; default is current line, at most 20 at once. |
+| `a [LINE]` | Insert after LINE; `a 0` inserts at the start. In an empty file `a` is enough. |
+| `c [FIRST [LAST]]` | Replace inclusive range. |
+| `d [FIRST [LAST]]` | Delete inclusive range. |
+| `eol` | Toggle final LF (a final blank line must be deleted before removing its LF). |
+| `s` | Show line count, bytes, cursor, modification and final-LF state. |
+| `w` | Seal and return to Luau, or refuse and keep the buffer. |
+| `q` / `q!` | Quit unchanged / abandon edits. |
+| `?` | Help. |
+
+During `a` or `c`, enter one line at a time; `.` completes the edit and
+`:cancel` cancels it. Prefix a literal leading `.` or `:` with another
+of the same character. A refused input invalidates the entire insertion.
+Existing bytes (including tabs, CRLF and non-ASCII bytes) are retained on
+unmodified lines; inserted lines use LF separators. The console displays
+non-printable bytes as hex escapes and previews the first 512 bytes of
+long lines. Input uses the existing 255-byte ASCII console line interface
+(indentation tabs where enabled); a file is limited by the shell's current
+64 KiB source bound and must not contain NUL. For bulk edits or longer
+lines, host import remains available. These are current frontend limits,
+not a file format or a future editor architecture limit.
+
+The document model, session commands and file adapter in
+[`shell/editor.luau`](../shell/editor.luau) are separate from the thin native
+shell bridge. A future pane or graphical view can reuse the document and
+supply its own input/display and storage adapter. No new storage authority
+or kernel filesystem interface was added. `make check-editor-model` tests
+the module using the pinned Luau runtime, independently of QEMU. The
+workbench gate tests actual ring-3 editing, draft isolation, cancellation,
+controller commit and cold exported bytes under TCG and KVM.
+
 ## Operator limits
 
 On the guest controller, inspect the active policy with `limits show`.
@@ -185,7 +262,7 @@ Ordered by what a first real session would hit.
 | --- | --- | --- | --- |
 | U1 | **Done (25 December): `guest-workbench`.** Before: **no single image.** The shell with persistent `/work`, background jobs, and in-guest `lub1` builds live in different images; `guest-build-handoff` is not built on the multiprocessor launch path. | A session cannot write, build and run in one boot. | A `guest-workbench` image: `guest-native-smp-probe` plus `EIDOLON_BUILD_HANDOFF`. |
 | U2 | **Done (W2): `handoff keep`.** Before: **a built program cannot be kept.** `handoff build --compiler` produces a sealed artifact that can be compared or run once (`run-sealed`); only the fixed XOR component can be promoted. | Every run recompiles; no program accumulates. | `handoff keep /work/NAME.elf`: the controller publishes the sealed artifact under a name the operator gives, in one generation with its manifest (the J5 promotion path, generalised from `/system/xor-component`). |
-| U3 | **Done for host files (W1): `workbench.py import` over `put`.** Before: **no way to get text in except by typing Luau strings.** No editor; files enter at image build (`mkefs`) or through `fs.write` in the REPL. | Writing a 200-line Lub program is impractical. | Host import: the launcher copies a host directory into `/work/src` as a staged draft at boot, which the operator commits. Later, a line editor (below). |
+| U3 | **Done for host files (W1): `workbench.py import` over `put`.** Before: **no way to get text in except by typing Luau strings.** No editor; files enter at image build (`mkefs`) or through `fs.write` in the REPL. | Writing a 200-line Lub program is impractical. | Host import: the launcher copies a host directory into `/work/src` as a staged draft at boot, which the operator commits. In-guest editing is now available (above). |
 | U4 | **Done offline (W1): `workbench.py export`.** Before: **export is not wired into a workflow.** Offline export already works: `tools/inspect_efs.py VOLUME --extract /work/PATH --output FILE` (since [M35](history/eidolonfs-m35.md)) selects the newest valid committed generation, or one named with `--generation`, checks `--uuid`, handles sparse and multi-extent files, streams, opens the volume read-only and refuses to overwrite its output. `check_efs.py`, `check_efs_trees.py`, `check_guest_luau.py`, `check_efs_namespace.py` and `check_efs_recover.py` use it. What is missing is launcher integration, exporting a directory at once, and export from a running system. | Getting a result out means a manual command against the right volume file after shutdown. | The launcher calls `inspect_efs.evaluate()` and `inspect_efs.export()` on its volume. No second host-side EidolonFS reader is to be written: `inspect_efs.py` stays the one authoritative, independent extractor. Live export from a running, changing volume is a separate problem and does not block W1. |
 | U5 | **Done (28 December). Four inputs, directory records and an operator-bounded replacement.** Before: **Lub programs' I/O is minimal.** Only the first read grant is readable; a write grant is replace-only and at most 4,096 bytes; no directory listing or second file. | Programs can only be filters of one file onto the console. | Read every granted file by index, and an append-only write of any size through the handoff-style workspace. This is the Lub `platform/eidolon` layer and the native file calls, not the compiler. |
 | U6 | **Implemented (W3)**. [Operator limits](#operator-limits) govern time and memory. | The factory maximum is 60 s. | Change and save policy without rebuilding the kernel. |
@@ -205,9 +282,8 @@ will say which comes first.
 - **Lub's ordinary tier, VM and REPL.** Until then Lub is a compiled
   systems language and Luau is the interactive language. That split is
   workable.
-- **An in-guest editor.** A small line editor in Luau (`ed`-like, over
-  `fs.read`/`fs.write`) is enough at first; host import covers bulk
-  editing.
+- **An in-guest editor: implemented.** See [editing files](#editing-files-in-the-guest-w4);
+  host import still covers bulk editing.
 - **Exact replay for everything.** Recording works today for every
   image; it is slow where stepping is hot under TCG
   ([mediation study](cpu-mediation-study.md)). Ordinary use runs in
@@ -236,7 +312,7 @@ will say which comes first.
    ELF on a later boot.
 3. **W3: program I/O and limits** (U5, U6).
 4. **W4, optional:** recursive directory export, live export from a
-   running system, and the in-guest line editor.
+   running system; the in-guest line editor is implemented.
 5. Earnest uses it; findings become the next list. KVM validation (U8)
    can happen in parallel at any point.
 6. Then the first live connection between two running programs

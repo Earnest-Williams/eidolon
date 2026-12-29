@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The workbench as a user drives it (docs/workbench.md, W1 through W3).
+"""The workbench as a user drives it (docs/workbench.md, W1 through W3 and the W4 editor).
 
 Each step is one `tools/workbench.py` command, so one cold boot of the same
 persistent volume: init with lub1, import two sources, build a bad one
@@ -109,6 +109,100 @@ def bench(state: Path, accel: str, *args: str, ok: bool = True, stdout_only: boo
     require((run.returncode == 0) == ok, f"workbench {' '.join(args)}: exit {run.returncode}")
     # Program output is on stdout; stderr has markers and diagnostics.
     return run.stdout if stdout_only else text
+
+
+def check_editor(state: Path, accel: str, root: Path) -> None:
+    sys.path.insert(0, str(ROOT / "tools"))
+    import workbench as wb
+
+    luau, edit, text = b"luau> ", b"edit> ", b"text> "
+    args = argparse.Namespace(state=state, accel=accel)
+    with wb.session(args) as s:
+        s.command("eid", luau, b"SOURCE CPL3")
+        s.command("sentinel=917; generation=fs.generation()", luau)
+        s.command(":edit /work/out/full.txt", luau, b"file exceeds editor limit")
+        s.command(":edit /work/src", luau, b"not a file")
+        s.command('fs.begin(); fs.write("/work/private", "pre-existing")', luau)
+        s.command(":edit /work/src/editor.luau", luau, b"cannot start a draft")
+        s.command('assert(fs.read("/work/private")=="pre-existing"); fs.discard()', luau)
+        s.command(":edit nodir/x.luau", luau, b"folder does not exist: nodir")
+        s.command(":edit /work/src/editor.luau", edit, b"new file")
+        s.command("a 0", text)
+        s.command("print(41)", text)
+        s.command(".", edit)
+        s.command("c 1", text)
+        s.command("print(42)", text)
+        s.command(".", edit)
+        s.command("p 1", edit, b"1  print(42)")
+        s.command("w", luau, b"Editor draft sealed")
+        s.command("assert(sentinel==917 and fs.generation()==generation)", luau)
+        s.command(":run /work/src/editor.luau", luau, b"42\r\n")
+        s.command(":quit", wb.TOP, b"DRAFT_READY")
+        s.command("commit", wb.TOP, b"EIDOLON_GUEST_PUBLISHED")
+        # Modify an existing file across mailbox boundaries; an abandoned
+        # insertion and an unchanged save must not publish a generation.
+        s.command("eid", luau, b"SOURCE CPL3")
+        s.command("generation=fs.generation()", luau)
+        s.command(":edit /work/src/a.txt", edit, b"400 lines")
+        s.command("c 1", text)
+        s.command("discard me", text)
+        s.command(":cancel", edit)
+        s.command("w", luau, b"Unchanged; nothing to seal")
+        s.command("assert(fs.generation()==generation)", luau)
+        s.command(":edit /work/src/a.txt", edit)
+        s.command("c 1", text)
+        s.command("changed first line", text)
+        s.command(".", edit)
+        s.command("d 2", edit)
+        s.command("w", luau, b"Editor draft sealed")
+        s.command(":quit", wb.TOP, b"DRAFT_READY")
+        s.command("commit", wb.TOP, b"EIDOLON_GUEST_PUBLISHED")
+    with wb.session(args) as s:
+        s.command("eid", luau, b"SOURCE CPL3")
+        s.command(":run /work/src/editor.luau", luau, b"42\r\n")
+        s.command(":quit", wb.TOP, b"no sealed draft")
+        # Write, fail, fix, save again beside other files, then publish.
+        s.command("eid", luau, b"SOURCE CPL3")
+        s.command(":edit src/fix.luau", edit, b"new file")
+        s.command("a", text)
+        s.command("print(6*7", text)
+        s.command(".", edit)
+        s.command("w", luau, b"Editor draft sealed")
+        s.command(":run src/fix.luau", luau, b"Compile error")
+        for i in range(7):
+            s.command(f":edit src/big{i}.luau", edit, b"new file")
+            s.command("a", text)
+            for _ in range(8):
+                s.command("-" * 200, text)
+            s.command(".", edit)
+            s.command("w", luau, b"Editor draft sealed")
+        s.command(":edit src/ninth.luau", luau, b"already holds 8 files")
+        s.command(":edit src/fix.luau", edit, b"1 lines")
+        s.command("c 1", text)
+        s.command("print(6*7)", text)
+        s.command(".", edit)
+        s.command("w", luau, b"Editor draft sealed")
+        s.command(":run src/fix.luau", luau, b"42\r\n")
+        s.command(":commit", b"publish? [y/N]")
+        s.command("n", luau, b"not published")
+        s.command(":edit src/fix.luau", edit)
+        s.command("a", text)
+        s.command("print(43)", text)
+        s.command(".", edit)
+        s.command("w", luau, b"Editor draft sealed")
+        s.command(":commit", b"publish? [y/N]")
+        s.command("y", luau, b"EIDOLON_GUEST_PUBLISHED")
+        s.command(":quit", wb.TOP)
+    for path, expected in (
+        ("editor.luau", b"print(42)\n"),
+        ("fix.luau", b"print(6*7)\nprint(43)\n"),
+        ("big6.luau", (b"-" * 200 + b"\n") * 8),
+        ("a.txt", b"changed first line\n" + b"".join(A_TEXT.splitlines(keepends=True)[2:])),
+    ):
+        dest = root / ("editor-" + path)
+        bench(state, accel, "export", "/work/src/" + path, str(dest))
+        require(dest.read_bytes() == expected, "editor cold bytes differ: " + path)
+    print("W4: in-guest Luau editor; draft isolation, repeated saves, cancellation, multi-chunk save and cold bytes PASS", flush=True)
 
 
 def check_limits(state: Path, accel: str, root: Path) -> None:
@@ -254,6 +348,7 @@ def main() -> int:
         require("/work/bin/bad.elf" not in listing, "a refused build left a program")
         exported: Path = root / "hello.elf"
         bench(state, a.accel, "export", "/work/bin/hello.elf", str(exported))
+        check_editor(state, a.accel, root)
         check_limits(state, a.accel, root)
         host: Path = root / "lub1-eidolon"
         subprocess.run(

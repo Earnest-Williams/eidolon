@@ -66,6 +66,7 @@ README: bytes = b"""Eidolon workbench volume.
                     NAME.elf.manifest: the artifact and input digests)
 
 At the console:
+  eid, then :edit src/X.lub, w to seal, :commit to publish
   handoff build --compiler /work/lub1.elf /work/src/X.lub /work/input
   handoff keep /work/bin/X.elf
   run --grant file:/work/input /work/bin/X.elf
