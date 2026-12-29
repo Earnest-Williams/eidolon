@@ -123,15 +123,10 @@ def check_editor(state: Path, accel: str, root: Path) -> None:
         s.command(":edit /work/out/full.txt", luau, b"file exceeds editor limit")
         s.command(":edit /work/src", luau, b"not a file")
         s.command('fs.begin(); fs.write("/work/private", "pre-existing")', luau)
-        s.command(":edit /work/src/editor.luau", edit, b"new file")
-        s.command("a", text)
-        s.command("print(41)", text)
-        s.command(".", edit)
-        s.command("w", edit, b"Save refused")
-        s.command("q", edit, b"Unsaved changes")
-        s.command("q!", luau)
+        s.command(":edit /work/src/editor.luau", luau, b"cannot start a draft")
         s.command('assert(fs.read("/work/private")=="pre-existing"); fs.discard()', luau)
-        s.command(":edit /work/src/editor.luau", edit)
+        s.command(":edit nodir/x.luau", luau, b"folder does not exist: nodir")
+        s.command(":edit /work/src/editor.luau", edit, b"new file")
         s.command("a 0", text)
         s.command("print(41)", text)
         s.command(".", edit)
@@ -152,7 +147,7 @@ def check_editor(state: Path, accel: str, root: Path) -> None:
         s.command("c 1", text)
         s.command("discard me", text)
         s.command(":cancel", edit)
-        s.command("w", luau, b"Unchanged; no draft")
+        s.command("w", luau, b"Unchanged; nothing to seal")
         s.command("assert(fs.generation()==generation)", luau)
         s.command(":edit /work/src/a.txt", edit)
         s.command("c 1", text)
@@ -166,14 +161,48 @@ def check_editor(state: Path, accel: str, root: Path) -> None:
         s.command("eid", luau, b"SOURCE CPL3")
         s.command(":run /work/src/editor.luau", luau, b"42\r\n")
         s.command(":quit", wb.TOP, b"no sealed draft")
+        # Write, fail, fix, save again beside other files, then publish.
+        s.command("eid", luau, b"SOURCE CPL3")
+        s.command(":edit src/fix.luau", edit, b"new file")
+        s.command("a", text)
+        s.command("print(6*7", text)
+        s.command(".", edit)
+        s.command("w", luau, b"Editor draft sealed")
+        s.command(":run src/fix.luau", luau, b"Compile error")
+        for i in range(7):
+            s.command(f":edit src/big{i}.luau", edit, b"new file")
+            s.command("a", text)
+            for _ in range(8):
+                s.command("-" * 200, text)
+            s.command(".", edit)
+            s.command("w", luau, b"Editor draft sealed")
+        s.command(":edit src/ninth.luau", luau, b"already holds 8 files")
+        s.command(":edit src/fix.luau", edit, b"1 lines")
+        s.command("c 1", text)
+        s.command("print(6*7)", text)
+        s.command(".", edit)
+        s.command("w", luau, b"Editor draft sealed")
+        s.command(":run src/fix.luau", luau, b"42\r\n")
+        s.command(":commit", b"publish? [y/N]")
+        s.command("n", luau, b"not published")
+        s.command(":edit src/fix.luau", edit)
+        s.command("a", text)
+        s.command("print(43)", text)
+        s.command(".", edit)
+        s.command("w", luau, b"Editor draft sealed")
+        s.command(":commit", b"publish? [y/N]")
+        s.command("y", luau, b"EIDOLON_GUEST_PUBLISHED")
+        s.command(":quit", wb.TOP)
     for path, expected in (
         ("editor.luau", b"print(42)\n"),
+        ("fix.luau", b"print(6*7)\nprint(43)\n"),
+        ("big6.luau", (b"-" * 200 + b"\n") * 8),
         ("a.txt", b"changed first line\n" + b"".join(A_TEXT.splitlines(keepends=True)[2:])),
     ):
         dest = root / ("editor-" + path)
         bench(state, accel, "export", "/work/src/" + path, str(dest))
         require(dest.read_bytes() == expected, "editor cold bytes differ: " + path)
-    print("W4: in-guest Luau editor; draft isolation, cancellation, multi-chunk save and cold bytes PASS", flush=True)
+    print("W4: in-guest Luau editor; draft isolation, repeated saves, cancellation, multi-chunk save and cold bytes PASS", flush=True)
 
 
 def check_limits(state: Path, accel: str, root: Path) -> None:

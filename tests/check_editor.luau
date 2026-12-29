@@ -52,59 +52,121 @@ assert(not many:splice(65536, 65536, {"x"}))
 eq(#many:bytes(), 65536)
 
 -- A fake broker with an ordinary draft, exact read and publication boundary.
-local function backend(initial)
-    local state = {published = initial, generation = "1", begins = 0, discards = 0, writes = 0}
-    local function visible() if state.active then return state.draft end; return state.published end
+-- Like the native one it holds one draft, which sealing freezes.
+local function backend(published)
+    local state = {published = published, generation = "1", discards = 0, writes = 0, marks = {}}
+    local function visible(path) return (state.draft or state.published)[path] end
+    local function writable() assert(state.draft and not state.sealed, "no writable draft") end
     local fs = {
         generation = function() return state.generation end,
-        stat = function()
+        stat = function(path)
             if state.statError then error("denied") end
-            local value = visible()
+            local value = visible(path)
+            if value == true then return {kind = "directory", size = 0} end
             if value ~= nil then return {kind = "file", size = #value} end
             return nil
         end,
-        read = function(_, offset, n) return visible():sub(offset + 1, offset + n) end,
+        read = function(path, offset, n) return visible(path):sub(offset + 1, offset + n) end,
         begin = function()
-            assert(not state.active, "draft already open")
-            state.active = true; state.draft = state.published; state.begins += 1
+            assert(not state.draft, "draft already open")
+            assert(not state.failBegin, "begin refused")
+            state.draft = table.clone(state.published); state.marks = {}
         end,
-        write = function(_, data) state.draft = data; state.writes += 1 end,
-        write_at = function(_, offset, data)
+        write = function(path, data) writable(); state.draft[path] = data; state.writes += 1 end,
+        write_at = function(path, offset, data)
+            writable()
             assert(not state.failWrite, "injected write failure")
-            eq(offset, #state.draft)
-            state.draft ..= data; state.writes += 1
+            eq(offset, #state.draft[path])
+            state.draft[path] ..= data; state.writes += 1
         end,
-        seal = function() assert(not state.failSeal, "seal refused"); state.sealed = true end,
-        discard = function() state.active = false; state.draft = nil; state.discards += 1 end,
+        seal = function()
+            writable()
+            if state.failSeals and state.failSeals > 0 then state.failSeals -= 1; error("seal refused") end
+            state.sealed = true
+        end,
+        discard = function()
+            assert(state.draft, "no draft")
+            state.draft = nil; state.sealed = nil; state.marks = {}; state.discards += 1
+        end,
+        staged = function() return table.clone(state.marks) end,
+        mark = function(path) table.insert(state.marks, path) end,
     }
     return state, fs
 end
+local function open(fs, path) return Editor.file(fs, path, 64, 4, 3, 72) end
+local function refused(text, f, ...)
+    local ok, err = pcall(f, ...)
+    assert(not ok and tostring(err):find(text, 1, true), tostring(err))
+end
 
-local state, fs = backend("old")
-local file = Editor.file(fs, "source", 64, 4)
+local state, fs = backend({source = "old"})
+local file = open(fs, "source")
+assert(not state.draft) -- opening leaves no draft behind
 file.save("abcdefghij")
-eq(state.draft, "abcdefghij"); eq(state.published, "old"); eq(state.writes, 3); assert(state.sealed)
-state, fs = backend("old")
-file = Editor.file(fs, "source", 64, 4)
-state.active = true; state.draft = "unrelated"
-assert(not pcall(file.save, "new")); eq(state.discards, 0); eq(state.draft, "unrelated")
-state.active = false; state.published = "someone else's edit"
-assert(not pcall(file.save, "new")); eq(state.discards, 1); eq(state.writes, 0)
-state, fs = backend("old")
-file = Editor.file(fs, "source", 64, 4)
+eq(state.draft.source, "abcdefghij"); eq(state.published.source, "old"); eq(state.writes, 3); assert(state.sealed)
+
+-- Save over the editor's own draft, add files to it, up to the limit.
+file = open(fs, "source"); eq(file.base, "abcdefghij")
+file.save("fixed"); eq(state.draft.source, "fixed"); assert(state.sealed)
+open(fs, "two").save("second"); open(fs, "three").save("")
+open(fs, "source").save("again")
+eq(state.draft.source, "again"); eq(state.draft.two, "second"); eq(state.draft.three, "")
+eq(#state.marks, 3); eq(state.published.source, "old")
+refused("already holds 3 files", open, fs, "four")
+-- Sizes count in whole chunks: 8 + 64 bytes fit in 72, 12 + 64 do not. A
+-- refusal happens before the earlier draft is touched.
+file = open(fs, "three"); file.save("12345")
+file = open(fs, "two"); state.discards = 0
+refused("the draft would exceed", file.save, string.rep("x", 64))
+eq(state.discards, 0); eq(state.draft.two, "second")
+file.save("second"); open(fs, "three").save("")
+file = open(fs, "two"); file.save(string.rep("x", 64)); open(fs, "two").save("second")
+
+-- A save that fails puts the earlier draft back and can be retried.
+file = open(fs, "two")
+state.failSeals = 1
+refused("the earlier draft is kept", file.save, "new")
+eq(state.draft.two, "second"); eq(state.draft.source, "again"); assert(state.sealed); eq(#state.marks, 3)
+state.failSeals = 2
+refused("could not be put back", file.save, "new")
+assert(not state.draft)
+file.save("new"); eq(state.draft.two, "new"); eq(state.draft.source, "again"); eq(#state.marks, 3)
+file = open(fs, "two"); state.failSeals = 2
+refused("could not be put back", file.save, "x")
+state.generation = "2"
+refused("published files changed", file.save, "x")
+
+-- Someone else's draft is refused on opening and never touched.
+state, fs = backend({source = "old"})
+fs.begin(); fs.write("source", "unrelated")
+refused("cannot start a draft", open, fs, "source")
+eq(state.discards, 0); eq(state.draft.source, "unrelated")
+fs.discard()
+file = open(fs, "source")
+state.discards = 0; fs.begin()
+assert(not pcall(file.save, "new")); eq(state.discards, 0)
+state.draft = nil; state.published = {source = "someone else's edit"}; state.writes = 0
+refused("file changed", file.save, "new"); eq(state.discards, 1); eq(state.writes, 0)
+state, fs = backend({source = "old"}); state.failBegin = true
+refused("cannot start a draft", open, fs, "source")
+
+state, fs = backend({source = "old"})
+file = open(fs, "source"); state.discards = 0
 state.failWrite = true
-assert(not pcall(file.save, "new text")); eq(state.discards, 1); eq(state.published, "old")
-state.failWrite = false; state.failSeal = true
+assert(not pcall(file.save, "new text")); eq(state.discards, 1); eq(state.published.source, "old")
+state.failWrite = false; state.failSeals = 1
 assert(not pcall(file.save, "new")); eq(state.discards, 2)
-state, fs = backend(nil)
-file = Editor.file(fs, "source", 64, 4)
-assert(file.base == nil); file.save(""); eq(state.draft, ""); assert(state.sealed)
-state, fs = backend("x\0y")
-assert(not pcall(Editor.file, fs, "source", 64, 4))
-state, fs = backend(string.rep("x", 65))
-assert(not pcall(Editor.file, fs, "source", 64, 4))
+state, fs = backend({dir = true, plain = "x"})
+file = open(fs, "dir/source")
+assert(file.base == nil); file.save(""); eq(state.draft["dir/source"], ""); assert(state.sealed)
+refused("folder does not exist: none", open, fs, "none/source")
+refused("folder does not exist: plain", open, fs, "plain/source")
+state, fs = backend({source = "x\0y"})
+refused("NUL", open, fs, "source")
+state, fs = backend({source = string.rep("x", 65)})
+refused("exceeds editor limit", open, fs, "source")
 state.statError = true
-assert(not pcall(Editor.file, fs, "source", 64, 4))
+refused("denied", open, fs, "source")
 
 local function session(base, commands, maximum, fail)
     local out, saved, index = {}, nil, 0

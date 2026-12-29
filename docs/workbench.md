@@ -106,20 +106,32 @@ text> .
 edit> p 1
 1  print("hello")
 edit> w
-Editor draft sealed; :commit to publish or :quit for controller approval
+Editor draft sealed; :run to try it, :commit to publish
 luau> :run src/hello.luau
 hello
 luau> :commit
 ```
 
-Answer the controller's publication prompt, or leave the shell and use
-`commit ID` / `discard`. `w` never publishes directly. Until publication,
-`:run` sees the sealed draft; a cold boot sees only committed bytes. An
-unchanged existing file creates no draft. A new empty file can be sealed
-with `w`. A save requires its own transaction; a pre-existing draft is
-not changed or discarded. The editor rechecks the original bytes inside
-its transaction and refuses a stale save. A failed stage discards only its
-own draft, retaining the buffer so the operator can retry or abandon it.
+Answer the controller's publication prompt. `w` never publishes directly.
+Until publication, `:run` sees the sealed draft; a cold boot sees only
+committed bytes. Publish with `:commit` rather than `:quit` followed by
+`commit ID`: if any source has failed in this shell, `:quit` ends it with
+an error and the controller drops its draft.
+
+If the program is wrong, `:edit` the file again and `w` again; there is no
+need to publish or discard in between. Other files can be added to the same
+draft, up to eight files and 240 KiB together (a fuller one could be
+sealed but not published). A sealed draft cannot be written, so `w` reads the
+editor's earlier draft, discards it and seals a new one with the same files
+and the new text. If that fails it puts the earlier draft back, and says so
+if it cannot; the buffer is kept either way.
+
+`:edit` refuses to open when a draft made any other way (`:paste`,
+`fs.begin`) is present, and never changes or discards it. It also refuses a
+new file in a folder that does not exist; make and publish the folder first
+(`fs.begin(); fs.mkdir("NAME"); fs.seal()`, then `:commit`). An unchanged
+existing file is not saved again. A new empty file can be sealed
+with `w`. The editor rechecks the original bytes and refuses a stale save.
 
 | Command | Effect |
 | --- | --- |

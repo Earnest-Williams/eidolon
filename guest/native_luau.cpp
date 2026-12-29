@@ -334,6 +334,30 @@ static void stat_times(lua_State* L,const ei_reply& a) {
         if(ns) { lua_pushnumber(L,double(ns)*1e-9); lua_setfield(L,-2,names[k]); }
     }
 }
+// The files in the sealed draft that :edit made. Any begin or discard in
+// this worker forgets them, so a draft from elsewhere is never taken for
+// the editor's. Outside the VM: :reset keeps the draft too.
+constexpr unsigned editor_files=8;
+// Storage stages 256 KiB in memory and publication needs some of it for the
+// receipt, so a fuller draft would seal and then fail to publish.
+constexpr unsigned editor_draft_bytes=240*1024;
+struct EditorDraft { char paths[editor_files][EI_PATH]; unsigned count; };
+static EditorDraft editor_draft;
+const char* fs_reason(int rc) {
+    switch(rc) {
+    case ES_IO: return "storage error";
+    case ES_FORMAT: return "damaged storage";
+    case ES_PATH: return "invalid path";
+    case ES_MISSING: return "not found";
+    case ES_EXISTS: return "already exists";
+    case ES_KIND: return "wrong kind of object";
+    case ES_LIMIT: return "limit reached";
+    case ES_STATE: return "not possible in the current draft state";
+    case ES_DENIED: return "not permitted";
+    case ES_STALE: return "stale reference";
+    default: return "refused by storage";
+    }
+}
 int fs_op(lua_State* L,unsigned op,bool missing_ok=false) {
     ei_request q{};
     ei_reply r{};
@@ -377,7 +401,8 @@ int fs_op(lua_State* L,unsigned op,bool missing_ok=false) {
         luaL_error(L,"fs: controller connection lost");
     }
     if(missing_ok && r.rc==ES_MISSING) { lua_pushnil(L); return 1; }
-    if(r.rc) luaL_error(L,"fs: request refused (%d)",r.rc);
+    if(r.rc) luaL_error(L,"fs: %s (%d)",fs_reason(r.rc),r.rc);
+    if(op==EI_BEGIN || op==EI_DISCARD) editor_draft.count=0;
     if(op==EI_CAP_GRANTED) {
         lua_pushlstring(L,reinterpret_cast<const char*>(&r.value),sizeof(r.value));
         return 1;
@@ -816,6 +841,21 @@ int editor_line(lua_State* L) {
     else lua_pushlstring(L,line,size_t(n));
     return 1;
 }
+int editor_staged(lua_State* L) {
+    lua_createtable(L,int(editor_draft.count),0);
+    for(unsigned i=0;i<editor_draft.count;++i) {
+        lua_pushstring(L,editor_draft.paths[i]);
+        lua_rawseti(L,-2,int(i+1));
+    }
+    return 1;
+}
+int editor_mark(lua_State* L) {
+    if(editor_draft.count==editor_files) luaL_error(L,"editor: too many draft files");
+    char* path=editor_draft.paths[editor_draft.count];
+    path[patharg(L,1,path,EI_PATH)]=0;
+    ++editor_draft.count;
+    return 0;
+}
 struct EditorRun { const char* path; Program program; };
 int execute_editor(lua_State* L) {
     const auto& job=*static_cast<const EditorRun*>(lua_touserdata(L,1));
@@ -830,12 +870,14 @@ int execute_editor(lua_State* L) {
         {"stat",editor_stat},{"read",fs_call<EI_READ>},{"generation",fs_call<EI_GENERATION>},
         {"begin",fs_call<EI_BEGIN>},{"write",fs_call<EI_WRITE>},
         {"write_at",fs_call<EI_WRITE_AT>},{"seal",fs_call<EI_SEAL>},
-        {"discard",fs_call<EI_DISCARD>},{nullptr,nullptr}
+        {"discard",fs_call<EI_DISCARD>},{"staged",editor_staged},
+        {"mark",editor_mark},{nullptr,nullptr}
     };
     lua_newtable(L); luaL_register(L,nullptr,storage);
     lua_pushstring(L,job.path);
     lua_pushinteger(L,EI_SOURCE); lua_pushinteger(L,EI_DATA);
-    lua_call(L,4,1); // file adapter
+    lua_pushinteger(L,int(editor_files)); lua_pushinteger(L,int(editor_draft_bytes));
+    lua_call(L,6,1); // file adapter
     lua_pushinteger(L,EI_SOURCE);
     lua_call(L,3,0); // run(io, file, limit)
     return 0;
@@ -908,6 +950,7 @@ bool paste(const char* path,char (&source)[EI_SOURCE],Input& state) {
     };
     q.op=EI_BEGIN;
     if(!send()) { say("paste: cannot begin draft\n"); return false; }
+    editor_draft.count=0;
     std::memcpy(q.path,path,plen);
     bool ok=true;
     for(size_t at=0;;at+=q.n) {

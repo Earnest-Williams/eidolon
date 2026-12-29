@@ -71,13 +71,16 @@ end
 
 Editor.Document = Document
 
--- Storage is deliberately a separate adapter. nil means a missing file,
--- not a permission or I/O error. Begin before comparing the base again;
--- only discard a transaction that this adapter successfully began.
-function Editor.file(fs, path, limit, chunk)
-    local function read()
+-- Storage is deliberately a separate adapter. fs.stat gives nil for a
+-- missing file, not for a permission or I/O error. The shell has one draft
+-- and a sealed one cannot be written, so saving over a draft that this
+-- editor sealed stages its files again. fs.staged lists those files (empty
+-- for anyone else's draft) and fs.mark adds one; a begin or discard by
+-- anyone forgets them. Any other draft is refused here, before typing.
+function Editor.file(fs, path, limit, chunk, maxFiles, maxDraft)
+    local function read(name)
         local generation = fs.generation()
-        local info = fs.stat(path)
+        local info = fs.stat(name)
         if not info then
             assert(fs.generation() == generation, "file view changed")
             return nil
@@ -87,7 +90,7 @@ function Editor.file(fs, path, limit, chunk)
         local parts = {}
         for offset = 0, info.size - 1, chunk do
             local want = math.min(chunk, info.size - offset)
-            local part = fs.read(path, offset, want)
+            local part = fs.read(name, offset, want)
             assert(#part == want, "short file read")
             table.insert(parts, part)
         end
@@ -96,26 +99,88 @@ function Editor.file(fs, path, limit, chunk)
         assert(not text:find("\0", 1, true), "NUL-containing files are not text")
         return text
     end
-    local base = read()
+
+    -- Seal one draft holding exactly these files, or leave none behind.
+    local function stage(files, check)
+        fs.begin() -- failure must not discard someone else's draft
+        local ok, err = pcall(function()
+            check()
+            for _, file in ipairs(files) do
+                fs.write(file.path, file.text:sub(1, chunk)) -- replace, including empty
+                for offset = chunk, #file.text - 1, chunk do
+                    fs.write_at(file.path, offset, file.text:sub(offset + 1, offset + chunk))
+                end
+            end
+            fs.seal()
+        end)
+        if not ok then
+            if not pcall(fs.discard) then
+                error("save failed; draft cleanup unconfirmed: " .. tostring(err), 0)
+            end
+            error(err, 0)
+        end
+        for _, file in ipairs(files) do fs.mark(file.path) end
+    end
+
+    -- begin succeeds only when there is no draft, so nothing is lost here.
+    if pcall(fs.begin) then fs.discard()
+    elseif #fs.staged() == 0 then
+        error("cannot start a draft: one is already open, or storage is read-only; "
+            .. ":commit or fs.discard() an open draft first", 0)
+    end
+    local staged = fs.staged()
+    local base = read(path)
+    if base == nil then
+        local parent = path:match("^(.+)/[^/]*$")
+        local info = parent and fs.stat(parent)
+        if parent and not (info and info.kind == "directory") then
+            error("folder does not exist: " .. parent, 0)
+        end
+    end
+    if #staged >= maxFiles and not table.find(staged, path) then
+        error(string.format("the draft already holds %d files; :commit it first", #staged), 0)
+    end
+
+    -- The draft being replaced, and whether it is off the volume just now.
+    local earlier, generation, removed = nil, nil, false
     return {
         base = base,
         save = function(text)
             assert(#text <= limit, "file exceeds editor limit")
-            local function stage()
-                assert(read() == base, "file changed; reopen before saving")
-                fs.write(path, text:sub(1, chunk)) -- replace, including empty
-                for offset = chunk, #text - 1, chunk do
-                    fs.write_at(path, offset, text:sub(offset + 1, offset + chunk))
+            local function unchanged()
+                assert(read(path) == base, "file changed; reopen before saving")
+            end
+            if #staged == 0 then stage({{path = path, text = text}}, unchanged); return end
+            if not earlier then
+                unchanged()
+                local files = {}
+                for _, name in ipairs(staged) do
+                    table.insert(files, {path = name, text = assert(read(name), "draft file missing")})
                 end
-                fs.seal()
+                generation = fs.generation()
+                earlier = files
             end
-            fs.begin() -- failure must not discard someone else's draft
-            local ok, err = pcall(stage)
-            if not ok then
-                local discarded = pcall(fs.discard)
-                if not discarded then error("save failed; draft cleanup unconfirmed: " .. tostring(err), 0) end
-                error(err, 0)
+            local function published()
+                assert(fs.generation() == generation, "published files changed")
             end
+            local files = {}
+            for _, file in ipairs(earlier) do
+                if file.path ~= path then table.insert(files, file) end
+            end
+            table.insert(files, {path = path, text = text})
+            local size = 0
+            for _, file in ipairs(files) do size += math.ceil(#file.text / chunk) * chunk end
+            if size > maxDraft then
+                error(string.format("the draft would exceed %d KiB with its other files; shorten this text, or q! and :commit the draft first", maxDraft // 1024), 0)
+            end
+            if not removed then fs.discard(); removed = true end
+            local ok, err = pcall(stage, files, published)
+            if ok then return end
+            if pcall(stage, earlier, published) then
+                removed = false
+                error(tostring(err) .. "; the earlier draft is kept", 0)
+            end
+            error(tostring(err) .. "; the earlier draft could not be put back: w tries again, q! loses it", 0)
         end,
     }
 end
@@ -187,10 +252,10 @@ function Editor.run(io, file, limit)
                 if not dirty() then return end
                 io.print("Unsaved changes; w to seal or q! to abandon")
             elseif cmd == "w" and args == "" then
-                if not dirty() and file.base ~= nil then io.print("Unchanged; no draft created"); return end
+                if not dirty() and file.base ~= nil then io.print("Unchanged; nothing to seal"); return end
                 local ok, err = pcall(file.save, doc:bytes())
-                if ok then io.print("Editor draft sealed; :commit to publish or :quit for controller approval"); return end
-                io.print("Save refused: " .. tostring(err))
+                if ok then io.print("Editor draft sealed; :run to try it, :commit to publish"); return end
+                io.print("Save refused: " .. tostring(err):gsub("^editor:%d+: ", ""))
             elseif cmd == "eol" and args == "" then
                 if doc.eol and doc:lastBlank() then
                     io.print("Delete the final blank line before removing its LF")
