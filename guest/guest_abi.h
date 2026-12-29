@@ -62,7 +62,8 @@ enum { GU_LINE_BYTES=256, GU_CONSOLE_BYTES=73728, GU_SOFT_TICKS=22500000 };
 #define GU_LINE_REJECTED(capacity) ((capacity)+1u)
 /* GU_LINE takes a bounded prompt ID in RDI. The kernel owns prompt output. */
 enum { GU_PROMPT_C, GU_PROMPT_NATIVE_LUAU, GU_PROMPT_CONTINUE,
-       GU_PROMPT_NATIVE_VM, GU_PROMPT_NATIVE_PROBE, GU_PROMPT_GLIBC };
+       GU_PROMPT_NATIVE_VM, GU_PROMPT_NATIVE_PROBE, GU_PROMPT_GLIBC,
+       GU_PROMPT_EDITOR, GU_PROMPT_EDITOR_TEXT };
 typedef struct { char package[17], expression[GU_LINE_BYTES]; } gu_health;
 typedef union { ei_request q; ei_reply a; gu_health health; } gu_mail;
 #endif

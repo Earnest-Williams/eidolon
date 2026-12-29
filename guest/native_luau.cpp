@@ -9,6 +9,8 @@
 #ifdef EID_NATIVE_SOURCE
 #include "luacode.h"
 #include "conversation.h"
+#include "../src/efs_service.h"
+#include "editor-source.h"
 #include "../shell/eid_package_limits.h"
 #include <cstdlib>
 #include <exception>
@@ -332,7 +334,7 @@ static void stat_times(lua_State* L,const ei_reply& a) {
         if(ns) { lua_pushnumber(L,double(ns)*1e-9); lua_setfield(L,-2,names[k]); }
     }
 }
-int fs_op(lua_State* L,unsigned op) {
+int fs_op(lua_State* L,unsigned op,bool missing_ok=false) {
     ei_request q{};
     ei_reply r{};
     q.op=op;
@@ -374,6 +376,7 @@ int fs_op(lua_State* L,unsigned op) {
         input(L).disconnected=true;
         luaL_error(L,"fs: controller connection lost");
     }
+    if(missing_ok && r.rc==ES_MISSING) { lua_pushnil(L); return 1; }
     if(r.rc) luaL_error(L,"fs: request refused (%d)",r.rc);
     if(op==EI_CAP_GRANTED) {
         lua_pushlstring(L,reinterpret_cast<const char*>(&r.value),sizeof(r.value));
@@ -799,6 +802,62 @@ int health_check(lua_State* L,const gu_health& check) {
     return rc || state.timed_out || state.output_failed || state.disconnected || allocation_failed;
 }
 
+// The editor is a trusted shell module, not a new privilege or a kernel
+// file editor. Only the existing scoped IPC calls are supplied to it.
+int editor_stat(lua_State* L) { return fs_op(L,EI_STAT,true); }
+int editor_line(lua_State* L) {
+    auto& state=input(L);
+    if(state.disconnected) en_exit(1);
+    if(state.timed_out || state.output_failed) luaL_error(L,"editor input unavailable");
+    char line[GU_LINE_BYTES];
+    const int n=en_line(line,lua_toboolean(L,1)?GU_PROMPT_EDITOR_TEXT:GU_PROMPT_EDITOR);
+    state=Input{}; // GU_LINE renews the embedded shell's per-input budgets.
+    if(n<0) lua_pushnil(L);
+    else lua_pushlstring(L,line,size_t(n));
+    return 1;
+}
+struct EditorRun { const char* path; Program program; };
+int execute_editor(lua_State* L) {
+    const auto& job=*static_cast<const EditorRun*>(lua_touserdata(L,1));
+    lua_settop(L,0);
+    if(luau_load(L,"=editor",job.program.data,job.program.size,0)) lua_error(L);
+    lua_call(L,0,1); // module
+    lua_getfield(L,1,"run");
+    static const luaL_Reg io[]={{"read",editor_line},{"print",print},{nullptr,nullptr}};
+    lua_newtable(L); luaL_register(L,nullptr,io);
+    lua_getfield(L,1,"file");
+    static const luaL_Reg storage[]={
+        {"stat",editor_stat},{"read",fs_call<EI_READ>},{"generation",fs_call<EI_GENERATION>},
+        {"begin",fs_call<EI_BEGIN>},{"write",fs_call<EI_WRITE>},
+        {"write_at",fs_call<EI_WRITE_AT>},{"seal",fs_call<EI_SEAL>},
+        {"discard",fs_call<EI_DISCARD>},{nullptr,nullptr}
+    };
+    lua_newtable(L); luaL_register(L,nullptr,storage);
+    lua_pushstring(L,job.path);
+    lua_pushinteger(L,EI_SOURCE); lua_pushinteger(L,EI_DATA);
+    lua_call(L,4,1); // file adapter
+    lua_pushinteger(L,EI_SOURCE);
+    lua_call(L,3,0); // run(io, file, limit)
+    return 0;
+}
+void edit(lua_State* owner,const char* path) {
+    if(!*path || std::strlen(path)>=EI_PATH) { say("editor: invalid path\n"); return; }
+    EditorRun job{path,{}};
+    char* compiled=compile_module(reinterpret_cast<const char*>(editor_source),sizeof(editor_source),job.program.size);
+    job.program.data=compiled;
+    if(!compiled || !job.program.size) { std::free(compiled); say("editor: compiler failed\n"); return; }
+    // Run against the sandboxed base environment, not the REPL's mutable
+    // globals. The REPL thread stays alive on the owner's stack.
+    const int top=lua_gettop(owner);
+    const int rc=lua_cpcall(owner,execute_editor,&job);
+    std::free(compiled);
+    if(rc) {
+        const char* reason=lua_tostring(owner,-1);
+        say("editor: "); say(reason?reason:"failed"); say("\n");
+    }
+    lua_settop(owner,top);
+}
+
 /* Assemble one independent draft. No command is compiled while receiving it.
    Boot/controller publication is still explicit. Never abort a pre-existing draft. */
 const char* paste_path(const char* line) {
@@ -1066,13 +1125,15 @@ extern "C" [[noreturn]] void en_entry(uint64_t startup_record) {
 #endif
             L=open_shell(owner,state);
         } else if(!length && !std::strcmp(line,":help")) {
-            say(":paste PATH | :run PATH | :commit | :eval SOURCE | :cancel | :reset | :quit\n"
+            say(":edit PATH | :paste PATH | :run PATH | :commit | :eval SOURCE | :cancel | :reset | :quit\n"
                 ":run reads this shell's draft first; :commit asks the console to publish it\n"
                 "fs.begin, read, stat, mkdir, write, write_at, seal, discard, generation\n"
                 "eid-cap: fs.granted, read_cap, stat_cap, close_cap\n"
                 "eid-cap-rw also: fs.write_cap, write_at_cap, seal_cap\n"
                 "eid-cap-dir: fs.granted, dir_read, dir_create, dir_replace, dir_rename, dir_seal, close_cap\n"
                 "eid-working-copy: directory operations read private edits over the launch snapshot\n");
+        } else if(!length && (!std::strcmp(line,":edit") || !std::strncmp(line,":edit ",6))) {
+            edit(owner,line+5+(line[5]!=0));
         } else if(!length && !std::strncmp(line,":run ",5)) {
             if(!stored(L,line+5)) { say("stored source not run\n"); failed=true; }
         } else if(!length && !std::strncmp(line,":eval ",6)) {

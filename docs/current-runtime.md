@@ -25,7 +25,8 @@ inside the native guest. See [source execution](history/native-luau-source-m56.m
 
 At the controller prompt, `eid` starts the native guest. `luau>` accepts
 statements, expressions and multiline input; `:run path` compiles stored
-source, `:cancel` abandons incomplete input, and `:quit` returns control.
+source, `:edit path` opens the [Luau line editor](workbench.md#editing-files-in-the-guest-w4),
+`:cancel` abandons incomplete input, and `:quit` returns control.
 `fs.begin(); fs.write("notes","example"); fs.seal()` prepares a draft.
 `:run` reads the shell's own draft first. `:commit` asks the controller to
 publish a sealed draft: the worker pauses, the console asks `publish? [y/N]`

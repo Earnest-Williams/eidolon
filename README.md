@@ -65,7 +65,8 @@ Shown abridged from a run of the commands above.
 ### What it does
 
 - **Luau in ring 3.** `eid` starts a sandboxed worker with a native Luau
-  compiler, interpreter and REPL; `:run` runs stored source. The worker
+  compiler, interpreter and REPL; `:run` runs stored source and `:edit`
+  opens the [in-guest line editor](docs/workbench.md#editing-files-in-the-guest-w4). The worker
   can stage and seal changes under `/work` but never publish them.
 - **The controller publishes.** `commit ID` writes a sealed draft and its
   receipt in one generation; `receipt ID` reports a lost outcome without

@@ -5,15 +5,17 @@
 
 ## Now
 
-*Updated 28 December 2026.*
+*Updated 29 December 2026.*
 
 - **Priority (Earnest, 23 December):** a system he can boot, write Lub
   programs in and use for persistent work. Its image is `guest-workbench`,
   driven by `tools/workbench.py`; see [workbench](docs/workbench.md).
 - **Just finished:** U5, four file inputs, a directory listing and streamed
   foreground output with an operator limit. U1 through U8 are done.
-- **Open in that plan:** optional W4 (directory export, live export, an
-  in-guest line editor). After that, what Earnest finds by using it, and
+- **W4 editor:** the native shell now has `:edit PATH`, a line editor in
+  Luau with separate document, command and storage layers.
+- **Open in that plan:** optional W4 (directory export and live export).
+  After that, what Earnest finds by using it, and
   the first live connection between two programs (next item).
 - **Also in progress:** [deterministic replay](docs/native-replay.md).
   R0 to R4.4 are built, with the validation limits stated there. R4.5 and
